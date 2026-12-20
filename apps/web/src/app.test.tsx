@@ -7,7 +7,8 @@ import {
   within,
 } from "@testing-library/react";
 import { beforeEach, afterEach, describe, it, expect, vi } from "vitest";
-import { App } from "./App";
+import { App, ExpenseArtwork } from "./App";
+import { fixtures } from "@kost/mock-api";
 beforeEach(() => {
   Object.defineProperty(window, "matchMedia", {
     writable: true,
@@ -128,7 +129,11 @@ describe("frontend shell", () => {
     const dialog = screen.getByRole("dialog", { name: "Velg utgift" });
     const row = within(dialog).getByRole("button", { name: /Internett/ });
     expect(row.classList.contains("expense-preview")).toBe(true);
-    expect(row.querySelector(".artwork-item .artwork svg")).toBeTruthy();
+    expect(row.querySelectorAll(".artwork")).toHaveLength(1);
+    expect(row.querySelector(".artwork .lucide-wifi")).toBeTruthy();
+    expect(row.querySelector(".expense-vendor")?.textContent).toBe(
+      "Hjem Fiber",
+    );
     expect(within(row).getByText("Hjem Fiber")).toBeTruthy();
     expect(within(row).getByText("2026-12-27")).toBeTruthy();
     expect(within(row).getByText("749,00 kr")).toBeTruthy();
@@ -156,7 +161,11 @@ describe("frontend shell", () => {
       name: /Strøm og nettleie/,
     });
     expect(row.classList.contains("expense-preview")).toBe(true);
-    expect(row.querySelector(".artwork-item .artwork svg")).toBeTruthy();
+    expect(row.querySelectorAll(".artwork")).toHaveLength(1);
+    expect(row.querySelector(".artwork .lucide-zap")).toBeTruthy();
+    expect(row.querySelector(".expense-vendor")?.textContent).toBe(
+      "Fjord Energi",
+    );
     expect(within(row).getByText("2026-12-22")).toBeTruthy();
     expect(within(row).getByText("Estimert")).toBeTruthy();
     expect(within(row).getByText(/2\s280,00 kr/)).toBeTruthy();
@@ -166,6 +175,70 @@ describe("frontend shell", () => {
     fireEvent.click(row);
     expect(
       screen.getByRole("dialog", { name: "Strøm og nettleie" }),
+    ).toBeTruthy();
+  });
+  it("uses one vendor illustration in the expense register, including initials", () => {
+    location.hash = "#/expenses/list";
+    render(<App />);
+    const row = screen.getByRole("button", { name: /Mobilabonnement/ });
+    expect(row.querySelectorAll(".artwork")).toHaveLength(1);
+    expect(row.querySelector(".artwork .lucide-smartphone")).toBeTruthy();
+    expect(row.querySelector(".expense-name strong")?.textContent).toBe(
+      "Mobilabonnement",
+    );
+    expect(row.querySelector(".expense-vendor")?.textContent).toBe(
+      "Nord Mobil",
+    );
+    expect(row.querySelector(".expense-vendor svg")).toBeNull();
+    const stream = screen.getByRole("button", { name: /Stream\+/ });
+    expect(stream.querySelectorAll(".artwork")).toHaveLength(1);
+    expect(stream.querySelector(".artwork b")?.textContent).toBe("S+");
+  });
+  it("prefers vendor logos, then usable category art, then a neutral category glyph", () => {
+    const data = fixtures();
+    const vendor = data.vendors.find((v) => v.id === "fiber")!;
+    const category = data.categories.find((c) => c.id === "services")!;
+    const logo = {
+      ...vendor,
+      artwork: {
+        ...vendor.artwork,
+        kind: "image" as const,
+        value: "data:image/png;base64,test",
+      },
+    };
+    const props = {
+      vendorMode: "both" as const,
+      categoryMode: "both" as const,
+      category,
+    };
+    const { container, rerender } = render(
+      <ExpenseArtwork {...props} vendor={logo} />,
+    );
+    expect(container.querySelectorAll(".artwork")).toHaveLength(1);
+    const image = container.querySelector("img")!;
+    expect(image.getAttribute("src")).toBe(logo.artwork.value);
+    fireEvent.error(image);
+    expect(container.querySelectorAll(".artwork")).toHaveLength(1);
+    expect(container.querySelector(".artwork .lucide-repeat2")).toBeTruthy();
+    rerender(<ExpenseArtwork {...props} vendor={vendor} vendorMode="text" />);
+    expect(container.querySelector(".artwork .lucide-repeat2")).toBeTruthy();
+    rerender(
+      <ExpenseArtwork
+        {...props}
+        vendor={vendor}
+        vendorMode="text"
+        categoryMode="text"
+      />,
+    );
+    expect(container.querySelector(".artwork .lucide-repeat2")).toBeTruthy();
+    expect(
+      container.querySelector<HTMLElement>(".artwork")?.style.background,
+    ).toBe("");
+    rerender(
+      <ExpenseArtwork {...props} vendor={undefined} category={undefined} />,
+    );
+    expect(
+      container.querySelector(".artwork .lucide-receipt-text"),
     ).toBeTruthy();
   });
 });

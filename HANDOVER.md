@@ -20,7 +20,7 @@ The demo is served at http://localhost:5173. Settings → Data & system → Rese
 
 ## Frontend review refinements
 
-The product-owner feedback batch consolidates registration form layouts, dashboard reordering, category artwork, translated role names and mobile header navigation. Targeted validation passed: `pnpm typecheck`, `pnpm lint`, `pnpm exec vitest run apps/web/src/app.test.tsx` (8 tests), and `pnpm build`. The payment picker and notifications reuse compact expense rows, and mobile inputs use 16px text to avoid Safari focus zoom. Actual mobile/desktop browser acceptance remains pending. See the frontend handoff for the detailed changes.
+The product-owner feedback batch consolidates registration form layouts, dashboard reordering, category artwork, translated role names and mobile header navigation. Targeted validation passed: `pnpm typecheck`, `pnpm lint`, `pnpm exec vitest run apps/web/src/app.test.tsx` (10 tests), and `pnpm build`. The expense register, payment picker and notifications reuse single-artwork rows with vendor-first fallback, and mobile inputs use 16px text to avoid Safari focus zoom. Actual mobile/desktop browser acceptance remains pending. See the frontend handoff for the detailed changes.
 
 ## Read next
 

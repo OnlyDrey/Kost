@@ -682,8 +682,16 @@ button.metric:hover {
   border-bottom: 1px solid var(--line);
   background: transparent;
 }
-.expense-row:hover {
+@media (hover: hover) and (pointer: fine) {
+  .expense-row:hover {
+    background: var(--surface-muted);
+  }
+}
+.expense-row:active {
   background: var(--surface-muted);
+}
+.expense-row:focus-visible {
+  outline-offset: -2px;
 }
 .expense-row:last-child {
   border-bottom: 0;
@@ -695,10 +703,17 @@ button.metric:hover {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.expense-vendor {
+  font-size: 12px;
+  line-height: 1.4;
+}
 .expense-date {
   display: flex;
   flex-direction: column;
   font-size: 12px;
+  white-space: nowrap;
+}
+.expense-date > span:last-child {
   white-space: nowrap;
 }
 .expense-amount {
@@ -1098,7 +1113,7 @@ th {
     width: 100%;
   }
   .expense-row {
-    grid-template-columns: 34px minmax(0, 1fr) auto 14px;
+    grid-template-columns: 36px minmax(0, 1fr) auto 14px;
     grid-template-areas: "art name amount arrow" "art date status arrow";
     gap: 5px 8px;
     padding: 13px 0;
@@ -1106,6 +1121,7 @@ th {
   }
   .expense-row > .artwork-item {
     grid-area: art;
+    align-self: center;
   }
   .expense-row .expense-name {
     grid-area: name;
@@ -1116,7 +1132,8 @@ th {
     align-items: center;
     gap: 4px;
     font-size: 11px;
-    white-space: nowrap;
+    white-space: normal;
+    flex-wrap: wrap;
   }
   .expense-row > .chip {
     grid-area: status;
@@ -1137,15 +1154,7 @@ th {
     white-space: normal;
   }
   .expense-name strong {
-    font-size: 13px;
-  }
-  .expense-name .artwork-item {
-    flex-wrap: wrap;
-    gap: 4px;
-  }
-  .expense-name .artwork-item.compact .artwork {
-    width: 17px;
-    height: 17px;
+    font-size: 14px;
   }
   .list-row {
     gap: 8px;
@@ -1287,9 +1296,6 @@ th {
     height: 28px;
   }
   .expense-date {
-    font-size: 10px;
-  }
-  .expense-name .artwork-item {
     font-size: 10px;
   }
 }
@@ -1473,7 +1479,7 @@ th {
 /* Reuse the compact register layout inside the payment and notification panels,
    including desktop side panels where the full-width table cannot fit. */
 .expense-row.expense-preview {
-  grid-template-columns: 34px minmax(0, 1fr) auto 17px;
+  grid-template-columns: 36px minmax(0, 1fr) auto 17px;
   grid-template-areas: "art name amount arrow" "art date status arrow";
   gap: 5px 8px;
   align-items: start;
@@ -1481,6 +1487,7 @@ th {
 }
 .expense-preview > .artwork-item {
   grid-area: art;
+  align-self: center;
 }
 .expense-preview > .expense-name {
   grid-area: name;

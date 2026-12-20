@@ -1370,6 +1370,7 @@ export function App() {
     mode: "share" | "remaining" = "share",
   ) {
     const category = data.categories.find((c) => c.id === e.category);
+    const vendor = data.vendors.find((v) => v.id === e.vendor);
     const total = amountOf(e);
     const paid = paidOf(e);
     const remaining = Math.max(0, total - paid);
@@ -1390,24 +1391,17 @@ export function App() {
         key={e.id}
         onClick={onClick}
       >
-        {category ? (
-          <ArtworkItem item={category} mode="image" forceIcon />
-        ) : (
-          <span className="artwork-item">
-            <span className="artwork">
-              <ReceiptText size={19} />
-            </span>
-          </span>
-        )}
+        <ExpenseArtwork
+          vendor={vendor}
+          category={category}
+          vendorMode={data.preferences.display.vendors}
+          categoryMode={data.preferences.display.categories}
+        />
         <div className="expense-name">
           <strong>{e.name}</strong>
-          <span className="muted">
-            <ArtworkItem
-              item={data.vendors.find((v) => v.id === e.vendor)}
-              mode={data.preferences.display.vendors}
-              compact
-            />
-          </span>
+          {vendor && (
+            <span className="expense-vendor muted">{vendor.name}</span>
+          )}
         </div>
         <div className="expense-date">
           <span className="muted">{t("Forfall", "Due")}</span>
@@ -3055,18 +3049,20 @@ function ArtworkItem({
   mode,
   forceIcon = false,
   compact = false,
+  onImageError,
 }: {
   item?: RegistryItem;
   mode: "text" | "image" | "both";
   forceIcon?: boolean;
   compact?: boolean;
+  onImageError?: () => void;
 }) {
   if (!item) return null;
   const art = item.artwork;
   const Icon = iconMap[art.value] ?? FolderOpen;
   const graphic =
     art.kind === "image" && art.value ? (
-      <img src={art.value} alt="" />
+      <img src={art.value} alt="" onError={onImageError} />
     ) : art.kind === "text" && art.value ? (
       <b>{art.value}</b>
     ) : (
@@ -3091,6 +3087,62 @@ function ArtworkItem({
         {graphic}
       </span>
       {mode === "both" && <span>{item.name}</span>}
+    </span>
+  );
+}
+// One financial identity per row. Registry text-only preferences suppress
+// custom artwork at that level, but a neutral category glyph remains available.
+const categoryFallbackIcons: Record<string, LucideIcon> = {
+  home: Icons.House,
+  transport: Icons.Car,
+  family: Users,
+  insurance: Shield,
+  food: Icons.ShoppingBasket,
+  services: Repeat2,
+};
+export function ExpenseArtwork({
+  vendor,
+  category,
+  vendorMode,
+  categoryMode,
+}: {
+  vendor?: RegistryItem;
+  category?: RegistryItem;
+  vendorMode: Preferences["display"]["vendors"];
+  categoryMode: Preferences["display"]["categories"];
+}) {
+  const [failedImages, setFailedImages] = useState<string[]>([]);
+  function hasArtwork(item: RegistryItem | undefined, mode: typeof vendorMode) {
+    if (!item || mode === "text") return false;
+    const { kind, value } = item.artwork;
+    if (!value.trim()) return false;
+    if (kind === "icon") return Boolean(iconMap[value]);
+    if (kind === "text") return true;
+    return kind === "image" && !failedImages.includes(value);
+  }
+  const item = hasArtwork(vendor, vendorMode)
+    ? vendor
+    : hasArtwork(category, categoryMode)
+      ? category
+      : undefined;
+  if (item) {
+    return (
+      <ArtworkItem
+        item={item}
+        mode="image"
+        forceIcon
+        onImageError={() =>
+          setFailedImages((prev) => [...prev, item.artwork.value])
+        }
+      />
+    );
+  }
+  const Icon = categoryFallbackIcons[category?.id ?? ""] ?? ReceiptText;
+  return (
+    <span className="artwork-item" aria-hidden="true">
+      <span className="artwork">
+        <Icon size={19} />
+      </span>
     </span>
   );
 }
