@@ -1,4 +1,4 @@
-import { useState, useEffect, type ReactNode } from "react";
+import { useState, useEffect, useRef, type ReactNode } from "react";
 import * as Icons from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { Button, Card, Input, Field, Chip, Dialog } from "@kost/ui";
@@ -17,6 +17,7 @@ import {
 } from "@kost/domain";
 import type {
   Data,
+  KostApi,
   Command,
   Expense,
   RegistryType,
@@ -77,8 +78,14 @@ const {
   PanelLeftClose,
   PanelLeftOpen,
 } = Icons;
-const api = createMockApi(
-  typeof window !== "undefined" ? window.localStorage : undefined,
+const defaultApi = createMockApi(
+  (() => {
+    try {
+      return typeof window !== "undefined" ? window.localStorage : undefined;
+    } catch {
+      return undefined;
+    }
+  })(),
 );
 const today = "2026-12-20";
 const registryLabels = {
@@ -163,11 +170,18 @@ const nav = [
     en: "Settings",
     icon: Settings,
     tabs: [
-      ["profile", "Profil og utseende", "Profile & appearance", Users],
+      ["profile", "Utseende", "Appearance", Sun],
       ["household", "Husholdning og tilgang", "Household & access", Shield],
       ["registers", "Registre", "Registers", FolderOpen],
       ["system", "Data og system", "Data & system", Settings],
     ],
+  },
+  {
+    id: "profile",
+    nb: "Min profil",
+    en: "My profile",
+    icon: Icons.UserRound,
+    tabs: [],
   },
 ] as const;
 const iconMap: Record<string, LucideIcon> = {
@@ -250,7 +264,7 @@ const getRoute = () => {
     .split("/");
   return { page: nav.some((n) => n.id === page) ? page : "home", tab };
 };
-export function App() {
+export function App({ api = defaultApi }: { api?: KostApi } = {}) {
   const [data, setData] = useState<Data>(() => api.read());
   const [route, setRoute] = useState(getRoute);
   const [period, setPeriod] = useState(
@@ -271,6 +285,8 @@ export function App() {
   const [collapsed, setCollapsed] = useState(false);
   const [expanded, setExpanded] = useState<string[]>([]);
   const [notice, setNotice] = useState(false);
+  const profile = data.people.find((p) => p.id === "emma");
+  const profileFile = useRef<HTMLInputElement>(null);
   const en = data.preferences.language === "en";
   const t = (nb: string, enText: string) => (en ? enText : nb);
   const roleLabel = (role: string) =>
@@ -448,7 +464,7 @@ export function App() {
   const val = (f: Record<string, string | boolean>, key: string) =>
     String(f[key] ?? "");
   const cent = (f: Record<string, string | boolean>, key: string) =>
-    Math.round(Number(val(f, key).replace(",", ".")) * 100);
+    parseMoneyInput(val(f, key));
   const field = (
     key: string,
     label: string,
@@ -503,11 +519,7 @@ export function App() {
           "amount",
         ),
         field("expected", t("Forventet beløp", "Expected amount"), "amount"),
-        field(
-          "due",
-          t("Forfall (YYYY-MM-DD)", "Due date (YYYY-MM-DD)"),
-          "date",
-        ),
+        field("due", t("Forfall", "Due date"), "date"),
         commonFields[1]!,
         commonFields[5]!,
         commonFields[4]!,
@@ -556,6 +568,15 @@ export function App() {
   }
   function addPayment(e?: Expense) {
     if (!open) return;
+    if (e && (e.cancelled || e.amount === null || e.amount === 0)) {
+      setToast(
+        t(
+          "Utgiften har ikke et bekreftet betalingsbeløp",
+          "Expense has no confirmed payable amount",
+        ),
+      );
+      return;
+    }
     if (!e) {
       const payable = visibleExpenses
         .filter(
@@ -636,7 +657,7 @@ export function App() {
             label={t("Gjenstår", "Remaining")}
             value={money(Math.max(0, amountOf(e) - paidOf(e)))}
           />
-          <Line label={t("Forfall", "Due")} value={e.due} />
+          <Line label={t("Forfall", "Due")} value={displayDate(e.due)} />
           <Line
             label={t("Betalingsmåte", "Payment method")}
             value={
@@ -659,7 +680,7 @@ export function App() {
               <div>
                 <strong>{money(p.amount)}</strong>
                 <div className="muted">
-                  {p.date} · {person(p.payer)}{" "}
+                  {displayDate(p.date)} · {person(p.payer)}{" "}
                   {p.reversed && t("· Reversert", "· Reversed")}
                 </div>
               </div>
@@ -693,7 +714,11 @@ export function App() {
         <>
           {open && (
             <>
-              <Button tone="primary" onClick={() => addPayment(e)}>
+              <Button
+                tone="primary"
+                disabled={e.cancelled || e.amount === null || e.amount === 0}
+                onClick={() => addPayment(e)}
+              >
                 <Check size={17} />
                 {t("Betal", "Pay")}
               </Button>
@@ -716,6 +741,8 @@ export function App() {
                               id: uid(),
                               name: e.name + " – " + t("kopi", "copy"),
                               payments: [],
+                              cancelled: false,
+                              frozenShares: undefined,
                             })
                           }
                         >
@@ -836,7 +863,13 @@ export function App() {
       (f) => {
         const day = Number(f.day),
           interval = Number(f.interval);
-        if (day < 1 || day > 31 || interval < 1)
+        if (
+          !Number.isInteger(day) ||
+          !Number.isInteger(interval) ||
+          day < 1 ||
+          day > 31 ||
+          interval < 1
+        )
           return setToast(
             t("Ugyldig intervall eller dag", "Invalid interval or day"),
           );
@@ -867,7 +900,9 @@ export function App() {
     const a = existing ?? {
       id: uid(),
       person: "emma",
-      group: "house",
+      group:
+        data.groups.find((g) => groups.includes(g.id) && !g.private)?.id ??
+        "house",
       period,
       amount: 0,
       date: today,
@@ -1010,7 +1045,7 @@ export function App() {
       id: uid(),
       name: "",
       lender: "bank",
-      group: "house",
+      group: options.group[0]?.value ?? "house",
       principal: 0,
       balance: 0,
       rate: 0,
@@ -1089,12 +1124,15 @@ export function App() {
         }),
     );
   }
-  function editPrivate(l?: PrivateLoan) {
+  function editPrivate(
+    l?: PrivateLoan,
+    direction: PrivateLoan["direction"] = "lent",
+  ) {
     const a = l ?? {
       id: uid(),
       name: "",
       counterparty: "",
-      direction: "lent",
+      direction,
       balance: 0,
       original: 0,
       date: today,
@@ -1401,7 +1439,7 @@ export function App() {
         </div>
         <div className="expense-date">
           <span className="muted">{t("Forfall", "Due")}</span>
-          <span>{e.due}</span>
+          <time dateTime={e.due}>{displayDate(e.due)}</time>
         </div>
         <Status expense={e} />
         <div className="expense-amount">
@@ -1471,16 +1509,17 @@ export function App() {
       {data.contributions
         .filter((c) => c.period === period && groups.includes(c.group))
         .map((c) => (
-          <div className="list-row" key={c.id}>
+          <div className="list-row finance-list-row" key={c.id}>
             <div className="tile">
               <Wallet size={19} />
             </div>
             <div className="grow">
               <strong>{person(c.person)}</strong>
               <small>
-                {c.date} · {groupName(c.group)}
+                {groupName(c.group)}
                 {c.description ? " · " + c.description : ""}
               </small>
+              <small className="date-value">{displayDate(c.date)}</small>
             </div>
             <strong>{money(c.amount)}</strong>
             {open && editButton(() => addContribution(c))}
@@ -1505,7 +1544,7 @@ export function App() {
           )}
         </p>
         {debts.map((d) => (
-          <div className="list-row" key={d.from + d.to}>
+          <div className="list-row finance-list-row" key={d.from + d.to}>
             <div className="tile">
               <ArrowLeftRight size={18} />
             </div>
@@ -1553,7 +1592,7 @@ export function App() {
                 <strong>
                   {person(s.from)} → {person(s.to)}
                 </strong>
-                <small>{s.date}</small>
+                <small className="date-value">{displayDate(s.date)}</small>
               </div>
               <strong>{money(s.amount)}</strong>
               <Chip tone={s.approved ? "success" : "warning"}>
@@ -1595,7 +1634,10 @@ export function App() {
                 <strong>{h.subject}</strong> · {h.action}
               </span>
               <small>
-                {h.date.slice(0, 10)} · {h.actor}
+                <span className="date-value">
+                  {displayDate(h.date.slice(0, 10))}
+                </span>{" "}
+                · {h.actor}
               </small>
             </summary>
             {h.before && <pre>{h.before}</pre>}
@@ -1746,7 +1788,10 @@ export function App() {
           <p className="muted">
             {t("Din økonomi ·", "Your finances ·")} {period}
           </p>
-          <h2>{t("Oversikt, Emma", "Overview, Emma")}</h2>
+          <h2>
+            {t("Oversikt", "Overview")},{" "}
+            {profile?.name.trim().split(/\s+/)[0] ?? ""}
+          </h2>
         </div>
         <Button onClick={customize}>
           <SlidersHorizontal size={16} />
@@ -1784,7 +1829,7 @@ export function App() {
             </Button>,
           )}
           {debts.map((d) => (
-            <div className="list-row" key={d.from + d.to}>
+            <div className="list-row finance-list-row" key={d.from + d.to}>
               <div className="tile">
                 <ArrowLeftRight size={18} />
               </div>
@@ -1813,7 +1858,7 @@ export function App() {
               >
                 <span>
                   {e.name}
-                  <small>{e.due}</small>
+                  <small className="date-value">{displayDate(e.due)}</small>
                 </span>
                 <strong>{money(amountOf(e))}</strong>
                 <ChevronRight size={15} />
@@ -1905,7 +1950,7 @@ export function App() {
       {data.templates
         .filter((x) => x.subscription === sub && groups.includes(x.group))
         .map((x) => (
-          <div className="list-row" key={x.id}>
+          <div className="list-row template-row" key={x.id}>
             <ArtworkItem
               item={data.vendors.find((v) => v.id === x.vendor)}
               category={data.categories.find((c) => c.id === x.category)}
@@ -1913,15 +1958,29 @@ export function App() {
             />
             <div className="grow">
               <strong>{x.name}</strong>
-              <small>
-                {groupName(x.group)} ·{" "}
-                {sub
-                  ? x.renewal
-                  : t("Hver måned", "Monthly") +
-                    " · " +
-                    t("Dag", "Day") +
-                    " " +
-                    x.day}
+              <small>{groupName(x.group)}</small>
+              {!sub && (
+                <small>
+                  {x.interval === 1
+                    ? t("Hver måned", "Monthly")
+                    : t("Hver", "Every") +
+                      " " +
+                      x.interval +
+                      " " +
+                      t("måneder", "months")}
+                </small>
+              )}
+              <small className="template-date">
+                {sub ? (
+                  <>
+                    {t("Fornyelse", "Renewal")}{" "}
+                    <time dateTime={x.renewal}>{displayDate(x.renewal)}</time>
+                  </>
+                ) : (
+                  <>
+                    {t("Forfallsdag", "Due day")} {x.day}
+                  </>
+                )}
               </small>
             </div>
             <strong>{money(x.amount)}</strong>
@@ -1974,6 +2033,204 @@ export function App() {
       ))}
     </Card>
   );
+  function editProfile(p: Person) {
+    edit(
+      t("Rediger profil", "Edit profile"),
+      [
+        field("name", t("Visningsnavn", "Display name")),
+        field("email", t("E-post", "Email")),
+      ],
+      { name: p.name, email: p.email ?? "" },
+      (f) => {
+        const name = val(f, "name").trim();
+        const email = val(f, "email").trim();
+        if (!name || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
+          setToast(t("Kontroller navn og e-post", "Check name and email"));
+          return;
+        }
+        run({
+          type: "save",
+          collection: "people",
+          item: { ...p, name, email },
+        });
+      },
+    );
+  }
+  const profileEntry = (className: string) =>
+    profile && (
+      <button
+        type="button"
+        className={className}
+        aria-label={t("Åpne min profil", "Open my profile")}
+        onClick={() => navigate("profile")}
+      >
+        <ProfileAvatar
+          name={profile.name}
+          image={data.preferences.profileAvatar}
+        />
+        <span className="grow">
+          <strong>{profile.name}</strong>
+          <small>{roleLabel(profile.role)}</small>
+        </span>
+        <ChevronRight className="profile-chevron" size={17} />
+      </button>
+    );
+  const profileView = () =>
+    !profile ? (
+      empty(t("Ingen demoprofil", "No demo profile"))
+    ) : (
+      <div className="stack">
+        <div className="two-col">
+          <Card>
+            {head(
+              t("Personopplysninger", "Personal details"),
+              editButton(() => editProfile(profile)),
+            )}
+            <div className="profile-identity">
+              <ProfileAvatar
+                name={profile.name}
+                image={data.preferences.profileAvatar}
+                large
+              />
+              <div className="grow">
+                <h3>{profile.name}</h3>
+                <small>
+                  {profile.username} · {roleLabel(profile.role)}
+                </small>
+              </div>
+            </div>
+            <div className="profile-avatar-actions">
+              <Button onClick={() => profileFile.current?.click()}>
+                <Image size={17} />
+                {t("Velg bilde", "Choose image")}
+              </Button>
+              {data.preferences.profileAvatar && (
+                <Button
+                  tone="danger"
+                  onClick={() => prefs({ profileAvatar: "" })}
+                >
+                  <Trash2 size={17} />
+                  {t("Fjern bilde", "Remove image")}
+                </Button>
+              )}
+              <input
+                ref={profileFile}
+                hidden
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = "";
+                  if (!file) return;
+                  if (
+                    !["image/png", "image/jpeg", "image/webp"].includes(
+                      file.type,
+                    ) ||
+                    file.size > 500000
+                  ) {
+                    setToast(
+                      t(
+                        "Bruk PNG, JPEG eller WebP, maks 500 kB",
+                        "Use PNG, JPEG or WebP, max 500 kB",
+                      ),
+                    );
+                    return;
+                  }
+                  const reader = new FileReader();
+                  reader.onload = () =>
+                    run(
+                      {
+                        type: "preferences",
+                        value: {
+                          ...api.read().preferences,
+                          profileAvatar: String(reader.result),
+                        },
+                      },
+                      false,
+                    );
+                  reader.onerror = () =>
+                    setToast(
+                      t("Kunne ikke lese bildet", "Could not read image"),
+                    );
+                  reader.readAsDataURL(file);
+                }}
+              />
+            </div>
+            <Line
+              label={t("E-post", "Email")}
+              value={profile.email || t("Ikke registrert", "Not set")}
+            />
+            <p className="muted">
+              {t(
+                "Bruk kun fiktive profilopplysninger i demoen.",
+                "Use fictional profile details only in the demo.",
+              )}
+            </p>
+          </Card>
+          <Card>
+            {head(
+              t("Min lønn", "My salary"),
+              editButton(() => editSalary(profile)),
+            )}
+            <Line
+              label={t("Brutto årslønn", "Gross annual salary")}
+              value={money(profile.salary)}
+            />
+            <Line
+              label={t("Fast skatt", "Fixed tax")}
+              value={profile.tax + "%"}
+            />
+            <Line
+              label={t("Forventet netto per måned", "Expected monthly net")}
+              value={money(expectedNet(profile))}
+            />
+            <div className="card-actions">
+              <Button onClick={() => navigate("income", "salary")}>
+                {t("Se lønn", "View salary")}
+                <ChevronRight size={16} />
+              </Button>
+            </div>
+          </Card>
+          <Card>
+            {head(t("Sikkerhet", "Security"))}
+            <div className="stack">
+              <Button disabled>
+                <Icons.KeyRound size={17} />
+                {t("Endre passord", "Change password")}
+              </Button>
+              <Button disabled>
+                <Shield size={17} />
+                {t(
+                  "Tofaktorautentisering (2FA)",
+                  "Two-factor authentication (2FA)",
+                )}
+              </Button>
+              <Button disabled>
+                <Monitor size={17} />
+                {t("Aktive økter", "Active sessions")}
+              </Button>
+              <p className="muted">
+                {t(
+                  "Krever ekte innlogging og backend. Ingen passord eller 2FA-hemmeligheter lagres i demoen.",
+                  "Requires real sign-in and a backend. No passwords or 2FA secrets are stored in the demo.",
+                )}
+              </p>
+            </div>
+          </Card>
+          <Card>
+            {head(t("Personlige innstillinger", "Personal preferences"))}
+            <Button onClick={() => navigate("settings", "profile")}>
+              <Sun size={17} />
+              {t(
+                "Utseende, språk og region",
+                "Appearance, language and region",
+              )}
+              <ChevronRight size={16} />
+            </Button>
+          </Card>
+        </div>
+      </div>
+    );
   const salaryView = () =>
     tab === "history" ? (
       historyView()
@@ -2115,7 +2372,7 @@ export function App() {
             dir === "lent"
               ? t("Lånt bort", "Lent out")
               : t("Lånt fra", "Borrowed"),
-            <Button onClick={() => editPrivate()}>
+            <Button onClick={() => editPrivate(undefined, dir)}>
               <Plus size={16} />
               {t("Nytt", "New")}
             </Button>,
@@ -2123,7 +2380,7 @@ export function App() {
           {data.privateLoans
             .filter((l) => l.direction === dir)
             .map((l) => (
-              <div className="list-row" key={l.id}>
+              <div className="list-row private-loan-row" key={l.id}>
                 <div className="tile">
                   {dir === "lent" ? (
                     <ArrowUpRight size={18} />
@@ -2133,8 +2390,10 @@ export function App() {
                 </div>
                 <div className="grow">
                   <strong>{l.name}</strong>
-                  <small>
-                    {l.counterparty} · {l.due}
+                  <small>{l.counterparty}</small>
+                  <small className="template-date">
+                    {t("Forfall", "Due")}{" "}
+                    <time dateTime={l.due}>{displayDate(l.due)}</time>
                   </small>
                 </div>
                 <strong>{money(l.balance)}</strong>
@@ -2178,7 +2437,7 @@ export function App() {
           newButton(t("Nytt kort", "New card"), () => editCard()),
         )}
         {data.cards.map((c) => (
-          <div className="list-row" key={c.id}>
+          <div className="list-row finance-list-row" key={c.id}>
             <div className="tile">
               <CreditCard size={18} />
             </div>
@@ -2296,7 +2555,14 @@ export function App() {
             placeholder={t("Søk deltakere…", "Search participants…")}
             render={(p) => (
               <div className="list-row" key={p.id}>
-                <div className="avatar">{p.name[0]}</div>
+                <ProfileAvatar
+                  name={p.name}
+                  image={
+                    p.id === profile?.id
+                      ? data.preferences.profileAvatar
+                      : undefined
+                  }
+                />
                 <div className="grow">
                   <strong>{p.name}</strong>
                   <small>{roleLabel(p.role)}</small>
@@ -2540,31 +2806,33 @@ export function App() {
       </div>
     );
   const content =
-    route.page === "home"
-      ? dashboard()
-      : route.page === "month"
-        ? monthView()
-        : route.page === "expenses"
-          ? tab === "templates"
-            ? templatesView(false)
-            : tab === "subscriptions"
-              ? templatesView(true)
-              : tab === "rules"
-                ? rulesView()
-                : listExpenses()
-          : route.page === "income"
-            ? salaryView()
-            : route.page === "loans"
-              ? loanContent()
-              : route.page === "settlements"
-                ? tab === "history"
-                  ? historyView()
-                  : tab === "settlement"
-                    ? settlement()
-                    : contributions()
-                : route.page === "reports"
-                  ? reportsView()
-                  : settingsView();
+    route.page === "profile"
+      ? profileView()
+      : route.page === "home"
+        ? dashboard()
+        : route.page === "month"
+          ? monthView()
+          : route.page === "expenses"
+            ? tab === "templates"
+              ? templatesView(false)
+              : tab === "subscriptions"
+                ? templatesView(true)
+                : tab === "rules"
+                  ? rulesView()
+                  : listExpenses()
+            : route.page === "income"
+              ? salaryView()
+              : route.page === "loans"
+                ? loanContent()
+                : route.page === "settlements"
+                  ? tab === "history"
+                    ? historyView()
+                    : tab === "settlement"
+                      ? settlement()
+                      : contributions()
+                  : route.page === "reports"
+                    ? reportsView()
+                    : settingsView();
   const navItem = (n: (typeof nav)[number]) => (
     <div key={n.id}>
       <button
@@ -2680,8 +2948,15 @@ export function App() {
     <div className={"shell " + (collapsed ? "collapsed" : "")}>
       <aside className="sidebar">
         <div className="brand">
-          <span className="brand-mark" />
-          <b>Kost</b>
+          <button
+            type="button"
+            className="brand-home"
+            aria-label={t("Kost – Hjem", "Kost – Home")}
+            onClick={() => navigate("home")}
+          >
+            <span className="brand-mark" />
+            <b>Kost</b>
+          </button>
           <Button
             tone="ghost"
             className="icon-btn collapse"
@@ -2703,19 +2978,21 @@ export function App() {
           <Plus size={20} />
           <span>{t("Ny registrering", "New record")}</span>
         </Button>
-        <nav>{nav.map(navItem)}</nav>
-        <div className="sidebar-person">
-          <div className="avatar">E</div>
-          <span>
-            Emma Solberg<small>Demo</small>
-          </span>
-        </div>
+        <nav>{nav.filter((n) => n.id !== "profile").map(navItem)}</nav>
+        {profileEntry("sidebar-person profile-entry")}
       </aside>
       <div className="workspace">
         <header className="topbar">
           <div className="brand mobile-brand">
-            <span className="brand-mark" />
-            <b>Kost</b>
+            <button
+              type="button"
+              className="brand-home"
+              aria-label={t("Kost – Hjem", "Kost – Home")}
+              onClick={() => navigate("home")}
+            >
+              <span className="brand-mark" />
+              <b>Kost</b>
+            </button>
           </div>
           <div className="context-controls">
             <div className="scope">
@@ -2878,7 +3155,11 @@ export function App() {
               key={String(id)}
               className={
                 (id === "new" ? "new-tab " : "") +
-                (route.page === id ? "active" : "")
+                (route.page === id ||
+                (id === "more" &&
+                  !["home", "month", "expenses"].includes(route.page))
+                  ? "active"
+                  : "")
               }
               onClick={() =>
                 id === "new"
@@ -2899,7 +3180,9 @@ export function App() {
       {more && (
         <Dialog title={t("Mer", "More")} onClose={() => setMore(false)}>
           {nav
-            .filter((n) => !["home", "month", "expenses"].includes(n.id))
+            .filter(
+              (n) => !["home", "month", "expenses", "profile"].includes(n.id),
+            )
             .map((n) => (
               <div key={n.id}>
                 <button
@@ -2930,6 +3213,7 @@ export function App() {
                   ))}
               </div>
             ))}
+          {profileEntry("more-profile profile-entry")}
         </Dialog>
       )}
       {newOpen && (
@@ -2985,6 +3269,41 @@ export function App() {
   );
 }
 type Translate = (a: string, b: string) => string;
+function displayDate(value: string) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  return match ? match[3] + "." + match[2] + "." + match[1] : value || "—";
+}
+function ProfileAvatar({
+  name,
+  image,
+  large = false,
+}: {
+  name: string;
+  image?: string;
+  large?: boolean;
+}) {
+  const [failed, setFailed] = useState("");
+  const letters =
+    name
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((part) => part[0] ?? "")
+      .join("")
+      .toUpperCase() || "?";
+  return (
+    <div
+      className={"avatar" + (large ? " avatar-large" : "")}
+      aria-hidden="true"
+    >
+      {image && failed !== image ? (
+        <img src={image} alt="" onError={() => setFailed(image)} />
+      ) : (
+        letters
+      )}
+    </div>
+  );
+}
 function Line({ label, value }: { label: ReactNode; value: ReactNode }) {
   return (
     <div className="line">
@@ -3151,6 +3470,7 @@ function Editor({
   t: Translate;
 }) {
   const [form, setForm] = useState(initial);
+  const [error, setError] = useState("");
   const set = (k: string, v: string | boolean) =>
     setForm((f) => ({ ...f, [k]: v }));
   return (
@@ -3158,6 +3478,31 @@ function Editor({
       className="registration-form"
       onSubmit={(e) => {
         e.preventDefault();
+        for (const field of fields) {
+          const value = String(form[field.key] ?? "");
+          if (
+            (field.key === "name" && !value.trim()) ||
+            (field.type === "date" && !parseDisplayDate(displayDate(value))) ||
+            (field.type === "amount" &&
+              !Number.isSafeInteger(parseMoneyInput(value))) ||
+            (field.type === "number" &&
+              (!value.trim() ||
+                !Number.isFinite(Number(value)) ||
+                Number(value) < 0)) ||
+            (field.type === "number" &&
+              ["day", "months", "interval"].includes(field.key) &&
+              (!Number.isInteger(Number(value)) ||
+                Number(value) < 1 ||
+                (field.key === "day" && Number(value) > 31) ||
+                (field.key === "months" && Number(value) > 1200))) ||
+            (field.type === "select" &&
+              !field.options?.some((o) => o.value === value))
+          ) {
+            setError(t("Kontroller feltet: ", "Check field: ") + field.label);
+            return;
+          }
+        }
+        setError("");
         save(form);
       }}
     >
@@ -3205,6 +3550,8 @@ function Editor({
                   <DateField
                     value={String(form[f.key] ?? "")}
                     onChange={(v) => set(f.key, v)}
+                    label={f.label}
+                    t={t}
                   />
                 ) : f.type === "textarea" ? (
                   <textarea
@@ -3214,11 +3561,7 @@ function Editor({
                 ) : (
                   <Input
                     required={f.key === "name"}
-                    type={
-                      f.type === "number" || f.type === "amount"
-                        ? "number"
-                        : "text"
-                    }
+                    type={f.type === "number" ? "number" : "text"}
                     min={
                       f.type === "number" || f.type === "amount" ? 0 : undefined
                     }
@@ -3236,6 +3579,11 @@ function Editor({
             </div>
           ),
         )}
+        {error && (
+          <p role="alert" className="negative form-wide">
+            {error}
+          </p>
+        )}
       </div>
       <div className="form-actions">
         <Button onClick={close}>
@@ -3250,31 +3598,80 @@ function Editor({
     </form>
   );
 }
+function parseMoneyInput(input: string): number {
+  const value = input.trim();
+  if (!value) return 0;
+  const match = /^(\d+)(?:[.,](\d{1,2}))?$/.exec(value);
+  if (!match) return NaN;
+  const minor = Number(match[1] + (match[2] ?? "").padEnd(2, "0"));
+  return Number.isSafeInteger(minor) ? minor : NaN;
+}
+function parseDisplayDate(input: string) {
+  const match = /^(\d{2})\.(\d{2})\.(\d{4})$/.exec(input);
+  if (!match) return "";
+  const iso = match[3] + "-" + match[2] + "-" + match[1];
+  const date = new Date(iso + "T00:00:00Z");
+  return Number.isFinite(date.getTime()) &&
+    date.toISOString().slice(0, 10) === iso
+    ? iso
+    : "";
+}
 function DateField({
   value,
   onChange,
+  label,
+  t,
 }: {
   value: string;
   onChange: (v: string) => void;
+  label: string;
+  t: Translate;
 }) {
+  const [draft, setDraft] = useState(() => (value ? displayDate(value) : ""));
+  const input = useRef<HTMLInputElement>(null);
+  const valid = parseDisplayDate(draft);
+  const update = (next: string) => {
+    setDraft(next);
+    const iso = parseDisplayDate(next);
+    input.current?.setCustomValidity(
+      next && !iso
+        ? t(
+            "Skriv en gyldig dato (dd.MM.yyyy)",
+            "Enter a valid date (dd.MM.yyyy)",
+          )
+        : "",
+    );
+    onChange(iso);
+  };
   return (
     <div className="date-field">
-      <Input
+      <input
+        ref={input}
+        className="input"
         required
-        aria-label="YYYY-MM-DD"
-        pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}"
-        placeholder="YYYY-MM-DD"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
+        aria-label={label}
+        pattern="[0-9]{2}[.][0-9]{2}[.][0-9]{4}"
+        placeholder="dd.MM.yyyy"
+        value={draft}
+        onChange={(e) => {
+          const entered = e.target.value;
+          update(
+            /^\d{4}-\d{2}-\d{2}$/.test(entered)
+              ? displayDate(entered)
+              : entered,
+          );
+        }}
       />
-      <label className="date-picker-button" title="Calendar">
+      <label className="date-picker-button" title={t("Kalender", "Calendar")}>
         <CalendarDays size={18} />
         <input
           type="date"
-          aria-label="Calendar"
+          aria-label={t("Kalender", "Calendar") + " – " + label}
           tabIndex={0}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
+          value={valid}
+          onChange={(e) =>
+            update(e.target.value ? displayDate(e.target.value) : "")
+          }
         />
       </label>
     </div>
@@ -3294,7 +3691,11 @@ function SearchList<T extends { id: string; name: string }>({
   const list = items.filter((x) =>
     x.name.toLowerCase().includes(query.toLowerCase()),
   );
-  const current = Math.min(page, Math.max(0, Math.ceil(list.length / 4) - 1));
+  const pageSize = 5;
+  const current = Math.min(
+    page,
+    Math.max(0, Math.ceil(list.length / pageSize) - 1),
+  );
   return (
     <div className="stack">
       <Input
@@ -3306,18 +3707,23 @@ function SearchList<T extends { id: string; name: string }>({
           setPage(0);
         }}
       />
-      <div>{list.slice(current * 4, current * 4 + 4).map(render)}</div>
-      {list.length > 4 && (
+      <div>
+        {list
+          .slice(current * pageSize, current * pageSize + pageSize)
+          .map(render)}
+      </div>
+      {list.length > pageSize && (
         <div className="row pagination">
           <Button disabled={current === 0} onClick={() => setPage(current - 1)}>
             <Icons.ChevronLeft size={17} />
           </Button>
           <small>
-            {current * 4 + 1}–{Math.min(list.length, current * 4 + 4)} /{" "}
+            {current * pageSize + 1}–
+            {Math.min(list.length, current * pageSize + pageSize)} /{" "}
             {list.length}
           </small>
           <Button
-            disabled={(current + 1) * 4 >= list.length}
+            disabled={(current + 1) * pageSize >= list.length}
             onClick={() => setPage(current + 1)}
           >
             <ChevronRight size={17} />
@@ -3763,7 +4169,14 @@ function Refinance({
   const [a, setA] = useState("100000");
   const [b, setB] = useState("40000");
   const [c, setC] = useState("60000");
-  const total = (Number(a) + Number(b) + Number(c)) * 100;
+  const [shared, emma, jon] = [a, b, c].map(parseMoneyInput) as [
+    number,
+    number,
+    number,
+  ];
+  const total = shared + emma + jon;
+  const valid =
+    [shared, emma, jon, total].every(Number.isSafeInteger) && total > 0;
   return (
     <div className="stack">
       <h2>{t("Refinansieringsgrunnlag", "Refinancing basis")}</h2>
@@ -3780,36 +4193,33 @@ function Refinance({
       ].map(([label, v, set]) => (
         <Field key={String(label)} label={String(label)}>
           <Input
-            type="number"
-            min="0"
+            type="text"
+            inputMode="decimal"
             value={String(v)}
             onChange={(e) => (set as (x: string) => void)(e.target.value)}
           />
         </Field>
       ))}
-      <Line label={t("Totalt", "Total")} value={money(total)} />
+      <Line
+        label={t("Totalt", "Total")}
+        value={Number.isSafeInteger(total) ? money(total) : "—"}
+      />
       <Line
         label="Emma"
         value={
-          total > 0
-            ? (((Number(a) / 2 + Number(b)) * 10000) / total).toFixed(2) + "%"
-            : "—"
+          valid ? (((shared / 2 + emma) * 100) / total).toFixed(2) + "%" : "—"
         }
       />
       <Line
         label="Jon"
         value={
-          total > 0
-            ? (((Number(a) / 2 + Number(c)) * 10000) / total).toFixed(2) + "%"
-            : "—"
+          valid ? (((shared / 2 + jon) * 100) / total).toFixed(2) + "%" : "—"
         }
       />
       <Button
         tone="primary"
-        disabled={total <= 0 || [a, b, c].some((v) => Number(v) < 0)}
-        onClick={() =>
-          create(Number(a) * 100, Number(b) * 100, Number(c) * 100)
-        }
+        disabled={!valid}
+        onClick={() => create(shared, emma, jon)}
       >
         {t("Opprett separat lån", "Create separate loan")}
         <ChevronRight size={16} />

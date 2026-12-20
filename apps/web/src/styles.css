@@ -11,6 +11,7 @@
   --muted: #64736b;
   --accent: #356953;
   --accent-text: #fff;
+  --accent-ink: var(--accent);
   --success: #236644;
   --success-bg: #e4f1e7;
   --danger: #a83742;
@@ -21,10 +22,12 @@
   color-scheme: light;
 }
 :root[data-theme="dark"] {
-  --bg: #141b18;
-  --surface: #202a25;
-  --surface-muted: #2b3730;
-  --line: #39483f;
+  /* Neutral dark bases, gently tinted by the personal accent. */
+  --bg: color-mix(in srgb, #101312 88%, var(--accent) 12%);
+  --surface: color-mix(in srgb, #1c201e 84%, var(--accent) 16%);
+  --surface-muted: color-mix(in srgb, #252927 77%, var(--accent) 23%);
+  --line: color-mix(in srgb, #343a37 78%, var(--accent) 22%);
+  --accent-ink: color-mix(in srgb, var(--accent) 48%, white);
   --text: #e4eae6;
   --muted: #a7b5ad;
   --success: #a4dfb7;
@@ -339,7 +342,7 @@ textarea {
 }
 .nav-item.active svg:first-child,
 .subnav button.active svg {
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 .nav-item:hover,
 .subnav button:hover {
@@ -366,7 +369,7 @@ textarea {
   background: var(--surface-muted);
   display: grid;
   place-items: center;
-  color: var(--accent);
+  color: var(--accent-ink);
   font-weight: 700;
   flex: none;
 }
@@ -493,7 +496,7 @@ main {
   white-space: nowrap;
 }
 .tabs button.active {
-  border-bottom-color: var(--accent);
+  border-bottom-color: var(--accent-ink);
   color: var(--text);
   font-weight: 650;
 }
@@ -542,7 +545,7 @@ main {
   color: var(--muted);
 }
 .metric .row svg {
-  color: var(--accent);
+  color: var(--accent-ink);
   flex: none;
 }
 .metric > strong {
@@ -558,7 +561,7 @@ main {
   color: var(--muted);
 }
 button.metric:hover {
-  border-color: var(--accent);
+  border-color: var(--accent-ink);
 }
 .two-col {
   display: grid;
@@ -604,7 +607,7 @@ button.metric:hover {
   flex: none;
   border-radius: 9px;
   background: var(--surface-muted);
-  color: var(--accent);
+  color: var(--accent-ink);
   overflow: hidden;
 }
 .artwork img {
@@ -659,7 +662,7 @@ button.metric:hover {
   flex: 1;
 }
 .plain-row:hover {
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 .toolbar {
   display: grid;
@@ -675,7 +678,7 @@ button.metric:hover {
   align-items: center;
   gap: 12px;
   width: 100%;
-  padding: 13px 0;
+  padding: 13px 8px;
   min-width: 0;
   text-align: left;
   border: 0;
@@ -799,8 +802,8 @@ button.metric:hover {
   background: var(--surface-muted);
 }
 .icon-picker button[aria-pressed="true"] {
-  color: var(--accent);
-  border-color: var(--accent);
+  color: var(--accent-ink);
+  border-color: var(--accent-ink);
 }
 .preview-art {
   padding: 12px;
@@ -1093,7 +1096,7 @@ th {
     display: none;
   }
   .two-col {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 12px;
   }
   .welcome h2 {
@@ -1116,7 +1119,6 @@ th {
     grid-template-columns: 36px minmax(0, 1fr) auto 14px;
     grid-template-areas: "art name amount arrow" "art date status arrow";
     gap: 5px 8px;
-    padding: 13px 0;
     align-items: start;
   }
   .expense-row > .artwork-item {
@@ -1211,7 +1213,7 @@ th {
     min-height: 53px;
   }
   .bottom-nav button.active {
-    color: var(--accent);
+    color: var(--accent-ink);
   }
   .bottom-nav button.active:before {
     content: "";
@@ -1290,6 +1292,7 @@ th {
   .expense-row {
     grid-template-columns: 28px minmax(0, 1fr) auto 12px;
     gap: 5px;
+    padding-inline: 6px;
   }
   .expense-row > .artwork-item .artwork {
     width: 28px;
@@ -1612,5 +1615,270 @@ th {
   .artwork-background-options button {
     flex-direction: column;
     gap: 3px;
+  }
+}
+
+/* A single identity shortcut on both desktop and mobile. */
+.brand-home {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0;
+  min-height: 44px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  flex: none;
+}
+.profile-entry {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  width: 100%;
+  padding: 9px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  color: var(--text);
+}
+.profile-entry:hover,
+.profile-entry:active {
+  background: var(--surface-muted);
+  border-color: var(--line);
+}
+.profile-entry .grow {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.profile-entry .profile-chevron {
+  flex: none;
+  color: var(--muted);
+}
+.more-profile {
+  margin-top: 16px;
+  border-color: var(--line);
+}
+.avatar {
+  overflow: hidden;
+}
+.avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.avatar-large {
+  width: 64px;
+  height: 64px;
+  font-size: 23px;
+}
+.profile-identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.profile-avatar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.collapsed .sidebar-person {
+  justify-content: center;
+  padding-inline: 0;
+}
+.collapsed .sidebar-person .profile-chevron {
+  display: none;
+}
+.expense-date time,
+.template-date time,
+.date-value {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.template-row {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto auto 40px;
+}
+.template-row > .grow {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.template-row > strong {
+  white-space: nowrap;
+  text-align: right;
+}
+.template-date {
+  display: block;
+}
+@media (max-width: 760px) {
+  .template-row {
+    grid-template-columns: 36px minmax(0, 1fr) auto 44px;
+    grid-template-areas: "art name amount edit" "art name status edit";
+    gap: 5px 8px;
+  }
+  .template-row > .artwork-item {
+    grid-area: art;
+  }
+  .template-row > .grow {
+    grid-area: name;
+  }
+  .template-row > strong {
+    grid-area: amount;
+    align-self: end;
+  }
+  .template-row > .chip {
+    grid-area: status;
+    justify-self: end;
+    align-self: start;
+  }
+  .template-row > .btn {
+    grid-area: edit;
+  }
+}
+@media (max-width: 350px) {
+  .template-row {
+    grid-template-columns: 28px minmax(0, 1fr) auto 44px;
+    gap: 5px;
+  }
+  .template-row > .artwork-item .artwork {
+    width: 28px;
+    height: 28px;
+  }
+}
+
+.private-loan-row {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto 40px 40px;
+}
+.private-loan-row > strong {
+  white-space: nowrap;
+  text-align: right;
+}
+@media (max-width: 760px) {
+  /* Keep long titles and counterparty names out of the amount/action columns. */
+  .template-row,
+  .private-loan-row {
+    grid-template-columns: 36px minmax(0, 1fr) auto 44px;
+    grid-template-areas: "art name name name" "art amount status edit";
+    gap: 8px;
+    padding: 14px 0;
+  }
+  .private-loan-row > .tile {
+    grid-area: art;
+    align-self: start;
+  }
+  .private-loan-row > .grow {
+    grid-area: name;
+  }
+  .private-loan-row > strong,
+  .template-row > strong {
+    grid-area: amount;
+    text-align: left;
+    align-self: center;
+  }
+  .private-loan-row > .btn:nth-last-child(2) {
+    grid-area: status;
+    justify-self: end;
+  }
+  .private-loan-row > .btn:last-child {
+    grid-area: edit;
+  }
+  .template-row > .artwork-item {
+    align-self: start;
+  }
+  .template-row > .chip {
+    align-self: center;
+  }
+  .finance-list-row {
+    display: grid;
+    grid-template-columns: 36px minmax(0, 1fr) auto;
+    grid-template-areas: "art name name" "art amount action";
+    gap: 8px;
+  }
+  .finance-list-row > .tile {
+    grid-area: art;
+    align-self: start;
+  }
+  .finance-list-row > .grow {
+    grid-area: name;
+  }
+  .finance-list-row > strong {
+    grid-area: amount;
+  }
+  .finance-list-row > .btn {
+    grid-area: action;
+    justify-self: end;
+  }
+  .private-loan-row .grow,
+  .finance-list-row .grow,
+  .template-row .grow {
+    overflow-wrap: anywhere;
+  }
+  .profile-avatar-actions > .btn {
+    white-space: normal;
+  }
+}
+@media (max-width: 475px) {
+  .expense-row,
+  .expense-row.expense-preview {
+    grid-template-areas: "art name name arrow" "art date date arrow" "art amount status arrow";
+    gap: 6px 8px;
+  }
+  .expense-row > .expense-amount {
+    text-align: left;
+  }
+  .expense-row > .chip {
+    align-self: center;
+  }
+  .profile-entry .grow {
+    overflow-wrap: anywhere;
+  }
+}
+@media (max-width: 350px) {
+  .template-row,
+  .private-loan-row,
+  .finance-list-row {
+    grid-template-columns: 28px minmax(0, 1fr) auto 44px;
+  }
+  .finance-list-row {
+    grid-template-columns: 28px minmax(0, 1fr) auto;
+  }
+  .private-loan-row > .tile,
+  .finance-list-row > .tile {
+    width: 28px;
+    height: 28px;
+  }
+}
+
+@media (max-width: 760px) {
+  .card h2,
+  .card h3,
+  .page-heading h1,
+  .welcome h2,
+  .list-row .grow,
+  .plain-row > span,
+  .profile-identity .grow,
+  .line > span,
+  .history-row summary {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .section-head > .btn {
+    flex-shrink: 0;
+  }
+  .profile-identity .grow small {
+    overflow-wrap: anywhere;
+  }
+  .profile-identity + .profile-avatar-actions + .line strong {
+    min-width: 0;
+  }
+  .card .stack > .btn,
+  .card > .btn {
+    white-space: normal;
   }
 }

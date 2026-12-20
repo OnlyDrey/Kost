@@ -7,7 +7,25 @@ import type {
   Template,
 } from "@kost/contracts";
 import { anchoredDate, periodSummary, expenseShares } from "@kost/domain";
-export const uid = () => globalThis.crypto.randomUUID();
+// randomUUID is restricted to secure contexts. getRandomValues also works
+// on insecure LAN HTTP; these IDs are for fictional local records only.
+export function uid(): string {
+  const crypto = globalThis.crypto;
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join(
+    "",
+  );
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    hex.slice(12, 16),
+    hex.slice(16, 20),
+    hex.slice(20),
+  ].join("-");
+}
 const registry = (
   id: string,
   name: string,
@@ -99,6 +117,7 @@ export function fixtures(): Data {
         id: "emma",
         name: "Emma Solberg",
         username: "emma",
+        email: "emma@example.test",
         role: "Administrator",
         salary: 72000000,
         tax: 31,
@@ -376,7 +395,11 @@ export function createMockApi(
             const target = item as { period: string };
             if (
               next.periods.find((p) => p.id === target.period)?.status !==
-              "open"
+                "open" ||
+              (existing &&
+                next.periods.find(
+                  (p) => p.id === (existing as { period?: string }).period,
+                )?.status !== "open")
             )
               throw Error("Period is not open");
           }
@@ -405,6 +428,8 @@ export function createMockApi(
           subject = p.id;
         }
         if (command.type === "open") {
+          if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(command.period))
+            throw Error("Invalid period");
           if (next.periods.some((p) => p.status === "open"))
             throw Error("Close existing period first");
           if (next.periods.some((p) => p.id === command.period))
@@ -448,7 +473,7 @@ export function createMockApi(
           date: new Date().toISOString(),
           subject,
           action: command.type,
-          actor: "Emma Solberg",
+          actor: next.people.find((p) => p.id === "emma")?.name ?? "Demo",
           before,
           after,
         });

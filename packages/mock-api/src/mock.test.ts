@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { createMockApi } from "./index";
+import { createMockApi, uid } from "./index";
 import { periodSummary, illustrativeDebts } from "@kost/domain";
 describe("mock boundary", () => {
   it("has coherent fictional debt and clear contribution separation", () => {
@@ -50,4 +50,38 @@ describe("mock boundary", () => {
     expect(restored.vendors[0]!.artwork.kind).toBe("auto");
     expect(restored.expenses).toEqual(original.expenses);
   });
+});
+
+it("saves and reloads fictional data without secure-context UUID support", () => {
+  const memory = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => memory.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      memory.set(key, value);
+    },
+  };
+  const api = createMockApi(storage);
+  const original = crypto;
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "crypto");
+  try {
+    Object.defineProperty(globalThis, "crypto", {
+      configurable: true,
+      value: {
+        getRandomValues: original.getRandomValues.bind(original),
+      },
+    });
+    const e = { ...api.read().expenses[0]!, id: uid(), name: "Local expense" };
+    expect(e.id).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
+    api.execute({ type: "save", collection: "expenses", item: e });
+    expect(
+      createMockApi(storage)
+        .read()
+        .expenses.find((x) => x.id === e.id),
+    ).toEqual(e);
+    expect(uid()).not.toBe(e.id);
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "crypto", previous);
+  }
 });

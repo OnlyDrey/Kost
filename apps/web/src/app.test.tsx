@@ -31,6 +31,84 @@ describe("frontend shell", () => {
     ).toBeTruthy();
     expect(screen.getByText("Jon Solberg → Emma Solberg")).toBeTruthy();
   });
+  it("opens a dedicated personal profile from More and the desktop sidebar", () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Mer" }));
+    const more = screen.getByRole("dialog", { name: "Mer" });
+    fireEvent.click(
+      within(more).getByRole("button", { name: "Åpne min profil" }),
+    );
+    expect(screen.getByRole("heading", { name: "Min profil" })).toBeTruthy();
+    expect(
+      screen.getByRole("heading", { name: "Personopplysninger" }),
+    ).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Min lønn" })).toBeTruthy();
+    expect(
+      (
+        screen.getByRole("button", {
+          name: "Endre passord",
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+    expect(
+      (
+        screen.getByRole("button", {
+          name: "Tofaktorautentisering (2FA)",
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+    fireEvent.click(screen.getAllByRole("button", { name: "Kost – Hjem" })[0]!);
+    expect(
+      screen.getByRole("heading", { name: "Oversikt, Emma" }),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Åpne min profil" }));
+    expect(screen.getByRole("heading", { name: "Min profil" })).toBeTruthy();
+    fireEvent.click(screen.getAllByRole("button", { name: "Kost – Hjem" })[1]!);
+    expect(location.hash).toBe("#/home");
+  });
+  it("lists five registry objects and searches all objects", () => {
+    location.hash = "#/settings/registers";
+    render(<App />);
+    const categories = fixtures().categories;
+    expect(document.querySelectorAll(".list-row")).toHaveLength(5);
+    expect(screen.getByText(/1–5/)).toBeTruthy();
+    fireEvent.change(screen.getByRole("textbox", { name: "Søk i register…" }), {
+      target: { value: categories[5]!.name },
+    });
+    expect(screen.getByText(categories[5]!.name)).toBeTruthy();
+    expect(document.querySelectorAll(".list-row")).toHaveLength(1);
+  });
+  it("displays full human dates in subscription and private loan rows", () => {
+    location.hash = "#/expenses/subscriptions";
+    render(<App />);
+    expect(screen.getByText("05.12.2026").getAttribute("datetime")).toBe(
+      "2026-12-05",
+    );
+    cleanup();
+    location.hash = "#/loans/private";
+    render(<App />);
+    expect(screen.getByText("01.03.2027").getAttribute("datetime")).toBe(
+      "2027-03-01",
+    );
+  });
+  it("validates human-readable dates and keeps the calendar in ISO format", () => {
+    location.hash = "#/expenses/list";
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Ny utgift" }));
+    const dialog = screen.getByRole("dialog");
+    const field = within(dialog).getByRole("textbox", {
+      name: "Forfall",
+    }) as HTMLInputElement;
+    fireEvent.change(field, { target: { value: "31.02.2026" } });
+    expect(field.checkValidity()).toBe(false);
+    fireEvent.change(field, { target: { value: "25.12.2026" } });
+    expect(field.checkValidity()).toBe(true);
+    expect(
+      (within(dialog).getByLabelText("Kalender – Forfall") as HTMLInputElement)
+        .value,
+    ).toBe("2026-12-25");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Avbryt" }));
+  });
   it("supports theme and navigation to settings", () => {
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: "Bytt tema" }));
@@ -136,7 +214,7 @@ describe("frontend shell", () => {
       "Hjem Fiber",
     );
     expect(within(row).getByText("Hjem Fiber")).toBeTruthy();
-    expect(within(row).getByText("2026-12-27")).toBeTruthy();
+    expect(within(row).getByText("27.12.2026")).toBeTruthy();
     expect(within(row).getByText("749,00 kr")).toBeTruthy();
     expect(
       within(dialog).queryByRole("button", {
@@ -147,7 +225,7 @@ describe("frontend shell", () => {
     const form = screen.getByRole("dialog", { name: "Registrer betaling" });
     expect(
       (
-        within(form).getByRole("spinbutton", {
+        within(form).getByRole("textbox", {
           name: "Beløp",
         }) as HTMLInputElement
       ).value,
@@ -167,7 +245,7 @@ describe("frontend shell", () => {
     expect(row.querySelector(".expense-vendor")?.textContent).toBe(
       "Fjord Energi",
     );
-    expect(within(row).getByText("2026-12-22")).toBeTruthy();
+    expect(within(row).getByText("22.12.2026")).toBeTruthy();
     expect(within(row).getByText("Estimert")).toBeTruthy();
     expect(within(row).getByText(/2\s280,00 kr/)).toBeTruthy();
     expect(

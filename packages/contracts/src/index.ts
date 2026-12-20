@@ -19,6 +19,7 @@ export interface Person {
   name: string;
   role: string;
   username: string;
+  email?: string;
   salary: Money;
   tax: number;
   components: { name: string; amount: Money }[];
@@ -168,6 +169,7 @@ export interface Preferences {
   accent: string;
   currency: string;
   widgets: string[];
+  profileAvatar?: string; // Local fictional demo only.
 }
 export interface Data {
   people: Person[];

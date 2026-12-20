@@ -5,7 +5,7 @@ Risk-based coverage; strict critical financial and security tests. Tests alongsi
 | Type | Coverage |
 | --- | --- |
 | Unit / property | money exact total, all rule variants, invalid percentages/basis, recurrence leap/end month/idempotency, date handling, salary effective dates, closure/snapshot immutability, payments/overpayment/reverse, funding balances & corrections, loan schedule/actual principal/reconciliation |
-| UI / component | forms/control sizing, dates, number/currency formatting, keyboard/focus/accessible names, themes and contrasts, status visibility, route and focus restoration, search/filters, editable artwork, four-row list |
+| UI / component | forms/control sizing, dates, number/currency formatting, keyboard/focus/accessible names, themes and contrasts, status visibility, route and focus restoration, search/filters, editable artwork, five-item pages, profile navigation, full date validation, long-name layout, dynamic dark palettes |
 | Contract | typed client and mock parity, server DTO validation/generated OpenAPI drift, errors/capabilities/version/duplicate request, inaccessible object/field disclosure |
 | Backend integration | SQLite FK/unique constraints/transactions, migrations, multi-request conflicts, permission deny precedence, private/expiry/access export, auth/reset/TOTP/session revocation/last admin, audit immutability, versioned backup/restore, jobs catchup |
 | Playwright E2E | Chromium/Firefox/WebKit desktop, mobile Chromium/WebKit: create/open month, template generation, amount edit after pay, reverse, contribution/settlement approval, loan/extra payment, restore/upgrade; no claims beyond actual verified environment |

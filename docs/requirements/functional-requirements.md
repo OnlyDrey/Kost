@@ -32,7 +32,7 @@ Consolidated from requirement rounds 1–6G, rounds 7A/8A–8G, round 9 and subs
 | FR-022 | Change template amount for open unpaid instance + future; paid existing instance unchanged unless explicitly edited. Preserve already generated instances when paused/stopped. Unknown final with manual expected amount; confirmed zero distinct. |
 | FR-023 | Due date determines period; record actual payment date. Payment statuses: unpaid, partial, paid, overdue, awaiting amount, expected, planned, canceled, with overpayment amount display. Allow multiple payers/payments; payment cannot silently create contribution. |
 | FR-024 | User-configured auto-mark paid at due date only with confirmed amount; manual otherwise. If final amount confirmed after due, require explicit manual confirmation. Reversal with history/reason, edit actual bill even paid and recompute status without removing payments. |
-| FR-025 | Expense filters/search/sort (due by default), details plus allocations/history/payments; bulk status actions respecting closed period and validation. Quick add, edit, duplicate, create template, date typing or picker. Full date visible. |
+| FR-025 | Expense filters/search/sort (due by default), details plus allocations/history/payments; bulk status actions respecting closed period and validation. Quick add, edit, duplicate, create template, date typing or picker. All user-facing calendar dates use dd.MM.yyyy, including typed input; ISO date storage, ISO machine-readable exports and YYYY-MM periods remain unchanged. |
 
 ## Subscriptions and registers
 
@@ -41,7 +41,7 @@ Consolidated from requirement rounds 1–6G, rounds 7A/8A–8G, round 9 and subs
 | FR-030 | Subscription module linked to expense templates: vendor, name, owner, price history, billing interval, next renewal, binding, cancellation deadline, website, start/end; alerts before renewal/expiry, manual cancel. |
 | FR-031 | Shared reusable custom categories, vendors, payment methods, editable description visible only in register, consistent automatic artwork and text presentation. Payment method is presentation metadata only (eFaktura, AvtaleGiro, Vipps, card, bank transfer seed options). |
 | FR-032 | Artwork per register item: Auto, searchable Lucide icon, up to two initials, or uploaded optional image. Explicit artwork supports Auto/Transparent/custom background, preset palette, full HEX input and color picker, contrasting generated foreground, proportional image fit and light/dark preview. Automatically resolve a single illustration with the vendor/category/initials fallback defined in the design system; retain object names as text. No separate text/image/both display preference. Edit/remove image, show preview, safe validation. |
-| FR-033 | Separate settings register pages with consistent tab navigation, four visible rows then scroll, local live search, matching count and clear, search all records incl. hidden rows; group and user lists share this reusable behavior. |
+| FR-033 | Separate settings register pages with consistent tab navigation, five visible items per page, local live search, matching count and clear, search all records incl. hidden rows; group and user lists share this reusable behavior. |
 
 ## Contributions, settlement and month cycle
 
@@ -81,9 +81,9 @@ Consolidated from requirement rounds 1–6G, rounds 7A/8A–8G, round 9 and subs
 
 | ID | Requirement |
 | --- | --- |
-| FR-070 | Responsive desktop sidebar with visible submenu, mobile bottom Home/Month/+ /Expenses/More, expandable submenu (notification dismissal returns to More). Same navigation hierarchy, global period and scope controls with chevrons, search dialog top, quick theme switching. No duplicate scope selector in More. |
+| FR-070 | Responsive desktop sidebar with visible submenu, mobile bottom Home/Month/+ /Expenses/More, expandable submenu (notification dismissal returns to More). Same navigation hierarchy, global period and scope controls with chevrons, search dialog top, quick theme switching. No duplicate scope selector in More. Personal profile shortcut is at the bottom of More and desktop sidebar; Kost logo returns to Home. |
 | FR-071 | Global + compact contextual quick menu; concise detail panel or separate complex page/form, mobile full-screen complex or simple bottom sheet. Return to previous view with filters/scroll on save/dismiss. Primary payment first, secondary edit + trailing overflow menu. |
-| FR-072 | Personal profile/appearance, household/access, registers, data/system settings. Themes system/light/dark, contrast-tested personal accents, Inter served locally, regional preferences, Norwegian Bokmål/English, household displayed symbol kr/€/USD symbol/£ without conversion. Dedicated D4 branding and original S5 icon. |
+| FR-072 | Separate personal profile entry and appearance settings, household/access, registers, data/system settings. Themes system/light/dark, contrast-tested personal accents, Inter served locally, regional preferences, Norwegian Bokmål/English, household displayed symbol kr/€/USD symbol/£ without conversion. Dedicated D4 branding and original S5 icon. |
 | FR-073 | Initial environment technical setup plus web wizard household/admin; tech config env, application config UI; timezone, backup schedule/retention, log level, jobs schedule, operational failure notification settings. Version check manual install, no auto-update. |
 | FR-074 | Docker healthcheck/health endpoint, operational system UI status last backup, background jobs, database, logs, version; backup daily/automatic before migration/critical operation, manual download, retention, password encryption optional, external persistent backup, UI/CLI restore with authentication/maintenance. |
 
