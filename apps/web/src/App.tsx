@@ -238,7 +238,12 @@ type FormField = {
   type?: "number" | "amount" | "date" | "select" | "textarea" | "checkbox";
   options?: { value: string; label: string }[];
 };
-type Modal = { title: string; body: ReactNode; footer?: ReactNode };
+type Modal = {
+  title: string;
+  body: ReactNode;
+  footer?: ReactNode;
+  layout?: "form" | "full";
+};
 const getRoute = () => {
   const [page = "home", tab = ""] = location.hash
     .replace(/^#\/?/, "")
@@ -268,6 +273,16 @@ export function App() {
   const [notice, setNotice] = useState(false);
   const en = data.preferences.language === "en";
   const t = (nb: string, enText: string) => (en ? enText : nb);
+  const roleLabel = (role: string) =>
+    (
+      ({
+        Administrator: t("Administrator", "Administrator"),
+        Member: t("Medlem", "Member"),
+        Viewer: t("Leser", "Viewer"),
+        "Group Manager": t("Gruppeadministrator", "Group Manager"),
+        Participant: t("Deltaker", "Participant"),
+      }) as Record<string, string>
+    )[role] ?? role;
   const fmt = (a: number, dec = 2) =>
     new Intl.NumberFormat(en ? "en-GB" : "nb-NO", {
       minimumFractionDigits: dec,
@@ -397,12 +412,15 @@ export function App() {
     fields: FormField[],
     initial: Record<string, unknown>,
     save: (form: Record<string, string | boolean>) => void,
+    intro?: ReactNode,
   ) {
     setModal({
       title,
+      layout: fields.length > 6 ? "full" : "form",
       body: (
         <Editor
           fields={fields}
+          intro={intro}
           initial={Object.fromEntries(
             fields.map((f) => [
               f.key,
@@ -466,7 +484,10 @@ export function App() {
     edit(
       t(e ? "Rediger utgift" : "Ny utgift", e ? "Edit expense" : "New expense"),
       [
-        ...commonFields,
+        commonFields[0]!,
+        field("description", t("Beskrivelse", "Description"), "textarea"),
+        commonFields[2]!,
+        commonFields[3]!,
         field(
           "amount",
           t("Endelig beløp (tomt = ukjent)", "Final amount (blank = unknown)"),
@@ -478,7 +499,9 @@ export function App() {
           t("Forfall (YYYY-MM-DD)", "Due date (YYYY-MM-DD)"),
           "date",
         ),
-        field("description", t("Beskrivelse", "Description"), "textarea"),
+        commonFields[1]!,
+        commonFields[5]!,
+        commonFields[4]!,
         field(
           "auto",
           t("Automatisk betaling (demo)", "Automatic payment (demo)"),
@@ -530,10 +553,18 @@ export function App() {
         body: (
           <div className="stack">
             {visibleExpenses
-              .filter((e) => e.amount !== null && statusOf(e) !== "paid")
+              .filter(
+                (e) =>
+                  e.amount !== null && statusOf(e) !== "paid" && !e.cancelled,
+              )
               .map((e) => (
-                <Button key={e.id} onClick={() => addPayment(e)}>
-                  {e.name}
+                <Button
+                  className="quick-destination"
+                  key={e.id}
+                  onClick={() => addPayment(e)}
+                >
+                  <ReceiptText size={18} />
+                  <span>{e.name}</span>
                   <ChevronRight size={16} />
                 </Button>
               ))}
@@ -576,6 +607,10 @@ export function App() {
           },
         });
       },
+      <p className="muted">
+        {e.name} · {money(Math.max(0, amountOf(e) - paidOf(e)))}{" "}
+        {t("gjenstår", "remaining")}
+      </p>,
     );
   }
   function detail(e: Expense) {
@@ -681,6 +716,7 @@ export function App() {
                             })
                           }
                         >
+                          <Icons.Copy size={17} />
                           {t("Dupliser", "Duplicate")}
                         </Button>
                         <Button
@@ -703,6 +739,7 @@ export function App() {
                             })
                           }
                         >
+                          <Icons.FilePlus size={17} />
                           {t("Lag mal", "Create template")}
                         </Button>
                         <Button
@@ -720,6 +757,7 @@ export function App() {
                               });
                           }}
                         >
+                          <Icons.Ban size={17} />
                           {t("Kanseller", "Cancel")}
                         </Button>
                       </div>
@@ -1167,7 +1205,7 @@ export function App() {
             "Viewer",
             "Group Manager",
             "Participant",
-          ].map((value) => ({ value, label: value })),
+          ].map((value) => ({ value, label: roleLabel(value) })),
         ),
         field("active", t("Aktiv", "Active"), "checkbox"),
       ],
@@ -1217,6 +1255,7 @@ export function App() {
   }
   function editRegistry(type: RegistryType, item?: RegistryItem) {
     setModal({
+      layout: "full",
       title: t(
         item ? "Rediger element" : "Nytt element",
         item ? "Edit item" : "New item",
@@ -1293,9 +1332,11 @@ export function App() {
       footer: (
         <>
           <Button onClick={() => setModal(null)}>
+            <X size={17} />
             {t("Avbryt", "Cancel")}
           </Button>
           <Button tone="warning" onClick={() => run({ type: "close", period })}>
+            <Icons.Lock size={17} />
             {t("Avslutt periode", "Close period")}
           </Button>
         </>
@@ -1512,6 +1553,7 @@ export function App() {
                     })
                   }
                 >
+                  <Check size={17} />
                   {t("Bekreft (demo)", "Confirm (demo)")}
                 </Button>
               )}
@@ -1631,6 +1673,7 @@ export function App() {
   ];
   function customize() {
     setModal({
+      layout: "full",
       title: t("Tilpass dashboard", "Customize dashboard"),
       body: (
         <WidgetEditor
@@ -1658,7 +1701,15 @@ export function App() {
             v > 0 && (
               <div key={c.id}>
                 <div className="row">
-                  <span>{c.name}</span>
+                  <ArtworkItem
+                    item={c}
+                    mode={
+                      data.preferences.display.categories === "text"
+                        ? "text"
+                        : "both"
+                    }
+                    compact
+                  />
                   <strong>{money(v, 0)}</strong>
                 </div>
                 <div className="bar">
@@ -2252,7 +2303,7 @@ export function App() {
                 <div className="avatar">{p.name[0]}</div>
                 <div className="grow">
                   <strong>{p.name}</strong>
-                  <small>{p.role}</small>
+                  <small>{roleLabel(p.role)}</small>
                 </div>
                 {editButton(() => editPerson(p))}
               </div>
@@ -2546,52 +2597,86 @@ export function App() {
       )}
     </div>
   );
+  const quickAction = (
+    label: string,
+    Icon: LucideIcon,
+    action: () => void,
+    disabled = false,
+  ) => (
+    <Button
+      className="quick-destination"
+      tone="ghost"
+      disabled={disabled}
+      onClick={() => {
+        setNewOpen(false);
+        action();
+      }}
+    >
+      <Icon size={19} />
+      <span>{label}</span>
+      <ChevronRight size={16} />
+    </Button>
+  );
+  const expenseAction = quickAction(
+    t("Utgift", "Expense"),
+    ReceiptText,
+    () => editExpense(),
+    !open,
+  );
+  const contributionAction = quickAction(
+    t("Innbetaling", "Contribution"),
+    Wallet,
+    () => addContribution(),
+    !open,
+  );
+  const paymentAction = quickAction(
+    t("Betaling", "Payment"),
+    Check,
+    () => addPayment(),
+    !open,
+  );
+  const loanAction = quickAction(t("Lån", "Loan"), Landmark, () => editLoan());
   const quickActions = (
-    <div className="stack">
-      <Button
-        onClick={() => {
-          setNewOpen(false);
-          editExpense();
-        }}
-        disabled={!open}
-      >
-        <ReceiptText size={18} />
-        {t("Registrer utgift", "Record expense")}
-        <ChevronRight size={16} />
-      </Button>
-      <Button
-        onClick={() => {
-          setNewOpen(false);
-          addContribution();
-        }}
-        disabled={!open}
-      >
-        <Wallet size={18} />
-        {t("Registrer innbetaling", "Record contribution")}
-        <ChevronRight size={16} />
-      </Button>
-      <Button
-        onClick={() => {
-          setNewOpen(false);
-          addPayment();
-        }}
-        disabled={!open}
-      >
-        <Check size={18} />
-        {t("Registrer betaling", "Record payment")}
-        <ChevronRight size={16} />
-      </Button>
-      {route.page === "loans" && (
-        <Button
-          onClick={() => {
-            setNewOpen(false);
-            editLoan();
-          }}
-        >
-          <Landmark size={18} />
-          {t("Nytt lån", "New loan")}
-          <ChevronRight size={16} />
-        </Button>
+    <div className="quick-actions">
+      {route.page === "loans" ? (
+        <>
+          {loanAction}
+          {quickAction(t("Privat lån", "Private loan"), ArrowLeftRight, () =>
+            editPrivate(),
+          )}
+          {expenseAction}
+        </>
+      ) : route.page === "settlements" ||
+        (route.page === "month" &&
+          ["settlement", "contributions"].includes(tab)) ? (
+        <>
+          {contributionAction}
+          {debts[0] &&
+            quickAction(
+              t("Oppgjør", "Settlement"),
+              ArrowLeftRight,
+              () =>
+                addSettlement(debts[0]!.from, debts[0]!.to, debts[0]!.amount),
+              !open,
+            )}
+          {paymentAction}
+          {expenseAction}
+        </>
+      ) : route.page === "expenses" && tab === "subscriptions" ? (
+        <>
+          {quickAction(t("Abonnement", "Subscription"), Repeat2, () =>
+            editTemplate(undefined, true),
+          )}
+          {expenseAction}
+          {paymentAction}
+        </>
+      ) : (
+        <>
+          {expenseAction}
+          {contributionAction}
+          {paymentAction}
+          {loanAction}
+        </>
       )}
     </div>
   );
@@ -2636,31 +2721,31 @@ export function App() {
             <span className="brand-mark" />
             <b>Kost</b>
           </div>
-          <div className="scope desktop-scope">
-            <select
-              aria-label={t("Økonomisk omfang", "Financial scope")}
-              value={scope}
-              onChange={(e) => setScope(e.target.value)}
-            >
-              <option value="mine">{t("Min økonomi", "My finances")}</option>
-              <option value="all">{t("Husholdning", "Household")}</option>
-              {data.groups
-                .filter(
-                  (g) =>
-                    g.id !== "house" &&
-                    (!g.private || g.members.includes("emma")),
-                )
-                .map((g) => (
-                  <option key={g.id} value={g.id}>
-                    {g.name}
-                  </option>
-                ))}
-              <option value="house">
-                {t("Felles økonomi", "Shared finances")}
-              </option>
-            </select>
-          </div>
-          <div className="top-actions">
+          <div className="context-controls">
+            <div className="scope">
+              <select
+                aria-label={t("Økonomisk omfang", "Financial scope")}
+                value={scope}
+                onChange={(e) => setScope(e.target.value)}
+              >
+                <option value="mine">{t("Min økonomi", "My finances")}</option>
+                <option value="all">{t("Husholdning", "Household")}</option>
+                {data.groups
+                  .filter(
+                    (g) =>
+                      g.id !== "house" &&
+                      (!g.private || g.members.includes("emma")),
+                  )
+                  .map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name}
+                    </option>
+                  ))}
+                <option value="house">
+                  {t("Felles økonomi", "Shared finances")}
+                </option>
+              </select>
+            </div>
             <select
               className="period-select"
               aria-label={t("Periode", "Period")}
@@ -2671,6 +2756,8 @@ export function App() {
                 <option key={p.id}>{p.id}</option>
               ))}
             </select>
+          </div>
+          <div className="top-actions">
             <Button
               tone="ghost"
               className="icon-btn"
@@ -2703,7 +2790,7 @@ export function App() {
             </Button>
             <Button
               tone="ghost"
-              className="icon-btn desktop-notice"
+              className="icon-btn"
               aria-label={t("Varsler", "Notifications")}
               onClick={() => setNotice(true)}
             >
@@ -2753,30 +2840,6 @@ export function App() {
           </div>
         )}
         <main>
-          <div className="scope mobile-scope">
-            <select
-              aria-label={t("Økonomisk omfang", "Financial scope")}
-              value={scope}
-              onChange={(e) => setScope(e.target.value)}
-            >
-              <option value="mine">{t("Min økonomi", "My finances")}</option>
-              <option value="all">{t("Husholdning", "Household")}</option>
-              <option value="house">
-                {t("Felles økonomi", "Shared finances")}
-              </option>
-              {data.groups
-                .filter(
-                  (g) =>
-                    g.id !== "house" &&
-                    (!g.private || g.members.includes("emma")),
-                )
-                .map((g) => (
-                  <option key={g.id} value={g.id}>
-                    {g.name}
-                  </option>
-                ))}
-            </select>
-          </div>
           <div className="page-heading">
             <h1>{en ? page.en : page.nb}</h1>
             {route.page === "month" && (
@@ -2871,11 +2934,6 @@ export function App() {
                   ))}
               </div>
             ))}
-          <button className="more-row" onClick={() => setNotice(true)}>
-            <Bell size={20} />
-            <span>{t("Varsler", "Notifications")}</span>
-            <ChevronRight size={16} />
-          </button>
         </Dialog>
       )}
       {newOpen && (
@@ -2918,7 +2976,9 @@ export function App() {
       )}
       {modal && (
         <Dialog
+          key={modal.title}
           title={modal.title}
+          layout={modal.layout}
           footer={modal.footer}
           onClose={() => setModal(null)}
         >
@@ -3017,12 +3077,14 @@ function ArtworkItem({
 function Editor({
   fields,
   initial,
+  intro,
   save,
   close,
   t,
 }: {
   fields: FormField[];
   initial: Record<string, string | boolean>;
+  intro?: ReactNode;
   save: (v: Record<string, string | boolean>) => void;
   close: () => void;
   t: Translate;
@@ -3032,58 +3094,88 @@ function Editor({
     setForm((f) => ({ ...f, [k]: v }));
   return (
     <form
-      className="stack"
+      className="registration-form"
       onSubmit={(e) => {
         e.preventDefault();
         save(form);
       }}
     >
-      {fields.map((f) => (
-        <Field label={f.label} key={f.key}>
-          {f.type === "select" ? (
-            <select
-              value={String(form[f.key] ?? "")}
-              onChange={(e) => set(f.key, e.target.value)}
-            >
-              {f.options?.map((o) => (
-                <option key={o.value} value={o.value}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
-          ) : f.type === "checkbox" ? (
-            <input
-              type="checkbox"
-              checked={Boolean(form[f.key])}
-              onChange={(e) => set(f.key, e.target.checked)}
-            />
-          ) : f.type === "date" ? (
-            <DateField
-              value={String(form[f.key] ?? "")}
-              onChange={(v) => set(f.key, v)}
-            />
-          ) : f.type === "textarea" ? (
-            <textarea
-              value={String(form[f.key] ?? "")}
-              onChange={(e) => set(f.key, e.target.value)}
-            />
+      <div className="registration-fields">
+        {intro && <div className="form-wide">{intro}</div>}
+        {fields.map((f) =>
+          f.type === "checkbox" ? (
+            <label key={f.key} className="inline-check form-wide form-checkbox">
+              <input
+                type="checkbox"
+                checked={Boolean(form[f.key])}
+                onChange={(e) => set(f.key, e.target.checked)}
+              />
+              <span>{f.label}</span>
+            </label>
           ) : (
-            <Input
-              required={f.key === "name"}
-              type={
-                f.type === "number" || f.type === "amount" ? "number" : "text"
+            <div
+              className={
+                [
+                  "category",
+                  "vendor",
+                  "amount",
+                  "expected",
+                  "from",
+                  "to",
+                ].includes(f.key)
+                  ? "form-half"
+                  : "form-wide"
               }
-              min={f.type === "number" || f.type === "amount" ? 0 : undefined}
-              step={
-                f.type === "number" || f.type === "amount" ? "any" : undefined
-              }
-              inputMode={f.type === "amount" ? "decimal" : undefined}
-              value={String(form[f.key] ?? "")}
-              onChange={(e) => set(f.key, e.target.value)}
-            />
-          )}
-        </Field>
-      ))}
+              key={f.key}
+            >
+              <Field label={f.label}>
+                {f.type === "select" ? (
+                  <select
+                    value={String(form[f.key] ?? "")}
+                    onChange={(e) => set(f.key, e.target.value)}
+                  >
+                    {f.options?.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                ) : f.type === "date" ? (
+                  <DateField
+                    value={String(form[f.key] ?? "")}
+                    onChange={(v) => set(f.key, v)}
+                  />
+                ) : f.type === "textarea" ? (
+                  <textarea
+                    value={String(form[f.key] ?? "")}
+                    onChange={(e) => set(f.key, e.target.value)}
+                  />
+                ) : (
+                  <Input
+                    required={f.key === "name"}
+                    type={
+                      f.type === "number" || f.type === "amount"
+                        ? "number"
+                        : "text"
+                    }
+                    min={
+                      f.type === "number" || f.type === "amount" ? 0 : undefined
+                    }
+                    step={
+                      f.type === "number" || f.type === "amount"
+                        ? "any"
+                        : undefined
+                    }
+                    inputMode={f.type === "amount" ? "decimal" : undefined}
+                    value={String(form[f.key] ?? "")}
+                    onChange={(e) => set(f.key, e.target.value)}
+                  />
+                )}
+              </Field>
+            </div>
+          ),
+        )}
+      </div>
       <div className="form-actions">
         <Button onClick={close}>
           <X size={17} />
@@ -3192,139 +3284,144 @@ function RegistryEditor({
     setItem((v) => ({ ...v, artwork: { ...v.artwork, ...change } }));
   return (
     <form
-      className="stack"
+      className="registration-form"
       onSubmit={(e) => {
         e.preventDefault();
         save(item);
       }}
     >
-      <Field label={t("Navn", "Name")}>
-        <Input
-          required
-          value={item.name}
-          onChange={(e) => setItem((v) => ({ ...v, name: e.target.value }))}
-        />
-      </Field>
-      <Field label={t("Beskrivelse", "Description")}>
-        <textarea
-          value={item.description}
-          onChange={(e) =>
-            setItem((v) => ({ ...v, description: e.target.value }))
-          }
-        />
-      </Field>
-      <Field label={t("Illustrasjon", "Artwork")}>
-        <div className="segmented">
-          {(
-            [
-              ["none", X, t("Ingen", "None")],
-              ["icon", Shapes, t("Ikon", "Icon")],
-              ["text", Type, t("Tekst", "Text")],
-              ["image", Image, t("Bilde", "Image")],
-            ] as const
-          ).map(([kind, I, label]) => (
-            <button
-              type="button"
-              key={kind}
-              aria-pressed={item.artwork.kind === kind}
-              onClick={() =>
-                art({ kind, value: kind === "icon" ? "house" : "" })
-              }
-            >
-              <I size={16} />
-              {label}
-            </button>
-          ))}
-        </div>
-      </Field>
-      {item.artwork.kind === "icon" && (
-        <>
+      <div className="registration-fields registry-fields">
+        <Field label={t("Navn", "Name")}>
           <Input
-            placeholder={t("Søk Lucide-ikoner…", "Search Lucide icons…")}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            required
+            value={item.name}
+            onChange={(e) => setItem((v) => ({ ...v, name: e.target.value }))}
           />
-          <div className="icon-picker">
-            {Object.entries(iconMap)
-              .filter(([key]) => key.includes(query.toLowerCase()))
-              .map(([key, I]) => (
-                <button
-                  type="button"
-                  title={key}
-                  aria-label={key}
-                  aria-pressed={item.artwork.value === key}
-                  key={key}
-                  onClick={() => art({ value: key })}
-                >
-                  <I size={21} />
-                </button>
-              ))}
-          </div>
-        </>
-      )}
-      {item.artwork.kind === "text" && (
-        <Input
-          maxLength={2}
-          placeholder="AB"
-          value={item.artwork.value}
-          onChange={(e) => art({ value: e.target.value })}
-        />
-      )}
-      {item.artwork.kind === "image" && (
-        <>
-          <label className="btn btn-secondary">
-            <Upload size={17} />
-            {t("Velg bilde", "Choose image")}
-            <input
-              hidden
-              type="file"
-              accept="image/png,image/jpeg,image/webp"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (!file) return;
-                if (file.size > 500000) {
-                  setError(t("Maks 500 kB i demo", "Max 500 kB in demo"));
-                  return;
+        </Field>
+        <Field label={t("Beskrivelse", "Description")}>
+          <textarea
+            value={item.description}
+            onChange={(e) =>
+              setItem((v) => ({ ...v, description: e.target.value }))
+            }
+          />
+        </Field>
+        <Field label={t("Illustrasjon", "Artwork")}>
+          <div className="segmented">
+            {(
+              [
+                ["none", X, t("Ingen", "None")],
+                ["icon", Shapes, t("Ikon", "Icon")],
+                ["text", Type, t("Tekst", "Text")],
+                ["image", Image, t("Bilde", "Image")],
+              ] as const
+            ).map(([kind, I, label]) => (
+              <button
+                type="button"
+                key={kind}
+                aria-pressed={item.artwork.kind === kind}
+                onClick={() =>
+                  art({ kind, value: kind === "icon" ? "house" : "" })
                 }
-                const r = new FileReader();
-                r.onload = () => {
-                  art({ value: String(r.result) });
-                  setError("");
-                };
-                r.readAsDataURL(file);
-              }}
+              >
+                <I size={16} />
+                {label}
+              </button>
+            ))}
+          </div>
+        </Field>
+        {item.artwork.kind === "icon" && (
+          <>
+            <Input
+              placeholder={t("Søk Lucide-ikoner…", "Search Lucide icons…")}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
             />
-          </label>
-          {item.artwork.value && (
-            <Button tone="danger" onClick={() => art({ value: "" })}>
-              <Trash2 size={16} />
-              {t("Fjern bilde", "Remove image")}
-            </Button>
-          )}
-          {error && <p className="negative">{error}</p>}
-        </>
-      )}
-      {["icon", "text"].includes(item.artwork.kind) && (
-        <div className="swatches">
-          {palette.map((color) => (
-            <button
-              type="button"
-              key={color}
-              style={{ background: color }}
-              aria-label={color}
-              aria-pressed={item.artwork.color === color}
-              onClick={() => art({ color })}
-            >
-              {item.artwork.color === color && <Check size={18} />}
-            </button>
-          ))}
+            <div className="icon-picker">
+              {Object.entries(iconMap)
+                .filter(([key]) => key.includes(query.toLowerCase()))
+                .map(([key, I]) => (
+                  <button
+                    type="button"
+                    title={key}
+                    aria-label={key}
+                    aria-pressed={item.artwork.value === key}
+                    key={key}
+                    onClick={() => art({ value: key })}
+                  >
+                    <I size={21} />
+                  </button>
+                ))}
+            </div>
+          </>
+        )}
+        {item.artwork.kind === "text" && (
+          <Input
+            maxLength={2}
+            placeholder="AB"
+            value={item.artwork.value}
+            onChange={(e) => art({ value: e.target.value })}
+          />
+        )}
+        {item.artwork.kind === "image" && (
+          <>
+            <label className="btn btn-secondary">
+              <Upload size={17} />
+              {t("Velg bilde", "Choose image")}
+              <input
+                hidden
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  if (file.size > 500000) {
+                    setError(t("Maks 500 kB i demo", "Max 500 kB in demo"));
+                    return;
+                  }
+                  const r = new FileReader();
+                  r.onload = () => {
+                    art({ value: String(r.result) });
+                    setError("");
+                  };
+                  r.readAsDataURL(file);
+                }}
+              />
+            </label>
+            {item.artwork.value && (
+              <Button tone="danger" onClick={() => art({ value: "" })}>
+                <Trash2 size={16} />
+                {t("Fjern bilde", "Remove image")}
+              </Button>
+            )}
+            {error && <p className="negative">{error}</p>}
+          </>
+        )}
+        {["icon", "text"].includes(item.artwork.kind) && (
+          <div className="swatches">
+            {palette.map((color) => (
+              <button
+                type="button"
+                key={color}
+                style={{ background: color }}
+                aria-label={color}
+                aria-pressed={item.artwork.color === color}
+                onClick={() => art({ color })}
+              >
+                {item.artwork.color === color && <Check size={18} />}
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="preview-art">
+          <ArtworkItem item={item} mode="both" />
         </div>
-      )}
-      <div className="preview-art">
-        <ArtworkItem item={item} mode="both" />
       </div>
       <div className="form-actions">
-        <Button onClick={close}>{t("Avbryt", "Cancel")}</Button>
+        <Button onClick={close}>
+          <X size={17} />
+          {t("Avbryt", "Cancel")}
+        </Button>
         <Button tone="primary" type="submit">
           <Check size={17} />
           {t("Lagre", "Save")}
@@ -3347,48 +3444,79 @@ function WidgetEditor({
   close: () => void;
 }) {
   const [selected, setSelected] = useState(initial);
+  const [order, setOrder] = useState(() => [
+    ...initial,
+    ...items.map((item) => item.id).filter((id) => !initial.includes(id)),
+  ]);
+  const move = (id: string, direction: -1 | 1) =>
+    setOrder((current) => {
+      const index = current.indexOf(id);
+      const target = index + direction;
+      if (index < 0 || target < 0 || target >= current.length) return current;
+      const next = [...current];
+      [next[index], next[target]] = [next[target]!, next[index]!];
+      return next;
+    });
+  const reset = () => {
+    const defaults = fixtures().preferences.widgets;
+    setSelected(defaults);
+    setOrder([
+      ...defaults,
+      ...items.map((item) => item.id).filter((id) => !defaults.includes(id)),
+    ]);
+  };
   return (
-    <div className="stack">
-      <Button onClick={() => setSelected(fixtures().preferences.widgets)}>
-        {t("Standardoppsett", "Default layout")}
-      </Button>
-      {[
-        ...selected,
-        ...items.map((i) => i.id).filter((id) => !selected.includes(id)),
-      ].map((id) => (
-        <div className="row" key={id}>
-          <label className="inline-check">
-            <input
-              type="checkbox"
-              checked={selected.includes(id)}
-              onChange={(e) =>
-                setSelected((s) =>
-                  e.target.checked ? [...s, id] : s.filter((x) => x !== id),
-                )
-              }
-            />
-            {items.find((i) => i.id === id)?.label}
-          </label>
-          <Button
-            disabled={selected.indexOf(id) <= 0}
-            className="icon-btn"
-            aria-label="Move up"
-            onClick={() =>
-              setSelected((s) => {
-                const n = [...s];
-                const i = n.indexOf(id);
-                [n[i - 1], n[i]] = [n[i]!, n[i - 1]!];
-                return n;
-              })
-            }
-          >
-            <Icons.ArrowUp size={16} />
-          </Button>
-        </div>
-      ))}
-      <div className="form-actions">
-        <Button onClick={close}>{t("Avbryt", "Cancel")}</Button>
-        <Button tone="primary" onClick={() => save(selected)}>
+    <div className="registration-form">
+      <div className="registration-fields registry-fields">
+        {order.map((id) => (
+          <div className="row" key={id}>
+            <label className="inline-check">
+              <input
+                type="checkbox"
+                checked={selected.includes(id)}
+                onChange={(e) =>
+                  setSelected((s) =>
+                    e.target.checked ? [...s, id] : s.filter((x) => x !== id),
+                  )
+                }
+              />
+              {items.find((i) => i.id === id)?.label}
+            </label>
+            <div className="widget-order-actions">
+              <Button
+                disabled={order.indexOf(id) === 0}
+                className="icon-btn"
+                aria-label={t("Flytt opp", "Move up")}
+                onClick={() => move(id, -1)}
+              >
+                <Icons.ArrowUp size={16} />
+              </Button>
+              <Button
+                disabled={order.indexOf(id) === order.length - 1}
+                className="icon-btn"
+                aria-label={t("Flytt ned", "Move down")}
+                onClick={() => move(id, 1)}
+              >
+                <Icons.ArrowDown size={16} />
+              </Button>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="form-actions widget-form-actions">
+        <Button className="reset-layout" onClick={reset}>
+          <Icons.RotateCcw size={17} />
+          {t("Standardoppsett", "Default layout")}
+        </Button>
+        <Button onClick={close}>
+          <X size={17} />
+          {t("Avbryt", "Cancel")}
+        </Button>
+        <Button
+          tone="primary"
+          onClick={() => save(order.filter((id) => selected.includes(id)))}
+        >
+          <Check size={17} />
           {t("Lagre", "Save")}
         </Button>
       </div>

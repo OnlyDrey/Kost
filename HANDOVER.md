@@ -18,6 +18,10 @@ pnpm check
 
 The demo is served at http://localhost:5173. Settings → Data & system → Reset demo restores fictional fixtures. The local storage is a development convenience and is not a backup or a secure persistence mechanism.
 
+## Frontend review refinements
+
+The product-owner feedback batch consolidates registration form layouts, dashboard reordering, category artwork, translated role names and mobile header navigation. Targeted validation passed: `pnpm typecheck`, `pnpm lint`, `pnpm exec vitest run apps/web/src/app.test.tsx` (6 tests), and `pnpm build`. Actual mobile/desktop browser acceptance remains pending. See the frontend handoff for the detailed changes.
+
 ## Read next
 
 - [Frontend handoff and acceptance evidence](docs/development/frontend-handoff.md) — exact scope, known gaps and AI instructions

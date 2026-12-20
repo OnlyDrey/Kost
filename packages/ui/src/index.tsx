@@ -76,11 +76,13 @@ export function Dialog({
   title,
   children,
   footer,
+  layout,
   onClose,
 }: {
   title: string;
   children: ReactNode;
   footer?: ReactNode;
+  layout?: "form" | "full";
   onClose: () => void;
 }) {
   const ref = useRef<HTMLElement>(null);
@@ -92,14 +94,18 @@ export function Dialog({
   }, []);
   return (
     <div
-      className="overlay"
+      className={layout ? "overlay overlay-form" : "overlay"}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <section
         ref={ref}
-        className="dialog"
+        className={
+          layout
+            ? "dialog dialog-form" + (layout === "full" ? " dialog-full" : "")
+            : "dialog"
+        }
         role="dialog"
         aria-modal="true"
         aria-label={title}

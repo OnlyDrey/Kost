@@ -47,3 +47,12 @@ Work exclusively on OnlyDrey/Kost branch v3.0.0. Read AGENTS.md and HANDOVER.md,
 
 First inspect the existing frontend, run targeted checks, and inventory the remaining WP-06 gaps against approved requirements. Preserve the approved D4/S5 artwork, Nordic Finance design, mobile navigation and register interactions. Do not treat illustrative local mock calculations as production accounting or scope filtering as authorization. Report gaps and propose a small dependency-ordered plan. Obtain explicit approval before changing financial decisions or beginning WP-07. Once approved, develop the NestJS/Prisma/SQLite backend as specified, enforce server-side permissions, audit history, exact monetary calculation, period snapshots, validated migrations and reproducible tests. Replace mock transport only as the real contracts are implemented. Do not release, publish images or merge branches without authorization. Keep docs and tests in sync. Use English source/docs and Norwegian/English UI resources.
 ```
+
+## Product-owner review refinements
+
+- Shared registration form layout: centered on desktop, bottom sheet on mobile for short forms, full-screen on mobile for longer forms. Keep headers and actions visible while the field body scrolls. Global quick actions and page actions open the same editor; cancellation preserves the route.
+- Dashboard widgets can be reordered in either direction, enabled/disabled and reset; changes are applied on Save. Category charts reuse configured register artwork and retain readable category labels.
+- Notifications belong in the global header; the month and economic scope share a context row on mobile. Do not duplicate notifications in the More menu.
+- Translate built-in role display names without changing their stable underlying identifiers. Use meaningful icons on action buttons, with leading icons for actions and trailing chevrons for forward navigation.
+- Registry display and search controls are separated on narrow screens. Preserve the four-item page size.
+- These refinements are frontend-only; they do not resolve any outstanding financial or permission rules. Validate the resulting layouts on narrow mobile and desktop screens before sign-off.
