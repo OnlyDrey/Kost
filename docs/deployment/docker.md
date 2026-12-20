@@ -1,0 +1,7 @@
+# Docker build and deployment (target)
+
+There is no runnable container in the foundation phase. Final verified commands and Compose examples will be added in WP-11. Users should ultimately be able to install a published image using Portainer-compatible Compose or Docker CLI without source code, Makefile, Dockerfile, node package managers or obligatory external services.
+
+Target: multi-stage build, non-root runtime, graceful shutdown, health check and version status, single instance of SQLite per protected persistent volume/bind mount, app serves web+API, no Docker socket or telemetry. Support AMD64 and ARM64 (Raspberry Pi arm64 after verification), GHCR/Docker Hub. Latest = stable release; exact versions, beta, alpha/RC as appropriate. Only publish from approved tagged CI build after tests, vulnerability scanning and user release approval. No automatic updates; notify available version, manual upgrade via Portainer.
+
+Technical deployment config via env (port, data/backup mount, secrets); app settings via UI (timezone, backup schedule/retention, job schedule/log level). Provide docs for source build/package, registry authentication and push, reproducible lockfile, container/health smoke, backup/restore and upgrade. Keep source build configs separate from consumer compose sample. External TLS/reverse proxy/VPN access administered outside Kost; ensure production session protection and secure configuration, no mandatory exposure to public internet. Do not claim ARM64 or iOS PWA installation validated before real testing.

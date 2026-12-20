@@ -1,0 +1,90 @@
+# Functional requirements
+
+Consolidated from requirement rounds 1–6G, rounds 7A/8A–8G, round 9 and subsequent prototype feedback. Later explicit answers supersede earlier ones. IDs are stable acceptance traceability keys. All listed requirements are target stable scope; backend-only functionality remains unimplemented during frontend development. See [business rules](business-rules.md) and [decision register](decision-register.md) for details.
+
+## Household, user and privacy
+
+| ID | Requirement |
+| --- | --- |
+| FR-001 | One household per deployment; create any number of participants (with or without login), private ownership and shared economic groups. Users may belong to several groups. Private objects private by default; explicitly share only allowed scope. |
+| FR-002 | Local username or email plus password, admin create or one-time manually shareable invitation, optional TOTP and recovery codes. Admin reset credentials via temporary token; secure CLI admin recovery, no mandatory email/SaaS. No public self-signup. |
+| FR-003 | Profile: display name, avatar, email, password, 2FA, theme, language, regional format, notifications, dashboard layout, current sessions; remembered trusted device, configurable duration, revoke sessions, login history. |
+| FR-004 | Administrator, Member, Viewer, Group Manager and custom roles. Combine grants except explicit deny wins. Rights per group/user/module/action/object/sensitive field/report/export; immediate enforcement. Default member sees own and explicitly granted groups only. |
+| FR-005 | Group membership/access editing, access request/approval by admin/authorized manager, optional expiry; display effective permissions and audit. Deactivated member retains historic own shares, payments and settlements only; no group-wide data thereafter. Preserve participant ID and historical names when user no longer has login. |
+| FR-006 | Admin no default private access. Re-authenticated reasoned time-limited private access (configurable, default 30 min); only access history informs affected user. Last administrator protected. Permanent deletion only after re-auth, repeated confirmation and preserved historical values; unused test account deletable, used participants archived. |
+| FR-007 | Role matrix, group memberships, effective rights, approval requests, active sessions, permission and security history. Aggregates, reports, search, exports and notifications never leak unauthorized data; disclose that results are visibility-scoped. |
+
+## Income and allocation
+
+| ID | Requirement |
+| --- | --- |
+| FR-010 | One employment per individual, gross annual or monthly fixed salary, flat tax rate, named fixed additions/deductions including union; expected net and optionally actual net payout. No itemized payslips, holiday pay, half tax or other income sources. |
+| FR-011 | Effective-dated salary, tax and component change history (reason, automatic percentage increase, old/new, actor). First salary applies backward before its first date subject to historical corrections. |
+| FR-012 | Versioned allocation rules at group default/category/individual expense/loan; priority explicit > category > group. Equal, agreed gross annual-income ratio, manual %, fixed amount, 100% one, weight, fixed + dynamic rest, combined rules; arbitrary participants. Salary changes update open month only, invalid dynamic basis blocks and permits explicit manual selection. |
+| FR-013 | In allocation UI show calculated share percentages and allocated amounts not private gross salary. Disclose indirect inference; group shares visible where authorized. Separate rest-debt and term-payment loan rules. Deterministic cent rounding, sum exact. |
+
+## Expense, recurrence and payment
+
+| ID | Requirement |
+| --- | --- |
+| FR-020 | Independent expense instances: name/description, amount, unknown/estimate/final, due date, group/private owner, category, vendor, rule, payment method, responsible payer separate from allocation participants; optional invoice lines sum to one total. |
+| FR-021 | Recurring templates for fixed/variable bills, subscriptions and loan-linked terms; independent one-off expenses. Create template from bill; duplicate. Weekly/bi-monthly/quarterly/half-yearly/yearly and arbitrary X days/weeks/months/years. Anchor day, start date, optional end/count, pause/deactivate. Generate once when opening period. |
+| FR-022 | Change template amount for open unpaid instance + future; paid existing instance unchanged unless explicitly edited. Preserve already generated instances when paused/stopped. Unknown final with manual expected amount; confirmed zero distinct. |
+| FR-023 | Due date determines period; record actual payment date. Payment statuses: unpaid, partial, paid, overdue, awaiting amount, expected, planned, canceled, with overpayment amount display. Allow multiple payers/payments; payment cannot silently create contribution. |
+| FR-024 | User-configured auto-mark paid at due date only with confirmed amount; manual otherwise. If final amount confirmed after due, require explicit manual confirmation. Reversal with history/reason, edit actual bill even paid and recompute status without removing payments. |
+| FR-025 | Expense filters/search/sort (due by default), details plus allocations/history/payments; bulk status actions respecting closed period and validation. Quick add, edit, duplicate, create template, date typing or picker. Full date visible. |
+
+## Subscriptions and registers
+
+| ID | Requirement |
+| --- | --- |
+| FR-030 | Subscription module linked to expense templates: vendor, name, owner, price history, billing interval, next renewal, binding, cancellation deadline, website, start/end; alerts before renewal/expiry, manual cancel. |
+| FR-031 | Shared reusable custom categories, vendors, payment methods, editable description visible only in register, configurable display text/visual/both. Payment method is presentation metadata only (eFaktura, AvtaleGiro, Vipps, card, bank transfer seed options). |
+| FR-032 | Artwork per register item: none, searchable Lucide icon with predefined background palette, up to two initials with palette, or uploaded optional image. Visual-only with missing artwork falls back to text; both uses standard fallback icon plus text. Edit/remove image, show preview, safe validation. |
+| FR-033 | Separate settings register pages with consistent tab navigation, four visible rows then scroll, local live search, matching count and clear, search all records incl. hidden rows; group and user lists share this reusable behavior. |
+
+## Contributions, settlement and month cycle
+
+| ID | Requirement |
+| --- | --- |
+| FR-040 | Record arbitrary actual contributions per participant/group/period; no bank accounts. Independently record payments on expenses. Show new share, previous balance, paid amount, still missing and recommended contribution; positive excess or negative deficit carries forward. |
+| FR-041 | Genuine peer debt only when a participant actually covered another share, not merely both participants underfunding. Indicate missing/unresolved group coverage when paid bills and contributions diverge or expense unpaid, allow explicit funding attribution (BR-OPEN-01). Show directional creditor/debtor and amount. Use Oppgjørssaldo / settlement balance; not Mellomværende. |
+| FR-042 | Multiple partial direct settlements, date, amount, from/to, group, description; update both balances, no new expense. Sender initiates -> pending receiver confirmation; receiver initiates -> automatically confirmed; authorized proxy with reason for non-login recipient. Group/action approval configurable for other actions. |
+| FR-043 | Carry surplus as individual credit against future month after own deficit reduced. Direct payment/adjustment, reduced/increased next contribution, multi-month repayment plan and reasoned manual balance adjustment. Separate group balances; no duplicate cash credit. |
+| FR-044 | One active open month, automatic new template instances, global month YYYY-MM and local override. Previous/next, month/year list; default active. Month workspace tabs overview, expenses, contributions, settlement, including expected/actual income, full bills, status, shares, previous/new balances. |
+| FR-045 | Manual close with consolidated warnings for unpaid/missing/unknown bills, missing contributions, pending/discrepant coverage; permit confirmation. Closed period read-only report + original snapshot. Late payments/final amounts as traceable corrections, preserve original report versions and propagate delta to active period. Admin-only historical re-open after re-auth, temporarily freeze current active month, audit reason. |
+
+## Debt, credit cards, refinanced and private loans
+
+| ID | Requirement |
+| --- | --- |
+| FR-050 | Loan types: mortgage, car, consumer, refinanced, student, credit card debt, private/interest-free; annuity, serial, interest free, interest only/deferral, standalone debt. Name/lender, ref, original/current principal, nominal/effective rate, scheduled term amount/fee, due day, start/end/remaining term, borrowers, allocation rules. |
+| FR-051 | Full term schedule principal, interest, fees, remaining; automatic monthly expense link, expected balance vs actual principal payments/corrections; full payment posts term principal once, partial payment records actual principal. |
+| FR-052 | Effective-dated rate and conditions history, separate actual principal correction and manual reconciliation. Extra repayment as linked separate expense with principal reduction and schedule update. Choose shorten term or change payment; defer periods with interest payments or accrued interest; auditable. |
+| FR-053 | Refinancing new independent loan, manually close old loans retaining history. Input shared and individual old debts, calculate new rule or manual rule, finance fees by allocation default override allowed. Prevent double counting. |
+| FR-054 | Credit card name/vendor/limit/due/rate/owner/rule; monthly invoice one variable expense, carried debt separate; track repayment without double-counting. |
+| FR-055 | Separate private money lent vs borrowed; external counterpart or registered participant, name/purpose, initial/remaining principal, optional agreed schedule, loan and due dates; planned and irregular actual transfers. Outgoing may be expense; incoming reduces receivable, not salary. |
+| FR-056 | Forecast debt full remaining schedule; show expected expenses, end dates and debt-free projection, no speculative simulation. General expense forecast default 12 max 60 months with explicit estimated variable values. |
+
+## Dashboard, reports, data and alerts
+
+| ID | Requirement |
+| --- | --- |
+| FR-060 | Separate personal dashboard and month workspace. Scope tabs/selector personal, household and permitted groups. KPI expected/actual net, total/shares, actual contributions, previous saldo, remaining contribution, total/share debt, unpaid and upcoming; each compact metric links to relevant filtered views. Components visibility/order customizable and reset; graph categories/shares/status/income vs expenses. |
+| FR-061 | Reports monthly/yearly, category, allocation per user, contributions, settlement, salary development, debt, subscription. Filter date range, group, participant, category, type, payment state; compare prior month, same last year, year/year or custom. Export CSV, xlsx, PDF, print; save/share report configuration without granting data access. |
+| FR-062 | Forecast upcoming expense timeline, end of commitments, monthly table and debt/expense charts; disclose partial/estimate data. Global search limited by authorized access, quick actions, filters, column sort/visibility/order/width/pin and saved table layouts, pagination/virtualization as needed. |
+| FR-063 | Central and detail audit with old/new values, UTC actor, reason where applicable for salary, tax, conditions, prices, allocation, expense, contributions/payments, balance, rights and all relevant changes. Archive over delete; static historical references; no direct history edits. |
+| FR-064 | Alerts upcoming due and overdue, fixed configurable lead days; subscription renewal deadline alerts, dashboard + in-app notification center, opt-in PWA push per device/type, deep link, no sensitive amounts. No separate security notifications; log security events. |
+| FR-065 | Own versioned import/export of financial objects (validated preview/atomic application), complete download backup and restore. No general import or Excel migration, bank integrations, budget module, expense receipt uploads, asset tracking, saving goals or simulations. |
+
+## UI, setup and system
+
+| ID | Requirement |
+| --- | --- |
+| FR-070 | Responsive desktop sidebar with visible submenu, mobile bottom Home/Month/+ /Expenses/More, expandable submenu (notification dismissal returns to More). Same navigation hierarchy, global period and scope controls with chevrons, search dialog top, quick theme switching. No duplicate scope selector in More. |
+| FR-071 | Global + compact contextual quick menu; concise detail panel or separate complex page/form, mobile full-screen complex or simple bottom sheet. Return to previous view with filters/scroll on save/dismiss. Primary payment first, secondary edit + trailing overflow menu. |
+| FR-072 | Personal profile/appearance, household/access, registers, data/system settings. Themes system/light/dark, contrast-tested personal accents, Inter served locally, regional preferences, Norwegian Bokmål/English, household displayed symbol kr/€/USD symbol/£ without conversion. Dedicated D4 branding and original S5 icon. |
+| FR-073 | Initial environment technical setup plus web wizard household/admin; tech config env, application config UI; timezone, backup schedule/retention, log level, jobs schedule, operational failure notification settings. Version check manual install, no auto-update. |
+| FR-074 | Docker healthcheck/health endpoint, operational system UI status last backup, background jobs, database, logs, version; backup daily/automatic before migration/critical operation, manual download, retention, password encryption optional, external persistent backup, UI/CLI restore with authentication/maintenance. |
+
+See [acceptance criteria](../testing/acceptance-criteria.md). Additional details and constraints in design, business rules and non-functional requirements.

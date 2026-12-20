@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 44 44">
+  <style>g{fill:#386c56}@media(prefers-color-scheme:dark){g{fill:#a9cbb9}}</style>
+  <g transform="translate(22 22)">
+    <path transform="translate(-16 -12.5)" d="M5 0H16A5 5 0 0 1 16 10H0V5A5 5 0 0 1 5 0Z"/>
+    <path transform="translate(-5 2.5)" d="M5 0H16A5 5 0 0 1 21 5V10H5A5 5 0 0 1 5 0Z"/>
+  </g>
+</svg>

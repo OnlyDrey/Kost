@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100">
+  <defs><clipPath id="original-s5"><rect width="100" height="100" rx="22"/></clipPath></defs>
+  <rect width="100" height="100" rx="22" fill="#202b26"/>
+  <g clip-path="url(#original-s5)">
+    <g transform="rotate(-42 50 50)">
+      <rect x="-25" y="-12" width="94" height="39" rx="16" fill="#3c5b4a"/>
+      <rect x="54" y="3" width="80" height="43" rx="17" fill="#33483d"/>
+      <rect x="-34" y="66" width="95" height="48" rx="21" fill="#2b4034"/>
+      <rect x="28" y="78" width="90" height="37" rx="17" fill="#466752"/>
+      <rect x="-25" y="-12" width="94" height="39" rx="16" fill="none" stroke="#a9cbb9" stroke-width=".6" opacity=".25"/>
+    </g>
+  </g>
+  <text x="50" y="50" dominant-baseline="central" text-anchor="middle" fill="#edf3ef" font-family="Inter, Arial, sans-serif" font-size="31" font-weight="700" letter-spacing="-1.3">Kost</text>
+</svg>
