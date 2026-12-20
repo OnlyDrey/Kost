@@ -1469,3 +1469,57 @@ th {
     grid-column: 1;
   }
 }
+
+/* Reuse the compact register layout inside the payment and notification panels,
+   including desktop side panels where the full-width table cannot fit. */
+.expense-row.expense-preview {
+  grid-template-columns: 34px minmax(0, 1fr) auto 17px;
+  grid-template-areas: "art name amount arrow" "art date status arrow";
+  gap: 5px 8px;
+  align-items: start;
+  min-height: 44px;
+}
+.expense-preview > .artwork-item {
+  grid-area: art;
+}
+.expense-preview > .expense-name {
+  grid-area: name;
+}
+.expense-preview > .expense-date {
+  grid-area: date;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  white-space: normal;
+  flex-wrap: wrap;
+}
+.expense-preview > .chip {
+  grid-area: status;
+  justify-self: end;
+}
+.expense-preview > .expense-amount {
+  grid-area: amount;
+}
+.expense-preview > svg:last-child {
+  grid-area: arrow;
+  align-self: center;
+}
+.expense-preview:focus-visible {
+  outline-offset: -2px;
+}
+@media (max-width: 350px) {
+  .expense-row.expense-preview {
+    grid-template-columns: 28px minmax(0, 1fr) auto 12px;
+    gap: 5px;
+  }
+}
+
+/* iOS Safari zooms on focus when editable controls use less than 16px.
+   Keep intentional pinch-to-zoom enabled in the viewport configuration. */
+@media (max-width: 760px), (hover: none) and (pointer: coarse) {
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}

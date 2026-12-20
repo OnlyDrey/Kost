@@ -117,4 +117,55 @@ describe("frontend shell", () => {
     expect(screen.getByText("Medlem")).toBeTruthy();
     expect(screen.getAllByText("Deltaker").length).toBeGreaterThan(0);
   });
+  it("shows shared expense artwork, full dates and amounts in the payment picker", () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Ny registrering" }));
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Betaling",
+      }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Velg utgift" });
+    const row = within(dialog).getByRole("button", { name: /Internett/ });
+    expect(row.classList.contains("expense-preview")).toBe(true);
+    expect(row.querySelector(".artwork-item .artwork svg")).toBeTruthy();
+    expect(within(row).getByText("Hjem Fiber")).toBeTruthy();
+    expect(within(row).getByText("2026-12-27")).toBeTruthy();
+    expect(within(row).getByText("749,00 kr")).toBeTruthy();
+    expect(
+      within(dialog).queryByRole("button", {
+        name: /Mobilabonnement|Strøm og nettleie/,
+      }),
+    ).toBeNull();
+    fireEvent.click(row);
+    const form = screen.getByRole("dialog", { name: "Registrer betaling" });
+    expect(
+      (
+        within(form).getByRole("spinbutton", {
+          name: "Beløp",
+        }) as HTMLInputElement
+      ).value,
+    ).toBe("749");
+    fireEvent.click(within(form).getByRole("button", { name: "Avbryt" }));
+  });
+  it("uses the same compact expense row in notifications, including estimated amounts", () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Varsler" }));
+    const dialog = screen.getByRole("dialog", { name: "Varsler" });
+    const row = within(dialog).getByRole("button", {
+      name: /Strøm og nettleie/,
+    });
+    expect(row.classList.contains("expense-preview")).toBe(true);
+    expect(row.querySelector(".artwork-item .artwork svg")).toBeTruthy();
+    expect(within(row).getByText("2026-12-22")).toBeTruthy();
+    expect(within(row).getByText("Estimert")).toBeTruthy();
+    expect(within(row).getByText(/2\s280,00 kr/)).toBeTruthy();
+    expect(
+      within(dialog).queryByRole("button", { name: /Mobilabonnement/ }),
+    ).toBeNull();
+    fireEvent.click(row);
+    expect(
+      screen.getByRole("dialog", { name: "Strøm og nettleie" }),
+    ).toBeTruthy();
+  });
 });

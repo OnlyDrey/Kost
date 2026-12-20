@@ -56,3 +56,5 @@ First inspect the existing frontend, run targeted checks, and inventory the rema
 - Translate built-in role display names without changing their stable underlying identifiers. Use meaningful icons on action buttons, with leading icons for actions and trailing chevrons for forward navigation.
 - Registry display and search controls are separated on narrow screens. Preserve the four-item page size.
 - These refinements are frontend-only; they do not resolve any outstanding financial or permission rules. Validate the resulting layouts on narrow mobile and desktop screens before sign-off.
+- The quick payment picker and notification panel reuse the expense register row, including category artwork, vendor display preferences, full ISO due date, status and remaining amount (estimated when the final amount is unknown). Payment selection excludes expenses without a confirmed outstanding balance.
+- Editable controls use at least 16px text on narrow or primary touch-pointer devices to prevent Safari's automatic focus zoom; intentional user zoom remains enabled. Verify on physical iOS Safari.

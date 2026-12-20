@@ -365,6 +365,15 @@ export function App() {
   const visibleExpenses = data.expenses.filter(
     (e) => e.period === period && groups.includes(e.group),
   );
+  const notifications = visibleExpenses
+    .filter(
+      (e) =>
+        !e.cancelled &&
+        (statusOf(e) === "overdue" ||
+          (e.due >= today && (e.amount === null || paidOf(e) < e.amount)) ||
+          (e.due < today && statusOf(e) === "partial")),
+    )
+    .sort((a, b) => a.due.localeCompare(b.due));
   const scoped = {
     ...data,
     expenses: data.expenses.filter((e) => groups.includes(e.group)),
@@ -548,26 +557,20 @@ export function App() {
   function addPayment(e?: Expense) {
     if (!open) return;
     if (!e) {
+      const payable = visibleExpenses
+        .filter(
+          (e) => e.amount !== null && !e.cancelled && paidOf(e) < e.amount,
+        )
+        .sort((a, b) => a.due.localeCompare(b.due));
       setModal({
         title: t("Velg utgift", "Choose expense"),
         body: (
-          <div className="stack">
-            {visibleExpenses
-              .filter(
-                (e) =>
-                  e.amount !== null && statusOf(e) !== "paid" && !e.cancelled,
-              )
-              .map((e) => (
-                <Button
-                  className="quick-destination"
-                  key={e.id}
-                  onClick={() => addPayment(e)}
-                >
-                  <ReceiptText size={18} />
-                  <span>{e.name}</span>
-                  <ChevronRight size={16} />
-                </Button>
-              ))}
+          <div className="expense-list">
+            {payable.map((e) =>
+              expenseRow(e, () => addPayment(e), "remaining"),
+            )}
+            {!payable.length &&
+              empty(t("Ingen utgifter å betale", "No expenses to pay"))}
           </div>
         ),
       });
@@ -1361,6 +1364,74 @@ export function App() {
       {label}
     </Button>
   );
+  function expenseRow(
+    e: Expense,
+    onClick: () => void,
+    mode: "share" | "remaining" = "share",
+  ) {
+    const category = data.categories.find((c) => c.id === e.category);
+    const total = amountOf(e);
+    const paid = paidOf(e);
+    const remaining = Math.max(0, total - paid);
+    let share = 0;
+    if (mode === "share") {
+      try {
+        share = expenseShares(e, data).emma ?? 0;
+      } catch {
+        /* Missing allocation basis in demo. */
+      }
+    }
+    return (
+      <button
+        type="button"
+        className={
+          "expense-row" + (mode === "remaining" ? " expense-preview" : "")
+        }
+        key={e.id}
+        onClick={onClick}
+      >
+        {category ? (
+          <ArtworkItem item={category} mode="image" forceIcon />
+        ) : (
+          <span className="artwork-item">
+            <span className="artwork">
+              <ReceiptText size={19} />
+            </span>
+          </span>
+        )}
+        <div className="expense-name">
+          <strong>{e.name}</strong>
+          <span className="muted">
+            <ArtworkItem
+              item={data.vendors.find((v) => v.id === e.vendor)}
+              mode={data.preferences.display.vendors}
+              compact
+            />
+          </span>
+        </div>
+        <div className="expense-date">
+          <span className="muted">{t("Forfall", "Due")}</span>
+          <span>{e.due}</span>
+        </div>
+        <Status expense={e} />
+        <div className="expense-amount">
+          <strong>{money(mode === "share" ? total : remaining)}</strong>
+          {mode === "share" ? (
+            <small>
+              {t("Min andel", "My share")}: {money(share)}
+            </small>
+          ) : e.amount === null ? (
+            <small>{t("Estimert", "Estimated")}</small>
+          ) : paid > 0 ? (
+            <small>
+              {t("Av", "Of")} {money(total)}
+            </small>
+          ) : null}
+        </div>
+        <ChevronRight size={17} />
+      </button>
+    );
+  }
   const listExpenses = () => {
     const items = visibleExpenses
       .filter(
@@ -1394,50 +1465,7 @@ export function App() {
             newButton(t("Ny utgift", "New expense"), () => editExpense())}
         </div>
         <div className="expense-list">
-          {items.map((e) => (
-            <button
-              className="expense-row"
-              key={e.id}
-              onClick={() => detail(e)}
-            >
-              <ArtworkItem
-                item={data.categories.find((c) => c.id === e.category)}
-                mode="image"
-                forceIcon
-              />
-              <div className="expense-name">
-                <strong>{e.name}</strong>
-                <span className="muted">
-                  <ArtworkItem
-                    item={data.vendors.find((v) => v.id === e.vendor)}
-                    mode={data.preferences.display.vendors}
-                    compact
-                  />
-                </span>
-              </div>
-              <div className="expense-date">
-                <span className="muted">{t("Forfall", "Due")}</span>
-                <span>{e.due}</span>
-              </div>
-              <Status expense={e} />
-              <div className="expense-amount">
-                <strong>{money(amountOf(e))}</strong>
-                <small>
-                  {t("Min andel", "My share")}:{" "}
-                  {money(
-                    (() => {
-                      try {
-                        return expenseShares(e, data).emma ?? 0;
-                      } catch {
-                        return 0;
-                      }
-                    })(),
-                  )}
-                </small>
-              </div>
-              <ChevronRight size={17} />
-            </button>
-          ))}
+          {items.map((e) => expenseRow(e, () => detail(e)))}
           {!items.length &&
             empty(t("Ingen utgifter funnet", "No expenses found"))}
         </div>
@@ -2949,29 +2977,21 @@ export function App() {
           title={t("Varsler", "Notifications")}
           onClose={() => setNotice(false)}
         >
-          {visibleExpenses
-            .filter(
-              (e) =>
-                statusOf(e) === "overdue" ||
-                (e.due >= today && statusOf(e) !== "paid"),
-            )
-            .map((e) => (
-              <button
-                className="plain-row"
-                key={e.id}
-                onClick={() => {
+          <div className="expense-list">
+            {notifications.map((e) =>
+              expenseRow(
+                e,
+                () => {
                   setNotice(false);
                   setMore(false);
                   detail(e);
-                }}
-              >
-                <span>
-                  {e.name}
-                  <small>{e.due}</small>
-                </span>
-                <ChevronRight size={16} />
-              </button>
-            ))}
+                },
+                "remaining",
+              ),
+            )}
+            {!notifications.length &&
+              empty(t("Ingen varsler", "No notifications"))}
+          </div>
         </Dialog>
       )}
       {modal && (
