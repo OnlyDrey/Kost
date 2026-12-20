@@ -1,0 +1,49 @@
+# WP-06 frontend review and Antigravity handoff
+
+## Status
+
+The first executable v3 frontend is ready for local inspection. It is not a finished, accepted frontend or a release. WP-01 tooling, WP-02 design shell, WP-03 core screens, WP-04 shared-finance screens and WP-05 support screens have initial implementations. WP-06 has reached the review checkpoint; the product owner and browser/device acceptance are pending. Do not advance to WP-07 until the product owner authorizes it.
+
+## Implementation map
+
+| Area | Location |
+| --- | --- |
+| React shell, route/hash navigation and initial feature views | apps/web/src/App.tsx |
+| Shared control primitives | packages/ui/src/index.tsx |
+| Responsive theme/component tokens | apps/web/src/styles.css |
+| Demo contracts | packages/contracts/src/index.ts |
+| Pure calculation examples | packages/domain/src/index.ts |
+| Mock data and mutation boundary | packages/mock-api/src/index.ts |
+| Approved exact app and brand assets | assets/branding and apps/web/public/branding |
+| Automated checks | .github/workflows/frontend.yml |
+
+The mock API is synchronous and deliberately small; the actual asynchronous REST contract must be designed around the approved API plan, not inferred from the mock implementation. Use static fixture identifiers for readability; production uses UUIDs. All dates are fictional, with reference date 2026-12-20. The demo uses safe integer minor units; actual server contracts and decimal operations need comprehensive audit.
+
+## Review matrix
+
+| Work package | Implemented examples | Remaining work before full acceptance |
+| --- | --- | --- |
+| WP-01 | pnpm workspace, lockfile, strict TS, lint, build, tests, CI | dependency/security/release CI, API schema and module boundary checks |
+| WP-02 | approved brand asset, local Inter, accent, light/dark/system, responsive shell, mobile central plus, tabs, shared primitives, manual date entry, English/Norwegian controls | complete locale dictionaries (some fictional labels and history remain English/Norwegian), component catalog, formal accessibility tests, real device QA |
+| WP-03 | dynamic summary, custom widgets, expense editing/duplicate/template, payment/reversal, group/period, rules, salary edit, expected vs final amounts | complete recurring configuration and automatic processing, invoice line editor, payroll components/history/effective dates and actual pay, reports with full filters, comprehensive form validation; no financial engine claim |
+| WP-04 | contributions separated from invoice payments, illustrative peer settlement, partial settlements, closed-period lock and captured allocation, loan cards/term plan, private lending split, illustrative refinance inputs | formal carry-forward and pooled funding, authorization/approval, reconciliation and final correction flows, complete loan payment and principal engine, separate refinancing allocation persistence, extra repayment and rate history |
+| WP-05 | register editor, searchable four-row pages, group and participant editing, artwork icons/initials/image, JSON demo import/export, CSV, monthly report, notices | complete Lucide icon catalog, data validation/import security, matrix/access workflows, all reports/exports, actual notifications and backups |
+| WP-06 | targeted unit/mock/component tests and written handoff | desktop/mobile screenshot verification, Safari/iOS, responsive visual sign-off, broad E2E and accessibility acceptance |
+
+Explicitly unresolved rules remain in the decision register. The peer matching and loan/refinance calculations are limited illustrations. The sample amounts are not a source of truth for accounting. Historical snapshot/correction and loan/payment workflows are incomplete. The demo has no real authentication/authorization; even the scope selector is a display filter, not a security boundary. Do not use real data.
+
+The current App.tsx is a large initial feature assembly; split into dedicated feature modules with typed view models, shared forms and route-level tests before adding substantial backend integration. The initial translations use a two-language helper; move strings to locale resources during that refactor. This is a documented implementation deviation, not a change to product requirements.
+
+## Verification and commands
+
+Run `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm build`. Targeted domain, mock and component tests cover cent allocation, matching deficits/surpluses, anchored dates, zero/unknown, one open period, closed expense edits, dashboard debt and basic navigation/theme/expense details.
+
+Browser rendering is not verified in the execution environment: Chromium's executable is absent and Vite's all-interface bind encountered a host network-interface enumeration error. The app typechecks, builds and renders in jsdom. Perform desktop and mobile review locally, including 320/390/768/1440px, before declaring WP-06 passed. No physical iOS or Safari validation has occurred.
+
+## Antigravity starting prompt
+
+```text
+Work exclusively on OnlyDrey/Kost branch v3.0.0. Read AGENTS.md and HANDOVER.md, then docs/development/frontend-handoff.md, the requirements, decision register, architecture, API plan and acceptance criteria. The v3 branch is independent; never merge or import old code wholesale.
+
+First inspect the existing frontend, run targeted checks, and inventory the remaining WP-06 gaps against approved requirements. Preserve the approved D4/S5 artwork, Nordic Finance design, mobile navigation and register interactions. Do not treat illustrative local mock calculations as production accounting or scope filtering as authorization. Report gaps and propose a small dependency-ordered plan. Obtain explicit approval before changing financial decisions or beginning WP-07. Once approved, develop the NestJS/Prisma/SQLite backend as specified, enforce server-side permissions, audit history, exact monetary calculation, period snapshots, validated migrations and reproducible tests. Replace mock transport only as the real contracts are implemented. Do not release, publish images or merge branches without authorization. Keep docs and tests in sync. Use English source/docs and Norwegian/English UI resources.
+```

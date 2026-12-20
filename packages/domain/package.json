@@ -1,0 +1,11 @@
+{
+  "name": "@kost/domain",
+  "private": true,
+  "version": "3.0.0-alpha.1",
+  "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "@kost/contracts": "workspace:*",
+    "decimal.js": "10.6.0"
+  }
+}

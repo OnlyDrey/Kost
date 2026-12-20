@@ -1,0 +1,3463 @@
+import { useState, useEffect, type ReactNode } from "react";
+import * as Icons from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import { Button, Card, Input, Field, Chip, Dialog } from "@kost/ui";
+import { createMockApi, uid, fixtures } from "@kost/mock-api";
+import {
+  allocate,
+  amountOf,
+  paidOf,
+  statusOf,
+  expenseShares,
+  periodSummary,
+  illustrativeDebts,
+  expectedNet,
+  schedule,
+  nextPeriod,
+} from "@kost/domain";
+import type {
+  Data,
+  Command,
+  Expense,
+  RegistryType,
+  RegistryItem,
+  Preferences,
+  Contribution,
+  Loan,
+  Template,
+  Person,
+  Rule,
+  Group,
+  PrivateLoan,
+  CreditCard,
+} from "@kost/contracts";
+import "@fontsource/inter/latin-400.css";
+import "@fontsource/inter/latin-500.css";
+import "@fontsource/inter/latin-600.css";
+import "@fontsource/inter/latin-700.css";
+import "./styles.css";
+const {
+  LayoutDashboard,
+  CalendarDays,
+  ReceiptText,
+  Wallet,
+  Landmark,
+  ArrowLeftRight,
+  ChartNoAxesCombined,
+  Settings,
+  FolderOpen,
+  Plus,
+  Search,
+  Sun,
+  Moon,
+  Monitor,
+  ChevronDown,
+  ChevronRight,
+  Menu,
+  X,
+  Check,
+  MoreHorizontal,
+  Pencil,
+  Repeat2,
+  Users,
+  Shield,
+  History,
+  Download,
+  Upload,
+  Bell,
+  ArrowUpRight,
+  ArrowDownLeft,
+  Briefcase,
+  CreditCard,
+  SlidersHorizontal,
+  Trash2,
+  Image,
+  Type,
+  Shapes,
+  PanelLeftClose,
+  PanelLeftOpen,
+} = Icons;
+const api = createMockApi(
+  typeof window !== "undefined" ? window.localStorage : undefined,
+);
+const today = "2026-12-20";
+const registryLabels = {
+  categories: ["Kategorier", "Categories"],
+  vendors: ["Leverandører", "Vendors"],
+  methods: ["Betalingsmåter", "Payment methods"],
+} as const;
+const nav = [
+  { id: "home", nb: "Hjem", en: "Home", icon: LayoutDashboard, tabs: [] },
+  {
+    id: "month",
+    nb: "Måned",
+    en: "Month",
+    icon: CalendarDays,
+    tabs: [
+      ["overview", "Oversikt", "Overview", LayoutDashboard],
+      ["expenses", "Utgifter", "Expenses", ReceiptText],
+      ["contributions", "Innbetalinger", "Contributions", Wallet],
+      ["settlement", "Oppgjør", "Settlements", ArrowLeftRight],
+    ],
+  },
+  {
+    id: "expenses",
+    nb: "Utgifter",
+    en: "Expenses",
+    icon: ReceiptText,
+    tabs: [
+      ["list", "Utgiftsregister", "Expense register", ReceiptText],
+      ["templates", "Faste utgifter", "Recurring expenses", Repeat2],
+      ["subscriptions", "Abonnementer", "Subscriptions", CalendarDays],
+      ["rules", "Fordelingsregler", "Allocation rules", Users],
+    ],
+  },
+  {
+    id: "income",
+    nb: "Lønn",
+    en: "Income",
+    icon: Briefcase,
+    tabs: [
+      ["salary", "Lønn", "Salary", Wallet],
+      ["history", "Lønnshistorikk", "Salary history", History],
+    ],
+  },
+  {
+    id: "loans",
+    nb: "Lån og gjeld",
+    en: "Loans & debt",
+    icon: Landmark,
+    tabs: [
+      ["loans", "Lån", "Loans", Landmark],
+      ["cards", "Kredittkort", "Credit cards", CreditCard],
+      ["private", "Private lån", "Private loans", Users],
+      ["refinance", "Refinansiering", "Refinancing", ArrowLeftRight],
+      ["forecast", "Gjeldsutvikling", "Debt development", ChartNoAxesCombined],
+    ],
+  },
+  {
+    id: "settlements",
+    nb: "Oppgjør",
+    en: "Settlements",
+    icon: ArrowLeftRight,
+    tabs: [
+      ["contributions", "Innbetalinger", "Contributions", Wallet],
+      ["settlement", "Oppgjør", "Settlements", ArrowLeftRight],
+      ["history", "Historikk", "History", History],
+    ],
+  },
+  {
+    id: "reports",
+    nb: "Rapporter",
+    en: "Reports",
+    icon: ChartNoAxesCombined,
+    tabs: [
+      ["report", "Rapporter", "Reports", ChartNoAxesCombined],
+      ["forecast", "Prognoser", "Forecasts", CalendarDays],
+      ["history", "Historikk", "History", History],
+    ],
+  },
+  {
+    id: "settings",
+    nb: "Innstillinger",
+    en: "Settings",
+    icon: Settings,
+    tabs: [
+      ["profile", "Profil og utseende", "Profile & appearance", Users],
+      ["household", "Husholdning og tilgang", "Household & access", Shield],
+      ["registers", "Registre", "Registers", FolderOpen],
+      ["system", "Data og system", "Data & system", Settings],
+    ],
+  },
+] as const;
+const iconMap: Record<string, LucideIcon> = {
+  house: Icons.House,
+  car: Icons.Car,
+  users: Users,
+  shield: Shield,
+  "shield-check": Icons.ShieldCheck,
+  "shopping-basket": Icons.ShoppingBasket,
+  "shopping-cart": Icons.ShoppingCart,
+  repeat: Repeat2,
+  landmark: Landmark,
+  smartphone: Icons.Smartphone,
+  sun: Sun,
+  zap: Icons.Zap,
+  wifi: Icons.Wifi,
+  receipt: ReceiptText,
+  "credit-card": CreditCard,
+  heart: Icons.Heart,
+  coffee: Icons.Coffee,
+  music: Icons.Music,
+  plane: Icons.Plane,
+  train: Icons.Train,
+  gift: Icons.Gift,
+  book: Icons.Book,
+  globe: Icons.Globe,
+  bike: Icons.Bike,
+  briefcase: Briefcase,
+  wallet: Wallet,
+  plug: Icons.Plug,
+  droplet: Icons.Droplet,
+  star: Icons.Star,
+  home: Icons.House,
+  phone: Icons.Phone,
+  building: Icons.Building2,
+  "shopping-bag": Icons.ShoppingBag,
+  circle: Icons.Circle,
+  film: Icons.Film,
+  gamepad: Icons.Gamepad2,
+  truck: Icons.Truck,
+  laptop: Icons.Laptop,
+  leaf: Icons.Leaf,
+  "paw-print": Icons.PawPrint,
+  "graduation-cap": Icons.GraduationCap,
+};
+const palette = [
+  "#356953",
+  "#42698f",
+  "#7662a6",
+  "#a65d46",
+  "#a58036",
+  "#596c78",
+  "#a54e68",
+  "#367b83",
+];
+const statusLabels: Record<string, [string, string]> = {
+  paid: ["Betalt", "Paid"],
+  partial: ["Delbetalt", "Part paid"],
+  overpaid: ["Overbetalt", "Overpaid"],
+  unpaid: ["Ubetalt", "Unpaid"],
+  overdue: ["Forfalt", "Overdue"],
+  expected: ["Forventet", "Expected"],
+  cancelled: ["Kansellert", "Cancelled"],
+};
+type FormField = {
+  key: string;
+  label: string;
+  type?: "number" | "amount" | "date" | "select" | "textarea" | "checkbox";
+  options?: { value: string; label: string }[];
+};
+type Modal = { title: string; body: ReactNode; footer?: ReactNode };
+const getRoute = () => {
+  const [page = "home", tab = ""] = location.hash
+    .replace(/^#\/?/, "")
+    .split("/");
+  return { page: nav.some((n) => n.id === page) ? page : "home", tab };
+};
+export function App() {
+  const [data, setData] = useState<Data>(() => api.read());
+  const [route, setRoute] = useState(getRoute);
+  const [period, setPeriod] = useState(
+    () =>
+      data.periods.find((p) => p.status === "open")?.id ??
+      data.periods.at(-1)?.id ??
+      "2026-12",
+  );
+  const [scope, setScope] = useState("mine");
+  const [modal, setModal] = useState<Modal | null>(null);
+  const [toast, setToast] = useState("");
+  const [more, setMore] = useState(false);
+  const [newOpen, setNewOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState("all");
+  const [reg, setReg] = useState<RegistryType>("categories");
+  const [collapsed, setCollapsed] = useState(false);
+  const [expanded, setExpanded] = useState<string[]>([]);
+  const [notice, setNotice] = useState(false);
+  const en = data.preferences.language === "en";
+  const t = (nb: string, enText: string) => (en ? enText : nb);
+  const fmt = (a: number, dec = 2) =>
+    new Intl.NumberFormat(en ? "en-GB" : "nb-NO", {
+      minimumFractionDigits: dec,
+      maximumFractionDigits: dec,
+    }).format(a / 100);
+  const money = (a: number, dec = 2) =>
+    data.preferences.currency === "kr"
+      ? fmt(a, dec) + " kr"
+      : data.preferences.currency + fmt(a, dec);
+  const person = (id: string) =>
+    data.people.find((p) => p.id === id)?.name ?? id;
+  const groupName = (id: string) =>
+    data.groups.find((g) => g.id === id)?.name ?? id;
+  const page = nav.find((n) => n.id === route.page) ?? nav[0];
+  const tab =
+    page.tabs.find((x) => x[0] === route.tab)?.[0] ?? page.tabs[0]?.[0] ?? "";
+  const open = data.periods.find((p) => p.id === period)?.status === "open";
+  const navigate = (p: string, s = "") => {
+    location.hash = "/" + p + (s ? "/" + s : "");
+    setRoute({ page: p, tab: s });
+    setMore(false);
+    setNewOpen(false);
+    setQuery("");
+    setFilter("all");
+    window.scrollTo(0, 0);
+  };
+  useEffect(() => {
+    const listener = () => setRoute(getRoute());
+    window.addEventListener("hashchange", listener);
+    return () => window.removeEventListener("hashchange", listener);
+  }, []);
+  useEffect(() => {
+    const apply = () => {
+      document.documentElement.dataset.theme =
+        data.preferences.theme === "system"
+          ? matchMedia("(prefers-color-scheme: dark)").matches
+            ? "dark"
+            : "light"
+          : data.preferences.theme;
+      document.documentElement.style.setProperty(
+        "--accent",
+        data.preferences.accent,
+      );
+      document.documentElement.lang = data.preferences.language;
+    };
+    apply();
+    const m = matchMedia("(prefers-color-scheme: dark)");
+    m.addEventListener("change", apply);
+    return () => m.removeEventListener("change", apply);
+  }, [data.preferences]);
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(""), 4000);
+    return () => clearTimeout(timer);
+  }, [toast]);
+  const run = (c: Command, close = true) => {
+    try {
+      setData(api.execute(c));
+      if (close) setModal(null);
+      setToast(t("Endring lagret", "Changes saved"));
+      return true;
+    } catch (e) {
+      setToast(e instanceof Error ? e.message : String(e));
+      return false;
+    }
+  };
+  const prefs = (value: Partial<Preferences>) =>
+    run(
+      { type: "preferences", value: { ...data.preferences, ...value } },
+      false,
+    );
+  const groups =
+    scope === "mine"
+      ? data.groups.filter((g) => g.members.includes("emma")).map((g) => g.id)
+      : scope === "all"
+        ? data.groups
+            .filter((g) => !g.private || g.members.includes("emma"))
+            .map((g) => g.id)
+        : [scope];
+  const visibleExpenses = data.expenses.filter(
+    (e) => e.period === period && groups.includes(e.group),
+  );
+  const scoped = {
+    ...data,
+    expenses: data.expenses.filter((e) => groups.includes(e.group)),
+    contributions: data.contributions.filter((c) => groups.includes(c.group)),
+  };
+  const summary = periodSummary(scoped, period);
+  const shared = periodSummary(
+    data,
+    period,
+    scope !== "mine" && scope !== "all" ? scope : "house",
+  );
+  const debts = illustrativeDebts(shared.balances)
+    .map((d) => ({
+      ...d,
+      amount: Math.max(
+        0,
+        d.amount -
+          data.settlements
+            .filter(
+              (s) =>
+                s.period === period &&
+                s.from === d.from &&
+                s.to === d.to &&
+                s.group ===
+                  (scope === "mine" || scope === "all" ? "house" : scope) &&
+                s.approved,
+            )
+            .reduce((sum, s) => sum + s.amount, 0),
+      ),
+    }))
+    .filter((d) => d.amount > 0);
+  const opts = (list: { id: string; name: string }[]) =>
+    list.map((x) => ({ value: x.id, label: x.name }));
+  const options = {
+    group: opts(data.groups.filter((g) => groups.includes(g.id))),
+    category: opts(data.categories),
+    vendor: opts(data.vendors),
+    method: opts(data.methods),
+    rule: opts(data.rules),
+    person: opts(data.people.filter((p) => p.active)),
+  };
+  const moneyInput = (v: number | null) => (v === null ? "" : String(v / 100));
+  function edit(
+    title: string,
+    fields: FormField[],
+    initial: Record<string, unknown>,
+    save: (form: Record<string, string | boolean>) => void,
+  ) {
+    setModal({
+      title,
+      body: (
+        <Editor
+          fields={fields}
+          initial={Object.fromEntries(
+            fields.map((f) => [
+              f.key,
+              f.type === "checkbox"
+                ? Boolean(initial[f.key])
+                : String(initial[f.key] ?? ""),
+            ]),
+          )}
+          save={save}
+          close={() => setModal(null)}
+          t={t}
+        />
+      ),
+    });
+  }
+  const val = (f: Record<string, string | boolean>, key: string) =>
+    String(f[key] ?? "");
+  const cent = (f: Record<string, string | boolean>, key: string) =>
+    Math.round(Number(val(f, key).replace(",", ".")) * 100);
+  const field = (
+    key: string,
+    label: string,
+    type?: FormField["type"],
+    options?: FormField["options"],
+  ): FormField => ({ key, label, type, options });
+  const commonFields = [
+    field("name", t("Navn", "Name")),
+    field("group", t("Gruppe", "Group"), "select", options.group),
+    field("category", t("Kategori", "Category"), "select", options.category),
+    field("vendor", t("Leverandør", "Vendor"), "select", options.vendor),
+    field(
+      "method",
+      t("Betalingsmåte", "Payment method"),
+      "select",
+      options.method,
+    ),
+    field("rule", t("Fordeling", "Allocation"), "select", options.rule),
+  ];
+  function editExpense(e?: Expense) {
+    if (!open) {
+      setToast(t("Perioden er lukket", "Period is closed"));
+      return;
+    }
+    const def = e ?? {
+      id: uid(),
+      name: "",
+      group: options.group[0]?.value ?? "house",
+      category: "home",
+      vendor: "bank",
+      method: "invoice",
+      rule: "income",
+      amount: null,
+      expected: 0,
+      due: period + "-20",
+      period,
+      description: "",
+      auto: false,
+      payments: [],
+      lines: [],
+    };
+    edit(
+      t(e ? "Rediger utgift" : "Ny utgift", e ? "Edit expense" : "New expense"),
+      [
+        ...commonFields,
+        field(
+          "amount",
+          t("Endelig beløp (tomt = ukjent)", "Final amount (blank = unknown)"),
+          "amount",
+        ),
+        field("expected", t("Forventet beløp", "Expected amount"), "amount"),
+        field(
+          "due",
+          t("Forfall (YYYY-MM-DD)", "Due date (YYYY-MM-DD)"),
+          "date",
+        ),
+        field("description", t("Beskrivelse", "Description"), "textarea"),
+        field(
+          "auto",
+          t("Automatisk betaling (demo)", "Automatic payment (demo)"),
+          "checkbox",
+        ),
+      ],
+      {
+        ...def,
+        amount: moneyInput(def.amount),
+        expected: moneyInput(def.expected),
+      },
+      (f) => {
+        const due = val(f, "due");
+        if (!due.startsWith(period)) {
+          setToast(
+            t(
+              "Forfall må være i valgt periode",
+              "Due date must belong to selected period",
+            ),
+          );
+          return;
+        }
+        run({
+          type: "save",
+          collection: "expenses",
+          item: {
+            ...def,
+            name: val(f, "name"),
+            group: val(f, "group"),
+            category: val(f, "category"),
+            vendor: val(f, "vendor"),
+            method: val(f, "method"),
+            rule: val(f, "rule"),
+            amount: val(f, "amount") === "" ? null : cent(f, "amount"),
+            expected: cent(f, "expected"),
+            due,
+            description: val(f, "description"),
+            auto: Boolean(f.auto),
+          },
+        });
+      },
+    );
+  }
+  function addPayment(e?: Expense) {
+    if (!open) return;
+    if (!e) {
+      setModal({
+        title: t("Velg utgift", "Choose expense"),
+        body: (
+          <div className="stack">
+            {visibleExpenses
+              .filter((e) => e.amount !== null && statusOf(e) !== "paid")
+              .map((e) => (
+                <Button key={e.id} onClick={() => addPayment(e)}>
+                  {e.name}
+                  <ChevronRight size={16} />
+                </Button>
+              ))}
+          </div>
+        ),
+      });
+      return;
+    }
+    edit(
+      t("Registrer betaling", "Record payment"),
+      [
+        field("amount", t("Beløp", "Amount"), "amount"),
+        field("date", t("Betalingsdato", "Payment date"), "date"),
+        field("payer", t("Betaler", "Payer"), "select", options.person),
+      ],
+      {
+        amount: moneyInput(Math.max(0, amountOf(e) - paidOf(e))),
+        date: today,
+        payer: "emma",
+      },
+      (f) => {
+        if (cent(f, "amount") <= 0)
+          return setToast(
+            t("Beløpet må være positivt", "Amount must be positive"),
+          );
+        run({
+          type: "save",
+          collection: "expenses",
+          item: {
+            ...e,
+            payments: [
+              ...e.payments,
+              {
+                id: uid(),
+                amount: cent(f, "amount"),
+                date: val(f, "date"),
+                payer: val(f, "payer"),
+              },
+            ],
+          },
+        });
+      },
+    );
+  }
+  function detail(e: Expense) {
+    let shares: Record<string, number> = {};
+    try {
+      shares = expenseShares(e, data);
+    } catch {
+      /* unresolved */
+    }
+    setModal({
+      title: e.name,
+      body: (
+        <div className="stack">
+          <div className="detail-total">
+            <Status expense={e} />
+            <h2>{money(amountOf(e))}</h2>
+          </div>
+          <Line label={t("Betalt", "Paid")} value={money(paidOf(e))} />
+          <Line
+            label={t("Gjenstår", "Remaining")}
+            value={money(Math.max(0, amountOf(e) - paidOf(e)))}
+          />
+          <Line label={t("Forfall", "Due")} value={e.due} />
+          <Line
+            label={t("Betalingsmåte", "Payment method")}
+            value={
+              <ArtworkItem
+                item={data.methods.find((x) => x.id === e.method)}
+                mode={data.preferences.display.methods}
+              />
+            }
+          />
+          <h3>{t("Fordeling", "Allocation")}</h3>
+          {Object.entries(shares).map(([id, a]) => (
+            <Line key={id} label={person(id)} value={money(a)} />
+          ))}
+          <h3>{t("Betalingshistorikk", "Payment history")}</h3>
+          {e.payments.length === 0 && (
+            <p className="muted">{t("Ingen betalinger", "No payments")}</p>
+          )}
+          {e.payments.map((p) => (
+            <div className="row" key={p.id}>
+              <div>
+                <strong>{money(p.amount)}</strong>
+                <div className="muted">
+                  {p.date} · {person(p.payer)}{" "}
+                  {p.reversed && t("· Reversert", "· Reversed")}
+                </div>
+              </div>
+              {!p.reversed && open && (
+                <Button
+                  tone="danger"
+                  onClick={() => {
+                    if (confirm(t("Reverser betaling?", "Reverse payment?")))
+                      run({
+                        type: "save",
+                        collection: "expenses",
+                        item: {
+                          ...e,
+                          payments: e.payments.map((x) =>
+                            x.id === p.id ? { ...x, reversed: true } : x,
+                          ),
+                        },
+                      });
+                  }}
+                >
+                  <History size={16} />
+                  {t("Reverser", "Reverse")}
+                </Button>
+              )}
+            </div>
+          ))}
+          {e.description && <p>{e.description}</p>}
+        </div>
+      ),
+      footer: (
+        <>
+          {open && (
+            <>
+              <Button tone="primary" onClick={() => addPayment(e)}>
+                <Check size={17} />
+                {t("Betal", "Pay")}
+              </Button>
+              <Button onClick={() => editExpense(e)}>
+                <Pencil size={17} />
+                {t("Rediger", "Edit")}
+              </Button>
+              <Button
+                className="icon-btn"
+                aria-label={t("Flere handlinger", "More actions")}
+                onClick={() =>
+                  setModal({
+                    title: t("Flere handlinger", "More actions"),
+                    body: (
+                      <div className="stack">
+                        <Button
+                          onClick={() =>
+                            editExpense({
+                              ...e,
+                              id: uid(),
+                              name: e.name + " – " + t("kopi", "copy"),
+                              payments: [],
+                            })
+                          }
+                        >
+                          {t("Dupliser", "Duplicate")}
+                        </Button>
+                        <Button
+                          onClick={() =>
+                            editTemplate({
+                              id: uid(),
+                              name: e.name,
+                              group: e.group,
+                              category: e.category,
+                              vendor: e.vendor,
+                              method: e.method,
+                              rule: e.rule,
+                              amount: amountOf(e),
+                              day: Number(e.due.slice(-2)),
+                              interval: 1,
+                              active: true,
+                              description: e.description,
+                              subscription: false,
+                              renewal: e.due,
+                            })
+                          }
+                        >
+                          {t("Lag mal", "Create template")}
+                        </Button>
+                        <Button
+                          tone="danger"
+                          onClick={() => {
+                            if (
+                              confirm(
+                                t("Kanseller utgiften?", "Cancel expense?"),
+                              )
+                            )
+                              run({
+                                type: "save",
+                                collection: "expenses",
+                                item: { ...e, cancelled: true },
+                              });
+                          }}
+                        >
+                          {t("Kanseller", "Cancel")}
+                        </Button>
+                      </div>
+                    ),
+                  })
+                }
+              >
+                <MoreHorizontal size={20} />
+              </Button>
+            </>
+          )}
+        </>
+      ),
+    });
+  }
+  function Status({ expense: e }: { expense: Expense }) {
+    const status = statusOf(e);
+    const labels = statusLabels[status]!;
+    return (
+      <Chip
+        tone={
+          status === "paid"
+            ? "success"
+            : status === "overdue"
+              ? "danger"
+              : ["partial", "expected", "overpaid"].includes(status)
+                ? "warning"
+                : "neutral"
+        }
+      >
+        {status === "paid" && <Check size={13} />} {labels[en ? 1 : 0]}
+      </Chip>
+    );
+  }
+  function editTemplate(existing?: Template, subscription = false) {
+    const a = existing ?? {
+      id: uid(),
+      name: "",
+      group: options.group[0]?.value ?? "house",
+      category: "home",
+      vendor: "bank",
+      method: "invoice",
+      rule: "income",
+      amount: 0,
+      day: 1,
+      interval: 1,
+      active: true,
+      description: "",
+      subscription,
+      renewal: today,
+    };
+    edit(
+      t("Utgiftsmal", "Expense template"),
+      [
+        ...commonFields,
+        field("amount", t("Beløp", "Amount"), "amount"),
+        field("day", t("Forfallsdag", "Due day"), "number"),
+        field(
+          "interval",
+          t("Intervall i måneder", "Interval in months"),
+          "number",
+        ),
+        field("renewal", t("Fornyelse", "Renewal"), "date"),
+        field("description", t("Beskrivelse", "Description"), "textarea"),
+        field("active", t("Aktiv", "Active"), "checkbox"),
+      ],
+      {
+        ...a,
+        amount: moneyInput(a.amount),
+        day: String(a.day),
+        interval: String(a.interval),
+      },
+      (f) => {
+        const day = Number(f.day),
+          interval = Number(f.interval);
+        if (day < 1 || day > 31 || interval < 1)
+          return setToast(
+            t("Ugyldig intervall eller dag", "Invalid interval or day"),
+          );
+        run({
+          type: "save",
+          collection: "templates",
+          item: {
+            ...a,
+            name: val(f, "name"),
+            group: val(f, "group"),
+            category: val(f, "category"),
+            vendor: val(f, "vendor"),
+            method: val(f, "method"),
+            rule: val(f, "rule"),
+            amount: cent(f, "amount"),
+            day,
+            interval,
+            renewal: val(f, "renewal"),
+            description: val(f, "description"),
+            active: Boolean(f.active),
+          },
+        });
+      },
+    );
+  }
+  function addContribution(existing?: Contribution) {
+    if (!open) return;
+    const a = existing ?? {
+      id: uid(),
+      person: "emma",
+      group: "house",
+      period,
+      amount: 0,
+      date: today,
+      description: "",
+    };
+    edit(
+      t("Registrer innbetaling", "Record contribution"),
+      [
+        field("person", t("Deltaker", "Participant"), "select", options.person),
+        field(
+          "group",
+          t("Gruppe", "Group"),
+          "select",
+          opts(data.groups.filter((g) => !g.private)),
+        ),
+        field("amount", t("Beløp", "Amount"), "amount"),
+        field("date", t("Dato", "Date"), "date"),
+        field("description", t("Kommentar", "Comment"), "textarea"),
+      ],
+      { ...a, amount: moneyInput(a.amount) },
+      (f) => {
+        if (cent(f, "amount") <= 0)
+          return setToast(
+            t("Beløpet må være positivt", "Amount must be positive"),
+          );
+        run({
+          type: "save",
+          collection: "contributions",
+          item: {
+            ...a,
+            person: val(f, "person"),
+            group: val(f, "group"),
+            amount: cent(f, "amount"),
+            date: val(f, "date"),
+            description: val(f, "description"),
+          },
+        });
+      },
+    );
+  }
+  function addSettlement(from = "jon", to = "emma", amount = 0) {
+    if (!open) return;
+    edit(
+      t("Registrer oppgjør", "Record settlement"),
+      [
+        field("from", t("Fra", "From"), "select", options.person),
+        field("to", t("Til", "To"), "select", options.person),
+        field("amount", t("Beløp", "Amount"), "amount"),
+        field("date", t("Dato", "Date"), "date"),
+        field("description", t("Kommentar", "Comment"), "textarea"),
+      ],
+      { from, to, amount: moneyInput(amount), date: today, description: "" },
+      (f) => {
+        if (f.from === f.to || cent(f, "amount") <= 0)
+          return setToast(t("Ugyldig oppgjør", "Invalid settlement"));
+        run({
+          type: "save",
+          collection: "settlements",
+          item: {
+            id: uid(),
+            from: val(f, "from"),
+            to: val(f, "to"),
+            group: scope === "mine" || scope === "all" ? "house" : scope,
+            period,
+            amount: cent(f, "amount"),
+            date: val(f, "date"),
+            description: val(f, "description"),
+            approved: f.to === "emma",
+          },
+        });
+      },
+    );
+  }
+  function editSalary(p: Person) {
+    edit(
+      t("Registrer lønn", "Record salary"),
+      [
+        field("salary", t("Brutto årslønn", "Gross annual salary"), "amount"),
+        field("tax", t("Skatteprosent", "Tax percentage"), "number"),
+      ],
+      { salary: moneyInput(p.salary), tax: String(p.tax) },
+      (f) => {
+        if (Number(f.tax) < 0 || Number(f.tax) > 100)
+          return setToast(t("Ugyldig skatt", "Invalid tax"));
+        run({
+          type: "save",
+          collection: "people",
+          item: { ...p, salary: cent(f, "salary"), tax: Number(f.tax) },
+        });
+      },
+    );
+  }
+  function editRule(r?: Rule) {
+    const a = r ?? { id: uid(), name: "", mode: "equal", shares: {} };
+    edit(
+      t("Fordelingsregel", "Allocation rule"),
+      [
+        field("name", t("Navn", "Name")),
+        field(
+          "mode",
+          t("Metode", "Method"),
+          "select",
+          [
+            ["income", t("Inntektsbasert", "Income based")],
+            ["equal", t("Lik fordeling", "Equal")],
+            ["percent", t("Prosent", "Percentage")],
+            ["fixed", t("Faste beløp (øre)", "Fixed amounts (minor units)")],
+            ["weight", t("Vekt", "Weight")],
+            ["single", t("Én deltaker", "Single participant")],
+          ].map(([value, label]) => ({ value: value!, label: label! })),
+        ),
+        ...data.people
+          .filter((p) => p.salary > 0)
+          .map((p) => field(p.id, p.name, "number")),
+      ],
+      {
+        name: a.name,
+        mode: a.mode,
+        ...Object.fromEntries(
+          data.people.map((p) => [p.id, String(a.shares[p.id] ?? 0)]),
+        ),
+      },
+      (f) =>
+        run({
+          type: "save",
+          collection: "rules",
+          item: {
+            ...a,
+            name: val(f, "name"),
+            mode: val(f, "mode") as Rule["mode"],
+            shares: Object.fromEntries(
+              data.people.map((p) => [p.id, Number(f[p.id] ?? 0)]),
+            ),
+          },
+        }),
+    );
+  }
+  function editLoan(l?: Loan) {
+    const a = l ?? {
+      id: uid(),
+      name: "",
+      lender: "bank",
+      group: "house",
+      principal: 0,
+      balance: 0,
+      rate: 0,
+      fee: 0,
+      term: 0,
+      months: 12,
+      day: 15,
+      rule: "income",
+      debtRule: "equal",
+      type: "annuity",
+      active: true,
+    };
+    edit(
+      t("Lån", "Loan"),
+      [
+        field("name", t("Navn", "Name")),
+        field("lender", t("Långiver", "Lender"), "select", options.vendor),
+        field("group", t("Gruppe", "Group"), "select", options.group),
+        ...(["principal", "balance", "term", "fee"] as const).map((k, i) =>
+          field(
+            k,
+            [
+              t("Opprinnelig gjeld", "Original principal"),
+              t("Restgjeld", "Outstanding balance"),
+              t("Terminbeløp", "Installment"),
+              t("Gebyr", "Fee"),
+            ][i]!,
+            "amount",
+          ),
+        ),
+        field("rate", t("Nominell rente", "Nominal rate"), "number"),
+        field("months", t("Måneder", "Months"), "number"),
+        field("day", t("Forfallsdag", "Due day"), "number"),
+        field(
+          "rule",
+          t("Terminfordeling", "Installment rule"),
+          "select",
+          options.rule,
+        ),
+        field(
+          "debtRule",
+          t("Restgjeldfordeling", "Debt rule"),
+          "select",
+          options.rule,
+        ),
+      ],
+      {
+        ...a,
+        principal: moneyInput(a.principal),
+        balance: moneyInput(a.balance),
+        term: moneyInput(a.term),
+        fee: moneyInput(a.fee),
+        rate: String(a.rate),
+        months: String(a.months),
+        day: String(a.day),
+      },
+      (f) =>
+        run({
+          type: "save",
+          collection: "loans",
+          item: {
+            ...a,
+            name: val(f, "name"),
+            lender: val(f, "lender"),
+            group: val(f, "group"),
+            principal: cent(f, "principal"),
+            balance: cent(f, "balance"),
+            term: cent(f, "term"),
+            fee: cent(f, "fee"),
+            rate: Number(f.rate),
+            months: Number(f.months),
+            day: Number(f.day),
+            rule: val(f, "rule"),
+            debtRule: val(f, "debtRule"),
+          },
+        }),
+    );
+  }
+  function editPrivate(l?: PrivateLoan) {
+    const a = l ?? {
+      id: uid(),
+      name: "",
+      counterparty: "",
+      direction: "lent",
+      balance: 0,
+      original: 0,
+      date: today,
+      due: today,
+    };
+    edit(
+      t("Privat lån", "Private loan"),
+      [
+        field("name", t("Navn", "Name")),
+        field("counterparty", t("Motpart", "Counterparty")),
+        field("direction", t("Type", "Type"), "select", [
+          { value: "lent", label: t("Lånt bort", "Lent out") },
+          { value: "borrowed", label: t("Lånt fra", "Borrowed") },
+        ]),
+        field("original", t("Opprinnelig beløp", "Original amount"), "amount"),
+        field("balance", t("Gjenværende", "Remaining"), "amount"),
+        field("date", t("Dato", "Date"), "date"),
+        field("due", t("Forfall", "Due"), "date"),
+      ],
+      {
+        ...a,
+        original: moneyInput(a.original),
+        balance: moneyInput(a.balance),
+      },
+      (f) =>
+        run({
+          type: "save",
+          collection: "privateLoans",
+          item: {
+            ...a,
+            name: val(f, "name"),
+            counterparty: val(f, "counterparty"),
+            direction: val(f, "direction") as PrivateLoan["direction"],
+            original: cent(f, "original"),
+            balance: cent(f, "balance"),
+            date: val(f, "date"),
+            due: val(f, "due"),
+          },
+        }),
+    );
+  }
+  function editCard(c?: CreditCard) {
+    const a = c ?? {
+      id: uid(),
+      name: "",
+      vendor: "bank",
+      person: "emma",
+      limit: 0,
+      balance: 0,
+      rate: 0,
+      day: 1,
+    };
+    edit(
+      t("Kredittkort", "Credit card"),
+      [
+        field("name", t("Navn", "Name")),
+        field("vendor", t("Leverandør", "Vendor"), "select", options.vendor),
+        field("person", t("Ansvarlig", "Owner"), "select", options.person),
+        field("limit", t("Kredittgrense", "Credit limit"), "amount"),
+        field("balance", t("Videreført gjeld", "Carried debt"), "amount"),
+        field("rate", t("Rente", "Interest"), "number"),
+        field("day", t("Forfallsdag", "Due day"), "number"),
+      ],
+      {
+        ...a,
+        limit: moneyInput(a.limit),
+        balance: moneyInput(a.balance),
+        rate: String(a.rate),
+        day: String(a.day),
+      },
+      (f) =>
+        run({
+          type: "save",
+          collection: "cards",
+          item: {
+            ...a,
+            name: val(f, "name"),
+            vendor: val(f, "vendor"),
+            person: val(f, "person"),
+            limit: cent(f, "limit"),
+            balance: cent(f, "balance"),
+            rate: Number(f.rate),
+            day: Number(f.day),
+          },
+        }),
+    );
+  }
+  function editPerson(p?: Person) {
+    const a = p ?? {
+      id: uid(),
+      name: "",
+      role: "Participant",
+      username: "",
+      salary: 0,
+      tax: 0,
+      components: [],
+      active: true,
+    };
+    edit(
+      t("Deltaker", "Participant"),
+      [
+        field("name", t("Navn", "Name")),
+        field("username", t("Brukernavn", "Username")),
+        field(
+          "role",
+          t("Rolle", "Role"),
+          "select",
+          [
+            "Administrator",
+            "Member",
+            "Viewer",
+            "Group Manager",
+            "Participant",
+          ].map((value) => ({ value, label: value })),
+        ),
+        field("active", t("Aktiv", "Active"), "checkbox"),
+      ],
+      { ...a },
+      (f) =>
+        run({
+          type: "save",
+          collection: "people",
+          item: {
+            ...a,
+            name: val(f, "name"),
+            username: val(f, "username"),
+            role: val(f, "role"),
+            active: Boolean(f.active),
+          },
+        }),
+    );
+  }
+  function editGroup(g?: Group) {
+    const a = g ?? { id: uid(), name: "", members: [], private: false };
+    edit(
+      t("Økonomisk gruppe", "Financial group"),
+      [
+        field("name", t("Navn", "Name")),
+        field("private", t("Privat", "Private"), "checkbox"),
+        ...data.people.map((p) => field(p.id, p.name, "checkbox")),
+      ],
+      {
+        name: a.name,
+        private: a.private,
+        ...Object.fromEntries(
+          data.people.map((p) => [p.id, a.members.includes(p.id)]),
+        ),
+      },
+      (f) =>
+        run({
+          type: "save",
+          collection: "groups",
+          item: {
+            ...a,
+            name: val(f, "name"),
+            private: Boolean(f.private),
+            members: data.people.filter((p) => f[p.id]).map((p) => p.id),
+          },
+        }),
+    );
+  }
+  function editRegistry(type: RegistryType, item?: RegistryItem) {
+    setModal({
+      title: t(
+        item ? "Rediger element" : "Nytt element",
+        item ? "Edit item" : "New item",
+      ),
+      body: (
+        <RegistryEditor
+          initial={
+            item ?? {
+              id: uid(),
+              name: "",
+              description: "",
+              artwork: { kind: "none", value: "", color: palette[0]! },
+            }
+          }
+          t={t}
+          close={() => setModal(null)}
+          save={(item) => run({ type: "save", collection: type, item })}
+        />
+      ),
+    });
+  }
+  const download = (
+    name: string,
+    content: string,
+    type = "application/json",
+  ) => {
+    const url = URL.createObjectURL(new Blob([content], { type }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  function closePeriod() {
+    setModal({
+      title: t("Avslutt periode", "Close period"),
+      body: (
+        <div className="stack">
+          <p>
+            {t(
+              "Kontroller perioden før den låses.",
+              "Review the period before locking it.",
+            )}
+          </p>
+          <Line
+            label={t("Ubetalte utgifter", "Unpaid expenses")}
+            value={
+              visibleExpenses.filter(
+                (e) => !["paid", "overpaid", "cancelled"].includes(statusOf(e)),
+              ).length
+            }
+          />
+          <Line
+            label={t("Ukjente beløp", "Unknown amounts")}
+            value={visibleExpenses.filter((e) => e.amount === null).length}
+          />
+          <Line
+            label={t("Manglende bidrag", "Missing contributions")}
+            value={money(
+              Object.values(shared.balances).reduce(
+                (s, a) => s + Math.max(0, -a),
+                0,
+              ),
+            )}
+          />
+          <p className="muted">
+            {t(
+              "Demo: videreføring og historisk korrigering krever ferdig domenemotor.",
+              "Demo: carry-forward and historical corrections require the production domain engine.",
+            )}
+          </p>
+        </div>
+      ),
+      footer: (
+        <>
+          <Button onClick={() => setModal(null)}>
+            {t("Avbryt", "Cancel")}
+          </Button>
+          <Button tone="warning" onClick={() => run({ type: "close", period })}>
+            {t("Avslutt periode", "Close period")}
+          </Button>
+        </>
+      ),
+    });
+  }
+  const head = (title: string, action?: ReactNode) => (
+    <div className="section-head">
+      <h2>{title}</h2>
+      {action}
+    </div>
+  );
+  const editButton = (fn: () => void) => (
+    <Button className="icon-btn" aria-label={t("Rediger", "Edit")} onClick={fn}>
+      <Pencil size={16} />
+    </Button>
+  );
+  const empty = (label: string) => <p className="empty muted">{label}</p>;
+  const newButton = (label: string, fn: () => void) => (
+    <Button tone="primary" onClick={fn}>
+      <Plus size={17} />
+      {label}
+    </Button>
+  );
+  const listExpenses = () => {
+    const items = visibleExpenses
+      .filter(
+        (e) =>
+          (filter === "all" || filter === statusOf(e)) &&
+          e.name.toLowerCase().includes(query.toLowerCase()),
+      )
+      .sort((a, b) => a.due.localeCompare(b.due));
+    return (
+      <Card>
+        <div className="toolbar">
+          <Input
+            aria-label={t("Søk utgifter", "Search expenses")}
+            placeholder={t("Søk etter utgift…", "Search expenses…")}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          <select
+            aria-label={t("Status", "Status")}
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          >
+            <option value="all">{t("Alle statuser", "All statuses")}</option>
+            {Object.entries(statusLabels).map(([k, v]) => (
+              <option key={k} value={k}>
+                {v[en ? 1 : 0]}
+              </option>
+            ))}
+          </select>
+          {open &&
+            newButton(t("Ny utgift", "New expense"), () => editExpense())}
+        </div>
+        <div className="expense-list">
+          {items.map((e) => (
+            <button
+              className="expense-row"
+              key={e.id}
+              onClick={() => detail(e)}
+            >
+              <ArtworkItem
+                item={data.categories.find((c) => c.id === e.category)}
+                mode="image"
+                forceIcon
+              />
+              <div className="expense-name">
+                <strong>{e.name}</strong>
+                <span className="muted">
+                  <ArtworkItem
+                    item={data.vendors.find((v) => v.id === e.vendor)}
+                    mode={data.preferences.display.vendors}
+                    compact
+                  />
+                </span>
+              </div>
+              <div className="expense-date">
+                <span className="muted">{t("Forfall", "Due")}</span>
+                <span>{e.due}</span>
+              </div>
+              <Status expense={e} />
+              <div className="expense-amount">
+                <strong>{money(amountOf(e))}</strong>
+                <small>
+                  {t("Min andel", "My share")}:{" "}
+                  {money(
+                    (() => {
+                      try {
+                        return expenseShares(e, data).emma ?? 0;
+                      } catch {
+                        return 0;
+                      }
+                    })(),
+                  )}
+                </small>
+              </div>
+              <ChevronRight size={17} />
+            </button>
+          ))}
+          {!items.length &&
+            empty(t("Ingen utgifter funnet", "No expenses found"))}
+        </div>
+      </Card>
+    );
+  };
+  const contributions = () => (
+    <Card>
+      {head(
+        t("Innbetalinger", "Contributions"),
+        open && newButton(t("Registrer", "Record"), () => addContribution()),
+      )}
+      {data.contributions
+        .filter((c) => c.period === period && groups.includes(c.group))
+        .map((c) => (
+          <div className="list-row" key={c.id}>
+            <div className="tile">
+              <Wallet size={19} />
+            </div>
+            <div className="grow">
+              <strong>{person(c.person)}</strong>
+              <small>
+                {c.date} · {groupName(c.group)}
+                {c.description ? " · " + c.description : ""}
+              </small>
+            </div>
+            <strong>{money(c.amount)}</strong>
+            {open && editButton(() => addContribution(c))}
+          </div>
+        ))}
+    </Card>
+  );
+  const settlement = () => (
+    <div className="stack">
+      <Card>
+        {head(
+          t("Oppgjørssaldo", "Settlement balance"),
+          open &&
+            newButton(t("Registrer oppgjør", "Record settlement"), () =>
+              addSettlement(),
+            ),
+        )}
+        <p className="muted">
+          {t(
+            "Illustrativt oppgjør basert på bidrag og ansvar, ikke banktransaksjoner.",
+            "Illustrative settlement based on contributions and responsibility, not bank transactions.",
+          )}
+        </p>
+        {debts.map((d) => (
+          <div className="list-row" key={d.from + d.to}>
+            <div className="tile">
+              <ArrowLeftRight size={18} />
+            </div>
+            <div className="grow">
+              <strong>
+                {person(d.from)} → {person(d.to)}
+              </strong>
+              <small>{t("Skylder", "Owes")}</small>
+            </div>
+            <strong className="negative">{money(d.amount)}</strong>
+            {open && (
+              <Button onClick={() => addSettlement(d.from, d.to, d.amount)}>
+                {t("Gjør opp", "Settle")}
+                <ChevronRight size={15} />
+              </Button>
+            )}
+          </div>
+        ))}
+        {!debts.length &&
+          empty(
+            t(
+              "Ingen beregnet gjeld mellom deltakere",
+              "No calculated participant debt",
+            ),
+          )}
+        {Object.entries(shared.balances).map(([p, v]) => (
+          <Line
+            key={p}
+            label={
+              person(p) +
+              " · " +
+              t("Bidrag minus ansvar", "Contribution less share")
+            }
+            value={money(v)}
+          />
+        ))}
+      </Card>
+      <Card>
+        {head(t("Registrerte oppgjør", "Recorded settlements"))}
+        {data.settlements
+          .filter((s) => s.period === period && groups.includes(s.group))
+          .map((s) => (
+            <div className="list-row" key={s.id}>
+              <div className="grow">
+                <strong>
+                  {person(s.from)} → {person(s.to)}
+                </strong>
+                <small>{s.date}</small>
+              </div>
+              <strong>{money(s.amount)}</strong>
+              <Chip tone={s.approved ? "success" : "warning"}>
+                {s.approved
+                  ? t("Godkjent", "Approved")
+                  : t("Venter", "Pending")}
+              </Chip>
+              {!s.approved && open && (
+                <Button
+                  onClick={() =>
+                    run({
+                      type: "save",
+                      collection: "settlements",
+                      item: { ...s, approved: true },
+                    })
+                  }
+                >
+                  {t("Bekreft (demo)", "Confirm (demo)")}
+                </Button>
+              )}
+            </div>
+          ))}
+      </Card>
+    </div>
+  );
+  const historyView = () => (
+    <Card>
+      {head(t("Endringshistorikk", "Change history"))}
+      {data.history
+        .filter(
+          (h) =>
+            !query || h.subject.toLowerCase().includes(query.toLowerCase()),
+        )
+        .map((h) => (
+          <details className="history-row" key={h.id}>
+            <summary>
+              <span>
+                <strong>{h.subject}</strong> · {h.action}
+              </span>
+              <small>
+                {h.date.slice(0, 10)} · {h.actor}
+              </small>
+            </summary>
+            {h.before && <pre>{h.before}</pre>}
+            {h.after && <pre>{h.after}</pre>}
+          </details>
+        ))}
+    </Card>
+  );
+  const cards = [
+    {
+      id: "income",
+      label: t("Forventet nettoinntekt", "Expected net income"),
+      value: money(
+        expectedNet(
+          data.people.find((p) => p.id === "emma") ?? data.people[0]!,
+        ),
+        0,
+      ),
+      icon: Wallet,
+      go: () => navigate("income"),
+    },
+    {
+      id: "expenses",
+      label: t("Totale utgifter", "Total expenses"),
+      value: money(summary.total, 0),
+      icon: ReceiptText,
+      go: () => navigate("month", "expenses"),
+    },
+    {
+      id: "share",
+      label: t("Min andel", "My share"),
+      value: money(summary.shares.emma ?? 0, 0),
+      icon: Users,
+      go: () => navigate("month", "overview"),
+    },
+    {
+      id: "contributions",
+      label: t("Innbetalt", "Contributed"),
+      value: money(shared.funded.emma ?? 0, 0),
+      icon: ArrowDownLeft,
+      go: () => navigate("settlements"),
+    },
+    {
+      id: "settlement",
+      label: t("Oppgjørssaldo", "Settlement balance"),
+      value: money(
+        debts.reduce(
+          (sum, d) =>
+            sum +
+            (d.to === "emma" ? d.amount : d.from === "emma" ? -d.amount : 0),
+          0,
+        ),
+        0,
+      ),
+      icon: ArrowLeftRight,
+      go: () => navigate("settlements", "settlement"),
+    },
+    {
+      id: "debt",
+      label: t("Samlet restgjeld", "Outstanding debt"),
+      value: money(
+        data.loans
+          .filter((l) => groups.includes(l.group) && l.active)
+          .reduce((s, l) => s + l.balance, 0),
+        0,
+      ),
+      icon: Landmark,
+      go: () => navigate("loans"),
+    },
+    {
+      id: "upcoming",
+      label: t("Ubetalte utgifter", "Unpaid expenses"),
+      value: money(
+        summary.expenses.reduce(
+          (s, e) => s + Math.max(0, amountOf(e) - paidOf(e)),
+          0,
+        ),
+        0,
+      ),
+      icon: CalendarDays,
+      go: () => {
+        navigate("expenses");
+        setFilter("unpaid");
+      },
+    },
+    {
+      id: "categories",
+      label: t("Gjenstående innbetaling", "Remaining contribution"),
+      value: money(Math.max(0, -(shared.balances.emma ?? 0)), 0),
+      icon: ChartNoAxesCombined,
+      go: () => navigate("settlements"),
+    },
+  ];
+  function customize() {
+    setModal({
+      title: t("Tilpass dashboard", "Customize dashboard"),
+      body: (
+        <WidgetEditor
+          items={cards.map((c) => ({ id: c.id, label: c.label }))}
+          initial={data.preferences.widgets}
+          t={t}
+          save={(widgets) => {
+            prefs({ widgets });
+            setModal(null);
+          }}
+          close={() => setModal(null)}
+        />
+      ),
+    });
+  }
+  const categoryChart = () => (
+    <Card>
+      {head(t("Kategori", "Category"))}
+      <div className="stack">
+        {data.categories.map((c) => {
+          const v = visibleExpenses
+            .filter((e) => e.category === c.id && !e.cancelled)
+            .reduce((s, e) => s + amountOf(e), 0);
+          return (
+            v > 0 && (
+              <div key={c.id}>
+                <div className="row">
+                  <span>{c.name}</span>
+                  <strong>{money(v, 0)}</strong>
+                </div>
+                <div className="bar">
+                  <i
+                    style={{
+                      width: (v / Math.max(1, summary.total)) * 100 + "%",
+                      background: c.artwork.color,
+                    }}
+                  />
+                </div>
+              </div>
+            )
+          );
+        })}
+      </div>
+    </Card>
+  );
+  const dashboard = () => (
+    <>
+      <div className="welcome">
+        <div>
+          <p className="muted">
+            {t("Din økonomi ·", "Your finances ·")} {period}
+          </p>
+          <h2>{t("Oversikt, Emma", "Overview, Emma")}</h2>
+        </div>
+        <Button onClick={customize}>
+          <SlidersHorizontal size={16} />
+          {t("Tilpass", "Customize")}
+        </Button>
+      </div>
+      <div className="metric-grid">
+        {data.preferences.widgets.map((id) => {
+          const c = cards.find((c) => c.id === id);
+          return (
+            c && (
+              <button key={id} className="metric card" onClick={c.go}>
+                <div className="row">
+                  <span>{c.label}</span>
+                  <c.icon size={19} />
+                </div>
+                <strong>{c.value}</strong>
+                <ChevronRight size={15} className="metric-chevron" />
+              </button>
+            )
+          );
+        })}
+      </div>
+      <div className="two-col">
+        {categoryChart()}
+        <Card>
+          {head(
+            t("Oppgjør", "Settlements"),
+            <Button
+              tone="ghost"
+              onClick={() => navigate("settlements", "settlement")}
+            >
+              {t("Se detaljer", "Details")}
+              <ChevronRight size={15} />
+            </Button>,
+          )}
+          {debts.map((d) => (
+            <div className="list-row" key={d.from + d.to}>
+              <div className="tile">
+                <ArrowLeftRight size={18} />
+              </div>
+              <div className="grow">
+                <strong>
+                  {person(d.from)} → {person(d.to)}
+                </strong>
+                <small>
+                  {t("Illustrativt oppgjør", "Illustrative settlement")}
+                </small>
+              </div>
+              <strong>{money(d.amount)}</strong>
+            </div>
+          ))}
+          {!debts.length &&
+            empty(t("Ingen beregnet gjeld", "No calculated debt"))}
+          <h3>{t("Kommende betalinger", "Upcoming payments")}</h3>
+          {visibleExpenses
+            .filter((e) => e.due >= today && statusOf(e) !== "paid")
+            .slice(0, 4)
+            .map((e) => (
+              <button
+                className="plain-row"
+                key={e.id}
+                onClick={() => detail(e)}
+              >
+                <span>
+                  {e.name}
+                  <small>{e.due}</small>
+                </span>
+                <strong>{money(amountOf(e))}</strong>
+                <ChevronRight size={15} />
+              </button>
+            ))}
+        </Card>
+      </div>
+    </>
+  );
+  const monthView = () =>
+    tab === "expenses" ? (
+      listExpenses()
+    ) : tab === "contributions" ? (
+      contributions()
+    ) : tab === "settlement" ? (
+      settlement()
+    ) : (
+      <>
+        <div className="metric-grid three">
+          {[
+            ["total", t("Totale utgifter", "Total expenses"), summary.total],
+            ["paid", t("Betalt", "Paid"), summary.paid],
+            [
+              "rest",
+              t("Gjenstår", "Remaining"),
+              Math.max(0, summary.total - summary.paid),
+            ],
+          ].map(([id, label, v]) => (
+            <Card key={id} className="metric">
+              <span className="muted">{label}</span>
+              <strong>{money(Number(v))}</strong>
+            </Card>
+          ))}
+        </div>
+        <div className="two-col">
+          <Card>
+            {head(t("Andeler", "Shares"))}
+            {Object.entries(summary.shares).map(([id, v]) => (
+              <Line key={id} label={person(id)} value={money(v)} />
+            ))}
+          </Card>
+          {categoryChart()}
+        </div>
+        <Card>
+          {head(
+            t("Periodekontroll", "Period review"),
+            open ? (
+              <Button tone="warning" onClick={closePeriod}>
+                {t("Avslutt periode", "Close period")}
+                <ChevronRight size={15} />
+              </Button>
+            ) : (
+              newButton(t("Neste måned", "Next month"), () => {
+                const next = nextPeriod(period);
+                if (run({ type: "open", period: next })) setPeriod(next);
+              })
+            ),
+          )}
+          <Line
+            label={t("Status", "Status")}
+            value={
+              <Chip tone={open ? "success" : "neutral"}>
+                {open ? t("Åpen", "Open") : t("Lukket", "Closed")}
+              </Chip>
+            }
+          />
+          {summary.errors.length > 0 && (
+            <p className="negative">
+              {t("Ugyldig fordeling", "Invalid allocation")}:{" "}
+              {summary.errors.join(", ")}
+            </p>
+          )}
+        </Card>
+      </>
+    );
+  const templatesView = (sub: boolean) => (
+    <Card>
+      {head(
+        sub
+          ? t("Abonnementer", "Subscriptions")
+          : t("Faste utgiftsmaler", "Recurring templates"),
+        newButton(
+          sub
+            ? t("Nytt abonnement", "New subscription")
+            : t("Ny mal", "New template"),
+          () => editTemplate(undefined, sub),
+        ),
+      )}
+      {data.templates
+        .filter((x) => x.subscription === sub && groups.includes(x.group))
+        .map((x) => (
+          <div className="list-row" key={x.id}>
+            <ArtworkItem
+              item={data.vendors.find((v) => v.id === x.vendor)}
+              mode="image"
+              forceIcon
+            />
+            <div className="grow">
+              <strong>{x.name}</strong>
+              <small>
+                {groupName(x.group)} ·{" "}
+                {sub
+                  ? x.renewal
+                  : t("Hver måned", "Monthly") +
+                    " · " +
+                    t("Dag", "Day") +
+                    " " +
+                    x.day}
+              </small>
+            </div>
+            <strong>{money(x.amount)}</strong>
+            <Chip tone={x.active ? "success" : "neutral"}>
+              {x.active ? t("Aktiv", "Active") : t("Pause", "Paused")}
+            </Chip>
+            {editButton(() => editTemplate(x))}
+          </div>
+        ))}
+    </Card>
+  );
+  const rulesView = () => (
+    <Card>
+      {head(
+        t("Fordelingsregler", "Allocation rules"),
+        newButton(t("Ny regel", "New rule"), () => editRule()),
+      )}
+      <p className="muted">
+        {t(
+          "Lønnsbeløp vises ikke her. Inntektsandeler kan indirekte avsløre lønnsforhold.",
+          "Salary amounts are not shown here. Income shares can indirectly reveal salary ratios.",
+        )}
+      </p>
+      {data.rules.map((r) => (
+        <div className="list-row" key={r.id}>
+          <div className="tile">
+            <Users size={18} />
+          </div>
+          <div className="grow">
+            <strong>{r.name}</strong>
+            <small>{r.mode}</small>
+            <small>
+              {(() => {
+                try {
+                  const g = data.groups.find((g) => g.id === "house")!;
+                  return Object.entries(allocate(10000, r, g, data.people))
+                    .map(
+                      ([id, v]) =>
+                        person(id) + ": " + (v / 100).toFixed(2) + "%",
+                    )
+                    .join(" · ");
+                } catch {
+                  return t("Krever gyldig grunnlag", "Requires valid basis");
+                }
+              })()}
+            </small>
+          </div>
+          {editButton(() => editRule(r))}
+        </div>
+      ))}
+    </Card>
+  );
+  const salaryView = () =>
+    tab === "history" ? (
+      historyView()
+    ) : (
+      <Card>
+        {head(t("Min lønn", "My salary"))}
+        {data.people
+          .filter((p) => p.id === "emma")
+          .map((p) => (
+            <div key={p.id} className="stack">
+              <div className="row">
+                <strong>{p.name}</strong>
+                {editButton(() => editSalary(p))}
+              </div>
+              <Line
+                label={t("Brutto årslønn", "Gross annual salary")}
+                value={money(p.salary)}
+              />
+              <Line label={t("Fast skatt", "Fixed tax")} value={p.tax + "%"} />
+              <Line
+                label={t("Forventet netto per måned", "Expected monthly net")}
+                value={money(expectedNet(p))}
+              />
+              <p className="muted">
+                {t(
+                  "Forenklet lønnsestimat. Skattebehandling av tillegg og trekk er ikke ferdig avklart.",
+                  "Simplified salary estimate. Tax treatment of components remains unresolved.",
+                )}
+              </p>
+            </div>
+          ))}
+      </Card>
+    );
+  const loansView = () => (
+    <div className="two-col">
+      {data.loans
+        .filter((l) => groups.includes(l.group))
+        .map((l) => (
+          <Card key={l.id}>
+            <div className="row">
+              <h3>{l.name}</h3>
+              <Chip tone={l.active ? "success" : "neutral"}>
+                {l.active ? t("Aktivt", "Active") : t("Avsluttet", "Ended")}
+              </Chip>
+            </div>
+            <ArtworkItem
+              item={data.vendors.find((v) => v.id === l.lender)}
+              mode={data.preferences.display.vendors}
+            />
+            <h2 className="loan-total">{money(l.balance, 0)}</h2>
+            <div className="bar">
+              <i
+                style={{
+                  width:
+                    Math.max(
+                      0,
+                      100 - (l.balance / Math.max(1, l.principal)) * 100,
+                    ) + "%",
+                }}
+              />
+            </div>
+            <Line
+              label={t("Terminbeløp", "Installment")}
+              value={money(l.term, 0)}
+            />
+            <Line
+              label={t("Nominell rente", "Nominal rate")}
+              value={l.rate + "%"}
+            />
+            <Line
+              label={t("Gjenværende løpetid", "Remaining term")}
+              value={l.months + " " + t("mnd.", "mo.")}
+            />
+            <div className="card-actions">
+              <Button
+                onClick={() =>
+                  setModal({
+                    title: l.name,
+                    body: (
+                      <>
+                        <p className="muted">
+                          {t(
+                            "Illustrativ terminplan",
+                            "Illustrative amortization schedule",
+                          )}
+                        </p>
+                        <div className="table-scroll">
+                          <table>
+                            <thead>
+                              <tr>
+                                {[
+                                  t("Termin", "Term"),
+                                  t("Rente", "Interest"),
+                                  t("Avdrag", "Principal"),
+                                  t("Gebyr", "Fee"),
+                                  t("Saldo", "Balance"),
+                                ].map((x) => (
+                                  <th key={x}>{x}</th>
+                                ))}
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {schedule(l).map((r) => (
+                                <tr key={r.i}>
+                                  <td>{r.i}</td>
+                                  <td>{money(r.interest)}</td>
+                                  <td>{money(r.principal)}</td>
+                                  <td>{money(r.fee)}</td>
+                                  <td>{money(r.balance)}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </>
+                    ),
+                    footer: (
+                      <Button onClick={() => editLoan(l)}>
+                        <Pencil size={16} />
+                        {t("Rediger", "Edit")}
+                      </Button>
+                    ),
+                  })
+                }
+              >
+                {t("Se detaljer", "View details")}
+                <ChevronRight size={16} />
+              </Button>
+            </div>
+          </Card>
+        ))}
+    </div>
+  );
+  const privateView = () => (
+    <div className="two-col">
+      {(["lent", "borrowed"] as const).map((dir) => (
+        <Card key={dir}>
+          {head(
+            dir === "lent"
+              ? t("Lånt bort", "Lent out")
+              : t("Lånt fra", "Borrowed"),
+            <Button onClick={() => editPrivate()}>
+              <Plus size={16} />
+              {t("Nytt", "New")}
+            </Button>,
+          )}
+          {data.privateLoans
+            .filter((l) => l.direction === dir)
+            .map((l) => (
+              <div className="list-row" key={l.id}>
+                <div className="tile">
+                  {dir === "lent" ? (
+                    <ArrowUpRight size={18} />
+                  ) : (
+                    <ArrowDownLeft size={18} />
+                  )}
+                </div>
+                <div className="grow">
+                  <strong>{l.name}</strong>
+                  <small>
+                    {l.counterparty} · {l.due}
+                  </small>
+                </div>
+                <strong>{money(l.balance)}</strong>
+                {editButton(() => editPrivate(l))}
+                <Button
+                  className="icon-btn"
+                  aria-label={t("Registrer avdrag", "Record repayment")}
+                  onClick={() =>
+                    edit(
+                      t("Registrer avdrag", "Record repayment"),
+                      [field("amount", t("Beløp", "Amount"), "amount")],
+                      { amount: "" },
+                      (f) => {
+                        const v = cent(f, "amount");
+                        if (v <= 0 || v > l.balance)
+                          return setToast(t("Ugyldig beløp", "Invalid amount"));
+                        run({
+                          type: "save",
+                          collection: "privateLoans",
+                          item: { ...l, balance: l.balance - v },
+                        });
+                      },
+                    )
+                  }
+                >
+                  <Plus size={18} />
+                </Button>
+              </div>
+            ))}
+        </Card>
+      ))}
+    </div>
+  );
+  const loanContent = () =>
+    tab === "private" ? (
+      privateView()
+    ) : tab === "cards" ? (
+      <Card>
+        {head(
+          t("Kredittkort", "Credit cards"),
+          newButton(t("Nytt kort", "New card"), () => editCard()),
+        )}
+        {data.cards.map((c) => (
+          <div className="list-row" key={c.id}>
+            <div className="tile">
+              <CreditCard size={18} />
+            </div>
+            <div className="grow">
+              <strong>{c.name}</strong>
+              <small>
+                {t("Videreført gjeld", "Carried debt")} · {person(c.person)}
+              </small>
+            </div>
+            <strong>{money(c.balance)}</strong>
+            {editButton(() => editCard(c))}
+          </div>
+        ))}
+      </Card>
+    ) : tab === "refinance" ? (
+      <Card>
+        <Refinance
+          t={t}
+          money={money}
+          create={(a, b, c) =>
+            editLoan({
+              id: uid(),
+              name: t("Refinansiering", "Refinancing"),
+              lender: "bank",
+              group: "house",
+              principal: a + b + c,
+              balance: a + b + c,
+              rate: 0,
+              fee: 0,
+              term: 0,
+              months: 60,
+              day: 15,
+              rule: "income",
+              debtRule: "equal",
+              type: "annuity",
+              active: true,
+            })
+          }
+        />
+      </Card>
+    ) : tab === "forecast" ? (
+      <Card>
+        {head(t("Gjeldsutvikling", "Debt development"))}
+        {data.loans.map((l) => (
+          <div key={l.id} className="stack">
+            <h3>{l.name}</h3>
+            {schedule(l)
+              .filter((r) => r.i === 1 || r.i % 12 === 0 || r.i === l.months)
+              .map((r) => (
+                <Line
+                  key={r.i}
+                  label={t("Måned", "Month") + " " + r.i}
+                  value={money(r.balance, 0)}
+                />
+              ))}
+          </div>
+        ))}
+      </Card>
+    ) : (
+      loansView()
+    );
+  const registryView = () => (
+    <>
+      <Tabs
+        items={(Object.keys(registryLabels) as RegistryType[]).map((k) => ({
+          id: k,
+          label: registryLabels[k][en ? 1 : 0],
+          icon:
+            k === "vendors"
+              ? Landmark
+              : k === "methods"
+                ? CreditCard
+                : FolderOpen,
+        }))}
+        value={reg}
+        change={(v) => setReg(v as RegistryType)}
+      />
+      <Card>
+        {head(
+          registryLabels[reg][en ? 1 : 0],
+          newButton(t("Legg til", "Add"), () => editRegistry(reg)),
+        )}
+        <Field label={t("Visning i Kost", "Display in Kost")}>
+          <select
+            value={data.preferences.display[reg]}
+            onChange={(e) =>
+              prefs({
+                display: {
+                  ...data.preferences.display,
+                  [reg]: e.target.value as Preferences["display"][RegistryType],
+                },
+              })
+            }
+          >
+            <option value="text">{t("Tekst", "Text")}</option>
+            <option value="image">{t("Bilde", "Image")}</option>
+            <option value="both">
+              {t("Tekst og bilde", "Text and image")}
+            </option>
+          </select>
+        </Field>
+        <SearchList
+          items={data[reg]}
+          placeholder={t("Søk i register…", "Search registry…")}
+          render={(item) => (
+            <div className="list-row" key={item.id}>
+              <ArtworkItem item={item} mode="image" forceIcon />
+              <div className="grow">
+                <strong>{item.name}</strong>
+                {item.description && <small>{item.description}</small>}
+              </div>
+              {editButton(() => editRegistry(reg, item))}
+            </div>
+          )}
+        />
+      </Card>
+    </>
+  );
+  const settingsView = () =>
+    tab === "registers" ? (
+      registryView()
+    ) : tab === "household" ? (
+      <div className="two-col">
+        <Card>
+          {head(
+            t("Brukere og deltakere", "Users and participants"),
+            newButton(t("Ny deltaker", "New participant"), () => editPerson()),
+          )}
+          <SearchList
+            items={data.people}
+            placeholder={t("Søk deltakere…", "Search participants…")}
+            render={(p) => (
+              <div className="list-row" key={p.id}>
+                <div className="avatar">{p.name[0]}</div>
+                <div className="grow">
+                  <strong>{p.name}</strong>
+                  <small>{p.role}</small>
+                </div>
+                {editButton(() => editPerson(p))}
+              </div>
+            )}
+          />
+        </Card>
+        <Card>
+          {head(
+            t("Økonomiske grupper", "Financial groups"),
+            newButton(t("Ny gruppe", "New group"), () => editGroup()),
+          )}
+          <SearchList
+            items={data.groups}
+            placeholder={t("Søk grupper…", "Search groups…")}
+            render={(g) => (
+              <div className="list-row" key={g.id}>
+                <div className="tile">
+                  <Users size={18} />
+                </div>
+                <div className="grow">
+                  <strong>{g.name}</strong>
+                  <small>
+                    {g.private ? t("Privat", "Private") : t("Felles", "Shared")}{" "}
+                    · {g.members.length}
+                  </small>
+                </div>
+                {editButton(() => editGroup(g))}
+              </div>
+            )}
+          />
+        </Card>
+      </div>
+    ) : tab === "system" ? (
+      <div className="two-col">
+        <Card>
+          {head(t("Demodata", "Demo data"))}
+          <p>
+            {t(
+              "Ingen produksjonsbackend. Eksport inneholder bare lokale fiktive data.",
+              "No production backend. Exports contain local fictional data only.",
+            )}
+          </p>
+          <div className="stack">
+            <Button
+              onClick={() =>
+                download(
+                  "kost-demo.json",
+                  JSON.stringify({ format: "kost-demo-v1", data }, null, 2),
+                )
+              }
+            >
+              <Download size={17} />
+              {t("Eksporter demo", "Export demo")}
+            </Button>
+            <label className="btn btn-secondary">
+              <Upload size={17} />
+              {t("Importer demo", "Import demo")}
+              <input
+                hidden
+                type="file"
+                accept=".json"
+                onChange={async (e) => {
+                  try {
+                    const f = e.target.files?.[0];
+                    if (!f) return;
+                    const v = JSON.parse(await f.text());
+                    if (v.format !== "kost-demo-v1")
+                      throw Error("Invalid format");
+                    run({ type: "restore", data: v.data });
+                  } catch {
+                    setToast(t("Ugyldig demofil", "Invalid demo file"));
+                  }
+                }}
+              />
+            </label>
+            <Button
+              tone="danger"
+              onClick={() => {
+                if (
+                  confirm(t("Nullstill alle demodata?", "Reset all demo data?"))
+                ) {
+                  run({ type: "reset" });
+                  setPeriod("2026-12");
+                  setScope("mine");
+                }
+              }}
+            >
+              <Trash2 size={17} />
+              {t("Nullstill demo", "Reset demo")}
+            </Button>
+          </div>
+        </Card>
+        <Card>
+          {head(t("Systemstatus", "System status"))}
+          <Line label={t("Versjon", "Version")} value="3.0.0-alpha.1" />
+          <Line label="API" value="Mock" />
+          <Line
+            label={t("Database", "Database")}
+            value={t("Ikke tilkoblet", "Not connected")}
+          />
+        </Card>
+      </div>
+    ) : (
+      <div className="two-col">
+        <Card>
+          {head(t("Utseende", "Appearance"))}
+          <Field label={t("Tema", "Theme")}>
+            <div className="segmented">
+              {(
+                [
+                  ["system", Monitor, t("System", "System")],
+                  ["light", Sun, t("Lys", "Light")],
+                  ["dark", Moon, t("Mørk", "Dark")],
+                ] as const
+              ).map(([id, Icon, label]) => (
+                <button
+                  key={id}
+                  aria-pressed={data.preferences.theme === id}
+                  onClick={() => prefs({ theme: id })}
+                >
+                  <Icon size={18} />
+                  {label}
+                </button>
+              ))}
+            </div>
+          </Field>
+          <Field label={t("Aksentfarge", "Accent color")}>
+            <div className="swatches">
+              {palette.map((c) => (
+                <button
+                  key={c}
+                  aria-label={c}
+                  aria-pressed={data.preferences.accent === c}
+                  style={{ background: c }}
+                  onClick={() => prefs({ accent: c })}
+                >
+                  {data.preferences.accent === c && <Check size={20} />}
+                </button>
+              ))}
+            </div>
+          </Field>
+        </Card>
+        <Card>
+          {head(t("Språk og region", "Language & region"))}
+          <Field label={t("Språk", "Language")}>
+            <select
+              value={data.preferences.language}
+              onChange={(e) =>
+                prefs({ language: e.target.value as Preferences["language"] })
+              }
+            >
+              <option value="nb">Norsk bokmål</option>
+              <option value="en">English</option>
+            </select>
+          </Field>
+          <Field label={t("Valutasymbol", "Currency symbol")}>
+            <select
+              value={data.preferences.currency}
+              onChange={(e) => prefs({ currency: e.target.value })}
+            >
+              {["kr", "€", "$", "£"].map((k) => (
+                <option key={k}>{k}</option>
+              ))}
+            </select>
+          </Field>
+          <p className="muted">
+            {t(
+              "Endrer kun visningen, ingen valutakonvertering.",
+              "Display only, no currency conversion.",
+            )}
+          </p>
+        </Card>
+      </div>
+    );
+  const reportsView = () =>
+    tab === "history" ? (
+      historyView()
+    ) : tab === "forecast" ? (
+      <Card>
+        {head(t("Forventede utgifter", "Expected expenses"))}
+        {Array.from({ length: 12 }, (_, i) => {
+          let p = period;
+          for (let j = 0; j < i; j++) p = nextPeriod(p);
+          return (
+            <Line
+              key={p}
+              label={p}
+              value={money(
+                data.templates
+                  .filter((x) => x.active && groups.includes(x.group))
+                  .reduce((s, x) => s + x.amount, 0),
+              )}
+            />
+          );
+        })}
+        <p className="muted">
+          {t(
+            "Illustrativ prognose fra aktive maler.",
+            "Illustrative forecast from active templates.",
+          )}
+        </p>
+      </Card>
+    ) : (
+      <div className="stack">
+        <Card>
+          {head(
+            t("Månedsrapport", "Monthly report"),
+            <Button
+              onClick={() =>
+                download(
+                  "kost-" + period + ".csv",
+                  "Name;Due;Amount minor units\n" +
+                    visibleExpenses
+                      .map((e) =>
+                        [
+                          e.name.replace(/[;\r\n]/g, " "),
+                          e.due,
+                          amountOf(e),
+                        ].join(";"),
+                      )
+                      .join("\n"),
+                  "text/csv",
+                )
+              }
+            >
+              <Download size={16} />
+              CSV
+            </Button>,
+          )}
+          <Line label={t("Totalt", "Total")} value={money(summary.total)} />
+          <Line label={t("Betalt", "Paid")} value={money(summary.paid)} />
+          <Line
+            label={t("Oppgjør", "Settlement")}
+            value={money(debts.reduce((s, d) => s + d.amount, 0))}
+          />
+        </Card>
+        {categoryChart()}
+      </div>
+    );
+  const content =
+    route.page === "home"
+      ? dashboard()
+      : route.page === "month"
+        ? monthView()
+        : route.page === "expenses"
+          ? tab === "templates"
+            ? templatesView(false)
+            : tab === "subscriptions"
+              ? templatesView(true)
+              : tab === "rules"
+                ? rulesView()
+                : listExpenses()
+          : route.page === "income"
+            ? salaryView()
+            : route.page === "loans"
+              ? loanContent()
+              : route.page === "settlements"
+                ? tab === "history"
+                  ? historyView()
+                  : tab === "settlement"
+                    ? settlement()
+                    : contributions()
+                : route.page === "reports"
+                  ? reportsView()
+                  : settingsView();
+  const navItem = (n: (typeof nav)[number]) => (
+    <div key={n.id}>
+      <button
+        className={"nav-item " + (route.page === n.id ? "active" : "")}
+        onClick={() => navigate(n.id)}
+      >
+        <n.icon size={20} />
+        <span>{en ? n.en : n.nb}</span>
+        {n.tabs.length > 0 && (
+          <ChevronRight className="nav-chevron" size={15} />
+        )}
+      </button>
+      {route.page === n.id && !collapsed && n.tabs.length > 0 && (
+        <div className="subnav">
+          {n.tabs.map(([id, nb, eng, Icon]) => (
+            <button
+              key={id}
+              className={tab === id ? "active" : ""}
+              onClick={() => navigate(n.id, id)}
+            >
+              <Icon size={15} />
+              {t(nb, eng)}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+  const quickActions = (
+    <div className="stack">
+      <Button
+        onClick={() => {
+          setNewOpen(false);
+          editExpense();
+        }}
+        disabled={!open}
+      >
+        <ReceiptText size={18} />
+        {t("Registrer utgift", "Record expense")}
+        <ChevronRight size={16} />
+      </Button>
+      <Button
+        onClick={() => {
+          setNewOpen(false);
+          addContribution();
+        }}
+        disabled={!open}
+      >
+        <Wallet size={18} />
+        {t("Registrer innbetaling", "Record contribution")}
+        <ChevronRight size={16} />
+      </Button>
+      <Button
+        onClick={() => {
+          setNewOpen(false);
+          addPayment();
+        }}
+        disabled={!open}
+      >
+        <Check size={18} />
+        {t("Registrer betaling", "Record payment")}
+        <ChevronRight size={16} />
+      </Button>
+      {route.page === "loans" && (
+        <Button
+          onClick={() => {
+            setNewOpen(false);
+            editLoan();
+          }}
+        >
+          <Landmark size={18} />
+          {t("Nytt lån", "New loan")}
+          <ChevronRight size={16} />
+        </Button>
+      )}
+    </div>
+  );
+  return (
+    <div className={"shell " + (collapsed ? "collapsed" : "")}>
+      <aside className="sidebar">
+        <div className="brand">
+          <span className="brand-mark" />
+          <b>Kost</b>
+          <Button
+            tone="ghost"
+            className="icon-btn collapse"
+            aria-label={t("Minimer meny", "Collapse menu")}
+            onClick={() => setCollapsed(!collapsed)}
+          >
+            {collapsed ? (
+              <PanelLeftOpen size={18} />
+            ) : (
+              <PanelLeftClose size={18} />
+            )}
+          </Button>
+        </div>
+        <Button
+          tone="primary"
+          className="new-desktop"
+          onClick={() => setNewOpen(true)}
+        >
+          <Plus size={20} />
+          <span>{t("Ny registrering", "New record")}</span>
+        </Button>
+        <nav>{nav.map(navItem)}</nav>
+        <div className="sidebar-person">
+          <div className="avatar">E</div>
+          <span>
+            Emma Solberg<small>Demo</small>
+          </span>
+        </div>
+      </aside>
+      <div className="workspace">
+        <header className="topbar">
+          <div className="brand mobile-brand">
+            <span className="brand-mark" />
+            <b>Kost</b>
+          </div>
+          <div className="scope desktop-scope">
+            <select
+              aria-label={t("Økonomisk omfang", "Financial scope")}
+              value={scope}
+              onChange={(e) => setScope(e.target.value)}
+            >
+              <option value="mine">{t("Min økonomi", "My finances")}</option>
+              <option value="all">{t("Husholdning", "Household")}</option>
+              {data.groups
+                .filter(
+                  (g) =>
+                    g.id !== "house" &&
+                    (!g.private || g.members.includes("emma")),
+                )
+                .map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name}
+                  </option>
+                ))}
+              <option value="house">
+                {t("Felles økonomi", "Shared finances")}
+              </option>
+            </select>
+          </div>
+          <div className="top-actions">
+            <select
+              className="period-select"
+              aria-label={t("Periode", "Period")}
+              value={period}
+              onChange={(e) => setPeriod(e.target.value)}
+            >
+              {data.periods.map((p) => (
+                <option key={p.id}>{p.id}</option>
+              ))}
+            </select>
+            <Button
+              tone="ghost"
+              className="icon-btn"
+              aria-label={t("Søk", "Search")}
+              onClick={() => {
+                setSearchOpen(!searchOpen);
+                setQuery("");
+              }}
+            >
+              <Search size={21} />
+            </Button>
+            <Button
+              tone="ghost"
+              className="icon-btn"
+              aria-label={t("Bytt tema", "Change theme")}
+              onClick={() =>
+                prefs({
+                  theme:
+                    document.documentElement.dataset.theme === "dark"
+                      ? "light"
+                      : "dark",
+                })
+              }
+            >
+              {document.documentElement.dataset.theme === "dark" ? (
+                <Sun size={20} />
+              ) : (
+                <Moon size={20} />
+              )}
+            </Button>
+            <Button
+              tone="ghost"
+              className="icon-btn desktop-notice"
+              aria-label={t("Varsler", "Notifications")}
+              onClick={() => setNotice(true)}
+            >
+              <Bell size={20} />
+            </Button>
+          </div>
+        </header>
+        {searchOpen && (
+          <div className="global-search">
+            <div className="row">
+              <Input
+                autoFocus
+                placeholder={t("Søk i Kost…", "Search Kost…")}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+              <Button
+                className="icon-btn"
+                aria-label={t("Lukk søk", "Close search")}
+                onClick={() => {
+                  setSearchOpen(false);
+                  setQuery("");
+                }}
+              >
+                <X size={18} />
+              </Button>
+            </div>
+            {query &&
+              visibleExpenses
+                .filter((e) =>
+                  e.name.toLowerCase().includes(query.toLowerCase()),
+                )
+                .map((e) => (
+                  <button
+                    className="plain-row"
+                    key={e.id}
+                    onClick={() => {
+                      setSearchOpen(false);
+                      setQuery("");
+                      detail(e);
+                    }}
+                  >
+                    {e.name}
+                    <ChevronRight size={16} />
+                  </button>
+                ))}
+          </div>
+        )}
+        <main>
+          <div className="scope mobile-scope">
+            <select
+              aria-label={t("Økonomisk omfang", "Financial scope")}
+              value={scope}
+              onChange={(e) => setScope(e.target.value)}
+            >
+              <option value="mine">{t("Min økonomi", "My finances")}</option>
+              <option value="all">{t("Husholdning", "Household")}</option>
+              <option value="house">
+                {t("Felles økonomi", "Shared finances")}
+              </option>
+              {data.groups
+                .filter(
+                  (g) =>
+                    g.id !== "house" &&
+                    (!g.private || g.members.includes("emma")),
+                )
+                .map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name}
+                  </option>
+                ))}
+            </select>
+          </div>
+          <div className="page-heading">
+            <h1>{en ? page.en : page.nb}</h1>
+            {route.page === "month" && (
+              <Chip tone={open ? "success" : "neutral"}>
+                {open ? t("Åpen", "Open") : t("Lukket", "Closed")}
+              </Chip>
+            )}
+            {route.page === "loans" &&
+              tab === "loans" &&
+              newButton(t("Nytt lån", "New loan"), () => editLoan())}
+          </div>
+          {page.tabs.length > 0 && (
+            <Tabs
+              items={page.tabs.map(([id, nb, eng, icon]) => ({
+                id,
+                label: t(nb, eng),
+                icon,
+              }))}
+              value={tab}
+              change={(v) => navigate(page.id, v)}
+            />
+          )}
+          <div className="page-content">{content}</div>
+          <footer className="app-footer">
+            Kost 3.0.0-alpha.1 · {t("Fiktive demodata", "Fictional demo data")}
+          </footer>
+        </main>
+      </div>
+      <nav className="bottom-nav">
+        {[
+          ["home", LayoutDashboard, t("Hjem", "Home")],
+          ["month", CalendarDays, t("Måned", "Month")],
+          ["new", Plus, t("Ny", "New")],
+          ["expenses", ReceiptText, t("Utgifter", "Expenses")],
+          ["more", Menu, t("Mer", "More")],
+        ].map(([id, Icon, label]) => {
+          const I = Icon as LucideIcon;
+          return (
+            <button
+              key={String(id)}
+              className={
+                (id === "new" ? "new-tab " : "") +
+                (route.page === id ? "active" : "")
+              }
+              onClick={() =>
+                id === "new"
+                  ? setNewOpen(true)
+                  : id === "more"
+                    ? setMore(true)
+                    : navigate(String(id))
+              }
+            >
+              <span>
+                <I size={23} />
+              </span>
+              <small>{String(label)}</small>
+            </button>
+          );
+        })}
+      </nav>
+      {more && (
+        <Dialog title={t("Mer", "More")} onClose={() => setMore(false)}>
+          {nav
+            .filter((n) => !["home", "month", "expenses"].includes(n.id))
+            .map((n) => (
+              <div key={n.id}>
+                <button
+                  className="more-row"
+                  onClick={() =>
+                    setExpanded((old) =>
+                      old.includes(n.id)
+                        ? old.filter((x) => x !== n.id)
+                        : [...old, n.id],
+                    )
+                  }
+                >
+                  <n.icon size={20} />
+                  <span>{en ? n.en : n.nb}</span>
+                  <ChevronDown size={16} />
+                </button>
+                {expanded.includes(n.id) &&
+                  n.tabs.map(([id, nb, eng, I]) => (
+                    <button
+                      className="more-row more-sub"
+                      key={id}
+                      onClick={() => navigate(n.id, id)}
+                    >
+                      <I size={17} />
+                      <span>{t(nb, eng)}</span>
+                      <ChevronRight size={15} />
+                    </button>
+                  ))}
+              </div>
+            ))}
+          <button className="more-row" onClick={() => setNotice(true)}>
+            <Bell size={20} />
+            <span>{t("Varsler", "Notifications")}</span>
+            <ChevronRight size={16} />
+          </button>
+        </Dialog>
+      )}
+      {newOpen && (
+        <Dialog
+          title={t("Ny registrering", "New record")}
+          onClose={() => setNewOpen(false)}
+        >
+          {quickActions}
+        </Dialog>
+      )}
+      {notice && (
+        <Dialog
+          title={t("Varsler", "Notifications")}
+          onClose={() => setNotice(false)}
+        >
+          {visibleExpenses
+            .filter(
+              (e) =>
+                statusOf(e) === "overdue" ||
+                (e.due >= today && statusOf(e) !== "paid"),
+            )
+            .map((e) => (
+              <button
+                className="plain-row"
+                key={e.id}
+                onClick={() => {
+                  setNotice(false);
+                  setMore(false);
+                  detail(e);
+                }}
+              >
+                <span>
+                  {e.name}
+                  <small>{e.due}</small>
+                </span>
+                <ChevronRight size={16} />
+              </button>
+            ))}
+        </Dialog>
+      )}
+      {modal && (
+        <Dialog
+          title={modal.title}
+          footer={modal.footer}
+          onClose={() => setModal(null)}
+        >
+          {modal.body}
+        </Dialog>
+      )}
+      {toast && (
+        <div role="status" className="toast">
+          {toast}
+          <button aria-label="Close" onClick={() => setToast("")}>
+            <X size={16} />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+type Translate = (a: string, b: string) => string;
+function Line({ label, value }: { label: ReactNode; value: ReactNode }) {
+  return (
+    <div className="line">
+      <span>{label}</span>
+      <strong>{value}</strong>
+    </div>
+  );
+}
+function Tabs({
+  items,
+  value,
+  change,
+}: {
+  items: { id: string; label: string; icon: LucideIcon }[];
+  value: string;
+  change: (v: string) => void;
+}) {
+  return (
+    <nav className="tabs" aria-label="Sections">
+      {items.map(({ id, label, icon: Icon }) => (
+        <button
+          key={id}
+          aria-current={id === value ? "page" : undefined}
+          className={id === value ? "active" : ""}
+          onClick={() => change(id)}
+        >
+          <Icon size={17} />
+          {label}
+        </button>
+      ))}
+    </nav>
+  );
+}
+function ArtworkItem({
+  item,
+  mode,
+  forceIcon = false,
+  compact = false,
+}: {
+  item?: RegistryItem;
+  mode: "text" | "image" | "both";
+  forceIcon?: boolean;
+  compact?: boolean;
+}) {
+  if (!item) return null;
+  const art = item.artwork;
+  const Icon = iconMap[art.value] ?? FolderOpen;
+  const graphic =
+    art.kind === "image" && art.value ? (
+      <img src={art.value} alt="" />
+    ) : art.kind === "text" && art.value ? (
+      <b>{art.value}</b>
+    ) : (
+      <Icon size={compact ? 14 : 19} />
+    );
+  if (
+    mode === "text" ||
+    (mode === "image" &&
+      (art.kind === "none" || (art.kind === "image" && !art.value)) &&
+      !forceIcon)
+  )
+    return <span>{item.name}</span>;
+  return (
+    <span className={"artwork-item " + (compact ? "compact" : "")}>
+      <span
+        className="artwork"
+        style={{
+          background: art.kind === "none" ? "var(--surface-muted)" : art.color,
+          color: art.kind === "none" ? "var(--muted)" : "white",
+        }}
+      >
+        {graphic}
+      </span>
+      {mode === "both" && <span>{item.name}</span>}
+    </span>
+  );
+}
+function Editor({
+  fields,
+  initial,
+  save,
+  close,
+  t,
+}: {
+  fields: FormField[];
+  initial: Record<string, string | boolean>;
+  save: (v: Record<string, string | boolean>) => void;
+  close: () => void;
+  t: Translate;
+}) {
+  const [form, setForm] = useState(initial);
+  const set = (k: string, v: string | boolean) =>
+    setForm((f) => ({ ...f, [k]: v }));
+  return (
+    <form
+      className="stack"
+      onSubmit={(e) => {
+        e.preventDefault();
+        save(form);
+      }}
+    >
+      {fields.map((f) => (
+        <Field label={f.label} key={f.key}>
+          {f.type === "select" ? (
+            <select
+              value={String(form[f.key] ?? "")}
+              onChange={(e) => set(f.key, e.target.value)}
+            >
+              {f.options?.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          ) : f.type === "checkbox" ? (
+            <input
+              type="checkbox"
+              checked={Boolean(form[f.key])}
+              onChange={(e) => set(f.key, e.target.checked)}
+            />
+          ) : f.type === "date" ? (
+            <DateField
+              value={String(form[f.key] ?? "")}
+              onChange={(v) => set(f.key, v)}
+            />
+          ) : f.type === "textarea" ? (
+            <textarea
+              value={String(form[f.key] ?? "")}
+              onChange={(e) => set(f.key, e.target.value)}
+            />
+          ) : (
+            <Input
+              required={f.key === "name"}
+              type={
+                f.type === "number" || f.type === "amount" ? "number" : "text"
+              }
+              min={f.type === "number" || f.type === "amount" ? 0 : undefined}
+              step={
+                f.type === "number" || f.type === "amount" ? "any" : undefined
+              }
+              inputMode={f.type === "amount" ? "decimal" : undefined}
+              value={String(form[f.key] ?? "")}
+              onChange={(e) => set(f.key, e.target.value)}
+            />
+          )}
+        </Field>
+      ))}
+      <div className="form-actions">
+        <Button onClick={close}>
+          <X size={17} />
+          {t("Avbryt", "Cancel")}
+        </Button>
+        <Button tone="primary" type="submit">
+          <Check size={17} />
+          {t("Lagre", "Save")}
+        </Button>
+      </div>
+    </form>
+  );
+}
+function DateField({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+}) {
+  return (
+    <div className="date-field">
+      <Input
+        required
+        aria-label="YYYY-MM-DD"
+        pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}"
+        placeholder="YYYY-MM-DD"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+      />
+      <label className="date-picker-button" title="Calendar">
+        <CalendarDays size={18} />
+        <input
+          type="date"
+          aria-label="Calendar"
+          tabIndex={0}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+        />
+      </label>
+    </div>
+  );
+}
+function SearchList<T extends { id: string; name: string }>({
+  items,
+  placeholder,
+  render,
+}: {
+  items: T[];
+  placeholder: string;
+  render: (item: T) => ReactNode;
+}) {
+  const [query, setQuery] = useState("");
+  const [page, setPage] = useState(0);
+  const list = items.filter((x) =>
+    x.name.toLowerCase().includes(query.toLowerCase()),
+  );
+  const current = Math.min(page, Math.max(0, Math.ceil(list.length / 4) - 1));
+  return (
+    <div className="stack">
+      <Input
+        placeholder={placeholder}
+        aria-label={placeholder}
+        value={query}
+        onChange={(e) => {
+          setQuery(e.target.value);
+          setPage(0);
+        }}
+      />
+      <div>{list.slice(current * 4, current * 4 + 4).map(render)}</div>
+      {list.length > 4 && (
+        <div className="row pagination">
+          <Button disabled={current === 0} onClick={() => setPage(current - 1)}>
+            <Icons.ChevronLeft size={17} />
+          </Button>
+          <small>
+            {current * 4 + 1}–{Math.min(list.length, current * 4 + 4)} /{" "}
+            {list.length}
+          </small>
+          <Button
+            disabled={(current + 1) * 4 >= list.length}
+            onClick={() => setPage(current + 1)}
+          >
+            <ChevronRight size={17} />
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+function RegistryEditor({
+  initial,
+  t,
+  close,
+  save,
+}: {
+  initial: RegistryItem;
+  t: Translate;
+  close: () => void;
+  save: (i: RegistryItem) => void;
+}) {
+  const [item, setItem] = useState(initial);
+  const [query, setQuery] = useState("");
+  const [error, setError] = useState("");
+  const art = (change: Partial<RegistryItem["artwork"]>) =>
+    setItem((v) => ({ ...v, artwork: { ...v.artwork, ...change } }));
+  return (
+    <form
+      className="stack"
+      onSubmit={(e) => {
+        e.preventDefault();
+        save(item);
+      }}
+    >
+      <Field label={t("Navn", "Name")}>
+        <Input
+          required
+          value={item.name}
+          onChange={(e) => setItem((v) => ({ ...v, name: e.target.value }))}
+        />
+      </Field>
+      <Field label={t("Beskrivelse", "Description")}>
+        <textarea
+          value={item.description}
+          onChange={(e) =>
+            setItem((v) => ({ ...v, description: e.target.value }))
+          }
+        />
+      </Field>
+      <Field label={t("Illustrasjon", "Artwork")}>
+        <div className="segmented">
+          {(
+            [
+              ["none", X, t("Ingen", "None")],
+              ["icon", Shapes, t("Ikon", "Icon")],
+              ["text", Type, t("Tekst", "Text")],
+              ["image", Image, t("Bilde", "Image")],
+            ] as const
+          ).map(([kind, I, label]) => (
+            <button
+              type="button"
+              key={kind}
+              aria-pressed={item.artwork.kind === kind}
+              onClick={() =>
+                art({ kind, value: kind === "icon" ? "house" : "" })
+              }
+            >
+              <I size={16} />
+              {label}
+            </button>
+          ))}
+        </div>
+      </Field>
+      {item.artwork.kind === "icon" && (
+        <>
+          <Input
+            placeholder={t("Søk Lucide-ikoner…", "Search Lucide icons…")}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          <div className="icon-picker">
+            {Object.entries(iconMap)
+              .filter(([key]) => key.includes(query.toLowerCase()))
+              .map(([key, I]) => (
+                <button
+                  type="button"
+                  title={key}
+                  aria-label={key}
+                  aria-pressed={item.artwork.value === key}
+                  key={key}
+                  onClick={() => art({ value: key })}
+                >
+                  <I size={21} />
+                </button>
+              ))}
+          </div>
+        </>
+      )}
+      {item.artwork.kind === "text" && (
+        <Input
+          maxLength={2}
+          placeholder="AB"
+          value={item.artwork.value}
+          onChange={(e) => art({ value: e.target.value })}
+        />
+      )}
+      {item.artwork.kind === "image" && (
+        <>
+          <label className="btn btn-secondary">
+            <Upload size={17} />
+            {t("Velg bilde", "Choose image")}
+            <input
+              hidden
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                if (file.size > 500000) {
+                  setError(t("Maks 500 kB i demo", "Max 500 kB in demo"));
+                  return;
+                }
+                const r = new FileReader();
+                r.onload = () => {
+                  art({ value: String(r.result) });
+                  setError("");
+                };
+                r.readAsDataURL(file);
+              }}
+            />
+          </label>
+          {item.artwork.value && (
+            <Button tone="danger" onClick={() => art({ value: "" })}>
+              <Trash2 size={16} />
+              {t("Fjern bilde", "Remove image")}
+            </Button>
+          )}
+          {error && <p className="negative">{error}</p>}
+        </>
+      )}
+      {["icon", "text"].includes(item.artwork.kind) && (
+        <div className="swatches">
+          {palette.map((color) => (
+            <button
+              type="button"
+              key={color}
+              style={{ background: color }}
+              aria-label={color}
+              aria-pressed={item.artwork.color === color}
+              onClick={() => art({ color })}
+            >
+              {item.artwork.color === color && <Check size={18} />}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="preview-art">
+        <ArtworkItem item={item} mode="both" />
+      </div>
+      <div className="form-actions">
+        <Button onClick={close}>{t("Avbryt", "Cancel")}</Button>
+        <Button tone="primary" type="submit">
+          <Check size={17} />
+          {t("Lagre", "Save")}
+        </Button>
+      </div>
+    </form>
+  );
+}
+function WidgetEditor({
+  items,
+  initial,
+  t,
+  save,
+  close,
+}: {
+  items: { id: string; label: string }[];
+  initial: string[];
+  t: Translate;
+  save: (v: string[]) => void;
+  close: () => void;
+}) {
+  const [selected, setSelected] = useState(initial);
+  return (
+    <div className="stack">
+      <Button onClick={() => setSelected(fixtures().preferences.widgets)}>
+        {t("Standardoppsett", "Default layout")}
+      </Button>
+      {[
+        ...selected,
+        ...items.map((i) => i.id).filter((id) => !selected.includes(id)),
+      ].map((id) => (
+        <div className="row" key={id}>
+          <label className="inline-check">
+            <input
+              type="checkbox"
+              checked={selected.includes(id)}
+              onChange={(e) =>
+                setSelected((s) =>
+                  e.target.checked ? [...s, id] : s.filter((x) => x !== id),
+                )
+              }
+            />
+            {items.find((i) => i.id === id)?.label}
+          </label>
+          <Button
+            disabled={selected.indexOf(id) <= 0}
+            className="icon-btn"
+            aria-label="Move up"
+            onClick={() =>
+              setSelected((s) => {
+                const n = [...s];
+                const i = n.indexOf(id);
+                [n[i - 1], n[i]] = [n[i]!, n[i - 1]!];
+                return n;
+              })
+            }
+          >
+            <Icons.ArrowUp size={16} />
+          </Button>
+        </div>
+      ))}
+      <div className="form-actions">
+        <Button onClick={close}>{t("Avbryt", "Cancel")}</Button>
+        <Button tone="primary" onClick={() => save(selected)}>
+          {t("Lagre", "Save")}
+        </Button>
+      </div>
+    </div>
+  );
+}
+function Refinance({
+  t,
+  money,
+  create,
+}: {
+  t: Translate;
+  money: (v: number) => string;
+  create: (a: number, b: number, c: number) => void;
+}) {
+  const [a, setA] = useState("100000");
+  const [b, setB] = useState("40000");
+  const [c, setC] = useState("60000");
+  const total = (Number(a) + Number(b) + Number(c)) * 100;
+  return (
+    <div className="stack">
+      <h2>{t("Refinansieringsgrunnlag", "Refinancing basis")}</h2>
+      <p className="muted">
+        {t(
+          "Illustrativt grunnlag. Fellesdelen fordeles likt i dette eksempelet.",
+          "Illustrative basis. The shared component is split equally in this example.",
+        )}
+      </p>
+      {[
+        [t("Felles gjeld", "Shared debt"), a, setA],
+        ["Emma", b, setB],
+        ["Jon", c, setC],
+      ].map(([label, v, set]) => (
+        <Field key={String(label)} label={String(label)}>
+          <Input
+            type="number"
+            min="0"
+            value={String(v)}
+            onChange={(e) => (set as (x: string) => void)(e.target.value)}
+          />
+        </Field>
+      ))}
+      <Line label={t("Totalt", "Total")} value={money(total)} />
+      <Line
+        label="Emma"
+        value={
+          total > 0
+            ? (((Number(a) / 2 + Number(b)) * 10000) / total).toFixed(2) + "%"
+            : "—"
+        }
+      />
+      <Line
+        label="Jon"
+        value={
+          total > 0
+            ? (((Number(a) / 2 + Number(c)) * 10000) / total).toFixed(2) + "%"
+            : "—"
+        }
+      />
+      <Button
+        tone="primary"
+        disabled={total <= 0 || [a, b, c].some((v) => Number(v) < 0)}
+        onClick={() =>
+          create(Number(a) * 100, Number(b) * 100, Number(c) * 100)
+        }
+      >
+        {t("Opprett separat lån", "Create separate loan")}
+        <ChevronRight size={16} />
+      </Button>
+    </div>
+  );
+}

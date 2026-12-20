@@ -1,0 +1,16 @@
+{
+  "name": "@kost/ui",
+  "private": true,
+  "version": "3.0.0-alpha.1",
+  "type": "module",
+  "exports": "./src/index.tsx",
+  "peerDependencies": {
+    "react": "19.2.0"
+  },
+  "dependencies": {
+    "lucide-react": "0.468.0",
+    "clsx": "2.1.1",
+    "tailwind-merge": "3.3.1",
+    "class-variance-authority": "0.7.1"
+  }
+}

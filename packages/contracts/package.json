@@ -1,0 +1,7 @@
+{
+  "name": "@kost/contracts",
+  "private": true,
+  "version": "3.0.0-alpha.1",
+  "type": "module",
+  "exports": "./src/index.ts"
+}

@@ -30,9 +30,23 @@ Kost is a self-hosted household finance planning and administration application.
 
 ## Current status
 
-Foundation documentation and the approved visual identity are being established for review. No production frontend, API, database, installer or Docker image is available from this branch yet. The existing Kost Concept v0.16 is a visual and workflow reference, not production code.
+The initial interactive frontend is available for WP-06 review. It uses fictional local demo data, not a production API. No production backend, database, installer or Docker image is available from this branch. The existing Kost Concept v0.16 remains a visual reference.
 
 The implementation is frontend-first: React/TypeScript/Vite, reusable UI components, a typed API boundary and fictional mock data. After review, build the NestJS/Prisma/SQLite backend separately and replace the mock transport. Do not use the prototype as a financial engine. See [HANDOVER.md](HANDOVER.md) before contributing.
+
+## Run the frontend demo
+
+Requires Node.js 24 and pnpm (see the pinned version in `package.json`). For Windows, use a recent Node.js installation and Corepack or install the pinned pnpm version.
+
+```powershell
+corepack enable
+pnpm install --frozen-lockfile
+pnpm dev
+```
+
+Open http://localhost:5173. Use Settings → Data & system → Reset demo to return to the fictional starting values. Run `pnpm check` for the targeted local checks.
+
+**Do not enter real financial data.** See [WP-06 review and handoff](docs/development/frontend-handoff.md) for limitations and the next steps.
 
 ## Start here
 

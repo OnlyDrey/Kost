@@ -2,7 +2,7 @@
 
 ## Quick start
 
-This branch is currently in the foundation review phase; there is no executable v3 application yet. Do not install earlier GitHub releases expecting them to contain v3. For development, check out `v3.0.0`, read the [handover](../HANDOVER.md), [agent instructions](../AGENTS.md) and [implementation plan](development/implementation-plan.md). Install/run commands will be published and verified as the frontend is implemented. For future deployment, see [Docker](deployment/docker.md).
+The v3 branch contains an interactive fictional frontend demo. See [root README](../README.md#run-the-frontend-demo) for the install/run commands and [WP-06 handoff](development/frontend-handoff.md) for status, checks and gaps. Do not install earlier releases expecting v3. Before contributing, read [AGENTS.md](../AGENTS.md) and [HANDOVER.md](../HANDOVER.md).
 
 ## Guides
 

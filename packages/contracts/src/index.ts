@@ -1,0 +1,205 @@
+export type Id = string;
+export type Money = number; // Integer minor units in the demo; wire schema will be finalized in WP-07.
+export type Language = "nb" | "en";
+export type Theme = "system" | "light" | "dark";
+export type RegistryType = "categories" | "vendors" | "methods";
+export type Artwork = {
+  kind: "none" | "icon" | "text" | "image";
+  value: string;
+  color: string;
+};
+export interface RegistryItem {
+  id: Id;
+  name: string;
+  description: string;
+  artwork: Artwork;
+}
+export interface Person {
+  id: Id;
+  name: string;
+  role: string;
+  username: string;
+  salary: Money;
+  tax: number;
+  components: { name: string; amount: Money }[];
+  active: boolean;
+}
+export interface Group {
+  id: Id;
+  name: string;
+  members: Id[];
+  private: boolean;
+}
+export interface Rule {
+  id: Id;
+  name: string;
+  mode:
+    | "income"
+    | "equal"
+    | "percent"
+    | "fixed"
+    | "weight"
+    | "single"
+    | "remainder";
+  shares: Record<Id, number>;
+}
+export interface Payment {
+  id: Id;
+  amount: Money;
+  date: string;
+  payer: Id;
+  reversed?: boolean;
+}
+export interface Expense {
+  id: Id;
+  name: string;
+  group: Id;
+  category: Id;
+  vendor: Id;
+  method: Id;
+  rule: Id;
+  amount: Money | null;
+  expected: Money;
+  due: string;
+  period: string;
+  description: string;
+  auto: boolean;
+  cancelled?: boolean;
+  payments: Payment[];
+  lines: { name: string; amount: Money }[];
+  template?: Id;
+  frozenShares?: Record<string, Money>;
+}
+export interface Template {
+  id: Id;
+  name: string;
+  group: Id;
+  category: Id;
+  vendor: Id;
+  method: Id;
+  rule: Id;
+  amount: Money;
+  day: number;
+  interval: number;
+  active: boolean;
+  description: string;
+  subscription: boolean;
+  renewal: string;
+}
+export interface Contribution {
+  id: Id;
+  person: Id;
+  group: Id;
+  period: string;
+  amount: Money;
+  date: string;
+  description: string;
+}
+export interface Settlement {
+  id: Id;
+  from: Id;
+  to: Id;
+  group: Id;
+  period: string;
+  amount: Money;
+  date: string;
+  description: string;
+  approved: boolean;
+}
+export interface Loan {
+  id: Id;
+  name: string;
+  lender: Id;
+  group: Id;
+  principal: Money;
+  balance: Money;
+  rate: number;
+  fee: Money;
+  term: Money;
+  months: number;
+  day: number;
+  rule: Id;
+  debtRule: Id;
+  type: "annuity" | "serial" | "interest-free" | "interest-only" | "standalone";
+  active: boolean;
+}
+export interface PrivateLoan {
+  id: Id;
+  name: string;
+  counterparty: string;
+  direction: "lent" | "borrowed";
+  balance: Money;
+  original: Money;
+  date: string;
+  due: string;
+}
+export interface CreditCard {
+  id: Id;
+  name: string;
+  vendor: Id;
+  person: Id;
+  limit: Money;
+  balance: Money;
+  rate: number;
+  day: number;
+}
+export interface Period {
+  id: string;
+  status: "open" | "closed";
+  snapshot?: {
+    total: Money;
+    funded: Money;
+    shares: Record<string, Money>;
+    balances: Record<string, Money>;
+  };
+}
+export interface History {
+  id: Id;
+  date: string;
+  subject: string;
+  action: string;
+  actor: string;
+  before?: string;
+  after?: string;
+}
+export interface Preferences {
+  theme: Theme;
+  language: Language;
+  accent: string;
+  currency: string;
+  widgets: string[];
+  display: Record<RegistryType, "text" | "image" | "both">;
+}
+export interface Data {
+  people: Person[];
+  groups: Group[];
+  rules: Rule[];
+  expenses: Expense[];
+  templates: Template[];
+  contributions: Contribution[];
+  settlements: Settlement[];
+  loans: Loan[];
+  privateLoans: PrivateLoan[];
+  cards: CreditCard[];
+  periods: Period[];
+  categories: RegistryItem[];
+  vendors: RegistryItem[];
+  methods: RegistryItem[];
+  history: History[];
+  preferences: Preferences;
+}
+export type Collection = Exclude<keyof Data, "preferences" | "history">;
+export type Item<K extends Collection> = Data[K][number];
+export type Command =
+  | {
+      [K in Collection]: { type: "save"; collection: K; item: Item<K> };
+    }[Collection]
+  | { type: "preferences"; value: Preferences }
+  | { type: "close"; period: string }
+  | { type: "open"; period: string }
+  | { type: "reset" }
+  | { type: "restore"; data: Data };
+export interface KostApi {
+  read(): Data;
+  execute(command: Command): Data;
+}

@@ -1,23 +1,29 @@
 # Development handover
 
-Branch: `v3.0.0` (independent repository history). Target: `3.0.0-alpha.1`.
+Branch: `v3.0.0` (independent root history). Version: `3.0.0-alpha.1`.
 
 ## Current phase
 
-WP-00 foundation requirements, design and branding: **ready for product-owner review**. This commit is documentation and approved asset source, not an application release. The root commit is the user's `8083281a6f2cbd88177c9febb51a5ae8649b4c5c`. Existing branches must not be modified.
+WP-00 foundation and initial WP-01–WP-05 frontend implementation; **WP-06 review checkpoint reached, acceptance pending**. Do not mark all requirements complete. No backend or stable release. The product owner requested work through phase 6, then handoff to Antigravity.
 
-## Inputs
+The starting commit was the user's `8083281a6f2cbd88177c9febb51a5ae8649b4c5c`. Existing branches must not be modified. Approved D4/S5 visual assets are retained exactly.
 
-- Requirements rounds 1–6G, UI feedback 7A, functional decisions 8A–8G and visual identity round 9 plus iterations; latest explicit decisions supersede older ones.
-- Kost Concept v0.16: visual/workflow reference. Do not wholesale copy its native JavaScript or sample financial calculations. The approved exact D4 and original S5 SVGs and raster assets are in `assets/branding/`.
-- Source Excel is reference only. Do not import or publish it or actual personal data.
+## Run locally
 
-## Next actions
+```powershell
+pnpm install --frozen-lockfile
+pnpm dev
+pnpm check
+```
 
-1. Obtain review of consolidated decisions and blockers in the [decision register](docs/requirements/decision-register.md). Minor technical decisions can be made and documented; do not invent unresolved accounting rules.
-2. WP-01: initialize TypeScript/pnpm packages, frontend shell, code quality/test configs, reproducible lockfile. Build shared contracts and mock boundary first.
-3. WP-02: implement reusable components, design tokens, navigation, i18n and accessible mobile layouts. Reuse approved assets. Review screens.
-4. WP-03–WP-06: implement all frontend workflows with coherent fictional data and contract-test mocks. No backend claims. Then acceptance and agent handover.
-5. Backend phase: NestJS and database; complete financial/auth/authorization invariants before production; replace mock transport.
+The demo is served at http://localhost:5173. Settings → Data & system → Reset demo restores fictional fixtures. The local storage is a development convenience and is not a backup or a secure persistence mechanism.
 
-Run and document targeted tests as each package is built. There are no app commands in this foundation state. No production Docker release, PWA installation, real authorization or backend tests have been run or claimed. Full project documentation will be refined alongside implementation, with review before phase transitions.
+## Read next
+
+- [Frontend handoff and acceptance evidence](docs/development/frontend-handoff.md) — exact scope, known gaps and AI instructions
+- [Implementation plan](docs/development/implementation-plan.md)
+- [Business rules](docs/requirements/business-rules.md)
+- [Decision register](docs/requirements/decision-register.md)
+- [AGENTS.md](AGENTS.md)
+
+Do not import the source Excel or previous codebases. Before WP-07, obtain product-owner approval of the frontend review and agree on unimplemented frontend gaps. Production backend, authenticating sessions, permissions, encryption, testing, official Docker images and releases are not part of this demo.
