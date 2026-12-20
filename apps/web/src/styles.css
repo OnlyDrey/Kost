@@ -247,7 +247,8 @@ textarea {
   min-width: 0;
   font-weight: 550;
 }
-.field + .field {
+.field + .field,
+.card > .field + .stack {
   margin-top: 12px;
 }
 .field > input[type="checkbox"] {
