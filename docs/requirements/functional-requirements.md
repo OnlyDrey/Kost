@@ -39,8 +39,8 @@ Consolidated from requirement rounds 1–6G, rounds 7A/8A–8G, round 9 and subs
 | ID | Requirement |
 | --- | --- |
 | FR-030 | Subscription module linked to expense templates: vendor, name, owner, price history, billing interval, next renewal, binding, cancellation deadline, website, start/end; alerts before renewal/expiry, manual cancel. |
-| FR-031 | Shared reusable custom categories, vendors, payment methods, editable description visible only in register, configurable display text/visual/both. Payment method is presentation metadata only (eFaktura, AvtaleGiro, Vipps, card, bank transfer seed options). |
-| FR-032 | Artwork per register item: none, searchable Lucide icon with predefined background palette, up to two initials with palette, or uploaded optional image. Visual-only with missing artwork falls back to text; both uses standard fallback icon plus text. Edit/remove image, show preview, safe validation. |
+| FR-031 | Shared reusable custom categories, vendors, payment methods, editable description visible only in register, consistent automatic artwork and text presentation. Payment method is presentation metadata only (eFaktura, AvtaleGiro, Vipps, card, bank transfer seed options). |
+| FR-032 | Artwork per register item: Auto, searchable Lucide icon with predefined background palette, up to two initials with palette, or uploaded optional image. Automatically resolve a single illustration with the vendor/category/initials fallback defined in the design system; retain object names as text. No separate text/image/both display preference. Edit/remove image, show preview, safe validation. |
 | FR-033 | Separate settings register pages with consistent tab navigation, four visible rows then scroll, local live search, matching count and clear, search all records incl. hidden rows; group and user lists share this reusable behavior. |
 
 ## Contributions, settlement and month cycle

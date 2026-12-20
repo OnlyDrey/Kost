@@ -313,9 +313,23 @@ export function fixtures(): Data {
         "upcoming",
         "categories",
       ],
-      display: { categories: "both", vendors: "both", methods: "both" },
     },
   };
+}
+// Preserve existing fictional data and imports while retiring the old display
+// preference and translating the old "none" option into automatic artwork.
+function normalizeArtwork(data: Data): Data {
+  delete (data.preferences as Data["preferences"] & { display?: unknown })
+    .display;
+  for (const registry of [data.categories, data.vendors, data.methods]) {
+    if (!Array.isArray(registry)) continue;
+    for (const item of registry) {
+      if (String(item.artwork?.kind) === "none") {
+        item.artwork = { ...item.artwork, kind: "auto", value: "" };
+      }
+    }
+  }
+  return data;
 }
 const KEY = "kost-v3-demo-1";
 export function createMockApi(
@@ -324,7 +338,7 @@ export function createMockApi(
   let data = fixtures();
   try {
     const raw = storage?.getItem(KEY);
-    if (raw) data = JSON.parse(raw) as Data;
+    if (raw) data = normalizeArtwork(JSON.parse(raw) as Data);
   } catch {
     /* demo reset */
   }
@@ -341,7 +355,7 @@ export function createMockApi(
           !command.data.preferences
         )
           throw Error("Invalid demo file");
-        data = structuredClone(command.data);
+        data = normalizeArtwork(structuredClone(command.data));
       } else if (command.type === "preferences") {
         next.preferences = command.value;
         data = next;

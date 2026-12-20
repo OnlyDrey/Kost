@@ -206,10 +206,14 @@ describe("frontend shell", () => {
         value: "data:image/png;base64,test",
       },
     };
-    const props = {
-      vendorMode: "both" as const,
-      categoryMode: "both" as const,
-      category,
+    const props = { category, name: "Internett" };
+    const autoVendor = {
+      ...vendor,
+      artwork: { ...vendor.artwork, kind: "auto" as const, value: "" },
+    };
+    const autoCategory = {
+      ...category,
+      artwork: { ...category.artwork, kind: "auto" as const, value: "" },
     };
     const { container, rerender } = render(
       <ExpenseArtwork {...props} vendor={logo} />,
@@ -220,25 +224,42 @@ describe("frontend shell", () => {
     fireEvent.error(image);
     expect(container.querySelectorAll(".artwork")).toHaveLength(1);
     expect(container.querySelector(".artwork .lucide-repeat2")).toBeTruthy();
-    rerender(<ExpenseArtwork {...props} vendor={vendor} vendorMode="text" />);
+    rerender(<ExpenseArtwork {...props} vendor={autoVendor} />);
     expect(container.querySelector(".artwork .lucide-repeat2")).toBeTruthy();
     rerender(
-      <ExpenseArtwork
-        {...props}
-        vendor={vendor}
-        vendorMode="text"
-        categoryMode="text"
-      />,
+      <ExpenseArtwork {...props} vendor={autoVendor} category={autoCategory} />,
     );
     expect(container.querySelector(".artwork .lucide-repeat2")).toBeTruthy();
     expect(
       container.querySelector<HTMLElement>(".artwork")?.style.background,
     ).toBe("");
-    rerender(
-      <ExpenseArtwork {...props} vendor={undefined} category={undefined} />,
-    );
+    rerender(<ExpenseArtwork name="Internett" vendor={autoVendor} />);
+    expect(container.querySelector(".artwork b")?.textContent).toBe("IN");
+    expect(container.querySelectorAll(".artwork")).toHaveLength(1);
+    rerender(<ExpenseArtwork name="Økonomi" />);
+    expect(container.querySelector(".artwork b")?.textContent).toBe("ØK");
+    rerender(<ExpenseArtwork name="1 A B" />);
+    expect(container.querySelector(".artwork b")?.textContent).toBe("AB");
+    rerender(<ExpenseArtwork name="Internett" vendor={vendor} />);
+    expect(container.querySelector(".artwork .lucide-wifi")).toBeTruthy();
+  });
+  it("uses only per-item artwork options in the registry", () => {
+    location.hash = "#/settings/registers";
+    render(<App />);
+    expect(screen.queryByText("Visning i Kost")).toBeNull();
     expect(
-      container.querySelector(".artwork .lucide-receipt-text"),
+      screen.getByRole("textbox", { name: "Søk i register…" }),
     ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Legg til" }));
+    const dialog = screen.getByRole("dialog", { name: "Nytt element" });
+    for (const name of ["Auto", "Ikon", "Initialer", "Bilde"]) {
+      expect(within(dialog).getByRole("button", { name })).toBeTruthy();
+    }
+    expect(
+      within(dialog)
+        .getByRole("button", { name: "Auto" })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Avbryt" }));
   });
 });

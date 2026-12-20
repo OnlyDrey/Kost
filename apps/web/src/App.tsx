@@ -642,7 +642,7 @@ export function App() {
             value={
               <ArtworkItem
                 item={data.methods.find((x) => x.id === e.method)}
-                mode={data.preferences.display.methods}
+                showName
               />
             }
           />
@@ -1265,12 +1265,13 @@ export function App() {
       ),
       body: (
         <RegistryEditor
+          registryType={type}
           initial={
             item ?? {
               id: uid(),
               name: "",
               description: "",
-              artwork: { kind: "none", value: "", color: palette[0]! },
+              artwork: { kind: "auto", value: "", color: palette[0]! },
             }
           }
           t={t}
@@ -1391,12 +1392,7 @@ export function App() {
         key={e.id}
         onClick={onClick}
       >
-        <ExpenseArtwork
-          vendor={vendor}
-          category={category}
-          vendorMode={data.preferences.display.vendors}
-          categoryMode={data.preferences.display.categories}
-        />
+        <ExpenseArtwork vendor={vendor} category={category} name={e.name} />
         <div className="expense-name">
           <strong>{e.name}</strong>
           {vendor && (
@@ -1723,15 +1719,7 @@ export function App() {
             v > 0 && (
               <div key={c.id}>
                 <div className="row">
-                  <ArtworkItem
-                    item={c}
-                    mode={
-                      data.preferences.display.categories === "text"
-                        ? "text"
-                        : "both"
-                    }
-                    compact
-                  />
+                  <ArtworkItem item={c} category={c} showName compact />
                   <strong>{money(v, 0)}</strong>
                 </div>
                 <div className="bar">
@@ -1918,8 +1906,8 @@ export function App() {
           <div className="list-row" key={x.id}>
             <ArtworkItem
               item={data.vendors.find((v) => v.id === x.vendor)}
-              mode="image"
-              forceIcon
+              category={data.categories.find((c) => c.id === x.category)}
+              fallbackName={x.name}
             />
             <div className="grow">
               <strong>{x.name}</strong>
@@ -2031,7 +2019,7 @@ export function App() {
             </div>
             <ArtworkItem
               item={data.vendors.find((v) => v.id === l.lender)}
-              mode={data.preferences.display.vendors}
+              showName
             />
             <h2 className="loan-total">{money(l.balance, 0)}</h2>
             <div className="bar">
@@ -2271,31 +2259,15 @@ export function App() {
           registryLabels[reg][en ? 1 : 0],
           newButton(t("Legg til", "Add"), () => editRegistry(reg)),
         )}
-        <Field label={t("Visning i Kost", "Display in Kost")}>
-          <select
-            value={data.preferences.display[reg]}
-            onChange={(e) =>
-              prefs({
-                display: {
-                  ...data.preferences.display,
-                  [reg]: e.target.value as Preferences["display"][RegistryType],
-                },
-              })
-            }
-          >
-            <option value="text">{t("Tekst", "Text")}</option>
-            <option value="image">{t("Bilde", "Image")}</option>
-            <option value="both">
-              {t("Tekst og bilde", "Text and image")}
-            </option>
-          </select>
-        </Field>
         <SearchList
           items={data[reg]}
           placeholder={t("Søk i register…", "Search registry…")}
           render={(item) => (
             <div className="list-row" key={item.id}>
-              <ArtworkItem item={item} mode="image" forceIcon />
+              <ArtworkItem
+                item={item}
+                category={reg === "categories" ? item : undefined}
+              />
               <div className="grow">
                 <strong>{item.name}</strong>
                 {item.description && <small>{item.description}</small>}
@@ -3044,54 +3016,8 @@ function Tabs({
     </nav>
   );
 }
-function ArtworkItem({
-  item,
-  mode,
-  forceIcon = false,
-  compact = false,
-  onImageError,
-}: {
-  item?: RegistryItem;
-  mode: "text" | "image" | "both";
-  forceIcon?: boolean;
-  compact?: boolean;
-  onImageError?: () => void;
-}) {
-  if (!item) return null;
-  const art = item.artwork;
-  const Icon = iconMap[art.value] ?? FolderOpen;
-  const graphic =
-    art.kind === "image" && art.value ? (
-      <img src={art.value} alt="" onError={onImageError} />
-    ) : art.kind === "text" && art.value ? (
-      <b>{art.value}</b>
-    ) : (
-      <Icon size={compact ? 14 : 19} />
-    );
-  if (
-    mode === "text" ||
-    (mode === "image" &&
-      (art.kind === "none" || (art.kind === "image" && !art.value)) &&
-      !forceIcon)
-  )
-    return <span>{item.name}</span>;
-  return (
-    <span className={"artwork-item " + (compact ? "compact" : "")}>
-      <span
-        className="artwork"
-        style={{
-          background: art.kind === "none" ? "var(--surface-muted)" : art.color,
-          color: art.kind === "none" ? "var(--muted)" : "white",
-        }}
-      >
-        {graphic}
-      </span>
-      {mode === "both" && <span>{item.name}</span>}
-    </span>
-  );
-}
-// One financial identity per row. Registry text-only preferences suppress
-// custom artwork at that level, but a neutral category glyph remains available.
+// Unified automatic illustration: explicit artwork first, then category
+// artwork, then a neutral known-category glyph, otherwise name initials.
 const categoryFallbackIcons: Record<string, LucideIcon> = {
   home: Icons.House,
   transport: Icons.Car,
@@ -3100,51 +3026,86 @@ const categoryFallbackIcons: Record<string, LucideIcon> = {
   food: Icons.ShoppingBasket,
   services: Repeat2,
 };
-export function ExpenseArtwork({
-  vendor,
+function initials(name: string) {
+  const letters =
+    name.match(/\p{L}/gu) ?? Array.from(name.trim().replace(/\s/g, ""));
+  return (
+    Array.from(letters.slice(0, 2).join("").toLocaleUpperCase())
+      .slice(0, 2)
+      .join("") || "?"
+  );
+}
+function ArtworkItem({
+  item,
   category,
-  vendorMode,
-  categoryMode,
+  fallbackName,
+  showName = false,
+  compact = false,
 }: {
-  vendor?: RegistryItem;
+  item?: RegistryItem;
   category?: RegistryItem;
-  vendorMode: Preferences["display"]["vendors"];
-  categoryMode: Preferences["display"]["categories"];
+  fallbackName?: string;
+  showName?: boolean;
+  compact?: boolean;
 }) {
   const [failedImages, setFailedImages] = useState<string[]>([]);
-  function hasArtwork(item: RegistryItem | undefined, mode: typeof vendorMode) {
-    if (!item || mode === "text") return false;
-    const { kind, value } = item.artwork;
+  function hasArtwork(candidate: RegistryItem | undefined) {
+    if (!candidate) return false;
+    const { kind, value } = candidate.artwork;
     if (!value.trim()) return false;
     if (kind === "icon") return Boolean(iconMap[value]);
     if (kind === "text") return true;
     return kind === "image" && !failedImages.includes(value);
   }
-  const item = hasArtwork(vendor, vendorMode)
-    ? vendor
-    : hasArtwork(category, categoryMode)
+  const selected = hasArtwork(item)
+    ? item
+    : hasArtwork(category)
       ? category
       : undefined;
-  if (item) {
-    return (
-      <ArtworkItem
-        item={item}
-        mode="image"
-        forceIcon
-        onImageError={() =>
-          setFailedImages((prev) => [...prev, item.artwork.value])
-        }
+  const art = selected?.artwork;
+  const Icon =
+    art?.kind === "icon"
+      ? iconMap[art.value]
+      : categoryFallbackIcons[category?.id ?? ""];
+  const name = item?.name ?? fallbackName ?? category?.name ?? "";
+  const graphic =
+    art?.kind === "image" ? (
+      <img
+        src={art.value}
+        alt=""
+        onError={() => setFailedImages((prev) => [...prev, art.value])}
       />
+    ) : art?.kind === "text" ? (
+      <b>{art.value}</b>
+    ) : Icon ? (
+      <Icon size={compact ? 14 : 19} />
+    ) : (
+      <b>{initials(category?.name ?? fallbackName ?? name)}</b>
     );
-  }
-  const Icon = categoryFallbackIcons[category?.id ?? ""] ?? ReceiptText;
+  if (!item && !category && !fallbackName) return null;
   return (
-    <span className="artwork-item" aria-hidden="true">
-      <span className="artwork">
-        <Icon size={19} />
+    <span className={"artwork-item " + (compact ? "compact" : "")}>
+      <span
+        className="artwork"
+        aria-hidden="true"
+        style={art ? { background: art.color, color: "white" } : undefined}
+      >
+        {graphic}
       </span>
+      {showName && <span>{name}</span>}
     </span>
   );
+}
+export function ExpenseArtwork({
+  vendor,
+  category,
+  name,
+}: {
+  vendor?: RegistryItem;
+  category?: RegistryItem;
+  name: string;
+}) {
+  return <ArtworkItem item={vendor} category={category} fallbackName={name} />;
 }
 function Editor({
   fields,
@@ -3339,11 +3300,13 @@ function SearchList<T extends { id: string; name: string }>({
   );
 }
 function RegistryEditor({
+  registryType,
   initial,
   t,
   close,
   save,
 }: {
+  registryType: RegistryType;
   initial: RegistryItem;
   t: Translate;
   close: () => void;
@@ -3378,13 +3341,18 @@ function RegistryEditor({
             }
           />
         </Field>
-        <Field label={t("Illustrasjon", "Artwork")}>
-          <div className="segmented">
+        <div className="field">
+          <span>{t("Illustrasjon", "Artwork")}</span>
+          <div
+            className="segmented artwork-options"
+            role="group"
+            aria-label={t("Illustrasjon", "Artwork")}
+          >
             {(
               [
-                ["none", X, t("Ingen", "None")],
+                ["auto", Icons.WandSparkles, t("Auto", "Auto")],
                 ["icon", Shapes, t("Ikon", "Icon")],
-                ["text", Type, t("Tekst", "Text")],
+                ["text", Type, t("Initialer", "Initials")],
                 ["image", Image, t("Bilde", "Image")],
               ] as const
             ).map(([kind, I, label]) => (
@@ -3401,7 +3369,7 @@ function RegistryEditor({
               </button>
             ))}
           </div>
-        </Field>
+        </div>
         {item.artwork.kind === "icon" && (
           <>
             <Input
@@ -3486,7 +3454,11 @@ function RegistryEditor({
           </div>
         )}
         <div className="preview-art">
-          <ArtworkItem item={item} mode="both" />
+          <ArtworkItem
+            item={item}
+            category={registryType === "categories" ? item : undefined}
+            showName
+          />
         </div>
       </div>
       <div className="form-actions">

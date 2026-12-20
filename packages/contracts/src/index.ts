@@ -4,7 +4,7 @@ export type Language = "nb" | "en";
 export type Theme = "system" | "light" | "dark";
 export type RegistryType = "categories" | "vendors" | "methods";
 export type Artwork = {
-  kind: "none" | "icon" | "text" | "image";
+  kind: "auto" | "icon" | "text" | "image";
   value: string;
   color: string;
 };
@@ -168,7 +168,6 @@ export interface Preferences {
   accent: string;
   currency: string;
   widgets: string[];
-  display: Record<RegistryType, "text" | "image" | "both">;
 }
 export interface Data {
   people: Person[];

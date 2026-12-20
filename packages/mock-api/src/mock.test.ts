@@ -22,4 +22,32 @@ describe("mock boundary", () => {
     expect(d.periods.filter((p) => p.status === "open")).toHaveLength(1);
     expect(d.expenses.filter((e) => e.period === "2027-01")).toHaveLength(9);
   });
+  it("normalizes legacy artwork choices and display preferences without losing demo data", () => {
+    const original = createMockApi().read();
+    const legacy = {
+      ...original,
+      preferences: { ...original.preferences, display: { vendors: "text" } },
+      vendors: original.vendors.map((v, i) =>
+        i === 0
+          ? { ...v, artwork: { ...v.artwork, kind: "none" as const } }
+          : v,
+      ),
+    };
+    const api = createMockApi({
+      getItem: () => JSON.stringify(legacy),
+      setItem: () => {},
+    });
+    const loaded = api.read();
+    expect(loaded.preferences).not.toHaveProperty("display");
+    expect(loaded.vendors[0]!.artwork.kind).toBe("auto");
+    expect(loaded.expenses).toEqual(original.expenses);
+    expect(loaded.vendors[1]).toEqual(original.vendors[1]);
+    const restored = api.execute({
+      type: "restore",
+      data: JSON.parse(JSON.stringify(legacy)),
+    });
+    expect(restored.preferences).not.toHaveProperty("display");
+    expect(restored.vendors[0]!.artwork.kind).toBe("auto");
+    expect(restored.expenses).toEqual(original.expenses);
+  });
 });
