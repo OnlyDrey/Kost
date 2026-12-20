@@ -6,7 +6,7 @@ export type RegistryType = "categories" | "vendors" | "methods";
 export type Artwork = {
   kind: "auto" | "icon" | "text" | "image";
   value: string;
-  color: string;
+  color: string; // Background: 'auto', 'transparent', or six-digit #RRGGBB.
 };
 export interface RegistryItem {
   id: Id;

@@ -60,3 +60,5 @@ First inspect the existing frontend, run targeted checks, and inventory the rema
 - Editable controls use at least 16px text on narrow or primary touch-pointer devices to prevent Safari's automatic focus zoom; intentional user zoom remains enabled. Verify on physical iOS Safari.
 
 - The separate registry text/image/both preference has been retired. Auto replaces None; legacy demo storage and exported demo data are normalized without altering economic records. No category and no usable vendor artwork falls back to the first two letters of the expense name. Registry, chart, template, payment method and lender visuals share automatic fallback.
+
+- Explicit register artwork supports Auto, Transparent and full custom six-digit HEX backgrounds with native color picker, preset palette, contrasting generated ink and separate light/dark previews. Existing HEX values remain valid. Uploaded images retain aspect ratio with small padding. Real browser and on-device visual review remain pending.

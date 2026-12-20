@@ -1271,7 +1271,7 @@ export function App() {
               id: uid(),
               name: "",
               description: "",
-              artwork: { kind: "auto", value: "", color: palette[0]! },
+              artwork: { kind: "auto", value: "", color: "auto" },
             }
           }
           t={t}
@@ -1726,7 +1726,9 @@ export function App() {
                   <i
                     style={{
                       width: (v / Math.max(1, summary.total)) * 100 + "%",
-                      background: c.artwork.color,
+                      background: isHexColor(c.artwork.color)
+                        ? c.artwork.color
+                        : "var(--accent)",
                     }}
                   />
                 </div>
@@ -3035,6 +3037,25 @@ function initials(name: string) {
       .join("") || "?"
   );
 }
+function isHexColor(color: string) {
+  return /^#[0-9a-f]{6}$/i.test(color);
+}
+
+// Choose black or white by relative luminance (WCAG contrast formula).
+function artworkInk(background: string) {
+  if (!isHexColor(background)) return "var(--text)";
+  const channels = [1, 3, 5].map((offset) => {
+    const srgb = parseInt(background.slice(offset, offset + 2), 16) / 255;
+    return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+  });
+  const luminance =
+    0.2126 * channels[0]! + 0.7152 * channels[1]! + 0.0722 * channels[2]!;
+  return luminance > 0.1791287847 ? "#000000" : "#ffffff";
+}
+function artworkBackground(color: string) {
+  if (color === "transparent" || isHexColor(color)) return color;
+  return "var(--surface-muted)";
+}
 function ArtworkItem({
   item,
   category,
@@ -3088,7 +3109,14 @@ function ArtworkItem({
       <span
         className="artwork"
         aria-hidden="true"
-        style={art ? { background: art.color, color: "white" } : undefined}
+        style={
+          art
+            ? {
+                background: artworkBackground(art.color),
+                color: artworkInk(art.color),
+              }
+            : undefined
+        }
       >
         {graphic}
       </span>
@@ -3299,6 +3327,143 @@ function SearchList<T extends { id: string; name: string }>({
     </div>
   );
 }
+function ArtworkColorPicker({
+  color,
+  hex,
+  change,
+  changeHex,
+  t,
+}: {
+  color: string;
+  hex: string;
+  change: (color: string) => void;
+  changeHex: (hex: string) => void;
+  t: Translate;
+}) {
+  const custom = isHexColor(color);
+  const valid = isHexColor(hex);
+  const choices = [
+    {
+      mode: "auto",
+      label: t("Auto", "Auto"),
+      name: t("Automatisk bakgrunn", "Automatic background"),
+      Icon: Icons.WandSparkles,
+    },
+    {
+      mode: "transparent",
+      label: t("Transparent", "Transparent"),
+      name: t("Transparent bakgrunn", "Transparent background"),
+      Icon: Icons.SquareDashed,
+    },
+    {
+      mode: "custom",
+      label: t("Egendefinert", "Custom"),
+      name: t("Egendefinert bakgrunn", "Custom background"),
+      Icon: Icons.Palette,
+    },
+  ];
+  const mode = custom
+    ? "custom"
+    : color === "transparent"
+      ? "transparent"
+      : "auto";
+  return (
+    <div className="artwork-color-settings">
+      <div className="field">
+        <span>{t("Bakgrunnsfarge", "Background color")}</span>
+        <div
+          className="segmented artwork-background-options"
+          role="group"
+          aria-label={t("Bakgrunnsfarge", "Background color")}
+        >
+          {choices.map(({ mode: id, label, name, Icon }) => (
+            <button
+              type="button"
+              key={id}
+              aria-label={name}
+              aria-pressed={mode === id}
+              onClick={() => {
+                if (id === "custom") {
+                  const next = valid ? hex : palette[0]!;
+                  changeHex(next);
+                  change(next.toUpperCase());
+                } else change(id);
+              }}
+            >
+              <Icon size={16} />
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      {custom && (
+        <>
+          <div
+            className="swatches artwork-swatches"
+            role="group"
+            aria-label={t("Fargepalett", "Color palette")}
+          >
+            {[...palette, "#FFFFFF", "#000000"].map((swatch) => {
+              const selected = color.toLowerCase() === swatch.toLowerCase();
+              return (
+                <button
+                  type="button"
+                  key={swatch}
+                  aria-label={swatch.toUpperCase()}
+                  aria-pressed={selected}
+                  style={{ background: swatch, color: artworkInk(swatch) }}
+                  onClick={() => {
+                    changeHex(swatch.toUpperCase());
+                    change(swatch.toUpperCase());
+                  }}
+                >
+                  {selected && <Check size={18} />}
+                </button>
+              );
+            })}
+          </div>
+          <div className="artwork-hex-row">
+            <Field label={t("Fargevelger", "Color picker")}>
+              <Input
+                type="color"
+                className="artwork-native-color"
+                value={valid ? hex : color}
+                onChange={(e) => {
+                  const next = e.target.value.toUpperCase();
+                  changeHex(next);
+                  change(next);
+                }}
+              />
+            </Field>
+            <Field label={t("HEX-farge", "HEX color")}>
+              <Input
+                value={hex}
+                maxLength={7}
+                autoCapitalize="characters"
+                spellCheck={false}
+                aria-invalid={!valid}
+                placeholder="#356953"
+                onChange={(e) => {
+                  const next = e.target.value.toUpperCase();
+                  changeHex(next);
+                  if (isHexColor(next)) change(next);
+                }}
+              />
+            </Field>
+          </div>
+          {!valid && (
+            <small className="negative" role="alert">
+              {t(
+                "Angi en gyldig HEX-farge, f.eks. #356953.",
+                "Enter a valid HEX color, e.g. #356953.",
+              )}
+            </small>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
 function RegistryEditor({
   registryType,
   initial,
@@ -3313,6 +3478,15 @@ function RegistryEditor({
   save: (i: RegistryItem) => void;
 }) {
   const [item, setItem] = useState(initial);
+  const [hex, setHex] = useState(() =>
+    isHexColor(initial.artwork.color)
+      ? initial.artwork.color.toUpperCase()
+      : palette[0]!.toUpperCase(),
+  );
+  const invalidColor =
+    item.artwork.kind !== "auto" &&
+    isHexColor(item.artwork.color) &&
+    !isHexColor(hex);
   const [query, setQuery] = useState("");
   const [error, setError] = useState("");
   const art = (change: Partial<RegistryItem["artwork"]>) =>
@@ -3322,7 +3496,7 @@ function RegistryEditor({
       className="registration-form"
       onSubmit={(e) => {
         e.preventDefault();
-        save(item);
+        if (!invalidColor) save(item);
       }}
     >
       <div className="registration-fields registry-fields">
@@ -3361,6 +3535,7 @@ function RegistryEditor({
                 key={kind}
                 aria-pressed={item.artwork.kind === kind}
                 onClick={() =>
+                  item.artwork.kind !== kind &&
                   art({ kind, value: kind === "icon" ? "house" : "" })
                 }
               >
@@ -3437,28 +3612,37 @@ function RegistryEditor({
             {error && <p className="negative">{error}</p>}
           </>
         )}
-        {["icon", "text"].includes(item.artwork.kind) && (
-          <div className="swatches">
-            {palette.map((color) => (
-              <button
-                type="button"
-                key={color}
-                style={{ background: color }}
-                aria-label={color}
-                aria-pressed={item.artwork.color === color}
-                onClick={() => art({ color })}
+        {item.artwork.kind !== "auto" && (
+          <ArtworkColorPicker
+            color={item.artwork.color}
+            hex={hex}
+            change={(color) => art({ color })}
+            changeHex={setHex}
+            t={t}
+          />
+        )}
+        <div className="field">
+          <span>{t("Forhåndsvisning", "Preview")}</span>
+          <div className="artwork-previews">
+            {(["light", "dark"] as const).map((theme) => (
+              <div
+                className="preview-art"
+                data-artwork-preview-theme={theme}
+                key={theme}
               >
-                {item.artwork.color === color && <Check size={18} />}
-              </button>
+                <small>
+                  {theme === "light"
+                    ? t("Lyst tema", "Light theme")
+                    : t("Mørkt tema", "Dark theme")}
+                </small>
+                <ArtworkItem
+                  item={item}
+                  category={registryType === "categories" ? item : undefined}
+                  showName
+                />
+              </div>
             ))}
           </div>
-        )}
-        <div className="preview-art">
-          <ArtworkItem
-            item={item}
-            category={registryType === "categories" ? item : undefined}
-            showName
-          />
         </div>
       </div>
       <div className="form-actions">
@@ -3466,7 +3650,7 @@ function RegistryEditor({
           <X size={17} />
           {t("Avbryt", "Cancel")}
         </Button>
-        <Button tone="primary" type="submit">
+        <Button tone="primary" type="submit" disabled={invalidColor}>
           <Check size={17} />
           {t("Lagre", "Save")}
         </Button>

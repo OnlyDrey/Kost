@@ -5,6 +5,7 @@ import {
   fireEvent,
   cleanup,
   within,
+  waitFor,
 } from "@testing-library/react";
 import { beforeEach, afterEach, describe, it, expect, vi } from "vitest";
 import { App, ExpenseArtwork } from "./App";
@@ -260,6 +261,136 @@ describe("frontend shell", () => {
         .getByRole("button", { name: "Auto" })
         .getAttribute("aria-pressed"),
     ).toBe("true");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Avbryt" }));
+  });
+  it("supports full HEX, automatic contrast, transparent and auto artwork colors", () => {
+    location.hash = "#/settings/registers";
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Legg til" }));
+    const dialog = screen.getByRole("dialog", { name: "Nytt element" });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Navn" }), {
+      target: { value: "Fargetest" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Ikon" }));
+    const art = () =>
+      Array.from(
+        dialog.querySelectorAll<HTMLElement>(".artwork-previews .artwork"),
+      );
+    expect(art()).toHaveLength(2);
+    expect(
+      art().every((el) => el.style.background === "var(--surface-muted)"),
+    ).toBe(true);
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Egendefinert bakgrunn" }),
+    );
+    const hex = within(dialog).getByRole("textbox", { name: "HEX-farge" });
+    fireEvent.change(hex, { target: { value: "#FF" } });
+    expect(
+      (
+        within(dialog).getByRole("button", {
+          name: "Lagre",
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+    expect(within(dialog).getByRole("alert")).toBeTruthy();
+    fireEvent.change(hex, { target: { value: "#FFF123" } });
+    expect(
+      art().every(
+        (el) =>
+          el.style.background === "rgb(255, 241, 35)" &&
+          el.style.color === "rgb(0, 0, 0)",
+      ),
+    ).toBe(true);
+    fireEvent.change(within(dialog).getByLabelText("Fargevelger"), {
+      target: { value: "#123456" },
+    });
+    expect((hex as HTMLInputElement).value).toBe("#123456");
+    expect(
+      art().every(
+        (el) =>
+          el.style.background === "rgb(18, 52, 86)" &&
+          el.style.color === "rgb(255, 255, 255)",
+      ),
+    ).toBe(true);
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Transparent bakgrunn" }),
+    );
+    expect(art().every((el) => el.style.background === "transparent")).toBe(
+      true,
+    );
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Automatisk bakgrunn" }),
+    );
+    expect(
+      art().every((el) => el.style.background === "var(--surface-muted)"),
+    ).toBe(true);
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Egendefinert bakgrunn" }),
+    );
+    expect(
+      (
+        within(dialog).getByRole("textbox", {
+          name: "HEX-farge",
+        }) as HTMLInputElement
+      ).value,
+    ).toBe("#123456");
+    fireEvent.click(within(dialog).getByRole("button", { name: "#FFFFFF" }));
+    expect(art().every((el) => el.style.color === "rgb(0, 0, 0)")).toBe(true);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Lagre" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Søk i register…" }), {
+      target: { value: "Fargetest" },
+    });
+    const row = screen.getByText("Fargetest").closest(".list-row")!;
+    expect(row.querySelector<HTMLElement>(".artwork")?.style.background).toBe(
+      "rgb(255, 255, 255)",
+    );
+  });
+  it("offers custom image and initials backgrounds with dual theme previews", async () => {
+    location.hash = "#/settings/registers";
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Legg til" }));
+    const dialog = screen.getByRole("dialog", { name: "Nytt element" });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Navn" }), {
+      target: { value: "Testlogo" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Initialer" }));
+    fireEvent.change(
+      dialog.querySelector<HTMLInputElement>('input[maxlength="2"]')!,
+      { target: { value: "TL" } },
+    );
+    expect(
+      dialog.querySelectorAll(".artwork-previews .artwork b"),
+    ).toHaveLength(2);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Bilde" }));
+    const input = dialog.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const png = Uint8Array.from(
+      atob(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR2QAAAAASUVORK5CYII=",
+      ),
+      (c) => c.charCodeAt(0),
+    );
+    fireEvent.change(input, {
+      target: { files: [new File([png], "logo.png", { type: "image/png" })] },
+    });
+    await waitFor(() =>
+      expect(dialog.querySelectorAll(".artwork-previews img")).toHaveLength(2),
+    );
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Egendefinert bakgrunn" }),
+    );
+    fireEvent.change(
+      within(dialog).getByRole("textbox", { name: "HEX-farge" }),
+      { target: { value: "#ABCDEF" } },
+    );
+    expect(
+      Array.from(
+        dialog.querySelectorAll<HTMLElement>(".artwork-previews .artwork"),
+      ).every((el) => el.style.background === "rgb(171, 205, 239)"),
+    ).toBe(true);
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Transparent bakgrunn" }),
+    );
+    expect(dialog.querySelectorAll(".artwork-previews img")).toHaveLength(2);
     fireEvent.click(within(dialog).getByRole("button", { name: "Avbryt" }));
   });
 });

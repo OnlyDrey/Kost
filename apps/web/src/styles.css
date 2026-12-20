@@ -1538,3 +1538,79 @@ th {
     min-height: 44px;
   }
 }
+
+/* Per-object artwork colors must not modify the user's theme tokens. */
+.artwork img {
+  padding: 3px;
+}
+.artwork-item.compact .artwork img {
+  padding: 2px;
+}
+.artwork-color-settings {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.artwork-swatches button {
+  border-color: var(--line);
+}
+.artwork-hex-row {
+  display: grid;
+  grid-template-columns: minmax(80px, 1fr) minmax(0, 2fr);
+  gap: 12px;
+  align-items: end;
+}
+.artwork-hex-row > .field {
+  margin: 0;
+}
+.artwork-native-color {
+  padding: 4px;
+  min-height: 40px;
+  cursor: pointer;
+}
+.artwork-previews {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.artwork-previews .preview-art {
+  --surface: #fff;
+  --surface-muted: #edf1ee;
+  --text: #22312a;
+  --muted: #64736b;
+  --line: #dce3de;
+  --accent: #356953;
+  display: grid;
+  gap: 10px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--line);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.artwork-previews [data-artwork-preview-theme="dark"] {
+  --surface: #202a25;
+  --surface-muted: #2b3730;
+  --text: #e4eae6;
+  --muted: #a7b5ad;
+  --line: #39483f;
+  --accent: #a4dfb7;
+}
+@media (max-width: 760px) {
+  .artwork-native-color {
+    min-height: 44px;
+  }
+  .artwork-swatches button {
+    width: 44px;
+    height: 44px;
+  }
+  .artwork-background-options button {
+    min-height: 44px;
+  }
+}
+@media (max-width: 380px) {
+  .artwork-background-options button {
+    flex-direction: column;
+    gap: 3px;
+  }
+}

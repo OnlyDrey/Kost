@@ -16,7 +16,7 @@ REST JSON with OpenAPI generated and verified from real server DTOs. Frontend-fi
 | --- | --- |
 | `/setup`, `/auth`, `/sessions`, `/me` | status/setup; login/logout/reset/2fa/challenge/re-auth; list/revoke sessions; profile/preferences |
 | `/participants`, `/users`, `/groups`, `/roles`, `/access` | scoped list, create/edit/archive, membership, grant/revoke, requests/approval, temporary access and effective permissions |
-| `/registers/{type}` | search/list/create/edit/archive/artwork (auto/icon/text/image), validated optional image upload |
+| `/registers/{type}` | search/list/create/edit/archive/artwork (auto/icon/text/image), validated background (auto/transparent/#RRGGBB), validated optional image upload |
 | `/salaries`, `/allocation-rules` | list/details, new effective version, actual net payout, preview share (not private amounts), rule validation and history |
 | `/periods` | list/active/detail/snapshot revision/create/open/close-checklist/close/reopen; authorized period corrections |
 | `/expenses`, `/recurring-templates` | filters/list/create/edit/cancel/duplicate/template-from-expense, lines/status/history, payment commands, pause/stop |
