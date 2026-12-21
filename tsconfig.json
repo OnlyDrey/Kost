@@ -20,5 +20,6 @@
     "apps/**/*.tsx",
     "packages/**/*.ts",
     "packages/**/*.tsx"
-  ]
+  ],
+  "exclude": ["apps/api/**"]
 }

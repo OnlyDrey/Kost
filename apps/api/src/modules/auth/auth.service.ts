@@ -1,0 +1,1334 @@
+import { HttpStatus, Injectable } from "@nestjs/common";
+import * as OTPAuth from "otpauth";
+import type { AuthContext } from "../../common/decorators";
+import { DomainException } from "../../common/errors";
+import { getEnv } from "../../config/env";
+import { PrismaService } from "../../prisma/prisma.service";
+import { AuditService } from "../audit/audit.service";
+import { BUILT_IN_ROLES } from "../authorization/authorization.service";
+import { SecurityEventsService } from "../security/security-events.service";
+import type {
+  AcceptInvitationDto,
+  ChangePasswordDto,
+  ConfirmPasswordResetDto,
+  CreateInvitationDto,
+  IssuePasswordResetDto,
+  LoginDto,
+  ReauthenticateDto,
+  SetupInitializeDto,
+  VerifyTotpDto,
+} from "./auth.dto";
+import {
+  decryptSecret,
+  encryptSecret,
+  generateRecoveryCodes,
+  generateSecureToken,
+  hashPassword,
+  normalizeRecoveryCode,
+  sha256Hex,
+  validatePasswordStrength,
+  verifyAgainstDummyPassword,
+  verifyPassword,
+} from "./crypto.util";
+
+const MAX_FAILED_LOGINS = 5;
+const LOCKOUT_MINUTES = 15;
+
+export interface RequestMeta {
+  ipAddress?: string | null;
+  userAgent?: string | null;
+}
+
+export interface SessionTokensResult {
+  rawSessionToken: string;
+  rawCsrfToken: string;
+  sessionId: string;
+  expiresAt: Date;
+  rememberMe: boolean;
+}
+
+@Injectable()
+export class AuthService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly securityEvents: SecurityEventsService,
+    private readonly audit: AuditService,
+  ) {}
+
+  private validateIanaTimeZone(tz: string): string {
+    try {
+      new Intl.DateTimeFormat("en", { timeZone: tz });
+      return tz;
+    } catch {
+      throw new DomainException(
+        HttpStatus.BAD_REQUEST,
+        "INVALID_TIME_ZONE",
+        `Invalid IANA time zone: ${tz}`,
+      );
+    }
+  }
+
+  private currentPeriodKey(timeZone: string): string {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+    }).formatToParts(new Date());
+    const year = parts.find((p) => p.type === "year")?.value ?? "2026";
+    const month = parts.find((p) => p.type === "month")?.value ?? "01";
+    return `${year}-${month}`;
+  }
+
+  async getSetupStatus() {
+    const household = await this.prisma.household.findFirst({
+      include: { settings: true },
+    });
+    return {
+      initialized: Boolean(household?.settings?.setupCompletedAt),
+      version: "3.0.0-alpha.1",
+    };
+  }
+
+  async initializeSetup(dto: SetupInitializeDto, meta: RequestMeta) {
+    validatePasswordStrength(dto.adminPassword);
+    const timeZone = this.validateIanaTimeZone(dto.timeZone ?? "Europe/Oslo");
+    const currencySymbol = dto.currencySymbol ?? "kr";
+    const language = dto.language ?? "nb";
+    const initialPeriodKey = dto.initialPeriodKey ?? this.currentPeriodKey(timeZone);
+
+    const existing = await this.prisma.household.findFirst({
+      include: { settings: true },
+    });
+    if (existing?.settings?.setupCompletedAt) {
+      throw new DomainException(
+        HttpStatus.CONFLICT,
+        "ALREADY_INITIALIZED",
+        "Application has already been initialized.",
+      );
+    }
+
+    const passwordHash = await hashPassword(dto.adminPassword);
+    const todayIso = new Date().toISOString().slice(0, 10);
+
+    const created = await this.prisma.$transaction(async (tx) => {
+      const household = await tx.household.create({
+        data: { name: dto.householdName.trim() },
+      });
+
+      const settings = await tx.householdSettings.create({
+        data: {
+          householdId: household.id,
+          currencySymbol,
+          timeZone,
+          defaultLanguage: language,
+          setupCompletedAt: new Date(),
+        },
+      });
+
+      // Seed built-in roles & grants
+      const roleMap = new Map<string, string>();
+      for (const roleSeed of BUILT_IN_ROLES) {
+        const role = await tx.role.create({
+          data: {
+            householdId: household.id,
+            key: roleSeed.key,
+            name: roleSeed.name,
+            description: roleSeed.description,
+            isSystem: true,
+            grants: {
+              create: roleSeed.grants.map((g) => ({
+                module: g.module,
+                action: g.action,
+                scopeType: g.scopeType,
+                effect: g.effect ?? "ALLOW",
+              })),
+            },
+          },
+        });
+        roleMap.set(roleSeed.key, role.id);
+      }
+
+      const participant = await tx.participant.create({
+        data: {
+          householdId: household.id,
+          displayName: dto.adminDisplayName.trim(),
+        },
+      });
+
+      const user = await tx.user.create({
+        data: {
+          participantId: participant.id,
+          username: dto.adminUsername.trim(),
+          usernameNorm: dto.adminUsername.trim().toLowerCase(),
+          email: dto.adminEmail?.trim() ?? null,
+          emailNorm: dto.adminEmail ? dto.adminEmail.trim().toLowerCase() : null,
+          passwordHash,
+          isActive: true,
+        },
+      });
+
+      await tx.userPreferences.create({
+        data: {
+          userId: user.id,
+          language,
+          locale: language === "nb" ? "nb-NO" : "en-GB",
+        },
+      });
+
+      await tx.userRole.create({
+        data: {
+          userId: user.id,
+          roleId: roleMap.get("admin")!,
+          assignedByUserId: user.id,
+        },
+      });
+
+      // Default allocation rules
+      const equalRule = await tx.allocationRule.create({
+        data: {
+          householdId: household.id,
+          name: language === "nb" ? "Lik fordeling" : "Equal split",
+          scopeType: "GENERAL",
+          versions: {
+            create: {
+              versionNumber: 1,
+              effectiveFrom: todayIso,
+              method: "EQUAL",
+              createdByUserId: user.id,
+              createdByName: participant.displayName,
+            },
+          },
+        },
+      });
+
+      await tx.allocationRule.create({
+        data: {
+          householdId: household.id,
+          name: language === "nb" ? "Inntektsbasert" : "Income ratio",
+          scopeType: "GENERAL",
+          versions: {
+            create: {
+              versionNumber: 1,
+              effectiveFrom: todayIso,
+              method: "INCOME",
+              createdByUserId: user.id,
+              createdByName: participant.displayName,
+            },
+          },
+        },
+      });
+
+      // Default private group for admin + shared household group
+      const privateGroup = await tx.financialGroup.create({
+        data: {
+          householdId: household.id,
+          name: `${participant.displayName} – ${language === "nb" ? "privat" : "private"}`,
+          type: "PRIVATE",
+          ownerParticipantId: participant.id,
+          defaultAllocationRuleId: equalRule.id,
+          memberships: {
+            create: {
+              participantId: participant.id,
+              role: "MANAGER",
+              status: "ACTIVE",
+              displayNameSnapshot: participant.displayName,
+              validFrom: todayIso,
+            },
+          },
+        },
+      });
+
+      const sharedGroup = await tx.financialGroup.create({
+        data: {
+          householdId: household.id,
+          name: dto.householdName.trim(),
+          type: "SHARED",
+          defaultAllocationRuleId: equalRule.id,
+          memberships: {
+            create: {
+              participantId: participant.id,
+              role: "MANAGER",
+              status: "ACTIVE",
+              displayNameSnapshot: participant.displayName,
+              validFrom: todayIso,
+            },
+          },
+        },
+      });
+
+      // Seed baseline presentation payment methods (FR-031)
+      const defaultMethods = [
+        { name: "eFaktura", icon: "receipt", color: "#487b69" },
+        { name: "AvtaleGiro", icon: "repeat", color: "#4b7196" },
+        { name: "Vipps", icon: "smartphone", color: "#a65d46" },
+        { name: "Bankkort", icon: "credit-card", color: "#6c6299" },
+        { name: "Bankbetaling", icon: "landmark", color: "#596c78" },
+      ];
+      for (const m of defaultMethods) {
+        await tx.paymentMethod.create({
+          data: {
+            householdId: household.id,
+            name: m.name,
+            artworkKind: "icon",
+            artworkValue: m.icon,
+            artworkColor: m.color,
+          },
+        });
+      }
+
+      // Open initial active period
+      const period = await tx.period.create({
+        data: {
+          householdId: household.id,
+          periodKey: initialPeriodKey,
+          status: "OPEN",
+          openedByUserId: user.id,
+        },
+      });
+
+      return { household, settings, participant, user, privateGroup, sharedGroup, period };
+    });
+
+    const tokens = await this.createSession(
+      created.user.id,
+      created.settings.sessionDurationMinutes,
+      created.settings.rememberMeDays,
+      false,
+      meta,
+      "Initial setup",
+    );
+
+    await this.securityEvents.record({
+      householdId: created.household.id,
+      actorUserId: created.user.id,
+      actorName: created.participant.displayName,
+      eventType: "SETUP_INITIALIZED",
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+      metadata: { householdId: created.household.id },
+    });
+
+    await this.audit.record({
+      householdId: created.household.id,
+      actorUserId: created.user.id,
+      actorName: created.participant.displayName,
+      module: "setup",
+      entityType: "household",
+      entityId: created.household.id,
+      action: "CREATE",
+      subject: created.household.name,
+    });
+
+    return {
+      household: created.household,
+      settings: created.settings,
+      user: {
+        id: created.user.id,
+        participantId: created.participant.id,
+        username: created.user.username,
+        email: created.user.email,
+        displayName: created.participant.displayName,
+        roles: ["admin"],
+      },
+      sharedGroupId: created.sharedGroup.id,
+      privateGroupId: created.privateGroup.id,
+      activePeriodKey: created.period.periodKey,
+      tokens,
+    };
+  }
+
+  private async createSession(
+    userId: string,
+    sessionDurationMinutes: number,
+    rememberMeDays: number,
+    rememberMe: boolean,
+    meta: RequestMeta,
+    deviceLabel?: string,
+  ): Promise<SessionTokensResult> {
+    const rawSessionToken = generateSecureToken(32);
+    const rawCsrfToken = generateSecureToken(24);
+    const now = new Date();
+    const durationMs = rememberMe
+      ? rememberMeDays * 24 * 60 * 60 * 1000
+      : sessionDurationMinutes * 60 * 1000;
+    const expiresAt = new Date(now.getTime() + durationMs);
+
+    const session = await this.prisma.session.create({
+      data: {
+        userId,
+        tokenHash: sha256Hex(rawSessionToken),
+        csrfTokenHash: sha256Hex(rawCsrfToken),
+        rememberMe,
+        deviceLabel: deviceLabel ?? null,
+        ipAddress: meta.ipAddress ?? null,
+        userAgent: meta.userAgent?.slice(0, 256) ?? null,
+        expiresAt,
+        reauthenticatedAt: now,
+      },
+    });
+
+    return {
+      rawSessionToken,
+      rawCsrfToken,
+      sessionId: session.id,
+      expiresAt,
+      rememberMe,
+    };
+  }
+
+  private verifyTotpCode(encryptedSecret: string, code: string): boolean {
+    const env = getEnv();
+    const base32 = decryptSecret(encryptedSecret, env.APP_ENCRYPTION_KEY);
+    const totp = new OTPAuth.TOTP({
+      issuer: "Kost",
+      algorithm: "SHA1",
+      digits: 6,
+      period: 30,
+      secret: OTPAuth.Secret.fromBase32(base32),
+    });
+    const delta = totp.validate({ token: code.trim(), window: 1 });
+    return delta !== null;
+  }
+
+  async login(dto: LoginDto, meta: RequestMeta) {
+    const normalized = dto.identifier.trim().toLowerCase();
+    const user = await this.prisma.user.findFirst({
+      where: {
+        OR: [{ usernameNorm: normalized }, { emailNorm: normalized }],
+      },
+      include: {
+        participant: {
+          include: { household: { include: { settings: true } } },
+        },
+        userRoles: { include: { role: true } },
+        totpSecret: true,
+      },
+    });
+
+    if (!user) {
+      await verifyAgainstDummyPassword(dto.password);
+      await this.securityEvents.record({
+        actorName: "anonymous",
+        eventType: "LOGIN_FAILED",
+        severity: "WARN",
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+        metadata: { reason: "INVALID_CREDENTIALS" },
+      });
+      throw new DomainException(
+        HttpStatus.UNAUTHORIZED,
+        "INVALID_CREDENTIALS",
+        "Invalid username, email, or password.",
+      );
+    }
+
+    const householdId = user.participant.householdId;
+    const now = new Date();
+
+    if (!user.isActive) {
+      await verifyAgainstDummyPassword(dto.password);
+      await this.securityEvents.record({
+        householdId,
+        targetUserId: user.id,
+        actorName: user.participant.displayName,
+        eventType: "LOGIN_FAILED_INACTIVE",
+        severity: "WARN",
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+      });
+      throw new DomainException(
+        HttpStatus.UNAUTHORIZED,
+        "INVALID_CREDENTIALS",
+        "Invalid username, email, or password.",
+      );
+    }
+
+    if (user.lockedUntil && user.lockedUntil > now) {
+      await this.securityEvents.record({
+        householdId,
+        targetUserId: user.id,
+        actorName: user.participant.displayName,
+        eventType: "LOGIN_BLOCKED_LOCKED",
+        severity: "WARN",
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+      });
+      throw new DomainException(
+        HttpStatus.TOO_MANY_REQUESTS,
+        "ACCOUNT_LOCKED",
+        "Account is temporarily locked due to repeated failed login attempts.",
+      );
+    }
+
+    const validPassword = await verifyPassword(dto.password, user.passwordHash);
+    if (!validPassword) {
+      const nextCount = user.failedLoginCount + 1;
+      const shouldLock = nextCount >= MAX_FAILED_LOGINS;
+      await this.prisma.user.update({
+        where: { id: user.id },
+        data: {
+          failedLoginCount: nextCount,
+          lockedUntil: shouldLock
+            ? new Date(now.getTime() + LOCKOUT_MINUTES * 60 * 1000)
+            : null,
+        },
+      });
+      await this.securityEvents.record({
+        householdId,
+        targetUserId: user.id,
+        actorName: user.participant.displayName,
+        eventType: shouldLock ? "ACCOUNT_LOCKED" : "LOGIN_FAILED",
+        severity: shouldLock ? "HIGH" : "WARN",
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+        metadata: { failedAttempts: nextCount },
+      });
+      throw new DomainException(
+        HttpStatus.UNAUTHORIZED,
+        "INVALID_CREDENTIALS",
+        "Invalid username, email, or password.",
+      );
+    }
+
+    // Two-factor authentication check
+    if (user.totpSecret?.isEnabled) {
+      let secondFactorVerified = false;
+      if (dto.totpCode) {
+        secondFactorVerified = this.verifyTotpCode(
+          user.totpSecret.encryptedSecret,
+          dto.totpCode,
+        );
+      } else if (dto.recoveryCode) {
+        const normalizedCode = normalizeRecoveryCode(dto.recoveryCode);
+        const codeHash = sha256Hex(`${user.id}:${normalizedCode}`);
+        const matchingCode = await this.prisma.recoveryCode.findFirst({
+          where: { userId: user.id, codeHash, usedAt: null },
+        });
+        if (matchingCode) {
+          await this.prisma.recoveryCode.update({
+            where: { id: matchingCode.id },
+            data: { usedAt: now },
+          });
+          secondFactorVerified = true;
+          await this.securityEvents.record({
+            householdId,
+            actorUserId: user.id,
+            actorName: user.participant.displayName,
+            eventType: "RECOVERY_CODE_USED",
+            severity: "WARN",
+            ipAddress: meta.ipAddress,
+            userAgent: meta.userAgent,
+          });
+        }
+      } else {
+        throw new DomainException(
+          HttpStatus.UNAUTHORIZED,
+          "TOTP_REQUIRED",
+          "Two-factor authentication code is required.",
+        );
+      }
+
+      if (!secondFactorVerified) {
+        await this.securityEvents.record({
+          householdId,
+          actorUserId: user.id,
+          actorName: user.participant.displayName,
+          eventType: "TOTP_VERIFICATION_FAILED",
+          severity: "WARN",
+          ipAddress: meta.ipAddress,
+          userAgent: meta.userAgent,
+        });
+        throw new DomainException(
+          HttpStatus.UNAUTHORIZED,
+          "INVALID_TOTP_CODE",
+          "Invalid two-factor authentication or recovery code.",
+        );
+      }
+    }
+
+    await this.prisma.user.update({
+      where: { id: user.id },
+      data: {
+        failedLoginCount: 0,
+        lockedUntil: null,
+        lastLoginAt: now,
+      },
+    });
+
+    const settings = user.participant.household.settings;
+    const tokens = await this.createSession(
+      user.id,
+      settings?.sessionDurationMinutes ?? 480,
+      settings?.rememberMeDays ?? 30,
+      Boolean(dto.rememberMe),
+      meta,
+      dto.deviceLabel,
+    );
+
+    await this.securityEvents.record({
+      householdId,
+      actorUserId: user.id,
+      actorName: user.participant.displayName,
+      eventType: "LOGIN_SUCCESS",
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+      metadata: { sessionId: tokens.sessionId, rememberMe: Boolean(dto.rememberMe) },
+    });
+
+    return {
+      user: {
+        id: user.id,
+        participantId: user.participantId,
+        username: user.username,
+        email: user.email,
+        displayName: user.participant.displayName,
+        roles: user.userRoles.map((ur) => ur.role.key),
+        totpEnabled: Boolean(user.totpSecret?.isEnabled),
+      },
+      tokens,
+    };
+  }
+
+  async logout(auth: AuthContext, meta: RequestMeta): Promise<void> {
+    await this.prisma.session.update({
+      where: { id: auth.sessionId },
+      data: { revokedAt: new Date() },
+    });
+    await this.securityEvents.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      eventType: "LOGOUT",
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+      metadata: { sessionId: auth.sessionId },
+    });
+  }
+
+  async logoutAll(auth: AuthContext, meta: RequestMeta): Promise<{ revokedCount: number }> {
+    const result = await this.prisma.session.updateMany({
+      where: { userId: auth.userId, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+    await this.securityEvents.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      eventType: "LOGOUT_ALL",
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+      metadata: { revokedCount: result.count },
+    });
+    return { revokedCount: result.count };
+  }
+
+  async getMe(auth: AuthContext) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: auth.userId },
+      include: {
+        participant: {
+          include: { household: { include: { settings: true } } },
+        },
+        preferences: true,
+        totpSecret: { select: { isEnabled: true, verifiedAt: true } },
+        userRoles: { include: { role: { select: { id: true, key: true, name: true } } } },
+      },
+    });
+    if (!user) {
+      throw new DomainException(HttpStatus.NOT_FOUND, "USER_NOT_FOUND", "User not found.");
+    }
+    return {
+      id: user.id,
+      participantId: user.participantId,
+      username: user.username,
+      email: user.email,
+      displayName: user.participant.displayName,
+      roles: user.userRoles.map((ur) => ur.role),
+      totpEnabled: Boolean(user.totpSecret?.isEnabled),
+      preferences: user.preferences,
+      household: {
+        id: user.participant.household.id,
+        name: user.participant.household.name,
+        currencySymbol: user.participant.household.settings?.currencySymbol ?? "kr",
+        timeZone: user.participant.household.settings?.timeZone ?? "Europe/Oslo",
+      },
+      sessionId: auth.sessionId,
+      reauthenticatedAt: auth.reauthenticatedAt,
+    };
+  }
+
+  async reauthenticate(
+    auth: AuthContext,
+    dto: ReauthenticateDto,
+    meta: RequestMeta,
+  ) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: auth.userId },
+      include: { totpSecret: true },
+    });
+    if (!user) {
+      throw new DomainException(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED", "User not found.");
+    }
+
+    const ok = await verifyPassword(dto.password, user.passwordHash);
+    if (!ok) {
+      await this.securityEvents.record({
+        householdId: auth.householdId,
+        actorUserId: auth.userId,
+        actorName: auth.displayName,
+        eventType: "REAUTH_FAILED",
+        severity: "WARN",
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+      });
+      throw new DomainException(
+        HttpStatus.UNAUTHORIZED,
+        "INVALID_CREDENTIALS",
+        "Password verification failed.",
+      );
+    }
+
+    if (user.totpSecret?.isEnabled) {
+      if (
+        !dto.totpCode ||
+        !this.verifyTotpCode(user.totpSecret.encryptedSecret, dto.totpCode)
+      ) {
+        throw new DomainException(
+          HttpStatus.UNAUTHORIZED,
+          "INVALID_TOTP_CODE",
+          "Valid TOTP code is required for re-authentication.",
+        );
+      }
+    }
+
+    const now = new Date();
+    await this.prisma.session.update({
+      where: { id: auth.sessionId },
+      data: { reauthenticatedAt: now },
+    });
+
+    await this.securityEvents.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      eventType: "REAUTH_SUCCESS",
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+
+    return { reauthenticatedAt: now.toISOString() };
+  }
+
+  async changePassword(
+    auth: AuthContext,
+    dto: ChangePasswordDto,
+    meta: RequestMeta,
+  ) {
+    validatePasswordStrength(dto.newPassword);
+    const user = await this.prisma.user.findUnique({ where: { id: auth.userId } });
+    if (!user) {
+      throw new DomainException(HttpStatus.NOT_FOUND, "USER_NOT_FOUND", "User not found.");
+    }
+    const ok = await verifyPassword(dto.currentPassword, user.passwordHash);
+    if (!ok) {
+      throw new DomainException(
+        HttpStatus.UNAUTHORIZED,
+        "INVALID_CREDENTIALS",
+        "Current password is incorrect.",
+      );
+    }
+
+    const newHash = await hashPassword(dto.newPassword);
+    await this.prisma.$transaction([
+      this.prisma.user.update({
+        where: { id: auth.userId },
+        data: { passwordHash: newHash, version: { increment: 1 } },
+      }),
+      // Revoke all other sessions on password change
+      this.prisma.session.updateMany({
+        where: { userId: auth.userId, id: { not: auth.sessionId }, revokedAt: null },
+        data: { revokedAt: new Date() },
+      }),
+    ]);
+
+    await this.securityEvents.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      eventType: "PASSWORD_CHANGED",
+      severity: "INFO",
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+
+    return { changed: true };
+  }
+
+  async issuePasswordReset(
+    auth: AuthContext,
+    dto: IssuePasswordResetDto,
+    meta: RequestMeta,
+  ) {
+    if (!auth.isAdmin) {
+      throw new DomainException(
+        HttpStatus.FORBIDDEN,
+        "FORBIDDEN",
+        "Only administrators can issue password reset tokens.",
+      );
+    }
+    const target = await this.prisma.user.findUnique({
+      where: { id: dto.userId },
+      include: { participant: true },
+    });
+    if (!target || target.participant.householdId !== auth.householdId) {
+      throw new DomainException(HttpStatus.NOT_FOUND, "USER_NOT_FOUND", "User not found.");
+    }
+
+    const rawToken = generateSecureToken(32);
+    const expiresAt = new Date(Date.now() + (dto.expiresInMinutes ?? 30) * 60 * 1000);
+
+    await this.prisma.passwordResetToken.create({
+      data: {
+        userId: target.id,
+        tokenHash: sha256Hex(rawToken),
+        expiresAt,
+        createdByUserId: auth.userId,
+      },
+    });
+
+    await this.securityEvents.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      targetUserId: target.id,
+      eventType: "PASSWORD_RESET_ISSUED",
+      severity: "WARN",
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+
+    return {
+      userId: target.id,
+      resetToken: rawToken,
+      expiresAt: expiresAt.toISOString(),
+    };
+  }
+
+  async confirmPasswordReset(dto: ConfirmPasswordResetDto, meta: RequestMeta) {
+    validatePasswordStrength(dto.newPassword);
+    const tokenHash = sha256Hex(dto.token);
+    const record = await this.prisma.passwordResetToken.findUnique({
+      where: { tokenHash },
+      include: { user: { include: { participant: true } } },
+    });
+
+    const now = new Date();
+    if (!record || record.usedAt !== null || record.expiresAt <= now) {
+      throw new DomainException(
+        HttpStatus.BAD_REQUEST,
+        "INVALID_RESET_TOKEN",
+        "Password reset token is invalid or expired.",
+      );
+    }
+
+    const newHash = await hashPassword(dto.newPassword);
+    await this.prisma.$transaction([
+      this.prisma.passwordResetToken.update({
+        where: { id: record.id },
+        data: { usedAt: now },
+      }),
+      this.prisma.user.update({
+        where: { id: record.userId },
+        data: {
+          passwordHash: newHash,
+          failedLoginCount: 0,
+          lockedUntil: null,
+          version: { increment: 1 },
+        },
+      }),
+      this.prisma.session.updateMany({
+        where: { userId: record.userId, revokedAt: null },
+        data: { revokedAt: now },
+      }),
+    ]);
+
+    await this.securityEvents.record({
+      householdId: record.user.participant.householdId,
+      targetUserId: record.userId,
+      actorName: record.user.participant.displayName,
+      eventType: "PASSWORD_RESET_COMPLETED",
+      severity: "WARN",
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+
+    return { reset: true };
+  }
+
+  async setupTotp(auth: AuthContext, meta: RequestMeta) {
+    const env = getEnv();
+    const secret = new OTPAuth.Secret({ size: 20 });
+    const totp = new OTPAuth.TOTP({
+      issuer: "Kost",
+      label: auth.username,
+      algorithm: "SHA1",
+      digits: 6,
+      period: 30,
+      secret,
+    });
+
+    const encryptedSecret = encryptSecret(secret.base32, env.APP_ENCRYPTION_KEY);
+    await this.prisma.totpSecret.upsert({
+      where: { userId: auth.userId },
+      update: { encryptedSecret, isEnabled: false, verifiedAt: null },
+      create: { userId: auth.userId, encryptedSecret, isEnabled: false },
+    });
+
+    await this.securityEvents.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      eventType: "TOTP_SETUP_STARTED",
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+
+    return {
+      secret: secret.base32,
+      otpauthUri: totp.toString(),
+    };
+  }
+
+  async enableTotp(auth: AuthContext, dto: VerifyTotpDto, meta: RequestMeta) {
+    const record = await this.prisma.totpSecret.findUnique({
+      where: { userId: auth.userId },
+    });
+    if (!record) {
+      throw new DomainException(
+        HttpStatus.BAD_REQUEST,
+        "TOTP_NOT_INITIALIZED",
+        "Start TOTP setup before enabling two-factor authentication.",
+      );
+    }
+
+    if (!this.verifyTotpCode(record.encryptedSecret, dto.code)) {
+      throw new DomainException(
+        HttpStatus.BAD_REQUEST,
+        "INVALID_TOTP_CODE",
+        "The provided TOTP code is invalid.",
+      );
+    }
+
+    const recoveryCodes = generateRecoveryCodes(10);
+    await this.prisma.$transaction(async (tx) => {
+      await tx.totpSecret.update({
+        where: { userId: auth.userId },
+        data: { isEnabled: true, verifiedAt: new Date() },
+      });
+      await tx.recoveryCode.deleteMany({ where: { userId: auth.userId } });
+      await tx.recoveryCode.createMany({
+        data: recoveryCodes.map((code) => ({
+          userId: auth.userId,
+          codeHash: sha256Hex(`${auth.userId}:${normalizeRecoveryCode(code)}`),
+        })),
+      });
+    });
+
+    await this.securityEvents.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      eventType: "TOTP_ENABLED",
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+
+    return { enabled: true, recoveryCodes };
+  }
+
+  async disableTotp(auth: AuthContext, meta: RequestMeta) {
+    await this.prisma.$transaction([
+      this.prisma.totpSecret.deleteMany({ where: { userId: auth.userId } }),
+      this.prisma.recoveryCode.deleteMany({ where: { userId: auth.userId } }),
+    ]);
+
+    await this.securityEvents.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      eventType: "TOTP_DISABLED",
+      severity: "WARN",
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+
+    return { enabled: false };
+  }
+
+  async regenerateRecoveryCodes(auth: AuthContext, meta: RequestMeta) {
+    const record = await this.prisma.totpSecret.findUnique({
+      where: { userId: auth.userId },
+    });
+    if (!record?.isEnabled) {
+      throw new DomainException(
+        HttpStatus.BAD_REQUEST,
+        "TOTP_NOT_ENABLED",
+        "Two-factor authentication must be enabled to regenerate recovery codes.",
+      );
+    }
+    const recoveryCodes = generateRecoveryCodes(10);
+    await this.prisma.$transaction(async (tx) => {
+      await tx.recoveryCode.deleteMany({ where: { userId: auth.userId } });
+      await tx.recoveryCode.createMany({
+        data: recoveryCodes.map((code) => ({
+          userId: auth.userId,
+          codeHash: sha256Hex(`${auth.userId}:${normalizeRecoveryCode(code)}`),
+        })),
+      });
+    });
+
+    await this.securityEvents.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      eventType: "RECOVERY_CODES_REGENERATED",
+      severity: "WARN",
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+
+    return { recoveryCodes };
+  }
+
+  async listSessions(auth: AuthContext) {
+    const sessions = await this.prisma.session.findMany({
+      where: { userId: auth.userId },
+      orderBy: { createdAt: "desc" },
+      select: {
+        id: true,
+        rememberMe: true,
+        deviceLabel: true,
+        ipAddress: true,
+        userAgent: true,
+        expiresAt: true,
+        lastActiveAt: true,
+        revokedAt: true,
+        createdAt: true,
+      },
+    });
+    return {
+      items: sessions.map((s) => ({
+        ...s,
+        isCurrent: s.id === auth.sessionId,
+        isActive: s.revokedAt === null && s.expiresAt > new Date(),
+      })),
+    };
+  }
+
+  async revokeSession(auth: AuthContext, sessionId: string, meta: RequestMeta) {
+    const session = await this.prisma.session.findUnique({
+      where: { id: sessionId },
+      include: { user: { include: { participant: true } } },
+    });
+    if (!session || session.user.participant.householdId !== auth.householdId) {
+      throw new DomainException(HttpStatus.NOT_FOUND, "SESSION_NOT_FOUND", "Session not found.");
+    }
+    if (session.userId !== auth.userId && !auth.isAdmin) {
+      throw new DomainException(
+        HttpStatus.FORBIDDEN,
+        "FORBIDDEN",
+        "Cannot revoke another user's session.",
+      );
+    }
+
+    await this.prisma.session.update({
+      where: { id: sessionId },
+      data: { revokedAt: new Date() },
+    });
+
+    await this.securityEvents.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      targetUserId: session.userId,
+      eventType: "SESSION_REVOKED",
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+      metadata: { sessionId },
+    });
+
+    return { revoked: true, sessionId };
+  }
+
+  async createInvitation(
+    auth: AuthContext,
+    dto: CreateInvitationDto,
+    meta: RequestMeta,
+  ) {
+    if (!auth.isAdmin) {
+      throw new DomainException(
+        HttpStatus.FORBIDDEN,
+        "FORBIDDEN",
+        "Only administrators can create user invitations.",
+      );
+    }
+
+    const role = await this.prisma.role.findFirst({
+      where: {
+        householdId: auth.householdId,
+        OR: [{ id: dto.roleKeyOrId }, { key: dto.roleKeyOrId }],
+      },
+    });
+    if (!role) {
+      throw new DomainException(HttpStatus.BAD_REQUEST, "ROLE_NOT_FOUND", "Assigned role does not exist.");
+    }
+
+    if (dto.participantId) {
+      const p = await this.prisma.participant.findUnique({
+        where: { id: dto.participantId },
+        include: { user: true },
+      });
+      if (!p || p.householdId !== auth.householdId) {
+        throw new DomainException(HttpStatus.NOT_FOUND, "PARTICIPANT_NOT_FOUND", "Participant not found.");
+      }
+      if (p.user) {
+        throw new DomainException(
+          HttpStatus.CONFLICT,
+          "PARTICIPANT_ALREADY_HAS_USER",
+          "Participant already has a user account.",
+        );
+      }
+    }
+
+    const rawToken = generateSecureToken(32);
+    const expiresAt = new Date(Date.now() + (dto.expiresInHours ?? 72) * 3600 * 1000);
+
+    const invitation = await this.prisma.invitation.create({
+      data: {
+        householdId: auth.householdId,
+        participantId: dto.participantId ?? null,
+        displayName: dto.displayName.trim(),
+        email: dto.email?.trim() ?? null,
+        roleId: role.id,
+        tokenHash: sha256Hex(rawToken),
+        expiresAt,
+        createdByUserId: auth.userId,
+      },
+      include: { role: { select: { id: true, key: true, name: true } } },
+    });
+
+    await this.securityEvents.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      eventType: "INVITATION_CREATED",
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+      metadata: { invitationId: invitation.id, roleKey: role.key },
+    });
+
+    return {
+      id: invitation.id,
+      displayName: invitation.displayName,
+      email: invitation.email,
+      role: invitation.role,
+      expiresAt: invitation.expiresAt.toISOString(),
+      inviteToken: rawToken,
+    };
+  }
+
+  async listInvitations(auth: AuthContext) {
+    if (!auth.isAdmin) {
+      throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Administrator role required.");
+    }
+    const items = await this.prisma.invitation.findMany({
+      where: { householdId: auth.householdId },
+      orderBy: { createdAt: "desc" },
+      include: { role: { select: { id: true, key: true, name: true } } },
+    });
+    return {
+      items: items.map((i) => ({
+        id: i.id,
+        displayName: i.displayName,
+        email: i.email,
+        participantId: i.participantId,
+        role: i.role,
+        expiresAt: i.expiresAt,
+        acceptedAt: i.acceptedAt,
+        revokedAt: i.revokedAt,
+        createdAt: i.createdAt,
+      })),
+    };
+  }
+
+  async revokeInvitation(auth: AuthContext, invitationId: string, meta: RequestMeta) {
+    if (!auth.isAdmin) {
+      throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Administrator role required.");
+    }
+    const invitation = await this.prisma.invitation.findUnique({ where: { id: invitationId } });
+    if (!invitation || invitation.householdId !== auth.householdId) {
+      throw new DomainException(HttpStatus.NOT_FOUND, "INVITATION_NOT_FOUND", "Invitation not found.");
+    }
+    await this.prisma.invitation.update({
+      where: { id: invitationId },
+      data: { revokedAt: new Date() },
+    });
+    await this.securityEvents.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      eventType: "INVITATION_REVOKED",
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+      metadata: { invitationId },
+    });
+    return { revoked: true };
+  }
+
+  async acceptInvitation(dto: AcceptInvitationDto, meta: RequestMeta) {
+    validatePasswordStrength(dto.password);
+    const tokenHash = sha256Hex(dto.token);
+    const invitation = await this.prisma.invitation.findUnique({
+      where: { tokenHash },
+      include: {
+        role: true,
+        household: { include: { settings: true } },
+      },
+    });
+
+    const now = new Date();
+    if (
+      !invitation ||
+      invitation.acceptedAt !== null ||
+      invitation.revokedAt !== null ||
+      invitation.expiresAt <= now
+    ) {
+      throw new DomainException(
+        HttpStatus.BAD_REQUEST,
+        "INVALID_INVITATION",
+        "Invitation token is invalid, already used, revoked, or expired.",
+      );
+    }
+
+    const usernameNorm = dto.username.trim().toLowerCase();
+    const email = dto.email?.trim() ?? invitation.email ?? null;
+    const emailNorm = email ? email.toLowerCase() : null;
+
+    const conflict = await this.prisma.user.findFirst({
+      where: {
+        OR: [
+          { usernameNorm },
+          ...(emailNorm ? [{ emailNorm }] : []),
+        ],
+      },
+    });
+    if (conflict) {
+      throw new DomainException(
+        HttpStatus.CONFLICT,
+        "IDENTITY_ALREADY_EXISTS",
+        "Username or email is already in use.",
+      );
+    }
+
+    const passwordHash = await hashPassword(dto.password);
+    const todayIso = now.toISOString().slice(0, 10);
+    const language = invitation.household.settings?.defaultLanguage ?? "nb";
+
+    const created = await this.prisma.$transaction(async (tx) => {
+      const participant = invitation.participantId
+        ? await tx.participant.findUniqueOrThrow({ where: { id: invitation.participantId } })
+        : await tx.participant.create({
+            data: {
+              householdId: invitation.householdId,
+              displayName: invitation.displayName,
+            },
+          });
+
+      const user = await tx.user.create({
+        data: {
+          participantId: participant.id,
+          username: dto.username.trim(),
+          usernameNorm,
+          email,
+          emailNorm,
+          passwordHash,
+          isActive: true,
+        },
+      });
+
+      await tx.userPreferences.create({
+        data: {
+          userId: user.id,
+          language,
+          locale: language === "nb" ? "nb-NO" : "en-GB",
+        },
+      });
+
+      await tx.userRole.create({
+        data: {
+          userId: user.id,
+          roleId: invitation.roleId,
+          assignedByUserId: invitation.createdByUserId,
+        },
+      });
+
+      // Automatically provision the user's private financial group
+      await tx.financialGroup.create({
+        data: {
+          householdId: invitation.householdId,
+          name: `${participant.displayName} – ${language === "nb" ? "privat" : "private"}`,
+          type: "PRIVATE",
+          ownerParticipantId: participant.id,
+          memberships: {
+            create: {
+              participantId: participant.id,
+              role: "MANAGER",
+              status: "ACTIVE",
+              displayNameSnapshot: participant.displayName,
+              validFrom: todayIso,
+            },
+          },
+        },
+      });
+
+      await tx.invitation.update({
+        where: { id: invitation.id },
+        data: { acceptedAt: now },
+      });
+
+      return { user, participant };
+    });
+
+    const settings = invitation.household.settings;
+    const tokens = await this.createSession(
+      created.user.id,
+      settings?.sessionDurationMinutes ?? 480,
+      settings?.rememberMeDays ?? 30,
+      false,
+      meta,
+      "Invitation sign-up",
+    );
+
+    await this.securityEvents.record({
+      householdId: invitation.householdId,
+      actorUserId: created.user.id,
+      actorName: created.participant.displayName,
+      eventType: "INVITATION_ACCEPTED",
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+      metadata: { invitationId: invitation.id, roleKey: invitation.role.key },
+    });
+
+    return {
+      user: {
+        id: created.user.id,
+        participantId: created.participant.id,
+        username: created.user.username,
+        email: created.user.email,
+        displayName: created.participant.displayName,
+        roles: [invitation.role.key],
+      },
+      tokens,
+    };
+  }
+}

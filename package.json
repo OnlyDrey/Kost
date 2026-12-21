@@ -17,7 +17,13 @@
     "lint": "eslint apps packages",
     "format": "prettier --write apps packages *.json *.yaml",
     "format:check": "prettier --check apps packages *.json *.yaml",
-    "check": "pnpm typecheck && pnpm lint && pnpm test && pnpm build"
+    "check": "pnpm typecheck && pnpm lint && pnpm test && pnpm build",
+    "api:dev": "pnpm --filter @kost/api dev",
+    "api:build": "pnpm --filter @kost/api build",
+    "api:typecheck": "pnpm --filter @kost/api typecheck",
+    "api:test": "pnpm --filter @kost/api test",
+    "api:db:migrate": "pnpm --filter @kost/api db:migrate",
+    "api:db:seed": "pnpm --filter @kost/api db:seed"
   },
   "devDependencies": {
     "@eslint/js": "9.39.1",

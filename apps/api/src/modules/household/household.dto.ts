@@ -1,0 +1,480 @@
+import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { Type } from "class-transformer";
+import {
+  IsArray,
+  IsBoolean,
+  IsEmail,
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  Matches,
+  Max,
+  Min,
+  MinLength,
+  ValidateNested,
+} from "class-validator";
+
+export class UpdateHouseholdDto {
+  @ApiProperty()
+  @IsString()
+  @MinLength(2)
+  name!: string;
+
+  @ApiProperty()
+  @IsInt()
+  @Min(1)
+  version!: number;
+}
+
+export class UpdateHouseholdSettingsDto {
+  @ApiPropertyOptional({ enum: ["kr", "€", "$", "£"] })
+  @IsOptional()
+  @IsIn(["kr", "€", "$", "£"])
+  currencySymbol?: string;
+
+  @ApiPropertyOptional({ example: "Europe/Oslo" })
+  @IsOptional()
+  @IsString()
+  timeZone?: string;
+
+  @ApiPropertyOptional({ enum: ["nb", "en"] })
+  @IsOptional()
+  @IsIn(["nb", "en"])
+  defaultLanguage?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsInt()
+  @Min(15)
+  @Max(43200)
+  sessionDurationMinutes?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(365)
+  rememberMeDays?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(120)
+  reauthWindowMinutes?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsInt()
+  @Min(5)
+  @Max(240)
+  tempAdminDefaultMinutes?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(60)
+  upcomingDueLeadDays?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(90)
+  subscriptionLeadDays?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  autoPaymentEnabled?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  backupScheduleCron?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(3650)
+  backupRetentionDays?: number;
+
+  @ApiPropertyOptional({ enum: ["debug", "info", "warn", "error"] })
+  @IsOptional()
+  @IsIn(["debug", "info", "warn", "error"])
+  logLevel?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsInt()
+  @Min(7)
+  @Max(3650)
+  securityLogRetentionDays?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsInt()
+  @Min(7)
+  @Max(3650)
+  technicalLogRetentionDays?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  maintenanceMode?: boolean;
+
+  @ApiProperty()
+  @IsInt()
+  @Min(1)
+  version!: number;
+}
+
+export class UpdatePreferencesDto {
+  @ApiPropertyOptional({ enum: ["nb", "en"] })
+  @IsOptional()
+  @IsIn(["nb", "en"])
+  language?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  locale?: string;
+
+  @ApiPropertyOptional({ enum: ["system", "light", "dark"] })
+  @IsOptional()
+  @IsIn(["system", "light", "dark"])
+  theme?: string;
+
+  @ApiPropertyOptional({ example: "#356953" })
+  @IsOptional()
+  @Matches(/^#[0-9a-fA-F]{6}$/)
+  accentColor?: string;
+
+  @ApiPropertyOptional({ type: [String] })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  dashboardLayout?: string[];
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  savedFilters?: Record<string, unknown>;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  savedTableLayouts?: Record<string, unknown>;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  notificationPrefs?: Record<string, unknown>;
+}
+
+export class UpdateProfileDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MinLength(2)
+  displayName?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsEmail()
+  email?: string;
+}
+
+export class CreateParticipantDto {
+  @ApiProperty({ example: "Nora Solberg" })
+  @IsString()
+  @MinLength(2)
+  displayName!: string;
+}
+
+export class UpdateParticipantDto {
+  @ApiProperty()
+  @IsString()
+  @MinLength(2)
+  displayName!: string;
+
+  @ApiProperty()
+  @IsInt()
+  @Min(1)
+  version!: number;
+}
+
+export class AdminCreateUserDto {
+  @ApiProperty()
+  @IsString()
+  @MinLength(2)
+  displayName!: string;
+
+  @ApiProperty()
+  @IsString()
+  @Matches(/^[a-zA-Z0-9._-]{3,40}$/)
+  username!: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsEmail()
+  email?: string;
+
+  @ApiProperty({ minLength: 10 })
+  @IsString()
+  @MinLength(10)
+  password!: string;
+
+  @ApiProperty()
+  @IsString()
+  roleKeyOrId!: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  participantId?: string;
+}
+
+export class UpdateUserStatusDto {
+  @ApiProperty()
+  @IsBoolean()
+  isActive!: boolean;
+}
+
+export class AssignUserRolesDto {
+  @ApiProperty({ type: [String] })
+  @IsArray()
+  @IsString({ each: true })
+  roleIdsOrKeys!: string[];
+}
+
+export class CreateGroupDto {
+  @ApiProperty()
+  @IsString()
+  @MinLength(2)
+  name!: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  description?: string;
+
+  @ApiProperty({ enum: ["SHARED", "PRIVATE"], default: "SHARED" })
+  @IsIn(["SHARED", "PRIVATE"])
+  type!: "SHARED" | "PRIVATE";
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  defaultAllocationRuleId?: string;
+
+  @ApiPropertyOptional({ type: [String] })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  memberParticipantIds?: string[];
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  requireActionApproval?: boolean;
+}
+
+export class UpdateGroupDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MinLength(2)
+  name?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  description?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  defaultAllocationRuleId?: string | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  requireActionApproval?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  isArchived?: boolean;
+
+  @ApiProperty()
+  @IsInt()
+  @Min(1)
+  version!: number;
+}
+
+export class UpsertGroupMemberDto {
+  @ApiProperty()
+  @IsString()
+  participantId!: string;
+
+  @ApiPropertyOptional({ enum: ["MEMBER", "MANAGER"], default: "MEMBER" })
+  @IsOptional()
+  @IsIn(["MEMBER", "MANAGER"])
+  role?: "MEMBER" | "MANAGER";
+
+  @ApiPropertyOptional({ enum: ["ACTIVE", "INACTIVE"], default: "ACTIVE" })
+  @IsOptional()
+  @IsIn(["ACTIVE", "INACTIVE"])
+  status?: "ACTIVE" | "INACTIVE";
+}
+
+export class RoleGrantInputDto {
+  @ApiProperty()
+  @IsString()
+  module!: string;
+
+  @ApiProperty()
+  @IsString()
+  action!: string;
+
+  @ApiPropertyOptional({ enum: ["OWN", "ASSIGNED", "HOUSEHOLD"], default: "ASSIGNED" })
+  @IsOptional()
+  @IsIn(["OWN", "ASSIGNED", "HOUSEHOLD"])
+  scopeType?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  fieldName?: string;
+
+  @ApiPropertyOptional({ enum: ["ALLOW", "DENY"], default: "ALLOW" })
+  @IsOptional()
+  @IsIn(["ALLOW", "DENY"])
+  effect?: "ALLOW" | "DENY";
+}
+
+export class CreateRoleDto {
+  @ApiProperty()
+  @IsString()
+  @Matches(/^[a-z0-9_-]{2,40}$/)
+  key!: string;
+
+  @ApiProperty()
+  @IsString()
+  @MinLength(2)
+  name!: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  description?: string;
+
+  @ApiProperty({ type: [RoleGrantInputDto] })
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => RoleGrantInputDto)
+  grants!: RoleGrantInputDto[];
+}
+
+export class CreateAccessGrantDto {
+  @ApiProperty()
+  @IsString()
+  userId!: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  groupId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  objectType?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  objectId?: string;
+
+  @ApiProperty()
+  @IsString()
+  module!: string;
+
+  @ApiProperty()
+  @IsString()
+  action!: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  fieldName?: string;
+
+  @ApiProperty({ enum: ["ALLOW", "DENY"] })
+  @IsIn(["ALLOW", "DENY"])
+  effect!: "ALLOW" | "DENY";
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  reason?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  expiresAt?: string;
+}
+
+export class CreateAccessRequestDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  groupId?: string;
+
+  @ApiProperty()
+  @IsString()
+  module!: string;
+
+  @ApiProperty()
+  @IsString()
+  action!: string;
+
+  @ApiProperty()
+  @IsString()
+  @MinLength(3)
+  reason!: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  requestedExpiry?: string;
+}
+
+export class ReviewAccessRequestDto {
+  @ApiProperty({ enum: ["APPROVED", "REJECTED"] })
+  @IsIn(["APPROVED", "REJECTED"])
+  decision!: "APPROVED" | "REJECTED";
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  reviewNote?: string;
+}
+
+export class GrantTemporaryAdminAccessDto {
+  @ApiProperty()
+  @IsString()
+  targetParticipantId!: string;
+
+  @ApiProperty({ minLength: 5 })
+  @IsString()
+  @MinLength(5)
+  reason!: string;
+
+  @ApiPropertyOptional({ description: "Duration in minutes (defaults to household setting, 30 min)" })
+  @IsOptional()
+  @IsInt()
+  @Min(5)
+  @Max(240)
+  durationMinutes?: number;
+}

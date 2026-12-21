@@ -1,0 +1,1533 @@
+// Kost v3.0.0 Production Database Schema (SQLite with PostgreSQL portability)
+// Conventions: English snake_case tables/columns, UUID v4 IDs, BigInt minor units,
+// UTC timestamps (DateTime), ISO local calendar dates (YYYY-MM-DD), periods (YYYY-MM).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// 1. HOUSEHOLD & OPERATIONAL SETTINGS
+// ============================================================================
+
+model Household {
+  id        String   @id @default(uuid()) @map("id")
+  name      String   @map("name")
+  version   Int      @default(1) @map("version")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  settings              HouseholdSettings?
+  participants          Participant[]
+  roles                 Role[]
+  financialGroups       FinancialGroup[]
+  categories            Category[]
+  vendors               Vendor[]
+  paymentMethods        PaymentMethod[]
+  salaryProfiles        SalaryProfile[]
+  allocationRules       AllocationRule[]
+  periods               Period[]
+  expenseTemplates      ExpenseTemplate[]
+  subscriptions         Subscription[]
+  expenses              Expense[]
+  expensePayments       ExpensePayment[]
+  contributions         Contribution[]
+  coverageAttributions  CoverageAttribution[]
+  settlements           Settlement[]
+  balanceAdjustments    BalanceAdjustment[]
+  repaymentPlans        RepaymentPlan[]
+  loans                 Loan[]
+  refinancingRecords    RefinancingRecord[]
+  creditCards           CreditCard[]
+  privateLoans          PrivateLoan[]
+  savedReports          SavedReport[]
+  notifications         Notification[]
+  auditEvents           AuditEvent[]
+  securityEvents        SecurityEvent[]
+  invitations           Invitation[]
+  accessGrants          AccessGrant[]
+  accessRequests        AccessRequest[]
+  temporaryAdminAccess  TemporaryAdminAccess[]
+  backupRecords         BackupRecord[]
+  backgroundJobRuns     BackgroundJobRun[]
+
+  @@map("households")
+}
+
+model HouseholdSettings {
+  id                       String    @id @default(uuid()) @map("id")
+  householdId              String    @unique @map("household_id")
+  currencySymbol           String    @default("kr") @map("currency_symbol")
+  timeZone                 String    @default("Europe/Oslo") @map("time_zone")
+  defaultLanguage          String    @default("nb") @map("default_language")
+  sessionDurationMinutes   Int       @default(480) @map("session_duration_minutes")
+  rememberMeDays           Int       @default(30) @map("remember_me_days")
+  reauthWindowMinutes      Int       @default(10) @map("reauth_window_minutes")
+  tempAdminDefaultMinutes  Int       @default(30) @map("temp_admin_default_minutes")
+  upcomingDueLeadDays      Int       @default(5) @map("upcoming_due_lead_days")
+  subscriptionLeadDays     Int       @default(14) @map("subscription_lead_days")
+  autoPaymentEnabled       Boolean   @default(false) @map("auto_payment_enabled")
+  backupScheduleCron       String    @default("0 3 * * *") @map("backup_schedule_cron")
+  backupRetentionDays      Int       @default(30) @map("backup_retention_days")
+  logLevel                 String    @default("info") @map("log_level")
+  securityLogRetentionDays Int       @default(365) @map("security_log_retention_days")
+  technicalLogRetentionDays Int      @default(90) @map("technical_log_retention_days")
+  maintenanceMode          Boolean   @default(false) @map("maintenance_mode")
+  setupCompletedAt         DateTime? @map("setup_completed_at")
+  version                  Int       @default(1) @map("version")
+  createdAt                DateTime  @default(now()) @map("created_at")
+  updatedAt                DateTime  @updatedAt @map("updated_at")
+
+  household Household @relation(fields: [householdId], references: [id], onDelete: Restrict)
+
+  @@map("household_settings")
+}
+
+// ============================================================================
+// 2. PARTICIPANTS, USERS, SESSIONS, TOTP & SECURITY EVENTS
+// ============================================================================
+
+model Participant {
+  id          String    @id @default(uuid()) @map("id")
+  householdId String    @map("household_id")
+  displayName String    @map("display_name")
+  isArchived  Boolean   @default(false) @map("is_archived")
+  archivedAt  DateTime? @map("archived_at")
+  version     Int       @default(1) @map("version")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  household               Household              @relation(fields: [householdId], references: [id], onDelete: Restrict)
+  user                    User?
+  ownedGroups             FinancialGroup[]       @relation("GroupOwner")
+  groupMemberships        GroupMembership[]
+  salaryProfile           SalaryProfile?
+  allocationRuleMembers   AllocationRuleMember[]
+  ownedTemplates          ExpenseTemplate[]      @relation("TemplateOwner")
+  responsibleTemplates    ExpenseTemplate[]      @relation("TemplatePayer")
+  ownedSubscriptions      Subscription[]         @relation("SubscriptionOwner")
+  ownedExpenses           Expense[]              @relation("ExpenseOwner")
+  responsibleExpenses     Expense[]              @relation("ExpensePayer")
+  expenseAllocations      ExpenseAllocation[]
+  expensePayments         ExpensePayment[]
+  contributions           Contribution[]
+  coveredByAttributions   CoverageAttribution[]  @relation("CoveredBy")
+  coveredForAttributions  CoverageAttribution[]  @relation("CoveredFor")
+  settlementsFrom         Settlement[]           @relation("SettlementFrom")
+  settlementsTo           Settlement[]           @relation("SettlementTo")
+  balanceAdjustments      BalanceAdjustment[]
+  repaymentPlansFrom      RepaymentPlan[]        @relation("RepaymentFrom")
+  repaymentPlansTo        RepaymentPlan[]        @relation("RepaymentTo")
+  ownedLoans              Loan[]                 @relation("LoanOwner")
+  loanBorrowers           LoanBorrower[]
+  creditCards             CreditCard[]
+  ownedPrivateLoans       PrivateLoan[]          @relation("PrivateLoanOwner")
+  counterpartyPrivateLoans PrivateLoan[]         @relation("PrivateLoanCounterparty")
+  invitations             Invitation[]
+  temporaryAdminTargets   TemporaryAdminAccess[] @relation("TempAdminTarget")
+
+  @@index([householdId, isArchived])
+  @@map("participants")
+}
+
+model User {
+  id               String    @id @default(uuid()) @map("id")
+  participantId    String    @unique @map("participant_id")
+  username         String    @unique @map("username")
+  usernameNorm     String    @unique @map("username_norm")
+  email            String?   @unique @map("email")
+  emailNorm        String?   @unique @map("email_norm")
+  passwordHash     String    @map("password_hash")
+  isActive         Boolean   @default(true) @map("is_active")
+  deactivatedAt    DateTime? @map("deactivated_at")
+  failedLoginCount Int       @default(0) @map("failed_login_count")
+  lockedUntil      DateTime? @map("locked_until")
+  lastLoginAt      DateTime? @map("last_login_at")
+  version          Int       @default(1) @map("version")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  participant            Participant            @relation(fields: [participantId], references: [id], onDelete: Restrict)
+  preferences            UserPreferences?
+  sessions               Session[]
+  totpSecret             TotpSecret?
+  recoveryCodes          RecoveryCode[]
+  passwordResetTokens    PasswordResetToken[]
+  userRoles              UserRole[]
+  accessGrants           AccessGrant[]          @relation("GrantSubject")
+  accessRequests         AccessRequest[]        @relation("RequestSubject")
+  temporaryAdminGrants   TemporaryAdminAccess[] @relation("TempAdminActor")
+  savedReports           SavedReport[]
+  notifications          Notification[]
+  pushSubscriptions      PushSubscription[]
+
+  @@index([isActive])
+  @@map("users")
+}
+
+model UserPreferences {
+  id                    String   @id @default(uuid()) @map("id")
+  userId                String   @unique @map("user_id")
+  language              String   @default("nb") @map("language")
+  locale                String   @default("nb-NO") @map("locale")
+  theme                 String   @default("system") @map("theme")
+  accentColor           String   @default("#356953") @map("accent_color")
+  dashboardLayoutJson   String   @default("[\"income\",\"expenses\",\"share\",\"contributions\",\"settlement\",\"debt\",\"upcoming\",\"categories\"]") @map("dashboard_layout_json")
+  savedFiltersJson      String   @default("{}") @map("saved_filters_json")
+  savedTableLayoutsJson String   @default("{}") @map("saved_table_layouts_json")
+  notificationPrefsJson String   @default("{\"upcomingDue\":true,\"overdue\":true,\"subscriptionRenewal\":true,\"periodReminder\":true,\"pushEnabled\":false}") @map("notification_prefs_json")
+  profileAvatarPath     String?  @map("profile_avatar_path")
+  version               Int      @default(1) @map("version")
+  updatedAt             DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_preferences")
+}
+
+model Session {
+  id                String    @id @default(uuid()) @map("id")
+  userId            String    @map("user_id")
+  tokenHash         String    @unique @map("token_hash")
+  csrfTokenHash     String    @map("csrf_token_hash")
+  rememberMe        Boolean   @default(false) @map("remember_me")
+  deviceLabel       String?   @map("device_label")
+  ipAddress         String?   @map("ip_address")
+  userAgent         String?   @map("user_agent")
+  expiresAt         DateTime  @map("expires_at")
+  reauthenticatedAt DateTime? @map("reauthenticated_at")
+  revokedAt         DateTime? @map("revoked_at")
+  lastActiveAt      DateTime  @default(now()) @map("last_active_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+model Invitation {
+  id              String    @id @default(uuid()) @map("id")
+  householdId     String    @map("household_id")
+  participantId   String?   @map("participant_id")
+  displayName     String    @map("display_name")
+  email           String?   @map("email")
+  roleId          String    @map("role_id")
+  tokenHash       String    @unique @map("token_hash")
+  expiresAt       DateTime  @map("expires_at")
+  acceptedAt      DateTime? @map("accepted_at")
+  revokedAt       DateTime? @map("revoked_at")
+  createdByUserId String    @map("created_by_user_id")
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  household   Household    @relation(fields: [householdId], references: [id], onDelete: Restrict)
+  participant Participant? @relation(fields: [participantId], references: [id], onDelete: SetNull)
+  role        Role         @relation(fields: [roleId], references: [id], onDelete: Restrict)
+
+  @@index([householdId, expiresAt])
+  @@map("invitations")
+}
+
+model PasswordResetToken {
+  id              String    @id @default(uuid()) @map("id")
+  userId          String    @map("user_id")
+  tokenHash       String    @unique @map("token_hash")
+  expiresAt       DateTime  @map("expires_at")
+  usedAt          DateTime? @map("used_at")
+  createdByUserId String?   @map("created_by_user_id")
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+  @@map("password_reset_tokens")
+}
+
+model TotpSecret {
+  id              String    @id @default(uuid()) @map("id")
+  userId          String    @unique @map("user_id")
+  encryptedSecret String    @map("encrypted_secret")
+  isEnabled       Boolean   @default(false) @map("is_enabled")
+  verifiedAt      DateTime? @map("verified_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("totp_secrets")
+}
+
+model RecoveryCode {
+  id        String    @id @default(uuid()) @map("id")
+  userId    String    @map("user_id")
+  codeHash  String    @map("code_hash")
+  usedAt    DateTime? @map("used_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, usedAt])
+  @@map("recovery_codes")
+}
+
+model SecurityEvent {
+  id           String   @id @default(uuid()) @map("id")
+  householdId  String?  @map("household_id")
+  actorUserId  String?  @map("actor_user_id")
+  actorName    String   @map("actor_name")
+  targetUserId String?  @map("target_user_id")
+  eventType    String   @map("event_type")
+  severity     String   @default("INFO") @map("severity")
+  ipAddress    String?  @map("ip_address")
+  userAgent    String?  @map("user_agent")
+  metadataJson String   @default("{}") @map("metadata_json")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  household Household? @relation(fields: [householdId], references: [id], onDelete: SetNull)
+
+  @@index([householdId, createdAt])
+  @@index([eventType, createdAt])
+  @@index([targetUserId, createdAt])
+  @@map("security_events")
+}
+
+// ============================================================================
+// 3. AUTHORIZATION: ROLES, GRANTS, REQUESTS & TEMPORARY ADMIN ACCESS
+// ============================================================================
+
+model Role {
+  id          String   @id @default(uuid()) @map("id")
+  householdId String   @map("household_id")
+  key         String   @map("key")
+  name        String   @map("name")
+  description String   @default("") @map("description")
+  isSystem    Boolean  @default(false) @map("is_system")
+  version     Int      @default(1) @map("version")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  household   Household    @relation(fields: [householdId], references: [id], onDelete: Restrict)
+  grants      RoleGrant[]
+  userRoles   UserRole[]
+  invitations Invitation[]
+
+  @@unique([householdId, key])
+  @@map("roles")
+}
+
+model RoleGrant {
+  id        String  @id @default(uuid()) @map("id")
+  roleId    String  @map("role_id")
+  module    String  @map("module")
+  action    String  @map("action")
+  scopeType String  @default("ASSIGNED") @map("scope_type") // OWN, ASSIGNED, HOUSEHOLD
+  fieldName String? @map("field_name")
+  effect    String  @default("ALLOW") @map("effect") // ALLOW, DENY
+
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@index([roleId, module, action])
+  @@map("role_grants")
+}
+
+model UserRole {
+  id               String   @id @default(uuid()) @map("id")
+  userId           String   @map("user_id")
+  roleId           String   @map("role_id")
+  assignedByUserId String?  @map("assigned_by_user_id")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Restrict)
+
+  @@unique([userId, roleId])
+  @@map("user_roles")
+}
+
+model AccessGrant {
+  id              String    @id @default(uuid()) @map("id")
+  householdId     String    @map("household_id")
+  userId          String    @map("user_id")
+  groupId         String?   @map("group_id")
+  objectType      String?   @map("object_type")
+  objectId        String?   @map("object_id")
+  module          String    @map("module")
+  action          String    @map("action")
+  fieldName       String?   @map("field_name")
+  effect          String    @default("ALLOW") @map("effect") // ALLOW, DENY
+  reason          String    @default("") @map("reason")
+  expiresAt       DateTime? @map("expires_at")
+  grantedByUserId String    @map("granted_by_user_id")
+  revokedAt       DateTime? @map("revoked_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  household Household       @relation(fields: [householdId], references: [id], onDelete: Restrict)
+  user      User            @relation("GrantSubject", fields: [userId], references: [id], onDelete: Cascade)
+  group     FinancialGroup? @relation(fields: [groupId], references: [id], onDelete: Restrict)
+
+  @@index([userId, module, action])
+  @@index([householdId, revokedAt])
+  @@map("access_grants")
+}
+
+model AccessRequest {
+  id               String    @id @default(uuid()) @map("id")
+  householdId      String    @map("household_id")
+  requesterUserId  String    @map("requester_user_id")
+  groupId          String?   @map("group_id")
+  module           String    @map("module")
+  action           String    @map("action")
+  reason           String    @map("reason")
+  requestedExpiry  DateTime? @map("requested_expiry")
+  status           String    @default("PENDING") @map("status") // PENDING, APPROVED, REJECTED, CANCELLED
+  reviewedByUserId String?   @map("reviewed_by_user_id")
+  reviewedAt       DateTime? @map("reviewed_at")
+  reviewNote       String?   @map("review_note")
+  createdAt        DateTime  @default(now()) @map("created_at")
+
+  household Household       @relation(fields: [householdId], references: [id], onDelete: Restrict)
+  requester User            @relation("RequestSubject", fields: [requesterUserId], references: [id], onDelete: Cascade)
+  group     FinancialGroup? @relation(fields: [groupId], references: [id], onDelete: Restrict)
+
+  @@index([householdId, status])
+  @@map("access_requests")
+}
+
+model TemporaryAdminAccess {
+  id                  String    @id @default(uuid()) @map("id")
+  householdId         String    @map("household_id")
+  adminUserId         String    @map("admin_user_id")
+  targetParticipantId String    @map("target_participant_id")
+  reason              String    @map("reason")
+  expiresAt           DateTime  @map("expires_at")
+  revokedAt           DateTime? @map("revoked_at")
+  revokedByUserId     String?   @map("revoked_by_user_id")
+  createdAt           DateTime  @default(now()) @map("created_at")
+
+  household         Household   @relation(fields: [householdId], references: [id], onDelete: Restrict)
+  adminUser         User        @relation("TempAdminActor", fields: [adminUserId], references: [id], onDelete: Restrict)
+  targetParticipant Participant @relation("TempAdminTarget", fields: [targetParticipantId], references: [id], onDelete: Restrict)
+
+  @@index([adminUserId, targetParticipantId, expiresAt])
+  @@map("temporary_admin_access")
+}
+
+// ============================================================================
+// 4. FINANCIAL GROUPS & MEMBERSHIPS
+// ============================================================================
+
+model FinancialGroup {
+  id                      String   @id @default(uuid()) @map("id")
+  householdId             String   @map("household_id")
+  name                    String   @map("name")
+  description             String   @default("") @map("description")
+  type                    String   @default("SHARED") @map("type") // SHARED, PRIVATE
+  ownerParticipantId      String?  @map("owner_participant_id")
+  defaultAllocationRuleId String?  @map("default_allocation_rule_id")
+  requireActionApproval   Boolean  @default(false) @map("require_action_approval")
+  isArchived              Boolean  @default(false) @map("is_archived")
+  version                 Int      @default(1) @map("version")
+  createdAt               DateTime @default(now()) @map("created_at")
+  updatedAt               DateTime @updatedAt @map("updated_at")
+
+  household             Household              @relation(fields: [householdId], references: [id], onDelete: Restrict)
+  ownerParticipant      Participant?           @relation("GroupOwner", fields: [ownerParticipantId], references: [id], onDelete: Restrict)
+  defaultAllocationRule AllocationRule?        @relation("GroupDefaultRule", fields: [defaultAllocationRuleId], references: [id], onDelete: SetNull)
+  memberships           GroupMembership[]
+  scopedRules           AllocationRule[]       @relation("RuleScopeGroup")
+  expenseTemplates      ExpenseTemplate[]
+  expenses              Expense[]
+  contributions         Contribution[]
+  coverageAttributions  CoverageAttribution[]
+  settlements           Settlement[]
+  balanceAdjustments    BalanceAdjustment[]
+  repaymentPlans        RepaymentPlan[]
+  loans                 Loan[]
+  creditCards           CreditCard[]
+  accessGrants          AccessGrant[]
+  accessRequests        AccessRequest[]
+
+  @@index([householdId, type, isArchived])
+  @@map("financial_groups")
+}
+
+model GroupMembership {
+  id                  String    @id @default(uuid()) @map("id")
+  groupId             String    @map("group_id")
+  participantId       String    @map("participant_id")
+  role                String    @default("MEMBER") @map("role") // MEMBER, MANAGER
+  status              String    @default("ACTIVE") @map("status") // ACTIVE, INACTIVE
+  displayNameSnapshot String    @map("display_name_snapshot")
+  validFrom           String    @map("valid_from") // YYYY-MM-DD
+  validTo             String?   @map("valid_to")
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+
+  group       FinancialGroup @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  participant Participant    @relation(fields: [participantId], references: [id], onDelete: Restrict)
+
+  @@unique([groupId, participantId])
+  @@index([participantId, status])
+  @@map("group_memberships")
+}
+
+// ============================================================================
+// 5. REGISTERS (CATEGORIES, VENDORS, PAYMENT METHODS)
+// ============================================================================
+
+model Category {
+  id                      String   @id @default(uuid()) @map("id")
+  householdId             String   @map("household_id")
+  name                    String   @map("name")
+  description             String   @default("") @map("description")
+  defaultAllocationRuleId String?  @map("default_allocation_rule_id")
+  artworkKind             String   @default("auto") @map("artwork_kind") // auto, icon, text, image
+  artworkValue            String   @default("") @map("artwork_value")
+  artworkColor            String   @default("auto") @map("artwork_color") // auto, transparent, #RRGGBB
+  artworkImagePath        String?  @map("artwork_image_path")
+  isArchived              Boolean  @default(false) @map("is_archived")
+  version                 Int      @default(1) @map("version")
+  createdAt               DateTime @default(now()) @map("created_at")
+  updatedAt               DateTime @updatedAt @map("updated_at")
+
+  household             Household         @relation(fields: [householdId], references: [id], onDelete: Restrict)
+  defaultAllocationRule AllocationRule?   @relation(fields: [defaultAllocationRuleId], references: [id], onDelete: SetNull)
+  expenseTemplates      ExpenseTemplate[]
+  expenses              Expense[]
+
+  @@index([householdId, isArchived])
+  @@map("categories")
+}
+
+model Vendor {
+  id               String   @id @default(uuid()) @map("id")
+  householdId      String   @map("household_id")
+  name             String   @map("name")
+  description      String   @default("") @map("description")
+  artworkKind      String   @default("auto") @map("artwork_kind")
+  artworkValue     String   @default("") @map("artwork_value")
+  artworkColor     String   @default("auto") @map("artwork_color")
+  artworkImagePath String?  @map("artwork_image_path")
+  isArchived       Boolean  @default(false) @map("is_archived")
+  version          Int      @default(1) @map("version")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  household        Household         @relation(fields: [householdId], references: [id], onDelete: Restrict)
+  expenseTemplates ExpenseTemplate[]
+  subscriptions    Subscription[]
+  expenses         Expense[]
+  loans            Loan[]
+  creditCards      CreditCard[]
+
+  @@index([householdId, isArchived])
+  @@map("vendors")
+}
+
+model PaymentMethod {
+  id               String   @id @default(uuid()) @map("id")
+  householdId      String   @map("household_id")
+  name             String   @map("name")
+  description      String   @default("") @map("description")
+  artworkKind      String   @default("auto") @map("artwork_kind")
+  artworkValue     String   @default("") @map("artwork_value")
+  artworkColor     String   @default("auto") @map("artwork_color")
+  artworkImagePath String?  @map("artwork_image_path")
+  isArchived       Boolean  @default(false) @map("is_archived")
+  version          Int      @default(1) @map("version")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  household        Household         @relation(fields: [householdId], references: [id], onDelete: Restrict)
+  expenseTemplates ExpenseTemplate[]
+  expenses         Expense[]
+  expensePayments  ExpensePayment[]
+
+  @@index([householdId, isArchived])
+  @@map("payment_methods")
+}
+
+// ============================================================================
+// 6. INCOME & SALARY HISTORY
+// ============================================================================
+
+model SalaryProfile {
+  id            String   @id @default(uuid()) @map("id")
+  householdId   String   @map("household_id")
+  participantId String   @unique @map("participant_id")
+  employerName  String   @default("") @map("employer_name")
+  jobTitle      String   @default("") @map("job_title")
+  activeFrom    String?  @map("active_from") // YYYY-MM-DD
+  activeTo      String?  @map("active_to")
+  version       Int      @default(1) @map("version")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  household     Household            @relation(fields: [householdId], references: [id], onDelete: Restrict)
+  participant   Participant          @relation(fields: [participantId], references: [id], onDelete: Restrict)
+  versions      SalaryVersion[]
+  periodActuals SalaryPeriodActual[]
+
+  @@index([householdId])
+  @@map("salary_profiles")
+}
+
+model SalaryVersion {
+  id               String   @id @default(uuid()) @map("id")
+  salaryProfileId  String   @map("salary_profile_id")
+  validFrom        String   @map("valid_from") // YYYY-MM-DD
+  inputBasis       String   @default("ANNUAL") @map("input_basis") // ANNUAL, MONTHLY
+  inputAmountMinor BigInt   @map("input_amount_minor")
+  grossAnnualMinor BigInt   @map("gross_annual_minor")
+  taxPercentBps    Int      @map("tax_percent_bps") // e.g. 3100 = 31.00%
+  reason           String   @default("") @map("reason")
+  percentChangeBps Int?     @map("percent_change_bps")
+  createdByUserId  String?  @map("created_by_user_id")
+  createdByName    String   @map("created_by_name")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  salaryProfile SalaryProfile     @relation(fields: [salaryProfileId], references: [id], onDelete: Restrict)
+  components    SalaryComponent[]
+
+  @@index([salaryProfileId, validFrom])
+  @@map("salary_versions")
+}
+
+model SalaryComponent {
+  id              String @id @default(uuid()) @map("id")
+  salaryVersionId String @map("salary_version_id")
+  name            String @map("name")
+  amountMinor     BigInt @map("amount_minor") // monthly minor units, signed or magnitude per kind
+  kind            String @default("DEDUCTION") @map("kind") // ADDITION, DEDUCTION
+  taxTreatment    String @default("POST_TAX") @map("tax_treatment") // PRE_TAX, POST_TAX
+
+  salaryVersion SalaryVersion @relation(fields: [salaryVersionId], references: [id], onDelete: Cascade)
+
+  @@map("salary_components")
+}
+
+model SalaryPeriodActual {
+  id               String   @id @default(uuid()) @map("id")
+  salaryProfileId  String   @map("salary_profile_id")
+  periodKey        String   @map("period_key") // YYYY-MM
+  expectedNetMinor BigInt   @map("expected_net_minor")
+  actualNetMinor   BigInt   @map("actual_net_minor")
+  notes            String   @default("") @map("notes")
+  updatedByUserId  String?  @map("updated_by_user_id")
+  version          Int      @default(1) @map("version")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  salaryProfile SalaryProfile @relation(fields: [salaryProfileId], references: [id], onDelete: Restrict)
+
+  @@unique([salaryProfileId, periodKey])
+  @@map("salary_period_actuals")
+}
+
+// ============================================================================
+// 7. ALLOCATION RULES (VERSIONED)
+// ============================================================================
+
+model AllocationRule {
+  id          String   @id @default(uuid()) @map("id")
+  householdId String   @map("household_id")
+  name        String   @map("name")
+  scopeType   String   @default("GENERAL") @map("scope_type") // GENERAL, GROUP, CATEGORY, EXPENSE, LOAN_TERM, LOAN_DEBT
+  groupId     String?  @map("group_id")
+  isArchived  Boolean  @default(false) @map("is_archived")
+  version     Int      @default(1) @map("version")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  household           Household               @relation(fields: [householdId], references: [id], onDelete: Restrict)
+  group               FinancialGroup?         @relation("RuleScopeGroup", fields: [groupId], references: [id], onDelete: Restrict)
+  versions            AllocationRuleVersion[]
+  defaultForGroups    FinancialGroup[]        @relation("GroupDefaultRule")
+  defaultForCategories Category[]
+  expenseTemplates    ExpenseTemplate[]
+  expenses            Expense[]
+  termLoans           Loan[]                  @relation("LoanTermRule")
+  debtLoans           Loan[]                  @relation("LoanDebtRule")
+  creditCards         CreditCard[]
+
+  @@index([householdId, isArchived])
+  @@map("allocation_rules")
+}
+
+model AllocationRuleVersion {
+  id               String   @id @default(uuid()) @map("id")
+  allocationRuleId String   @map("allocation_rule_id")
+  versionNumber    Int      @map("version_number")
+  effectiveFrom    String   @map("effective_from") // YYYY-MM-DD
+  method           String   @map("method") // EQUAL, INCOME, PERCENT, FIXED, SINGLE, WEIGHT, FIXED_PLUS_REMAINDER, COMBINED
+  remainderMethod  String?  @map("remainder_method") // EQUAL, INCOME, PERCENT, WEIGHT
+  configJson       String   @default("{}") @map("config_json")
+  createdByUserId  String?  @map("created_by_user_id")
+  createdByName    String   @map("created_by_name")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  allocationRule     AllocationRule         @relation(fields: [allocationRuleId], references: [id], onDelete: Restrict)
+  members            AllocationRuleMember[]
+  expenses           Expense[]
+  expenseAllocations ExpenseAllocation[]
+
+  @@unique([allocationRuleId, versionNumber])
+  @@index([allocationRuleId, effectiveFrom])
+  @@map("allocation_rule_versions")
+}
+
+model AllocationRuleMember {
+  id                      String  @id @default(uuid()) @map("id")
+  allocationRuleVersionId String  @map("allocation_rule_version_id")
+  participantId           String  @map("participant_id")
+  percentBps              Int?    @map("percent_bps") // 10000 = 100.00%
+  fixedAmountMinor        BigInt? @map("fixed_amount_minor")
+  weight                  String? @map("weight") // decimal string for precision
+  isPrimary               Boolean @default(false) @map("is_primary")
+
+  allocationRuleVersion AllocationRuleVersion @relation(fields: [allocationRuleVersionId], references: [id], onDelete: Cascade)
+  participant           Participant           @relation(fields: [participantId], references: [id], onDelete: Restrict)
+
+  @@unique([allocationRuleVersionId, participantId])
+  @@map("allocation_rule_members")
+}
+
+// ============================================================================
+// 8. FINANCIAL PERIODS, REVISIONS & POST-CLOSE CORRECTIONS
+// ============================================================================
+
+model Period {
+  id                   String    @id @default(uuid()) @map("id")
+  householdId          String    @map("household_id")
+  periodKey            String    @map("period_key") // YYYY-MM
+  status               String    @default("OPEN") @map("status") // OPEN, CLOSED, FROZEN
+  openedAt             DateTime  @default(now()) @map("opened_at")
+  openedByUserId       String?   @map("opened_by_user_id")
+  closedAt             DateTime? @map("closed_at")
+  closedByUserId       String?   @map("closed_by_user_id")
+  reopenedAt           DateTime? @map("reopened_at")
+  reopenedByUserId     String?   @map("reopened_by_user_id")
+  reopenReason         String?   @map("reopen_reason")
+  activeRevisionNumber Int       @default(0) @map("active_revision_number")
+  version              Int       @default(1) @map("version")
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
+
+  household            Household             @relation(fields: [householdId], references: [id], onDelete: Restrict)
+  revisions            PeriodRevision[]
+  sourceCorrections    PeriodCorrection[]    @relation("SourceClosedPeriod")
+  targetCorrections    PeriodCorrection[]    @relation("TargetActivePeriod")
+  expenses             Expense[]
+  contributions        Contribution[]
+  coverageAttributions CoverageAttribution[]
+  settlements          Settlement[]
+  balanceAdjustments   BalanceAdjustment[]
+
+  @@unique([householdId, periodKey])
+  @@index([householdId, status])
+  @@map("periods")
+}
+
+model PeriodRevision {
+  id              String   @id @default(uuid()) @map("id")
+  periodId        String   @map("period_id")
+  revisionNumber  Int      @map("revision_number")
+  snapshotJson    String   @map("snapshot_json")
+  warningsJson    String   @default("[]") @map("warnings_json")
+  reason          String?  @map("reason")
+  createdByUserId String?  @map("created_by_user_id")
+  createdByName   String   @map("created_by_name")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  period Period @relation(fields: [periodId], references: [id], onDelete: Restrict)
+
+  @@unique([periodId, revisionNumber])
+  @@map("period_revisions")
+}
+
+model PeriodCorrection {
+  id                   String   @id @default(uuid()) @map("id")
+  periodId             String   @map("period_id")
+  targetActivePeriodId String?  @map("target_active_period_id")
+  referenceType        String   @map("reference_type") // EXPENSE, PAYMENT, CONTRIBUTION, SETTLEMENT, SALARY
+  referenceId          String   @map("reference_id")
+  deltaMinor           BigInt   @map("delta_minor")
+  description          String   @map("description")
+  reason               String   @map("reason")
+  metadataJson         String   @default("{}") @map("metadata_json")
+  createdByUserId      String?  @map("created_by_user_id")
+  createdByName        String   @map("created_by_name")
+  createdAt            DateTime @default(now()) @map("created_at")
+
+  sourcePeriod Period  @relation("SourceClosedPeriod", fields: [periodId], references: [id], onDelete: Restrict)
+  targetPeriod Period? @relation("TargetActivePeriod", fields: [targetActivePeriodId], references: [id], onDelete: SetNull)
+
+  @@index([periodId, createdAt])
+  @@index([targetActivePeriodId])
+  @@map("period_corrections")
+}
+
+// ============================================================================
+// 9. RECURRING EXPENSE TEMPLATES & SUBSCRIPTIONS
+// ============================================================================
+
+model ExpenseTemplate {
+  id                 String   @id @default(uuid()) @map("id")
+  householdId        String   @map("household_id")
+  name               String   @map("name")
+  description        String   @default("") @map("description")
+  groupId            String   @map("group_id")
+  ownerParticipantId String?  @map("owner_participant_id")
+  categoryId         String?  @map("category_id")
+  vendorId           String?  @map("vendor_id")
+  paymentMethodId    String?  @map("payment_method_id")
+  allocationRuleId   String?  @map("allocation_rule_id")
+  responsiblePayerId String?  @map("responsible_payer_id")
+  amountState        String   @default("CONFIRMED") @map("amount_state") // CONFIRMED, ESTIMATED, UNKNOWN
+  amountMinor        BigInt?  @map("amount_minor")
+  expectedMinor      BigInt?  @map("expected_minor")
+  autoMarkPaid       Boolean  @default(false) @map("auto_mark_paid")
+  recurrenceUnit     String   @default("MONTH") @map("recurrence_unit") // DAY, WEEK, MONTH, YEAR
+  recurrenceInterval Int      @default(1) @map("recurrence_interval")
+  anchorDay          Int      @default(1) @map("anchor_day")
+  startDate          String   @map("start_date") // YYYY-MM-DD
+  endDate            String?  @map("end_date")
+  maxOccurrences     Int?     @map("max_occurrences")
+  generatedCount     Int      @default(0) @map("generated_count")
+  status             String   @default("ACTIVE") @map("status") // ACTIVE, PAUSED, STOPPED
+  version            Int      @default(1) @map("version")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  household        Household       @relation(fields: [householdId], references: [id], onDelete: Restrict)
+  group            FinancialGroup  @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  ownerParticipant Participant?    @relation("TemplateOwner", fields: [ownerParticipantId], references: [id], onDelete: SetNull)
+  responsiblePayer Participant?    @relation("TemplatePayer", fields: [responsiblePayerId], references: [id], onDelete: SetNull)
+  category         Category?       @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  vendor           Vendor?         @relation(fields: [vendorId], references: [id], onDelete: SetNull)
+  paymentMethod    PaymentMethod?  @relation(fields: [paymentMethodId], references: [id], onDelete: SetNull)
+  allocationRule   AllocationRule? @relation(fields: [allocationRuleId], references: [id], onDelete: SetNull)
+  lines            TemplateLine[]
+  subscription     Subscription?
+  expenses         Expense[]
+
+  @@index([householdId, status])
+  @@index([groupId])
+  @@map("expense_templates")
+}
+
+model TemplateLine {
+  id          String @id @default(uuid()) @map("id")
+  templateId  String @map("template_id")
+  name        String @map("name")
+  amountMinor BigInt @map("amount_minor")
+  sortOrder   Int    @default(0) @map("sort_order")
+
+  template ExpenseTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+
+  @@map("template_lines")
+}
+
+model Subscription {
+  id                   String   @id @default(uuid()) @map("id")
+  householdId          String   @map("household_id")
+  expenseTemplateId    String   @unique @map("expense_template_id")
+  name                 String   @map("name")
+  vendorId             String?  @map("vendor_id")
+  ownerParticipantId   String?  @map("owner_participant_id")
+  website              String?  @map("website")
+  billingIntervalLabel String   @default("monthly") @map("billing_interval_label")
+  nextRenewalDate      String?  @map("next_renewal_date") // YYYY-MM-DD
+  bindingEndDate       String?  @map("binding_end_date")
+  cancellationDeadline String?  @map("cancellation_deadline")
+  startDate            String   @map("start_date")
+  endDate              String?  @map("end_date")
+  status               String   @default("ACTIVE") @map("status") // ACTIVE, CANCELLED
+  version              Int      @default(1) @map("version")
+  createdAt            DateTime @default(now()) @map("created_at")
+  updatedAt            DateTime @updatedAt @map("updated_at")
+
+  household        Household                  @relation(fields: [householdId], references: [id], onDelete: Restrict)
+  expenseTemplate  ExpenseTemplate            @relation(fields: [expenseTemplateId], references: [id], onDelete: Restrict)
+  vendor           Vendor?                    @relation(fields: [vendorId], references: [id], onDelete: SetNull)
+  ownerParticipant Participant?               @relation("SubscriptionOwner", fields: [ownerParticipantId], references: [id], onDelete: SetNull)
+  priceVersions    SubscriptionPriceVersion[]
+
+  @@index([householdId, status])
+  @@map("subscriptions")
+}
+
+model SubscriptionPriceVersion {
+  id              String   @id @default(uuid()) @map("id")
+  subscriptionId  String   @map("subscription_id")
+  effectiveFrom   String   @map("effective_from") // YYYY-MM-DD
+  amountMinor     BigInt   @map("amount_minor")
+  reason          String   @default("") @map("reason")
+  createdByUserId String?  @map("created_by_user_id")
+  createdByName   String   @map("created_by_name")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  subscription Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
+
+  @@index([subscriptionId, effectiveFrom])
+  @@map("subscription_price_versions")
+}
+
+// ============================================================================
+// 10. EXPENSES, INVOICE LINES, ALLOCATIONS & PAYMENTS
+// ============================================================================
+
+model Expense {
+  id                      String    @id @default(uuid()) @map("id")
+  householdId             String    @map("household_id")
+  periodId                String    @map("period_id")
+  periodKey               String    @map("period_key") // YYYY-MM derived from dueDate
+  templateId              String?   @map("template_id")
+  occurrenceKey           String?   @map("occurrence_key") // unique per household for idempotent recurrence
+  loanInstallmentId       String?   @unique @map("loan_installment_id")
+  creditCardId            String?   @map("credit_card_id")
+  name                    String    @map("name")
+  description             String    @default("") @map("description")
+  groupId                 String    @map("group_id")
+  ownerParticipantId      String?   @map("owner_participant_id")
+  categoryId              String?   @map("category_id")
+  vendorId                String?   @map("vendor_id")
+  paymentMethodId         String?   @map("payment_method_id")
+  allocationRuleId        String?   @map("allocation_rule_id")
+  allocationRuleVersionId String?   @map("allocation_rule_version_id")
+  responsiblePayerId      String?   @map("responsible_payer_id")
+  dueDate                 String    @map("due_date") // YYYY-MM-DD
+  amountState             String    @default("CONFIRMED") @map("amount_state") // CONFIRMED, ESTIMATED, UNKNOWN
+  finalAmountMinor        BigInt?   @map("final_amount_minor")
+  expectedAmountMinor     BigInt?   @map("expected_amount_minor")
+  autoMarkPaid            Boolean   @default(false) @map("auto_mark_paid")
+  requiresManualConfirm   Boolean   @default(false) @map("requires_manual_confirm")
+  isCancelled             Boolean   @default(false) @map("is_cancelled")
+  cancelledAt             DateTime? @map("cancelled_at")
+  cancelReason            String?   @map("cancel_reason")
+  version                 Int       @default(1) @map("version")
+  createdAt               DateTime  @default(now()) @map("created_at")
+  updatedAt               DateTime  @updatedAt @map("updated_at")
+
+  household             Household              @relation(fields: [householdId], references: [id], onDelete: Restrict)
+  period                Period                 @relation(fields: [periodId], references: [id], onDelete: Restrict)
+  template              ExpenseTemplate?       @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  loanInstallment       LoanInstallment?       @relation(fields: [loanInstallmentId], references: [id], onDelete: SetNull)
+  creditCard            CreditCard?            @relation(fields: [creditCardId], references: [id], onDelete: SetNull)
+  group                 FinancialGroup         @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  ownerParticipant      Participant?           @relation("ExpenseOwner", fields: [ownerParticipantId], references: [id], onDelete: SetNull)
+  responsiblePayer      Participant?           @relation("ExpensePayer", fields: [responsiblePayerId], references: [id], onDelete: SetNull)
+  category              Category?              @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  vendor                Vendor?                @relation(fields: [vendorId], references: [id], onDelete: SetNull)
+  paymentMethod         PaymentMethod?         @relation(fields: [paymentMethodId], references: [id], onDelete: SetNull)
+  allocationRule        AllocationRule?        @relation(fields: [allocationRuleId], references: [id], onDelete: SetNull)
+  allocationRuleVersion AllocationRuleVersion? @relation(fields: [allocationRuleVersionId], references: [id], onDelete: SetNull)
+  lines                 ExpenseLine[]
+  allocations           ExpenseAllocation[]
+  payments              ExpensePayment[]
+  coverageAttributions  CoverageAttribution[]
+
+  @@unique([householdId, occurrenceKey])
+  @@index([householdId, periodKey, dueDate])
+  @@index([groupId, periodKey])
+  @@index([categoryId])
+  @@index([vendorId])
+  @@map("expenses")
+}
+
+model ExpenseLine {
+  id          String @id @default(uuid()) @map("id")
+  expenseId   String @map("expense_id")
+  name        String @map("name")
+  amountMinor BigInt @map("amount_minor")
+  sortOrder   Int    @default(0) @map("sort_order")
+
+  expense Expense @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+
+  @@map("expense_lines")
+}
+
+model ExpenseAllocation {
+  id                      String  @id @default(uuid()) @map("id")
+  expenseId               String  @map("expense_id")
+  participantId           String  @map("participant_id")
+  participantNameSnapshot String  @map("participant_name_snapshot")
+  shareMinor              BigInt  @map("share_minor")
+  sharePercentBps         Int     @map("share_percent_bps") // 0..10000
+  allocationRuleVersionId String? @map("allocation_rule_version_id")
+  isFrozen                Boolean @default(false) @map("is_frozen")
+
+  expense               Expense                @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  participant           Participant            @relation(fields: [participantId], references: [id], onDelete: Restrict)
+  allocationRuleVersion AllocationRuleVersion? @relation(fields: [allocationRuleVersionId], references: [id], onDelete: SetNull)
+
+  @@unique([expenseId, participantId])
+  @@index([participantId])
+  @@map("expense_allocations")
+}
+
+model ExpensePayment {
+  id                 String   @id @default(uuid()) @map("id")
+  householdId        String   @map("household_id")
+  expenseId          String   @map("expense_id")
+  payerParticipantId String   @map("payer_participant_id")
+  payerNameSnapshot  String   @map("payer_name_snapshot")
+  amountMinor        BigInt   @map("amount_minor")
+  paymentDate        String   @map("payment_date") // YYYY-MM-DD
+  paymentMethodId    String?  @map("payment_method_id")
+  isAutoMarked       Boolean  @default(false) @map("is_auto_marked")
+  loanPrincipalMinor BigInt?  @map("loan_principal_minor")
+  loanInterestMinor  BigInt?  @map("loan_interest_minor")
+  loanFeeMinor       BigInt?  @map("loan_fee_minor")
+  idempotencyKey     String?  @unique @map("idempotency_key")
+  notes              String   @default("") @map("notes")
+  isReversed         Boolean  @default(false) @map("is_reversed")
+  createdByUserId    String?  @map("created_by_user_id")
+  createdAt          DateTime @default(now()) @map("created_at")
+
+  household        Household        @relation(fields: [householdId], references: [id], onDelete: Restrict)
+  expense          Expense          @relation(fields: [expenseId], references: [id], onDelete: Restrict)
+  payerParticipant Participant      @relation(fields: [payerParticipantId], references: [id], onDelete: Restrict)
+  paymentMethod    PaymentMethod?   @relation(fields: [paymentMethodId], references: [id], onDelete: SetNull)
+  reversal         PaymentReversal?
+
+  @@index([expenseId, isReversed])
+  @@index([householdId, paymentDate])
+  @@map("expense_payments")
+}
+
+model PaymentReversal {
+  id               String   @id @default(uuid()) @map("id")
+  paymentId        String   @unique @map("payment_id")
+  reason           String   @map("reason")
+  reversedByUserId String?  @map("reversed_by_user_id")
+  reversedByName   String   @map("reversed_by_name")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  payment ExpensePayment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+
+  @@map("payment_reversals")
+}
+
+// ============================================================================
+// 11. CONTRIBUTIONS, COVERAGE ATTRIBUTIONS, SETTLEMENTS & BALANCES
+// ============================================================================
+
+model Contribution {
+  id                      String   @id @default(uuid()) @map("id")
+  householdId             String   @map("household_id")
+  groupId                 String   @map("group_id")
+  participantId           String   @map("participant_id")
+  participantNameSnapshot String   @map("participant_name_snapshot")
+  periodId                String   @map("period_id")
+  periodKey               String   @map("period_key")
+  amountMinor             BigInt   @map("amount_minor")
+  contributionDate        String   @map("contribution_date") // YYYY-MM-DD
+  description             String   @default("") @map("description")
+  idempotencyKey          String?  @unique @map("idempotency_key")
+  createdByUserId         String?  @map("created_by_user_id")
+  version                 Int      @default(1) @map("version")
+  createdAt               DateTime @default(now()) @map("created_at")
+  updatedAt               DateTime @updatedAt @map("updated_at")
+
+  household   Household      @relation(fields: [householdId], references: [id], onDelete: Restrict)
+  group       FinancialGroup @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  participant Participant    @relation(fields: [participantId], references: [id], onDelete: Restrict)
+  period      Period         @relation(fields: [periodId], references: [id], onDelete: Restrict)
+
+  @@index([groupId, periodKey])
+  @@index([participantId, periodKey])
+  @@map("contributions")
+}
+
+model CoverageAttribution {
+  id                    String   @id @default(uuid()) @map("id")
+  householdId           String   @map("household_id")
+  groupId               String   @map("group_id")
+  periodId              String   @map("period_id")
+  periodKey             String   @map("period_key")
+  expenseId             String?  @map("expense_id")
+  coveredByParticipantId String  @map("covered_by_participant_id")
+  coveredForParticipantId String @map("covered_for_participant_id")
+  amountMinor           BigInt   @map("amount_minor")
+  reason                String   @default("") @map("reason")
+  createdByUserId       String?  @map("created_by_user_id")
+  createdAt             DateTime @default(now()) @map("created_at")
+
+  household   Household      @relation(fields: [householdId], references: [id], onDelete: Restrict)
+  group       FinancialGroup @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  period      Period         @relation(fields: [periodId], references: [id], onDelete: Restrict)
+  expense     Expense?       @relation(fields: [expenseId], references: [id], onDelete: SetNull)
+  coveredBy   Participant    @relation("CoveredBy", fields: [coveredByParticipantId], references: [id], onDelete: Restrict)
+  coveredFor  Participant    @relation("CoveredFor", fields: [coveredForParticipantId], references: [id], onDelete: Restrict)
+
+  @@index([groupId, periodKey])
+  @@map("coverage_attributions")
+}
+
+model Settlement {
+  id                String    @id @default(uuid()) @map("id")
+  householdId       String    @map("household_id")
+  groupId           String    @map("group_id")
+  periodId          String    @map("period_id")
+  periodKey         String    @map("period_key")
+  fromParticipantId String    @map("from_participant_id")
+  fromNameSnapshot  String    @map("from_name_snapshot")
+  toParticipantId   String    @map("to_participant_id")
+  toNameSnapshot    String    @map("to_name_snapshot")
+  amountMinor       BigInt    @map("amount_minor")
+  settlementDate    String    @map("settlement_date") // YYYY-MM-DD
+  description       String    @default("") @map("description")
+  initiatedByRole   String    @map("initiated_by_role") // SENDER, RECEIVER, PROXY
+  status            String    @default("PENDING") @map("status") // PENDING, CONFIRMED, REJECTED, REVERSED
+  approvedByUserId  String?   @map("approved_by_user_id")
+  approvedByName    String?   @map("approved_by_name")
+  approvalReason    String?   @map("approval_reason")
+  approvedAt        DateTime? @map("approved_at")
+  idempotencyKey    String?   @unique @map("idempotency_key")
+  createdByUserId   String?   @map("created_by_user_id")
+  version           Int       @default(1) @map("version")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  household       Household      @relation(fields: [householdId], references: [id], onDelete: Restrict)
+  group           FinancialGroup @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  period          Period         @relation(fields: [periodId], references: [id], onDelete: Restrict)
+  fromParticipant Participant    @relation("SettlementFrom", fields: [fromParticipantId], references: [id], onDelete: Restrict)
+  toParticipant   Participant    @relation("SettlementTo", fields: [toParticipantId], references: [id], onDelete: Restrict)
+
+  @@index([groupId, periodKey, status])
+  @@map("settlements")
+}
+
+model BalanceAdjustment {
+  id                   String   @id @default(uuid()) @map("id")
+  householdId          String   @map("household_id")
+  groupId              String   @map("group_id")
+  participantId        String   @map("participant_id")
+  periodId             String   @map("period_id")
+  periodKey            String   @map("period_key")
+  previousBalanceMinor BigInt   @map("previous_balance_minor")
+  adjustmentMinor      BigInt   @map("adjustment_minor")
+  newBalanceMinor      BigInt   @map("new_balance_minor")
+  reason               String   @map("reason")
+  createdByUserId      String?  @map("created_by_user_id")
+  createdByName        String   @map("created_by_name")
+  createdAt            DateTime @default(now()) @map("created_at")
+
+  household   Household      @relation(fields: [householdId], references: [id], onDelete: Restrict)
+  group       FinancialGroup @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  participant Participant    @relation(fields: [participantId], references: [id], onDelete: Restrict)
+  period      Period         @relation(fields: [periodId], references: [id], onDelete: Restrict)
+
+  @@index([groupId, periodKey])
+  @@map("balance_adjustments")
+}
+
+model RepaymentPlan {
+  id                String   @id @default(uuid()) @map("id")
+  householdId       String   @map("household_id")
+  groupId           String   @map("group_id")
+  fromParticipantId String   @map("from_participant_id")
+  toParticipantId   String   @map("to_participant_id")
+  totalAmountMinor  BigInt   @map("total_amount_minor")
+  monthlyAmountMinor BigInt  @map("monthly_amount_minor")
+  remainingMinor    BigInt   @map("remaining_minor")
+  startPeriodKey    String   @map("start_period_key")
+  status            String   @default("ACTIVE") @map("status") // ACTIVE, COMPLETED, CANCELLED
+  description       String   @default("") @map("description")
+  version           Int      @default(1) @map("version")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  household       Household      @relation(fields: [householdId], references: [id], onDelete: Restrict)
+  group           FinancialGroup @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  fromParticipant Participant    @relation("RepaymentFrom", fields: [fromParticipantId], references: [id], onDelete: Restrict)
+  toParticipant   Participant    @relation("RepaymentTo", fields: [toParticipantId], references: [id], onDelete: Restrict)
+
+  @@index([groupId, status])
+  @@map("repayment_plans")
+}
+
+// ============================================================================
+// 12. LOANS, REFINANCING, CREDIT CARDS & PRIVATE LOANS
+// ============================================================================
+
+model Loan {
+  id                        String    @id @default(uuid()) @map("id")
+  householdId               String    @map("household_id")
+  name                      String    @map("name")
+  loanType                  String    @map("loan_type") // MORTGAGE, CAR, CONSUMER, REFINANCED, STUDENT, CREDIT_CARD_DEBT, PRIVATE, OTHER
+  repaymentModel            String    @map("repayment_model") // ANNUITY, SERIAL, INTEREST_FREE, INTEREST_ONLY, STANDALONE
+  lenderVendorId            String?   @map("lender_vendor_id")
+  lenderName                String    @default("") @map("lender_name")
+  accountRef                String?   @map("account_ref")
+  groupId                   String    @map("group_id")
+  ownerParticipantId        String?   @map("owner_participant_id")
+  originalPrincipalMinor    BigInt    @map("original_principal_minor")
+  currentActualBalanceMinor BigInt    @map("current_actual_balance_minor")
+  nominalRateBps            Int       @map("nominal_rate_bps") // e.g. 510 = 5.10%
+  effectiveRateBps          Int?      @map("effective_rate_bps")
+  scheduledTermMinor        BigInt    @map("scheduled_term_minor")
+  termFeeMinor              BigInt    @default(0) @map("term_fee_minor")
+  dueDay                    Int       @default(15) @map("due_day")
+  startDate                 String    @map("start_date") // YYYY-MM-DD
+  endDate                   String?   @map("end_date")
+  remainingMonths           Int       @map("remaining_months")
+  termAllocationRuleId      String?   @map("term_allocation_rule_id")
+  debtAllocationRuleId      String?   @map("debt_allocation_rule_id")
+  status                    String    @default("ACTIVE") @map("status") // ACTIVE, CLOSED, REFINANCED
+  closedAt                  DateTime? @map("closed_at")
+  closeReason               String?   @map("close_reason")
+  version                   Int       @default(1) @map("version")
+  createdAt                 DateTime  @default(now()) @map("created_at")
+  updatedAt                 DateTime  @updatedAt @map("updated_at")
+
+  household          Household             @relation(fields: [householdId], references: [id], onDelete: Restrict)
+  lenderVendor       Vendor?               @relation(fields: [lenderVendorId], references: [id], onDelete: SetNull)
+  group              FinancialGroup        @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  ownerParticipant   Participant?          @relation("LoanOwner", fields: [ownerParticipantId], references: [id], onDelete: SetNull)
+  termAllocationRule AllocationRule?       @relation("LoanTermRule", fields: [termAllocationRuleId], references: [id], onDelete: SetNull)
+  debtAllocationRule AllocationRule?       @relation("LoanDebtRule", fields: [debtAllocationRuleId], references: [id], onDelete: SetNull)
+  borrowers          LoanBorrower[]
+  termHistory        LoanTermHistory[]
+  deferrals          LoanDeferral[]
+  scheduleVersions   LoanScheduleVersion[]
+  principalEvents    LoanPrincipalEvent[]
+  refinancingRecord  RefinancingRecord?
+
+  @@index([householdId, status])
+  @@index([groupId])
+  @@map("loans")
+}
+
+model LoanBorrower {
+  id            String @id @default(uuid()) @map("id")
+  loanId        String @map("loan_id")
+  participantId String @map("participant_id")
+  role          String @default("PRIMARY") @map("role") // PRIMARY, CO_BORROWER
+
+  loan        Loan        @relation(fields: [loanId], references: [id], onDelete: Cascade)
+  participant Participant @relation(fields: [participantId], references: [id], onDelete: Restrict)
+
+  @@unique([loanId, participantId])
+  @@map("loan_borrowers")
+}
+
+model LoanTermHistory {
+  id                 String   @id @default(uuid()) @map("id")
+  loanId             String   @map("loan_id")
+  effectiveFrom      String   @map("effective_from") // YYYY-MM-DD
+  nominalRateBps     Int      @map("nominal_rate_bps")
+  effectiveRateBps   Int?     @map("effective_rate_bps")
+  termFeeMinor       BigInt   @map("term_fee_minor")
+  scheduledTermMinor BigInt   @map("scheduled_term_minor")
+  adjustmentMode     String   @default("ADJUST_PAYMENT") @map("adjustment_mode") // SHORTEN_TERM, ADJUST_PAYMENT
+  reason             String   @default("") @map("reason")
+  createdByUserId    String?  @map("created_by_user_id")
+  createdByName      String   @map("created_by_name")
+  createdAt          DateTime @default(now()) @map("created_at")
+
+  loan Loan @relation(fields: [loanId], references: [id], onDelete: Restrict)
+
+  @@index([loanId, effectiveFrom])
+  @@map("loan_term_history")
+}
+
+model LoanDeferral {
+  id              String   @id @default(uuid()) @map("id")
+  loanId          String   @map("loan_id")
+  startDate       String   @map("start_date")
+  months          Int      @map("months")
+  mode            String   @map("mode") // INTEREST_ONLY, CAPITALIZED_INTEREST
+  reason          String   @default("") @map("reason")
+  createdByUserId String?  @map("created_by_user_id")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  loan Loan @relation(fields: [loanId], references: [id], onDelete: Restrict)
+
+  @@index([loanId])
+  @@map("loan_deferrals")
+}
+
+model LoanScheduleVersion {
+  id            String   @id @default(uuid()) @map("id")
+  loanId        String   @map("loan_id")
+  versionNumber Int      @map("version_number")
+  reason        String   @default("Initial schedule") @map("reason")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  loan         Loan              @relation(fields: [loanId], references: [id], onDelete: Restrict)
+  installments LoanInstallment[]
+
+  @@unique([loanId, versionNumber])
+  @@map("loan_schedule_versions")
+}
+
+model LoanInstallment {
+  id                  String @id @default(uuid()) @map("id")
+  scheduleVersionId   String @map("schedule_version_id")
+  installmentNumber   Int    @map("installment_number")
+  periodKey           String @map("period_key") // YYYY-MM
+  dueDate             String @map("due_date") // YYYY-MM-DD
+  openingBalanceMinor BigInt @map("opening_balance_minor")
+  principalMinor      BigInt @map("principal_minor")
+  interestMinor       BigInt @map("interest_minor")
+  feeMinor            BigInt @map("fee_minor")
+  totalMinor          BigInt @map("total_minor")
+  closingBalanceMinor BigInt @map("closing_balance_minor")
+  status              String @default("SCHEDULED") @map("status") // SCHEDULED, PAID, PARTIAL, DEFERRED
+
+  scheduleVersion LoanScheduleVersion @relation(fields: [scheduleVersionId], references: [id], onDelete: Cascade)
+  linkedExpense   Expense?
+
+  @@unique([scheduleVersionId, installmentNumber])
+  @@index([periodKey])
+  @@map("loan_installments")
+}
+
+model LoanPrincipalEvent {
+  id                String   @id @default(uuid()) @map("id")
+  loanId            String   @map("loan_id")
+  eventType         String   @map("event_type") // SCHEDULED_PAYMENT, PARTIAL_PAYMENT, EXTRA_REPAYMENT, RECONCILIATION, CAPITALIZED_INTEREST, REFINANCE_CLOSE
+  amountMinor       BigInt   @map("amount_minor") // positive reduces principal; negative increases (e.g., capitalized interest / reversal)
+  balanceAfterMinor BigInt   @map("balance_after_minor")
+  effectiveDate     String   @map("effective_date")
+  sourcePaymentId   String?  @unique @map("source_payment_id") // enforces unique principal posting per payment
+  linkedExpenseId   String?  @map("linked_expense_id")
+  reason            String   @default("") @map("reason")
+  createdByUserId   String?  @map("created_by_user_id")
+  createdByName     String   @map("created_by_name")
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  loan Loan @relation(fields: [loanId], references: [id], onDelete: Restrict)
+
+  @@index([loanId, createdAt])
+  @@map("loan_principal_events")
+}
+
+model RefinancingRecord {
+  id                 String   @id @default(uuid()) @map("id")
+  householdId        String   @map("household_id")
+  newLoanId          String   @unique @map("new_loan_id")
+  oldLoanIdsJson     String   @map("old_loan_ids_json")
+  inputsJson         String   @map("inputs_json")
+  feeMinor           BigInt   @default(0) @map("fee_minor")
+  feeAllocationMode  String   @default("RESULTING_SPLIT") @map("fee_allocation_mode") // RESULTING_SPLIT, OVERRIDE
+  resultingSplitJson String   @map("resulting_split_json")
+  createdByUserId    String?  @map("created_by_user_id")
+  createdAt          DateTime @default(now()) @map("created_at")
+
+  household Household @relation(fields: [householdId], references: [id], onDelete: Restrict)
+  newLoan   Loan      @relation(fields: [newLoanId], references: [id], onDelete: Restrict)
+
+  @@map("refinancing_records")
+}
+
+model CreditCard {
+  id                 String   @id @default(uuid()) @map("id")
+  householdId        String   @map("household_id")
+  name               String   @map("name")
+  vendorId           String?  @map("vendor_id")
+  ownerParticipantId String   @map("owner_participant_id")
+  groupId            String?  @map("group_id")
+  creditLimitMinor   BigInt   @map("credit_limit_minor")
+  carriedDebtMinor   BigInt   @default(0) @map("carried_debt_minor")
+  nominalRateBps     Int      @default(0) @map("nominal_rate_bps")
+  dueDay             Int      @default(20) @map("due_day")
+  allocationRuleId   String?  @map("allocation_rule_id")
+  isArchived         Boolean  @default(false) @map("is_archived")
+  version            Int      @default(1) @map("version")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  household        Household       @relation(fields: [householdId], references: [id], onDelete: Restrict)
+  vendor           Vendor?         @relation(fields: [vendorId], references: [id], onDelete: SetNull)
+  ownerParticipant Participant     @relation(fields: [ownerParticipantId], references: [id], onDelete: Restrict)
+  group            FinancialGroup? @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  allocationRule   AllocationRule? @relation(fields: [allocationRuleId], references: [id], onDelete: SetNull)
+  invoiceExpenses  Expense[]
+
+  @@index([householdId, isArchived])
+  @@map("credit_cards")
+}
+
+model PrivateLoan {
+  id                        String   @id @default(uuid()) @map("id")
+  householdId               String   @map("household_id")
+  ownerParticipantId        String   @map("owner_participant_id")
+  name                      String   @map("name")
+  direction                 String   @map("direction") // LENT, BORROWED
+  counterpartyParticipantId String?  @map("counterparty_participant_id")
+  counterpartyName          String   @map("counterparty_name")
+  purpose                   String   @default("") @map("purpose")
+  initialPrincipalMinor     BigInt   @map("initial_principal_minor")
+  remainingPrincipalMinor   BigInt   @map("remaining_principal_minor")
+  loanDate                  String   @map("loan_date") // YYYY-MM-DD
+  dueDate                   String?  @map("due_date")
+  hasSchedule               Boolean  @default(false) @map("has_schedule")
+  status                    String   @default("ACTIVE") @map("status") // ACTIVE, SETTLED
+  version                   Int      @default(1) @map("version")
+  createdAt                 DateTime @default(now()) @map("created_at")
+  updatedAt                 DateTime @updatedAt @map("updated_at")
+
+  household               Household            @relation(fields: [householdId], references: [id], onDelete: Restrict)
+  ownerParticipant        Participant          @relation("PrivateLoanOwner", fields: [ownerParticipantId], references: [id], onDelete: Restrict)
+  counterpartyParticipant Participant?         @relation("PrivateLoanCounterparty", fields: [counterpartyParticipantId], references: [id], onDelete: SetNull)
+  payments                PrivateLoanPayment[]
+
+  @@index([householdId, ownerParticipantId, direction])
+  @@map("private_loans")
+}
+
+model PrivateLoanPayment {
+  id              String   @id @default(uuid()) @map("id")
+  privateLoanId   String   @map("private_loan_id")
+  amountMinor     BigInt   @map("amount_minor")
+  paymentDate     String   @map("payment_date") // YYYY-MM-DD
+  linkedExpenseId String?  @map("linked_expense_id")
+  notes           String   @default("") @map("notes")
+  createdByUserId String?  @map("created_by_user_id")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  privateLoan PrivateLoan @relation(fields: [privateLoanId], references: [id], onDelete: Restrict)
+
+  @@index([privateLoanId, paymentDate])
+  @@map("private_loan_payments")
+}
+
+// ============================================================================
+// 13. SAVED REPORTS, NOTIFICATIONS, JOBS, AUDIT, BACKUPS & IDEMPOTENCY
+// ============================================================================
+
+model SavedReport {
+  id          String   @id @default(uuid()) @map("id")
+  householdId String   @map("household_id")
+  ownerUserId String   @map("owner_user_id")
+  name        String   @map("name")
+  reportType  String   @map("report_type")
+  configJson  String   @map("config_json")
+  isShared    Boolean  @default(false) @map("is_shared")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  household Household @relation(fields: [householdId], references: [id], onDelete: Restrict)
+  owner     User      @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+
+  @@index([householdId, ownerUserId])
+  @@map("saved_reports")
+}
+
+model Notification {
+  id          String    @id @default(uuid()) @map("id")
+  householdId String    @map("household_id")
+  userId      String    @map("user_id")
+  type        String    @map("type") // UPCOMING_DUE, OVERDUE, SUBSCRIPTION_RENEWAL, PERIOD_REMINDER, APPROVAL_REQUIRED, SYSTEM
+  titleKey    String    @map("title_key")
+  paramsJson  String    @default("{}") @map("params_json") // Never include sensitive financial amounts
+  deepLink    String    @default("/") @map("deep_link")
+  dedupeKey   String?   @unique @map("dedupe_key")
+  readAt      DateTime? @map("read_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  household Household @relation(fields: [householdId], references: [id], onDelete: Restrict)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt, createdAt])
+  @@map("notifications")
+}
+
+model PushSubscription {
+  id               String   @id @default(uuid()) @map("id")
+  userId           String   @map("user_id")
+  endpoint         String   @unique @map("endpoint")
+  p256dh           String   @map("p256dh")
+  auth             String   @map("auth")
+  deviceLabel      String   @default("") @map("device_label")
+  enabledTypesJson String   @default("[\"UPCOMING_DUE\",\"OVERDUE\",\"SUBSCRIPTION_RENEWAL\"]") @map("enabled_types_json")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("push_subscriptions")
+}
+
+model BackgroundJobRun {
+  id           String    @id @default(uuid()) @map("id")
+  householdId  String?   @map("household_id")
+  jobName      String    @map("job_name")
+  runKey       String    @unique @map("run_key")
+  status       String    @default("RUNNING") @map("status") // RUNNING, SUCCEEDED, FAILED
+  startedAt    DateTime  @default(now()) @map("started_at")
+  finishedAt   DateTime? @map("finished_at")
+  summaryJson  String?   @map("summary_json")
+  errorMessage String?   @map("error_message")
+
+  household Household? @relation(fields: [householdId], references: [id], onDelete: SetNull)
+
+  @@index([jobName, startedAt])
+  @@map("background_job_runs")
+}
+
+model AuditEvent {
+  id           String   @id @default(uuid()) @map("id")
+  householdId  String   @map("household_id")
+  actorUserId  String?  @map("actor_user_id")
+  actorName    String   @map("actor_name")
+  module       String   @map("module")
+  entityType   String   @map("entity_type")
+  entityId     String   @map("entity_id")
+  action       String   @map("action")
+  subject      String   @map("subject")
+  reason       String?  @map("reason")
+  beforeJson   String?  @map("before_json")
+  afterJson    String?  @map("after_json")
+  metadataJson String   @default("{}") @map("metadata_json")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  household Household @relation(fields: [householdId], references: [id], onDelete: Restrict)
+
+  @@index([householdId, createdAt])
+  @@index([module, entityType, entityId])
+  @@index([actorUserId, createdAt])
+  @@map("audit_events")
+}
+
+model BackupRecord {
+  id              String   @id @default(uuid()) @map("id")
+  householdId     String   @map("household_id")
+  fileName        String   @map("file_name")
+  filePath        String   @map("file_path")
+  sizeBytes       BigInt   @map("size_bytes")
+  checksumSha256  String   @map("checksum_sha256")
+  isEncrypted     Boolean  @default(false) @map("is_encrypted")
+  trigger         String   @default("MANUAL") @map("trigger") // MANUAL, SCHEDULED, PRE_MIGRATION, PRE_RESTORE
+  schemaVersion   String   @map("schema_version")
+  status          String   @default("COMPLETED") @map("status") // COMPLETED, FAILED
+  createdByUserId String?  @map("created_by_user_id")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  household Household @relation(fields: [householdId], references: [id], onDelete: Restrict)
+
+  @@index([householdId, createdAt])
+  @@map("backup_records")
+}
+
+model IdempotencyRecord {
+  id               String   @id @default(uuid()) @map("id")
+  scopeKey         String   @unique @map("scope_key")
+  responseStatus   Int      @map("response_status")
+  responseBodyJson String   @map("response_body_json")
+  createdAt        DateTime @default(now()) @map("created_at")
+  expiresAt        DateTime @map("expires_at")
+
+  @@index([expiresAt])
+  @@map("idempotency_records")
+}

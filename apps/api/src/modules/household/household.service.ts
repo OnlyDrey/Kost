@@ -1,0 +1,1193 @@
+import { HttpStatus, Injectable } from "@nestjs/common";
+import type { AuthContext } from "../../common/decorators";
+import { DomainException, throwVersionConflict } from "../../common/errors";
+import { buildPaginatedResult, normalizePagination } from "../../common/pagination";
+import { PrismaService } from "../../prisma/prisma.service";
+import { AuditService } from "../audit/audit.service";
+import { hashPassword, validatePasswordStrength } from "../auth/crypto.util";
+import { AuthorizationService } from "../authorization/authorization.service";
+import { SecurityEventsService } from "../security/security-events.service";
+import type {
+  AdminCreateUserDto,
+  AssignUserRolesDto,
+  CreateAccessGrantDto,
+  CreateAccessRequestDto,
+  CreateGroupDto,
+  CreateParticipantDto,
+  CreateRoleDto,
+  GrantTemporaryAdminAccessDto,
+  ReviewAccessRequestDto,
+  UpdateGroupDto,
+  UpdateHouseholdDto,
+  UpdateHouseholdSettingsDto,
+  UpdateParticipantDto,
+  UpdatePreferencesDto,
+  UpdateProfileDto,
+  UpdateUserStatusDto,
+  UpsertGroupMemberDto,
+} from "./household.dto";
+
+@Injectable()
+export class HouseholdService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly authz: AuthorizationService,
+    private readonly audit: AuditService,
+    private readonly securityEvents: SecurityEventsService,
+  ) {}
+
+  async getHousehold(auth: AuthContext) {
+    return this.prisma.household.findUniqueOrThrow({
+      where: { id: auth.householdId },
+      include: { settings: true },
+    });
+  }
+
+  async updateHousehold(auth: AuthContext, dto: UpdateHouseholdDto) {
+    if (!auth.isAdmin) {
+      throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Administrator role required.");
+    }
+    const existing = await this.prisma.household.findUniqueOrThrow({
+      where: { id: auth.householdId },
+    });
+    if (existing.version !== dto.version) {
+      throwVersionConflict(existing.version, "Household");
+    }
+    const updated = await this.prisma.household.update({
+      where: { id: auth.householdId },
+      data: { name: dto.name.trim(), version: { increment: 1 } },
+    });
+    await this.audit.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      module: "household",
+      entityType: "household",
+      entityId: updated.id,
+      action: "UPDATE",
+      subject: updated.name,
+      before: { name: existing.name },
+      after: { name: updated.name },
+    });
+    return updated;
+  }
+
+  async getSettings(auth: AuthContext) {
+    return this.prisma.householdSettings.findUniqueOrThrow({
+      where: { householdId: auth.householdId },
+    });
+  }
+
+  async updateSettings(auth: AuthContext, dto: UpdateHouseholdSettingsDto) {
+    if (!auth.isAdmin) {
+      throw new DomainException(
+        HttpStatus.FORBIDDEN,
+        "FORBIDDEN",
+        "Only administrators may modify household settings.",
+      );
+    }
+    if (dto.timeZone) {
+      try {
+        new Intl.DateTimeFormat("en", { timeZone: dto.timeZone });
+      } catch {
+        throw new DomainException(
+          HttpStatus.BAD_REQUEST,
+          "INVALID_TIME_ZONE",
+          `Invalid IANA time zone: ${dto.timeZone}`,
+        );
+      }
+    }
+
+    const existing = await this.prisma.householdSettings.findUniqueOrThrow({
+      where: { householdId: auth.householdId },
+    });
+    if (existing.version !== dto.version) {
+      throwVersionConflict(existing.version, "HouseholdSettings");
+    }
+
+    // Note: Changing currencySymbol changes display symbol ONLY; zero monetary amounts are converted.
+    const updated = await this.prisma.householdSettings.update({
+      where: { householdId: auth.householdId },
+      data: {
+        ...(dto.currencySymbol !== undefined ? { currencySymbol: dto.currencySymbol } : {}),
+        ...(dto.timeZone !== undefined ? { timeZone: dto.timeZone } : {}),
+        ...(dto.defaultLanguage !== undefined ? { defaultLanguage: dto.defaultLanguage } : {}),
+        ...(dto.sessionDurationMinutes !== undefined
+          ? { sessionDurationMinutes: dto.sessionDurationMinutes }
+          : {}),
+        ...(dto.rememberMeDays !== undefined ? { rememberMeDays: dto.rememberMeDays } : {}),
+        ...(dto.reauthWindowMinutes !== undefined
+          ? { reauthWindowMinutes: dto.reauthWindowMinutes }
+          : {}),
+        ...(dto.tempAdminDefaultMinutes !== undefined
+          ? { tempAdminDefaultMinutes: dto.tempAdminDefaultMinutes }
+          : {}),
+        ...(dto.upcomingDueLeadDays !== undefined
+          ? { upcomingDueLeadDays: dto.upcomingDueLeadDays }
+          : {}),
+        ...(dto.subscriptionLeadDays !== undefined
+          ? { subscriptionLeadDays: dto.subscriptionLeadDays }
+          : {}),
+        ...(dto.autoPaymentEnabled !== undefined
+          ? { autoPaymentEnabled: dto.autoPaymentEnabled }
+          : {}),
+        ...(dto.backupScheduleCron !== undefined
+          ? { backupScheduleCron: dto.backupScheduleCron }
+          : {}),
+        ...(dto.backupRetentionDays !== undefined
+          ? { backupRetentionDays: dto.backupRetentionDays }
+          : {}),
+        ...(dto.logLevel !== undefined ? { logLevel: dto.logLevel } : {}),
+        ...(dto.securityLogRetentionDays !== undefined
+          ? { securityLogRetentionDays: dto.securityLogRetentionDays }
+          : {}),
+        ...(dto.technicalLogRetentionDays !== undefined
+          ? { technicalLogRetentionDays: dto.technicalLogRetentionDays }
+          : {}),
+        ...(dto.maintenanceMode !== undefined ? { maintenanceMode: dto.maintenanceMode } : {}),
+        version: { increment: 1 },
+      },
+    });
+
+    await this.audit.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      module: "settings",
+      entityType: "household_settings",
+      entityId: updated.id,
+      action: "UPDATE",
+      subject: "Household settings",
+      before: existing,
+      after: updated,
+    });
+    return updated;
+  }
+
+  async getPreferences(auth: AuthContext) {
+    const prefs = await this.prisma.userPreferences.findUnique({
+      where: { userId: auth.userId },
+    });
+    if (!prefs) {
+      return this.prisma.userPreferences.create({ data: { userId: auth.userId } });
+    }
+    return {
+      ...prefs,
+      dashboardLayout: JSON.parse(prefs.dashboardLayoutJson) as string[],
+      savedFilters: JSON.parse(prefs.savedFiltersJson) as Record<string, unknown>,
+      savedTableLayouts: JSON.parse(prefs.savedTableLayoutsJson) as Record<string, unknown>,
+      notificationPrefs: JSON.parse(prefs.notificationPrefsJson) as Record<string, unknown>,
+    };
+  }
+
+  async updatePreferences(auth: AuthContext, dto: UpdatePreferencesDto) {
+    const updated = await this.prisma.userPreferences.upsert({
+      where: { userId: auth.userId },
+      create: {
+        userId: auth.userId,
+        language: dto.language ?? "nb",
+        locale: dto.locale ?? "nb-NO",
+        theme: dto.theme ?? "system",
+        accentColor: dto.accentColor ?? "#356953",
+        ...(dto.dashboardLayout
+          ? { dashboardLayoutJson: JSON.stringify(dto.dashboardLayout) }
+          : {}),
+        ...(dto.savedFilters ? { savedFiltersJson: JSON.stringify(dto.savedFilters) } : {}),
+        ...(dto.savedTableLayouts
+          ? { savedTableLayoutsJson: JSON.stringify(dto.savedTableLayouts) }
+          : {}),
+        ...(dto.notificationPrefs
+          ? { notificationPrefsJson: JSON.stringify(dto.notificationPrefs) }
+          : {}),
+      },
+      update: {
+        ...(dto.language !== undefined ? { language: dto.language } : {}),
+        ...(dto.locale !== undefined ? { locale: dto.locale } : {}),
+        ...(dto.theme !== undefined ? { theme: dto.theme } : {}),
+        ...(dto.accentColor !== undefined ? { accentColor: dto.accentColor } : {}),
+        ...(dto.dashboardLayout !== undefined
+          ? { dashboardLayoutJson: JSON.stringify(dto.dashboardLayout) }
+          : {}),
+        ...(dto.savedFilters !== undefined
+          ? { savedFiltersJson: JSON.stringify(dto.savedFilters) }
+          : {}),
+        ...(dto.savedTableLayouts !== undefined
+          ? { savedTableLayoutsJson: JSON.stringify(dto.savedTableLayouts) }
+          : {}),
+        ...(dto.notificationPrefs !== undefined
+          ? { notificationPrefsJson: JSON.stringify(dto.notificationPrefs) }
+          : {}),
+        version: { increment: 1 },
+      },
+    });
+    return {
+      ...updated,
+      dashboardLayout: JSON.parse(updated.dashboardLayoutJson) as string[],
+      savedFilters: JSON.parse(updated.savedFiltersJson) as Record<string, unknown>,
+      savedTableLayouts: JSON.parse(updated.savedTableLayoutsJson) as Record<string, unknown>,
+      notificationPrefs: JSON.parse(updated.notificationPrefsJson) as Record<string, unknown>,
+    };
+  }
+
+  async updateProfile(auth: AuthContext, dto: UpdateProfileDto) {
+    if (dto.email) {
+      const emailNorm = dto.email.trim().toLowerCase();
+      const conflict = await this.prisma.user.findFirst({
+        where: { emailNorm, id: { not: auth.userId } },
+      });
+      if (conflict) {
+        throw new DomainException(HttpStatus.CONFLICT, "EMAIL_IN_USE", "Email address is already in use.");
+      }
+      await this.prisma.user.update({
+        where: { id: auth.userId },
+        data: { email: dto.email.trim(), emailNorm, version: { increment: 1 } },
+      });
+    }
+    if (dto.displayName) {
+      await this.prisma.participant.update({
+        where: { id: auth.participantId },
+        data: { displayName: dto.displayName.trim(), version: { increment: 1 } },
+      });
+    }
+    return this.prisma.user.findUniqueOrThrow({
+      where: { id: auth.userId },
+      select: {
+        id: true,
+        username: true,
+        email: true,
+        participant: { select: { id: true, displayName: true } },
+      },
+    });
+  }
+
+  // ---- PARTICIPANTS ----
+
+  async listParticipants(
+    auth: AuthContext,
+    query: { page?: string; pageSize?: string; search?: string; includeArchived?: string },
+  ) {
+    const params = normalizePagination(query, 5);
+    const includeArchived = query.includeArchived === "true";
+
+    const where = {
+      householdId: auth.householdId,
+      ...(includeArchived ? {} : { isArchived: false }),
+      ...(params.search
+        ? { displayName: { contains: params.search } }
+        : {}),
+    };
+
+    const [items, total] = await Promise.all([
+      this.prisma.participant.findMany({
+        where,
+        orderBy: { displayName: "asc" },
+        skip: (params.page - 1) * params.pageSize,
+        take: params.pageSize,
+        include: {
+          user: {
+            select: {
+              id: true,
+              username: true,
+              email: true,
+              isActive: true,
+              userRoles: { include: { role: { select: { id: true, key: true, name: true } } } },
+            },
+          },
+        },
+      }),
+      this.prisma.participant.count({ where }),
+    ]);
+
+    return buildPaginatedResult(items, total, params);
+  }
+
+  async createParticipant(auth: AuthContext, dto: CreateParticipantDto) {
+    await this.authz.assertPermission(auth, { module: "participants", action: "write" });
+    const participant = await this.prisma.participant.create({
+      data: {
+        householdId: auth.householdId,
+        displayName: dto.displayName.trim(),
+      },
+    });
+    await this.audit.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      module: "participants",
+      entityType: "participant",
+      entityId: participant.id,
+      action: "CREATE",
+      subject: participant.displayName,
+    });
+    return participant;
+  }
+
+  async updateParticipant(auth: AuthContext, id: string, dto: UpdateParticipantDto) {
+    await this.authz.assertPermission(auth, { module: "participants", action: "write" });
+    const existing = await this.prisma.participant.findUnique({ where: { id } });
+    if (!existing || existing.householdId !== auth.householdId) {
+      throw new DomainException(HttpStatus.NOT_FOUND, "PARTICIPANT_NOT_FOUND", "Participant not found.");
+    }
+    if (existing.version !== dto.version) {
+      throwVersionConflict(existing.version, "Participant");
+    }
+    const updated = await this.prisma.participant.update({
+      where: { id },
+      data: { displayName: dto.displayName.trim(), version: { increment: 1 } },
+    });
+    await this.audit.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      module: "participants",
+      entityType: "participant",
+      entityId: updated.id,
+      action: "UPDATE",
+      subject: updated.displayName,
+      before: { displayName: existing.displayName },
+      after: { displayName: updated.displayName },
+    });
+    return updated;
+  }
+
+  async archiveParticipant(auth: AuthContext, id: string) {
+    if (!auth.isAdmin) {
+      throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Administrator role required.");
+    }
+    const existing = await this.prisma.participant.findUnique({
+      where: { id },
+      include: { user: { include: { userRoles: { include: { role: true } } } } },
+    });
+    if (!existing || existing.householdId !== auth.householdId) {
+      throw new DomainException(HttpStatus.NOT_FOUND, "PARTICIPANT_NOT_FOUND", "Participant not found.");
+    }
+    if (existing.user) {
+      await this.assertNotLastAdmin(auth.householdId, existing.user.id);
+    }
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      if (existing.user) {
+        await tx.user.update({
+          where: { id: existing.user.id },
+          data: { isActive: false, deactivatedAt: new Date(), version: { increment: 1 } },
+        });
+        await tx.session.updateMany({
+          where: { userId: existing.user.id, revokedAt: null },
+          data: { revokedAt: new Date() },
+        });
+      }
+      return tx.participant.update({
+        where: { id },
+        data: { isArchived: true, archivedAt: new Date(), version: { increment: 1 } },
+      });
+    });
+
+    await this.audit.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      module: "participants",
+      entityType: "participant",
+      entityId: id,
+      action: "ARCHIVE",
+      subject: existing.displayName,
+    });
+    return updated;
+  }
+
+  async deleteUnusedParticipant(auth: AuthContext, id: string) {
+    if (!auth.isAdmin) {
+      throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Administrator role required.");
+    }
+    const existing = await this.prisma.participant.findUnique({
+      where: { id },
+      include: {
+        user: true,
+        _count: {
+          select: {
+            expenseAllocations: true,
+            expensePayments: true,
+            contributions: true,
+            settlementsFrom: true,
+            settlementsTo: true,
+            loanBorrowers: true,
+          },
+        },
+      },
+    });
+    if (!existing || existing.householdId !== auth.householdId) {
+      throw new DomainException(HttpStatus.NOT_FOUND, "PARTICIPANT_NOT_FOUND", "Participant not found.");
+    }
+    if (existing.user) {
+      await this.assertNotLastAdmin(auth.householdId, existing.user.id);
+    }
+
+    const hasHistory =
+      existing._count.expenseAllocations > 0 ||
+      existing._count.expensePayments > 0 ||
+      existing._count.contributions > 0 ||
+      existing._count.settlementsFrom > 0 ||
+      existing._count.settlementsTo > 0 ||
+      existing._count.loanBorrowers > 0;
+
+    if (hasHistory) {
+      throw new DomainException(
+        HttpStatus.CONFLICT,
+        "PARTICIPANT_HAS_HISTORY",
+        "Participant has financial history and cannot be permanently deleted. Archive instead.",
+      );
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      if (existing.user) {
+        await tx.user.delete({ where: { id: existing.user.id } });
+      }
+      await tx.groupMembership.deleteMany({ where: { participantId: id } });
+      await tx.participant.delete({ where: { id } });
+    });
+
+    await this.securityEvents.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      eventType: "PARTICIPANT_PERMANENTLY_DELETED",
+      severity: "HIGH",
+      metadata: { deletedParticipantId: id, displayName: existing.displayName },
+    });
+
+    return { deleted: true, id };
+  }
+
+  // ---- USERS ----
+
+  private async assertNotLastAdmin(householdId: string, userIdToAffect: string): Promise<void> {
+    const activeAdmins = await this.prisma.userRole.findMany({
+      where: {
+        role: { householdId, key: "admin" },
+        user: { isActive: true },
+      },
+      select: { userId: true },
+    });
+    const uniqueAdminIds = new Set(activeAdmins.map((a) => a.userId));
+    if (uniqueAdminIds.has(userIdToAffect) && uniqueAdminIds.size <= 1) {
+      throw new DomainException(
+        HttpStatus.CONFLICT,
+        "LAST_ADMIN_PROTECTED",
+        "Cannot deactivate, remove, or demote the last active administrator.",
+      );
+    }
+  }
+
+  async listUsers(auth: AuthContext, query: { page?: string; pageSize?: string; search?: string }) {
+    if (!auth.isAdmin) {
+      throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Administrator role required.");
+    }
+    const params = normalizePagination(query, 5);
+    const where = {
+      participant: { householdId: auth.householdId },
+      ...(params.search
+        ? {
+            OR: [
+              { username: { contains: params.search } },
+              { participant: { displayName: { contains: params.search } } },
+            ],
+          }
+        : {}),
+    };
+    const [items, total] = await Promise.all([
+      this.prisma.user.findMany({
+        where,
+        skip: (params.page - 1) * params.pageSize,
+        take: params.pageSize,
+        orderBy: { username: "asc" },
+        select: {
+          id: true,
+          participantId: true,
+          username: true,
+          email: true,
+          isActive: true,
+          deactivatedAt: true,
+          lastLoginAt: true,
+          createdAt: true,
+          participant: { select: { id: true, displayName: true, isArchived: true } },
+          totpSecret: { select: { isEnabled: true } },
+          userRoles: { include: { role: { select: { id: true, key: true, name: true } } } },
+        },
+      }),
+      this.prisma.user.count({ where }),
+    ]);
+    return buildPaginatedResult(items, total, params);
+  }
+
+  async adminCreateUser(auth: AuthContext, dto: AdminCreateUserDto) {
+    if (!auth.isAdmin) {
+      throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Administrator role required.");
+    }
+    validatePasswordStrength(dto.password);
+
+    const role = await this.prisma.role.findFirst({
+      where: {
+        householdId: auth.householdId,
+        OR: [{ id: dto.roleKeyOrId }, { key: dto.roleKeyOrId }],
+      },
+    });
+    if (!role) {
+      throw new DomainException(HttpStatus.BAD_REQUEST, "ROLE_NOT_FOUND", "Role not found.");
+    }
+
+    const usernameNorm = dto.username.trim().toLowerCase();
+    const emailNorm = dto.email ? dto.email.trim().toLowerCase() : null;
+    const conflict = await this.prisma.user.findFirst({
+      where: { OR: [{ usernameNorm }, ...(emailNorm ? [{ emailNorm }] : [])] },
+    });
+    if (conflict) {
+      throw new DomainException(HttpStatus.CONFLICT, "IDENTITY_ALREADY_EXISTS", "Username or email already exists.");
+    }
+
+    const passwordHash = await hashPassword(dto.password);
+    const todayIso = new Date().toISOString().slice(0, 10);
+
+    const created = await this.prisma.$transaction(async (tx) => {
+      const participant = dto.participantId
+        ? await tx.participant.findUniqueOrThrow({ where: { id: dto.participantId } })
+        : await tx.participant.create({
+            data: { householdId: auth.householdId, displayName: dto.displayName.trim() },
+          });
+
+      const user = await tx.user.create({
+        data: {
+          participantId: participant.id,
+          username: dto.username.trim(),
+          usernameNorm,
+          email: dto.email?.trim() ?? null,
+          emailNorm,
+          passwordHash,
+          isActive: true,
+        },
+      });
+      await tx.userPreferences.create({ data: { userId: user.id } });
+      await tx.userRole.create({
+        data: { userId: user.id, roleId: role.id, assignedByUserId: auth.userId },
+      });
+      await tx.financialGroup.create({
+        data: {
+          householdId: auth.householdId,
+          name: `${participant.displayName} – privat`,
+          type: "PRIVATE",
+          ownerParticipantId: participant.id,
+          memberships: {
+            create: {
+              participantId: participant.id,
+              role: "MANAGER",
+              status: "ACTIVE",
+              displayNameSnapshot: participant.displayName,
+              validFrom: todayIso,
+            },
+          },
+        },
+      });
+      return { user, participant };
+    });
+
+    await this.securityEvents.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      targetUserId: created.user.id,
+      eventType: "USER_CREATED",
+      metadata: { roleKey: role.key },
+    });
+
+    return {
+      id: created.user.id,
+      participantId: created.participant.id,
+      username: created.user.username,
+      email: created.user.email,
+      displayName: created.participant.displayName,
+      role: { id: role.id, key: role.key, name: role.name },
+    };
+  }
+
+  async updateUserStatus(auth: AuthContext, userId: string, dto: UpdateUserStatusDto) {
+    if (!auth.isAdmin) {
+      throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Administrator role required.");
+    }
+    const target = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: { participant: true },
+    });
+    if (!target || target.participant.householdId !== auth.householdId) {
+      throw new DomainException(HttpStatus.NOT_FOUND, "USER_NOT_FOUND", "User not found.");
+    }
+    if (!dto.isActive) {
+      await this.assertNotLastAdmin(auth.householdId, userId);
+    }
+
+    const now = new Date();
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const u = await tx.user.update({
+        where: { id: userId },
+        data: {
+          isActive: dto.isActive,
+          deactivatedAt: dto.isActive ? null : now,
+          version: { increment: 1 },
+        },
+      });
+      if (!dto.isActive) {
+        await tx.session.updateMany({
+          where: { userId, revokedAt: null },
+          data: { revokedAt: now },
+        });
+      }
+      return u;
+    });
+
+    await this.securityEvents.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      targetUserId: userId,
+      eventType: dto.isActive ? "USER_REACTIVATED" : "USER_DEACTIVATED",
+      severity: "WARN",
+    });
+
+    return { id: updated.id, isActive: updated.isActive, deactivatedAt: updated.deactivatedAt };
+  }
+
+  async assignUserRoles(auth: AuthContext, userId: string, dto: AssignUserRolesDto) {
+    if (!auth.isAdmin) {
+      throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Administrator role required.");
+    }
+    const target = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: { participant: true },
+    });
+    if (!target || target.participant.householdId !== auth.householdId) {
+      throw new DomainException(HttpStatus.NOT_FOUND, "USER_NOT_FOUND", "User not found.");
+    }
+    if (!dto.roleIdsOrKeys.length) {
+      throw new DomainException(HttpStatus.BAD_REQUEST, "ROLES_REQUIRED", "At least one role is required.");
+    }
+
+    const roles = await this.prisma.role.findMany({
+      where: {
+        householdId: auth.householdId,
+        OR: [{ id: { in: dto.roleIdsOrKeys } }, { key: { in: dto.roleIdsOrKeys } }],
+      },
+    });
+    if (!roles.length) {
+      throw new DomainException(HttpStatus.BAD_REQUEST, "ROLE_NOT_FOUND", "No valid roles found.");
+    }
+
+    const willStillBeAdmin = roles.some((r) => r.key === "admin");
+    if (!willStillBeAdmin) {
+      await this.assertNotLastAdmin(auth.householdId, userId);
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.userRole.deleteMany({ where: { userId } });
+      await tx.userRole.createMany({
+        data: roles.map((r) => ({
+          userId,
+          roleId: r.id,
+          assignedByUserId: auth.userId,
+        })),
+      });
+    });
+
+    await this.securityEvents.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      targetUserId: userId,
+      eventType: "USER_ROLES_CHANGED",
+      severity: "WARN",
+      metadata: { roles: roles.map((r) => r.key) },
+    });
+
+    return { userId, roles: roles.map((r) => ({ id: r.id, key: r.key, name: r.name })) };
+  }
+
+  // ---- FINANCIAL GROUPS ----
+
+  async listGroups(auth: AuthContext) {
+    const accessibleIds = await this.authz.getAccessibleGroupIds(auth, "groups", "read");
+    const items = await this.prisma.financialGroup.findMany({
+      where: { householdId: auth.householdId, id: { in: accessibleIds } },
+      orderBy: [{ type: "asc" }, { name: "asc" }],
+      include: {
+        memberships: {
+          include: { participant: { select: { id: true, displayName: true, isArchived: true } } },
+        },
+        defaultAllocationRule: { select: { id: true, name: true } },
+      },
+    });
+    return { items };
+  }
+
+  async getGroup(auth: AuthContext, groupId: string) {
+    await this.authz.assertGroupAccess(auth, groupId, "groups", "read");
+    return this.prisma.financialGroup.findUniqueOrThrow({
+      where: { id: groupId },
+      include: {
+        memberships: {
+          include: { participant: { select: { id: true, displayName: true, isArchived: true } } },
+        },
+        defaultAllocationRule: { select: { id: true, name: true } },
+      },
+    });
+  }
+
+  async createGroup(auth: AuthContext, dto: CreateGroupDto) {
+    if (dto.type === "SHARED") {
+      await this.authz.assertPermission(auth, { module: "groups", action: "write" });
+    }
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const memberIds =
+      dto.type === "PRIVATE"
+        ? [auth.participantId]
+        : [...new Set([auth.participantId, ...(dto.memberParticipantIds ?? [])])];
+
+    const participants = await this.prisma.participant.findMany({
+      where: { householdId: auth.householdId, id: { in: memberIds } },
+    });
+
+    const group = await this.prisma.financialGroup.create({
+      data: {
+        householdId: auth.householdId,
+        name: dto.name.trim(),
+        description: dto.description?.trim() ?? "",
+        type: dto.type,
+        ownerParticipantId: dto.type === "PRIVATE" ? auth.participantId : null,
+        defaultAllocationRuleId: dto.defaultAllocationRuleId ?? null,
+        requireActionApproval: dto.requireActionApproval ?? false,
+        memberships: {
+          create: participants.map((p) => ({
+            participantId: p.id,
+            role: p.id === auth.participantId ? "MANAGER" : "MEMBER",
+            status: "ACTIVE",
+            displayNameSnapshot: p.displayName,
+            validFrom: todayIso,
+          })),
+        },
+      },
+      include: { memberships: true },
+    });
+
+    await this.audit.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      module: "groups",
+      entityType: "financial_group",
+      entityId: group.id,
+      action: "CREATE",
+      subject: group.name,
+    });
+    return group;
+  }
+
+  async updateGroup(auth: AuthContext, groupId: string, dto: UpdateGroupDto) {
+    await this.authz.assertGroupAccess(auth, groupId, "groups", "write");
+    const existing = await this.prisma.financialGroup.findUniqueOrThrow({
+      where: { id: groupId },
+    });
+    if (existing.version !== dto.version) {
+      throwVersionConflict(existing.version, "FinancialGroup");
+    }
+
+    const updated = await this.prisma.financialGroup.update({
+      where: { id: groupId },
+      data: {
+        ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
+        ...(dto.description !== undefined ? { description: dto.description.trim() } : {}),
+        ...(dto.defaultAllocationRuleId !== undefined
+          ? { defaultAllocationRuleId: dto.defaultAllocationRuleId }
+          : {}),
+        ...(dto.requireActionApproval !== undefined
+          ? { requireActionApproval: dto.requireActionApproval }
+          : {}),
+        ...(dto.isArchived !== undefined ? { isArchived: dto.isArchived } : {}),
+        version: { increment: 1 },
+      },
+      include: { memberships: true },
+    });
+
+    await this.audit.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      module: "groups",
+      entityType: "financial_group",
+      entityId: updated.id,
+      action: "UPDATE",
+      subject: updated.name,
+      before: existing,
+      after: updated,
+    });
+    return updated;
+  }
+
+  async upsertGroupMember(auth: AuthContext, groupId: string, dto: UpsertGroupMemberDto) {
+    const group = await this.authz.assertGroupAccess(auth, groupId, "groups", "write");
+    if (group.type === "PRIVATE") {
+      throw new DomainException(
+        HttpStatus.BAD_REQUEST,
+        "PRIVATE_GROUP_SINGLE_OWNER",
+        "Private groups cannot add additional members. Use explicit access grants to share.",
+      );
+    }
+
+    const participant = await this.prisma.participant.findUnique({
+      where: { id: dto.participantId },
+    });
+    if (!participant || participant.householdId !== auth.householdId) {
+      throw new DomainException(HttpStatus.NOT_FOUND, "PARTICIPANT_NOT_FOUND", "Participant not found.");
+    }
+
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const membership = await this.prisma.groupMembership.upsert({
+      where: { groupId_participantId: { groupId, participantId: dto.participantId } },
+      create: {
+        groupId,
+        participantId: dto.participantId,
+        role: dto.role ?? "MEMBER",
+        status: dto.status ?? "ACTIVE",
+        displayNameSnapshot: participant.displayName,
+        validFrom: todayIso,
+      },
+      update: {
+        ...(dto.role !== undefined ? { role: dto.role } : {}),
+        ...(dto.status !== undefined
+          ? { status: dto.status, validTo: dto.status === "INACTIVE" ? todayIso : null }
+          : {}),
+      },
+    });
+
+    await this.audit.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      module: "groups",
+      entityType: "group_membership",
+      entityId: membership.id,
+      action: "UPSERT",
+      subject: `${participant.displayName} in group`,
+      after: membership,
+    });
+    return membership;
+  }
+
+  // ---- ROLES, ACCESS GRANTS, REQUESTS & TEMPORARY ADMIN ACCESS ----
+
+  async listRoles(auth: AuthContext) {
+    const items = await this.prisma.role.findMany({
+      where: { householdId: auth.householdId },
+      include: { grants: true },
+      orderBy: [{ isSystem: "desc" }, { name: "asc" }],
+    });
+    return { items };
+  }
+
+  async createRole(auth: AuthContext, dto: CreateRoleDto) {
+    if (!auth.isAdmin) {
+      throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Administrator role required.");
+    }
+    const role = await this.prisma.role.create({
+      data: {
+        householdId: auth.householdId,
+        key: dto.key,
+        name: dto.name.trim(),
+        description: dto.description?.trim() ?? "",
+        isSystem: false,
+        grants: {
+          create: dto.grants.map((g) => ({
+            module: g.module,
+            action: g.action,
+            scopeType: g.scopeType ?? "ASSIGNED",
+            fieldName: g.fieldName ?? null,
+            effect: g.effect ?? "ALLOW",
+          })),
+        },
+      },
+      include: { grants: true },
+    });
+
+    await this.securityEvents.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      eventType: "CUSTOM_ROLE_CREATED",
+      metadata: { roleKey: role.key },
+    });
+    return role;
+  }
+
+  async createAccessGrant(auth: AuthContext, dto: CreateAccessGrantDto) {
+    if (!auth.isAdmin) {
+      // Group managers may only grant access for groups they manage
+      if (!dto.groupId) {
+        throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Administrator role required.");
+      }
+      const mgr = await this.prisma.groupMembership.findUnique({
+        where: { groupId_participantId: { groupId: dto.groupId, participantId: auth.participantId } },
+      });
+      if (!mgr || mgr.role !== "MANAGER" || mgr.status !== "ACTIVE") {
+        throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Group Manager role required for this group.");
+      }
+    }
+
+    const grant = await this.prisma.accessGrant.create({
+      data: {
+        householdId: auth.householdId,
+        userId: dto.userId,
+        groupId: dto.groupId ?? null,
+        objectType: dto.objectType ?? null,
+        objectId: dto.objectId ?? null,
+        module: dto.module,
+        action: dto.action,
+        fieldName: dto.fieldName ?? null,
+        effect: dto.effect,
+        reason: dto.reason ?? "",
+        expiresAt: dto.expiresAt ? new Date(dto.expiresAt) : null,
+        grantedByUserId: auth.userId,
+      },
+    });
+
+    await this.securityEvents.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      targetUserId: dto.userId,
+      eventType: "ACCESS_GRANT_CREATED",
+      severity: dto.effect === "DENY" ? "WARN" : "INFO",
+      metadata: { grantId: grant.id, module: dto.module, action: dto.action, effect: dto.effect },
+    });
+    return grant;
+  }
+
+  async listAccessGrants(auth: AuthContext, userId?: string) {
+    const targetUserId = auth.isAdmin && userId ? userId : auth.userId;
+    const items = await this.prisma.accessGrant.findMany({
+      where: { householdId: auth.householdId, userId: targetUserId },
+      orderBy: { createdAt: "desc" },
+    });
+    return { items };
+  }
+
+  async revokeAccessGrant(auth: AuthContext, grantId: string) {
+    if (!auth.isAdmin) {
+      throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Administrator role required.");
+    }
+    const grant = await this.prisma.accessGrant.findUnique({ where: { id: grantId } });
+    if (!grant || grant.householdId !== auth.householdId) {
+      throw new DomainException(HttpStatus.NOT_FOUND, "GRANT_NOT_FOUND", "Access grant not found.");
+    }
+    await this.prisma.accessGrant.update({
+      where: { id: grantId },
+      data: { revokedAt: new Date() },
+    });
+    await this.securityEvents.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      targetUserId: grant.userId,
+      eventType: "ACCESS_GRANT_REVOKED",
+      metadata: { grantId },
+    });
+    return { revoked: true };
+  }
+
+  async createAccessRequest(auth: AuthContext, dto: CreateAccessRequestDto) {
+    return this.prisma.accessRequest.create({
+      data: {
+        householdId: auth.householdId,
+        requesterUserId: auth.userId,
+        groupId: dto.groupId ?? null,
+        module: dto.module,
+        action: dto.action,
+        reason: dto.reason.trim(),
+        requestedExpiry: dto.requestedExpiry ? new Date(dto.requestedExpiry) : null,
+      },
+    });
+  }
+
+  async listAccessRequests(auth: AuthContext) {
+    const items = await this.prisma.accessRequest.findMany({
+      where: auth.isAdmin
+        ? { householdId: auth.householdId }
+        : { householdId: auth.householdId, requesterUserId: auth.userId },
+      orderBy: { createdAt: "desc" },
+    });
+    return { items };
+  }
+
+  async reviewAccessRequest(auth: AuthContext, requestId: string, dto: ReviewAccessRequestDto) {
+    const reqRecord = await this.prisma.accessRequest.findUnique({ where: { id: requestId } });
+    if (!reqRecord || reqRecord.householdId !== auth.householdId) {
+      throw new DomainException(HttpStatus.NOT_FOUND, "REQUEST_NOT_FOUND", "Access request not found.");
+    }
+    if (reqRecord.status !== "PENDING") {
+      throw new DomainException(HttpStatus.CONFLICT, "REQUEST_ALREADY_REVIEWED", "Access request already reviewed.");
+    }
+    if (!auth.isAdmin) {
+      if (!reqRecord.groupId) {
+        throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Administrator role required.");
+      }
+      const mgr = await this.prisma.groupMembership.findUnique({
+        where: {
+          groupId_participantId: {
+            groupId: reqRecord.groupId,
+            participantId: auth.participantId,
+          },
+        },
+      });
+      if (!mgr || mgr.role !== "MANAGER" || mgr.status !== "ACTIVE") {
+        throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Group Manager role required.");
+      }
+    }
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const reviewed = await tx.accessRequest.update({
+        where: { id: requestId },
+        data: {
+          status: dto.decision,
+          reviewedByUserId: auth.userId,
+          reviewedAt: new Date(),
+          reviewNote: dto.reviewNote ?? null,
+        },
+      });
+
+      if (dto.decision === "APPROVED") {
+        await tx.accessGrant.create({
+          data: {
+            householdId: auth.householdId,
+            userId: reqRecord.requesterUserId,
+            groupId: reqRecord.groupId,
+            module: reqRecord.module,
+            action: reqRecord.action,
+            effect: "ALLOW",
+            reason: `Approved access request: ${reqRecord.reason}`,
+            expiresAt: reqRecord.requestedExpiry,
+            grantedByUserId: auth.userId,
+          },
+        });
+      }
+      return reviewed;
+    });
+
+    await this.securityEvents.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      targetUserId: reqRecord.requesterUserId,
+      eventType: `ACCESS_REQUEST_${dto.decision}`,
+      metadata: { requestId },
+    });
+    return updated;
+  }
+
+  async grantTemporaryAdminAccess(
+    auth: AuthContext,
+    dto: GrantTemporaryAdminAccessDto,
+  ) {
+    if (!auth.isAdmin) {
+      throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Administrator role required.");
+    }
+    const target = await this.prisma.participant.findUnique({
+      where: { id: dto.targetParticipantId },
+      include: { user: true },
+    });
+    if (!target || target.householdId !== auth.householdId) {
+      throw new DomainException(HttpStatus.NOT_FOUND, "PARTICIPANT_NOT_FOUND", "Target participant not found.");
+    }
+
+    const settings = await this.prisma.householdSettings.findUnique({
+      where: { householdId: auth.householdId },
+    });
+    const minutes = dto.durationMinutes ?? settings?.tempAdminDefaultMinutes ?? 30;
+    const expiresAt = new Date(Date.now() + minutes * 60 * 1000);
+
+    const record = await this.prisma.temporaryAdminAccess.create({
+      data: {
+        householdId: auth.householdId,
+        adminUserId: auth.userId,
+        targetParticipantId: target.id,
+        reason: dto.reason.trim(),
+        expiresAt,
+      },
+    });
+
+    // FR-006: Only access history informs the affected user (no separate push notification)
+    await this.securityEvents.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      targetUserId: target.user?.id ?? null,
+      eventType: "TEMPORARY_ADMIN_ACCESS_GRANTED",
+      severity: "HIGH",
+      metadata: {
+        accessId: record.id,
+        targetParticipantId: target.id,
+        targetDisplayName: target.displayName,
+        reason: record.reason,
+        expiresAt: expiresAt.toISOString(),
+      },
+    });
+
+    await this.audit.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      module: "access",
+      entityType: "temporary_admin_access",
+      entityId: record.id,
+      action: "GRANT",
+      subject: `Temporary private access to ${target.displayName}`,
+      reason: record.reason,
+      metadata: { expiresAt: expiresAt.toISOString(), targetParticipantId: target.id },
+    });
+
+    return record;
+  }
+
+  async listTemporaryAdminAccess(auth: AuthContext) {
+    const items = await this.prisma.temporaryAdminAccess.findMany({
+      where: auth.isAdmin
+        ? { householdId: auth.householdId }
+        : { householdId: auth.householdId, targetParticipantId: auth.participantId },
+      orderBy: { createdAt: "desc" },
+      include: {
+        adminUser: {
+          select: { id: true, username: true, participant: { select: { displayName: true } } },
+        },
+        targetParticipant: { select: { id: true, displayName: true } },
+      },
+    });
+    return { items };
+  }
+
+  async revokeTemporaryAdminAccess(auth: AuthContext, id: string) {
+    if (!auth.isAdmin) {
+      throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Administrator role required.");
+    }
+    const existing = await this.prisma.temporaryAdminAccess.findUnique({ where: { id } });
+    if (!existing || existing.householdId !== auth.householdId) {
+      throw new DomainException(HttpStatus.NOT_FOUND, "NOT_FOUND", "Temporary access record not found.");
+    }
+    const updated = await this.prisma.temporaryAdminAccess.update({
+      where: { id },
+      data: { revokedAt: new Date(), revokedByUserId: auth.userId },
+    });
+
+    await this.securityEvents.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      eventType: "TEMPORARY_ADMIN_ACCESS_REVOKED",
+      severity: "INFO",
+      metadata: { accessId: id },
+    });
+    return updated;
+  }
+}

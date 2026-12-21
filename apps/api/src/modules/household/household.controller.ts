@@ -1,0 +1,312 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Patch,
+  Post,
+  Put,
+  Query,
+} from "@nestjs/common";
+import { ApiOperation, ApiTags } from "@nestjs/swagger";
+import {
+  CurrentAuth,
+  RequireReauth,
+  type AuthContext,
+} from "../../common/decorators";
+import { AuthorizationService } from "../authorization/authorization.service";
+import {
+  AdminCreateUserDto,
+  AssignUserRolesDto,
+  CreateAccessGrantDto,
+  CreateAccessRequestDto,
+  CreateGroupDto,
+  CreateParticipantDto,
+  CreateRoleDto,
+  GrantTemporaryAdminAccessDto,
+  ReviewAccessRequestDto,
+  UpdateGroupDto,
+  UpdateHouseholdDto,
+  UpdateHouseholdSettingsDto,
+  UpdateParticipantDto,
+  UpdatePreferencesDto,
+  UpdateProfileDto,
+  UpdateUserStatusDto,
+  UpsertGroupMemberDto,
+} from "./household.dto";
+import { HouseholdService } from "./household.service";
+
+@ApiTags("household-and-access")
+@Controller()
+export class HouseholdController {
+  constructor(
+    private readonly service: HouseholdService,
+    private readonly authz: AuthorizationService,
+  ) {}
+
+  @Get("household")
+  @ApiOperation({ summary: "Get household details and settings" })
+  getHousehold(@CurrentAuth() auth: AuthContext) {
+    return this.service.getHousehold(auth);
+  }
+
+  @Patch("household")
+  @ApiOperation({ summary: "Update household name (admin)" })
+  updateHousehold(@CurrentAuth() auth: AuthContext, @Body() dto: UpdateHouseholdDto) {
+    return this.service.updateHousehold(auth, dto);
+  }
+
+  @Get("household/settings")
+  @ApiOperation({ summary: "Get household display currency, time zone, and operational settings" })
+  getSettings(@CurrentAuth() auth: AuthContext) {
+    return this.service.getSettings(auth);
+  }
+
+  @Patch("household/settings")
+  @ApiOperation({ summary: "Update household settings (admin only; currency symbol does not convert stored values)" })
+  updateSettings(
+    @CurrentAuth() auth: AuthContext,
+    @Body() dto: UpdateHouseholdSettingsDto,
+  ) {
+    return this.service.updateSettings(auth, dto);
+  }
+
+  @Get("me/preferences")
+  @ApiOperation({ summary: "Get current user personal preferences" })
+  getPreferences(@CurrentAuth() auth: AuthContext) {
+    return this.service.getPreferences(auth);
+  }
+
+  @Patch("me/preferences")
+  @ApiOperation({ summary: "Update current user personal preferences (language, theme, accent, dashboard layout)" })
+  updatePreferences(
+    @CurrentAuth() auth: AuthContext,
+    @Body() dto: UpdatePreferencesDto,
+  ) {
+    return this.service.updatePreferences(auth, dto);
+  }
+
+  @Patch("me/profile")
+  @ApiOperation({ summary: "Update current user display name or email" })
+  updateProfile(@CurrentAuth() auth: AuthContext, @Body() dto: UpdateProfileDto) {
+    return this.service.updateProfile(auth, dto);
+  }
+
+  // ---- Participants ----
+
+  @Get("participants")
+  @ApiOperation({ summary: "List household participants (paginated, default 5 per page)" })
+  listParticipants(
+    @CurrentAuth() auth: AuthContext,
+    @Query() query: { page?: string; pageSize?: string; search?: string; includeArchived?: string },
+  ) {
+    return this.service.listParticipants(auth, query);
+  }
+
+  @Post("participants")
+  @ApiOperation({ summary: "Create a participant (with or without login)" })
+  createParticipant(@CurrentAuth() auth: AuthContext, @Body() dto: CreateParticipantDto) {
+    return this.service.createParticipant(auth, dto);
+  }
+
+  @Patch("participants/:id")
+  @ApiOperation({ summary: "Update participant display name" })
+  updateParticipant(
+    @CurrentAuth() auth: AuthContext,
+    @Param("id") id: string,
+    @Body() dto: UpdateParticipantDto,
+  ) {
+    return this.service.updateParticipant(auth, id, dto);
+  }
+
+  @Post("participants/:id/archive")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "Archive a participant preserving historical references" })
+  archiveParticipant(@CurrentAuth() auth: AuthContext, @Param("id") id: string) {
+    return this.service.archiveParticipant(auth, id);
+  }
+
+  @RequireReauth()
+  @Delete("participants/:id")
+  @ApiOperation({ summary: "Permanently delete an unused test participant (requires re-auth; rejects if history exists)" })
+  deleteParticipant(@CurrentAuth() auth: AuthContext, @Param("id") id: string) {
+    return this.service.deleteUnusedParticipant(auth, id);
+  }
+
+  // ---- Users ----
+
+  @Get("users")
+  @ApiOperation({ summary: "List user accounts (admin)" })
+  listUsers(
+    @CurrentAuth() auth: AuthContext,
+    @Query() query: { page?: string; pageSize?: string; search?: string },
+  ) {
+    return this.service.listUsers(auth, query);
+  }
+
+  @Post("users")
+  @ApiOperation({ summary: "Admin directly creates a user account" })
+  createUser(@CurrentAuth() auth: AuthContext, @Body() dto: AdminCreateUserDto) {
+    return this.service.adminCreateUser(auth, dto);
+  }
+
+  @Patch("users/:id/status")
+  @ApiOperation({ summary: "Activate or deactivate a user account (protects last admin; revokes sessions)" })
+  updateUserStatus(
+    @CurrentAuth() auth: AuthContext,
+    @Param("id") id: string,
+    @Body() dto: UpdateUserStatusDto,
+  ) {
+    return this.service.updateUserStatus(auth, id, dto);
+  }
+
+  @RequireReauth()
+  @Put("users/:id/roles")
+  @ApiOperation({ summary: "Assign roles to a user (requires re-auth; protects last admin)" })
+  assignRoles(
+    @CurrentAuth() auth: AuthContext,
+    @Param("id") id: string,
+    @Body() dto: AssignUserRolesDto,
+  ) {
+    return this.service.assignUserRoles(auth, id, dto);
+  }
+
+  // ---- Financial Groups ----
+
+  @Get("groups")
+  @ApiOperation({ summary: "List accessible financial groups (scoped)" })
+  listGroups(@CurrentAuth() auth: AuthContext) {
+    return this.service.listGroups(auth);
+  }
+
+  @Post("groups")
+  @ApiOperation({ summary: "Create a shared or private financial group" })
+  createGroup(@CurrentAuth() auth: AuthContext, @Body() dto: CreateGroupDto) {
+    return this.service.createGroup(auth, dto);
+  }
+
+  @Get("groups/:id")
+  @ApiOperation({ summary: "Get financial group detail (enforces private/group isolation)" })
+  getGroup(@CurrentAuth() auth: AuthContext, @Param("id") id: string) {
+    return this.service.getGroup(auth, id);
+  }
+
+  @Patch("groups/:id")
+  @ApiOperation({ summary: "Update financial group settings" })
+  updateGroup(
+    @CurrentAuth() auth: AuthContext,
+    @Param("id") id: string,
+    @Body() dto: UpdateGroupDto,
+  ) {
+    return this.service.updateGroup(auth, id, dto);
+  }
+
+  @Post("groups/:id/members")
+  @ApiOperation({ summary: "Add or update a participant's membership in a shared group" })
+  upsertGroupMember(
+    @CurrentAuth() auth: AuthContext,
+    @Param("id") id: string,
+    @Body() dto: UpsertGroupMemberDto,
+  ) {
+    return this.service.upsertGroupMember(auth, id, dto);
+  }
+
+  // ---- Roles, Grants, Requests & Temporary Admin Access ----
+
+  @Get("roles")
+  @ApiOperation({ summary: "List built-in and custom roles with permission grants" })
+  listRoles(@CurrentAuth() auth: AuthContext) {
+    return this.service.listRoles(auth);
+  }
+
+  @Post("roles")
+  @ApiOperation({ summary: "Create a custom role with ALLOW/DENY grants (admin)" })
+  createRole(@CurrentAuth() auth: AuthContext, @Body() dto: CreateRoleDto) {
+    return this.service.createRole(auth, dto);
+  }
+
+  @Get("access/grants")
+  @ApiOperation({ summary: "List individual access grants" })
+  listAccessGrants(
+    @CurrentAuth() auth: AuthContext,
+    @Query("userId") userId?: string,
+  ) {
+    return this.service.listAccessGrants(auth, userId);
+  }
+
+  @Post("access/grants")
+  @ApiOperation({ summary: "Create an explicit ALLOW or DENY access grant" })
+  createAccessGrant(
+    @CurrentAuth() auth: AuthContext,
+    @Body() dto: CreateAccessGrantDto,
+  ) {
+    return this.service.createAccessGrant(auth, dto);
+  }
+
+  @Delete("access/grants/:id")
+  @ApiOperation({ summary: "Revoke an access grant" })
+  revokeAccessGrant(@CurrentAuth() auth: AuthContext, @Param("id") id: string) {
+    return this.service.revokeAccessGrant(auth, id);
+  }
+
+  @Get("access/requests")
+  @ApiOperation({ summary: "List access requests" })
+  listAccessRequests(@CurrentAuth() auth: AuthContext) {
+    return this.service.listAccessRequests(auth);
+  }
+
+  @Post("access/requests")
+  @ApiOperation({ summary: "Request access to a group or module" })
+  createAccessRequest(
+    @CurrentAuth() auth: AuthContext,
+    @Body() dto: CreateAccessRequestDto,
+  ) {
+    return this.service.createAccessRequest(auth, dto);
+  }
+
+  @Post("access/requests/:id/review")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "Approve or reject an access request" })
+  reviewAccessRequest(
+    @CurrentAuth() auth: AuthContext,
+    @Param("id") id: string,
+    @Body() dto: ReviewAccessRequestDto,
+  ) {
+    return this.service.reviewAccessRequest(auth, id, dto);
+  }
+
+  @Get("access/effective")
+  @ApiOperation({ summary: "Inspect effective permissions for current user or specified user (admin)" })
+  getEffectivePermissions(
+    @CurrentAuth() auth: AuthContext,
+    @Query("userId") userId?: string,
+  ) {
+    const targetUserId = auth.isAdmin && userId ? userId : auth.userId;
+    return this.authz.getEffectivePermissions(targetUserId, auth.householdId);
+  }
+
+  @Get("access/temporary-admin")
+  @ApiOperation({ summary: "List temporary administrative private-access history" })
+  listTempAdmin(@CurrentAuth() auth: AuthContext) {
+    return this.service.listTemporaryAdminAccess(auth);
+  }
+
+  @RequireReauth()
+  @Post("access/temporary-admin")
+  @ApiOperation({ summary: "Grant time-limited reasoned private access to an administrator (requires re-auth)" })
+  grantTempAdmin(
+    @CurrentAuth() auth: AuthContext,
+    @Body() dto: GrantTemporaryAdminAccessDto,
+  ) {
+    return this.service.grantTemporaryAdminAccess(auth, dto);
+  }
+
+  @Delete("access/temporary-admin/:id")
+  @ApiOperation({ summary: "Revoke an active temporary admin access grant immediately" })
+  revokeTempAdmin(@CurrentAuth() auth: AuthContext, @Param("id") id: string) {
+    return this.service.revokeTemporaryAdminAccess(auth, id);
+  }
+}
