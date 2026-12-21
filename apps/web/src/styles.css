@@ -756,7 +756,8 @@ button.metric:hover {
   flex-direction: column;
   gap: 4px;
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  hyphens: auto;
 }
 .expense-vendor {
   font-size: 12px;
@@ -1952,17 +1953,6 @@ th {
   }
 }
 @media (max-width: 475px) {
-  .expense-row,
-  .expense-row.expense-preview {
-    grid-template-areas: "art name name arrow" "art date date arrow" "art amount status arrow";
-    gap: 6px 8px;
-  }
-  .expense-row > .expense-amount {
-    text-align: left;
-  }
-  .expense-row > .chip {
-    align-self: center;
-  }
   .profile-entry .grow {
     overflow-wrap: anywhere;
   }
@@ -2962,5 +2952,810 @@ th {
 @media (max-width: 760px) {
   .dialog-center > footer {
     flex-wrap: wrap;
+  }
+}
+
+
+/* ============================================================================
+   Mobile-First UI/UX Refinement Pass (Global Shell, Drawers, Tabs, Lists, KPIs)
+   ============================================================================ */
+
+/* Tabular financial amounts & semantic tones (paired with icons/prefixes). */
+.financial-amount {
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+.amount-positive {
+  color: var(--success);
+}
+.amount-negative {
+  color: var(--danger);
+}
+.amount-warning {
+  color: var(--warning);
+}
+.amount-muted {
+  color: var(--muted);
+}
+
+/* Remove trailing divider on the last line inside cards/sections. */
+.line:last-child {
+  border-bottom: 0;
+}
+
+/* Period dropdown & option metadata (prevents wrapping and clipping). */
+.select-popover {
+  z-index: 80;
+}
+.select-option-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+}
+.select-option-text > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.select-option-meta {
+  font-size: 11px;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.select-popover-period .select-option {
+  padding: 8px 12px;
+}
+.select-control.period-select {
+  width: auto;
+  min-width: 118px;
+  max-width: 152px;
+  padding-inline: 10px;
+}
+.period-select > span {
+  text-align: left;
+  white-space: nowrap;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+/* Search field with leading icon and local clear button. */
+.search-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+}
+.search-field-icon {
+  position: absolute;
+  left: 11px;
+  color: var(--muted);
+  pointer-events: none;
+}
+.search-field > .input {
+  padding-left: 34px;
+  padding-right: 36px;
+}
+.search-field-clear {
+  position: absolute;
+  right: 4px;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+}
+.search-field-clear:hover {
+  color: var(--text);
+  background: var(--surface-muted);
+}
+
+/* Unified list toolbar & removable active filter chips. */
+.list-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.list-toolbar-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.list-toolbar-sub {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+.list-toolbar-sub:has(> :only-child) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.filter-toggle-btn {
+  flex: none;
+  gap: 6px;
+}
+.filter-toggle-btn.has-active-filters {
+  border-color: var(--accent-ink);
+  color: var(--accent-ink);
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+}
+.filter-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-text);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.filter-summary-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.active-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 4px 6px 4px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface-muted));
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line));
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 550;
+}
+.filter-chip > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.filter-chip-remove {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  padding: 0;
+  flex: none;
+}
+.filter-chip-remove:hover {
+  background: var(--surface);
+  color: var(--text);
+}
+.filter-summary-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.filter-result-count {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.filter-clear-btn.btn {
+  min-height: 32px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+/* Slide-in mobile filter drawer (no persistent transform so fixed Select popovers stay anchored). */
+.overlay-drawer {
+  align-items: stretch;
+  justify-content: flex-end;
+  z-index: 38;
+}
+@keyframes drawer-slide-in {
+  from {
+    opacity: 0.4;
+    transform: translateX(28px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.drawer {
+  width: min(360px, 92vw);
+  height: 100dvh;
+  max-height: 100dvh;
+  background: var(--surface);
+  border-left: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  animation: drawer-slide-in 0.18s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .drawer {
+    animation: none;
+  }
+}
+.drawer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: calc(12px + env(safe-area-inset-top)) 16px 12px;
+  border-bottom: 1px solid var(--line);
+  flex: none;
+}
+.drawer-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.drawer-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.drawer-body .field + .field {
+  margin-top: 0;
+}
+.drawer-field-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.drawer-footer {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+  flex: none;
+}
+
+/* Responsive horizontal scrollable tab navigation with edge fades & touch-safe hover. */
+.tabs-shell {
+  position: relative;
+  min-width: 0;
+  margin-bottom: 16px;
+}
+.tabs-shell .tabs {
+  margin-bottom: 0;
+  scroll-behavior: smooth;
+  -webkit-overflow-scrolling: touch;
+}
+.tabs-shell::before,
+.tabs-shell::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 1px;
+  width: 24px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+  z-index: 2;
+}
+.tabs-shell::before {
+  left: 0;
+  background: linear-gradient(to right, var(--bg), transparent);
+}
+.tabs-shell::after {
+  right: 0;
+  background: linear-gradient(to left, var(--bg), transparent);
+}
+.tabs-shell[data-scroll-left="true"]::before {
+  opacity: 1;
+}
+.tabs-shell[data-scroll-right="true"]::after {
+  opacity: 1;
+}
+/* Prevent sticky hover underline on touch devices. */
+.tabs button:hover {
+  border-bottom-color: transparent;
+}
+.tabs button.active:hover {
+  border-bottom-color: var(--accent-ink);
+}
+@media (hover: hover) and (pointer: fine) {
+  .tabs button:hover:not(.active) {
+    color: var(--text);
+    background: color-mix(in srgb, var(--surface-muted) 65%, transparent);
+    border-radius: 6px 6px 0 0;
+  }
+}
+.tabs button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: 6px;
+}
+
+/* Compact KPI metric cards & semantic icon badges. */
+.compact-metric {
+  min-height: 88px;
+  gap: 8px;
+  justify-content: space-between;
+  padding: 14px 16px;
+}
+.compact-metric .metric-head {
+  align-items: flex-start;
+  gap: 8px;
+}
+.compact-metric .metric-label {
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 1.3;
+  color: var(--muted);
+}
+.compact-metric .metric-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: var(--surface-muted);
+  color: var(--accent-ink);
+  flex: none;
+}
+.compact-metric .metric-icon.tone-positive {
+  background: var(--success-bg);
+  color: var(--success);
+}
+.compact-metric .metric-icon.tone-negative {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+.compact-metric .metric-icon.tone-warning {
+  background: var(--warning-bg);
+  color: var(--warning);
+}
+.compact-metric .metric-value {
+  font-size: clamp(17px, 1.9vw, 24px);
+  line-height: 1.15;
+  letter-spacing: -0.035em;
+  overflow-wrap: anywhere;
+}
+.compact-metric .metric-progress {
+  margin: 2px 0 0;
+  height: 6px;
+}
+.compact-metric .metric-subtext {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* Monthly summary intentional layout (hero total + progress + 2 secondary cards on mobile). */
+.month-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+@media (max-width: 760px) {
+  .month-summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .month-summary-grid > .month-summary-hero {
+    grid-column: 1 / -1;
+  }
+}
+
+/* Shared responsive list-item layout (Templates, Subscriptions, Private loans, Cards, etc.). */
+.rlist-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border-left: 0;
+  border-right: 0;
+  border-top: 0;
+}
+.rlist-item:last-child {
+  border-bottom: 0;
+}
+.rlist-actionable {
+  padding: 12px 8px;
+  border-radius: 8px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .rlist-actionable:hover {
+    background: var(--surface-muted);
+  }
+}
+.rlist-actionable:active {
+  background: var(--surface-muted);
+}
+.rlist-leading {
+  flex: none;
+  margin-top: 1px;
+}
+.rlist-content {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.rlist-primary {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+.rlist-title {
+  font-weight: 650;
+  color: var(--text);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.rlist-amount {
+  flex: none;
+  text-align: right;
+  white-space: nowrap;
+}
+.rlist-subtitle {
+  font-size: 12px;
+  color: var(--muted);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.rlist-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+  flex-wrap: wrap;
+}
+.rlist-meta-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+}
+.rlist-meta {
+  font-size: 12px;
+  color: var(--muted);
+}
+.rlist-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex: none;
+}
+.rlist-chevron {
+  flex: none;
+  align-self: center;
+  color: var(--muted);
+}
+.rlist-action-compact.btn {
+  min-height: 36px;
+  padding: 0 10px;
+  font-size: 12px;
+  gap: 5px;
+}
+.rlist-item .icon-btn {
+  width: 36px;
+  min-height: 36px;
+}
+.tile-lent {
+  background: var(--success-bg);
+  color: var(--success);
+}
+.tile-borrowed {
+  background: var(--warning-bg);
+  color: var(--warning);
+}
+
+/* Loan card compact 3-column metrics strip. */
+.loan-card-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+.loan-card-title {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.loan-metrics-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding: 10px 0;
+  margin-top: 8px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.loan-metric-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.loan-metric-cell span {
+  font-size: 11px;
+  color: var(--muted);
+}
+.loan-metric-cell strong {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* Notification badge indicator on topbar bell button. */
+.bell-btn {
+  position: relative;
+}
+.bell-dot {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--surface);
+}
+
+/* Mobile-specific global layout, header collapse, bottom nav, and schedule polish. */
+@media (max-width: 760px) {
+  .topbar {
+    height: auto;
+    min-height: 0;
+    grid-template-rows: 44px auto;
+    padding: calc(6px + env(safe-area-inset-top)) 12px 8px;
+    gap: 6px 8px;
+    transition: padding 0.16s ease;
+  }
+  .topbar.topbar-compact {
+    grid-template-rows: 44px 0px;
+    padding-bottom: 4px;
+    gap: 0 8px;
+  }
+  .topbar.topbar-compact .context-controls {
+    overflow: hidden;
+    height: 0;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .context-controls {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px;
+    transition: opacity 0.15s ease;
+  }
+  .select-control.period-select {
+    width: auto;
+    min-width: 112px;
+    max-width: 146px;
+    padding-inline: 10px 8px;
+    font-size: 14px;
+  }
+  .global-search {
+    top: calc(52px + env(safe-area-inset-top));
+  }
+  .tabs-shell {
+    margin-bottom: 12px;
+  }
+  .tabs {
+    gap: 6px;
+    padding-inline: 2px;
+  }
+  .tabs button {
+    min-height: 44px;
+    padding: 8px 10px 10px;
+    font-size: 13px;
+  }
+  .compact-metric {
+    min-height: 76px;
+    padding: 11px 12px;
+    gap: 6px;
+  }
+  .compact-metric .metric-value {
+    font-size: clamp(16px, 4.7vw, 20px);
+  }
+  .compact-metric .metric-icon {
+    width: 24px;
+    height: 24px;
+  }
+  .loan-total {
+    font-size: 24px;
+    margin-top: 8px;
+  }
+  .rlist-item .icon-btn,
+  .rlist-action-compact.btn {
+    min-height: 40px;
+  }
+  .rlist-item .icon-btn {
+    width: 40px;
+  }
+  /* Compact mobile bottom navigation with accurate safe areas. */
+  .bottom-nav {
+    padding: 4px 6px max(6px, env(safe-area-inset-bottom));
+    background: color-mix(in srgb, var(--surface) 94%, transparent);
+    backdrop-filter: blur(10px);
+  }
+  .bottom-nav button {
+    min-height: 48px;
+    padding: 3px 0 2px;
+    gap: 2px;
+  }
+  .bottom-nav button.active:before {
+    top: -4px;
+    width: 28px;
+    height: 3px;
+  }
+  .bottom-nav .new-tab span {
+    width: 44px;
+    height: 36px;
+    border-radius: 12px;
+    box-shadow: 0 2px 10px color-mix(in srgb, var(--accent) 35%, transparent);
+  }
+  main {
+    padding: 12px 12px calc(84px + env(safe-area-inset-bottom));
+  }
+  .toast {
+    bottom: calc(74px + env(safe-area-inset-bottom));
+    left: 12px;
+    right: 12px;
+    max-width: none;
+  }
+  /* Mobile History compact timeline row. */
+  .history-row summary {
+    min-height: 52px;
+    padding: 10px 4px;
+    gap: 2px 10px;
+    align-items: start;
+  }
+  .history-row summary .tile {
+    width: 32px;
+    height: 32px;
+    margin-top: 2px;
+  }
+  /* Mobile Loan Repayment Schedule: compact 2-band financial comparison rows. */
+  .dialog-wide > .dialog-body {
+    padding: 14px 12px 24px;
+  }
+  .schedule-table tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px 8px;
+    padding: 10px 10px;
+    align-items: baseline;
+  }
+  .schedule-table tbody tr > td:first-child,
+  .schedule-table tfoot tr > th:first-child {
+    grid-column: 1 / 3;
+    grid-row: 1;
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .schedule-table tbody tr > td:first-child small {
+    display: inline;
+    font-size: 11px;
+  }
+  .schedule-table tbody tr > td:last-child,
+  .schedule-table tfoot tr > td:last-child {
+    grid-column: 3;
+    grid-row: 1;
+    text-align: right;
+    white-space: nowrap;
+  }
+  .schedule-table tbody tr > td:last-child .schedule-mobile-label,
+  .schedule-table tfoot tr > td:last-child .schedule-mobile-label {
+    font-size: 10px;
+  }
+  .schedule-table tbody tr > td:nth-child(2),
+  .schedule-table tfoot tr > td:nth-child(2) {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .schedule-table tbody tr > td:nth-child(3),
+  .schedule-table tfoot tr > td:nth-child(3) {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  .schedule-table tbody tr > td:nth-child(4),
+  .schedule-table tfoot tr > td:nth-child(4) {
+    grid-column: 3;
+    grid-row: 2;
+    text-align: right;
+  }
+  .schedule-table tbody tr > td:nth-child(n + 2):nth-child(-n + 4) > span:last-child,
+  .schedule-table tfoot tr > td:nth-child(n + 2):nth-child(-n + 4) > strong {
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  /* Keep compact expense-preview rows (payment picker & notifications) aligned too. */
+  .expense-row.expense-preview {
+    grid-template-columns: 36px minmax(0, 1fr) auto 14px;
+    grid-template-areas:
+      "art name amount arrow"
+      "art meta meta arrow";
+    gap: 4px 10px;
+    padding: 10px 8px;
+  }
+  .expense-row.expense-preview > .artwork-item {
+    align-self: start;
+    margin-top: 2px;
+  }
+  .expense-row.expense-preview .expense-meta-row {
+    grid-area: meta;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 8px;
+    margin-top: 2px;
+  }
+  .expense-row.expense-preview > .expense-amount {
+    text-align: right;
+  }
+}
+
+/* Also support expense-meta-row inside desktop payment picker & notification panels. */
+.expense-row.expense-preview .expense-meta-row {
+  grid-area: date / date / status / status;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+}
+
+@media (max-width: 350px) {
+  .drawer {
+    width: 100vw;
+  }
+  .drawer-field-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .loan-metrics-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .rlist-primary {
+    flex-wrap: wrap;
+    gap: 2px 8px;
   }
 }
