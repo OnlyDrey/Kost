@@ -42,15 +42,21 @@ export function createTestDatabase(): { tempDir: string; dbPath: string; dbUrl: 
   return { tempDir, dbPath, dbUrl };
 }
 
-export async function createTestApp(): Promise<TestContext> {
+export async function createTestApp(opts?: {
+  setupBootstrapToken?: string;
+}): Promise<TestContext> {
   const { tempDir, dbPath, dbUrl } = createTestDatabase();
 
+  // Isolate automated tests from any local apps/api/.env loaded by @prisma/client at import time
   process.env["NODE_ENV"] = "test";
   process.env["DATABASE_URL"] = dbUrl;
   process.env["DATA_DIR"] = tempDir;
   process.env["BACKUP_DIR"] = join(tempDir, "backups");
   process.env["UPLOAD_DIR"] = join(tempDir, "uploads");
   process.env["SCHEDULER_ENABLED"] = "false";
+  process.env["COOKIE_SECURE"] = "false";
+  process.env["TRUST_PROXY"] = "false";
+  process.env["SETUP_BOOTSTRAP_TOKEN"] = opts?.setupBootstrapToken ?? "";
   process.env["APP_ENCRYPTION_KEY"] =
     "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2";
   resetEnvCache();
@@ -85,6 +91,7 @@ export async function createTestApp(): Promise<TestContext> {
 export async function createTestAppOnExistingDb(
   tempDir: string,
   dbPath: string,
+  opts?: { setupBootstrapToken?: string },
 ): Promise<TestContext> {
   const dbUrl = `file:${dbPath.replace(/\\/g, "/")}`;
   process.env["NODE_ENV"] = "test";
@@ -93,6 +100,9 @@ export async function createTestAppOnExistingDb(
   process.env["BACKUP_DIR"] = join(tempDir, "backups");
   process.env["UPLOAD_DIR"] = join(tempDir, "uploads");
   process.env["SCHEDULER_ENABLED"] = "false";
+  process.env["COOKIE_SECURE"] = "false";
+  process.env["TRUST_PROXY"] = "false";
+  process.env["SETUP_BOOTSTRAP_TOKEN"] = opts?.setupBootstrapToken ?? "";
   process.env["APP_ENCRYPTION_KEY"] =
     "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2";
   resetEnvCache();

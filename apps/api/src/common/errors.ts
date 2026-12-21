@@ -146,16 +146,23 @@ export class AllExceptionsFilter implements ExceptionFilter {
     }
 
     if (status >= 500) {
+      const prismaCode =
+        typeof (exception as { code?: unknown })?.code === "string"
+          ? (exception as { code: string }).code
+          : undefined;
       this.logger.error("Unhandled exception", {
         requestId,
         method: request.method,
-        path: request.path,
+        path: request.originalUrl ?? request.path,
+        status,
+        env: this.isProduction ? "production" : "development",
         error:
           exception instanceof Error
             ? {
                 name: exception.name,
                 message: exception.message,
-                ...(this.isProduction ? {} : { stack: exception.stack }),
+                ...(prismaCode ? { code: prismaCode } : {}),
+                ...(exception.stack ? { stack: exception.stack } : {}),
               }
             : String(exception),
       });

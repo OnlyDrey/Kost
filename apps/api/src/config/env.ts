@@ -48,7 +48,7 @@ let dotenvLoaded = false;
  * Loads key=value pairs from local apps/api/.env without overriding
  * already-set process environment variables. Skipped during automated tests.
  */
-function loadLocalDotenvIfPresent(): void {
+export function loadLocalDotenvIfPresent(): void {
   if (dotenvLoaded || process.env.NODE_ENV === "test") return;
   dotenvLoaded = true;
   const candidates = [
@@ -57,7 +57,7 @@ function loadLocalDotenvIfPresent(): void {
   ];
   for (const filePath of candidates) {
     if (!existsSync(filePath)) continue;
-    const content = readFileSync(filePath, "utf8");
+    const content = readFileSync(filePath, "utf8").replace(/^\uFEFF/, "");
     for (const rawLine of content.split(/\r?\n/)) {
       const line = rawLine.trim();
       if (!line || line.startsWith("#")) continue;

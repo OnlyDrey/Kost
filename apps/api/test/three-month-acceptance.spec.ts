@@ -31,8 +31,9 @@ describe("3-Month Financial Acceptance, Bootstrap Security & Restart Persistence
   });
 
   it("enforces bootstrap token, executes a 3-month reconciled household scenario, persists across restart, and isolates private data", async () => {
-    process.env.SETUP_BOOTSTRAP_TOKEN = "integration-bootstrap-secret-42";
-    ctx = await createTestApp();
+    ctx = await createTestApp({
+      setupBootstrapToken: "integration-bootstrap-secret-42",
+    });
     const { tempDir, dbPath } = ctx;
     const server = ctx.app.getHttpServer();
 

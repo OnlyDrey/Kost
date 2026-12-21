@@ -20,9 +20,11 @@ const REDACTED_KEYS = new Set([
   "cookie",
   "set-cookie",
   "x-csrf-token",
+  "x-setup-token",
   "csrftoken",
   "encryptionkey",
   "app_encryption_key",
+  "setup_bootstrap_token",
   "backuppassword",
 ]);
 

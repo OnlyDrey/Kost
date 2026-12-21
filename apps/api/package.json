@@ -7,7 +7,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "dev": "tsx watch src/main.ts",
+    "dev": "node scripts/dev.mjs",
     "start": "node dist/main.js",
     "start:prod": "node dist/main.js",
     "test": "vitest run",
@@ -20,7 +20,7 @@
     "cli:recover-admin": "tsx src/cli/recover-admin.ts",
     "cli:backup": "tsx src/cli/backup.ts",
     "cli:restore": "tsx src/cli/restore.ts",
-    "openapi:generate": "tsx src/cli/generate-openapi.ts"
+    "openapi:generate": "tsc -p tsconfig.build.json && node dist/cli/generate-openapi.js"
   },
   "dependencies": {
     "@nestjs/common": "11.1.18",

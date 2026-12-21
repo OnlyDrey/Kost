@@ -19,4 +19,5 @@ data/
 apps/api/data/
 backups/
 uploads/
+.kost-runtime/
 .DS_Store

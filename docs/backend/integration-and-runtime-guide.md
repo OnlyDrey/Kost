@@ -88,33 +88,56 @@ In production, Vite's dev server is **not** used. The multi-stage [`apps/api/Doc
 
 ---
 
-## 4. PowerShell Developer & Acceptance Workflow
+## 4. PowerShell Developer & Unified Local Lifecycle Workflow
 
-Helper script: [`scripts/kost-local.ps1`](../../scripts/kost-local.ps1)
+Helper script (Windows PowerShell 5.1 compatible): [`scripts/kost-local.ps1`](../../scripts/kost-local.ps1)
+
+### Unified single-command lifecycle (recommended)
 
 ```powershell
-# 1. Generate local ignored apps/api/.env (with strong random APP_ENCRYPTION_KEY + SETUP_BOOTSTRAP_TOKEN)
-#    and apps/web/.env.local (never overwrites existing files)
+# First-time only: create ignored local env files (UTF-8 without BOM) & apply Prisma migrations
 .\scripts\kost-local.ps1 init-env
-
-# 2. Apply Prisma migrations safely against the configured SQLite database (non-destructive)
 .\scripts\kost-local.ps1 migrate
 
-# 3. Start the real NestJS backend (Terminal 1, binds 127.0.0.1:3001)
+# Start both backend (127.0.0.1:3001) and real-mode frontend (0.0.0.0:5173, kost.akio.no allowed)
+# Verifies health, readiness, and same-origin /api proxy before reporting success
+.\scripts\kost-local.ps1 start
+
+# Inspect live PIDs, ports, DB status, health, readiness, and API proxy status
+.\scripts\kost-local.ps1 status
+
+# View separate backend/frontend logs (.kost-runtime\*.log, ignored by Git)
+.\scripts\kost-local.ps1 logs
+.\scripts\kost-local.ps1 logs -Service backend -Tail 80
+
+# Stop and restart both managed services cleanly
+.\scripts\kost-local.ps1 restart
+
+# Gracefully stop both managed services (never terminates unrelated processes)
+.\scripts\kost-local.ps1 stop
+```
+
+### Individual & utility commands (preserved)
+
+```powershell
+# Run backend in foreground watch mode (tsc --watch + node --watch dist/main.js with full emitDecoratorMetadata)
 .\scripts\kost-local.ps1 start-api
 
-# 4. Start the frontend in REAL backend mode (Terminal 2, port 5173, allows kost.akio.no)
+# Run real-mode frontend in foreground (port 5173, allows kost.akio.no)
 .\scripts\kost-local.ps1 start-web-real
 
-# 5. Start the frontend in isolated MOCK demo mode (no backend/DB required)
+# Start isolated MOCK demo frontend on port 5173 (no backend/DB required)
 .\scripts\kost-local.ps1 start-mock
 
-# 6. Create an encrypted WAL-safe SQLite backup
+# Create an encrypted WAL-safe SQLite backup
 .\scripts\kost-local.ps1 backup
 
-# 7. Run full automated validation (lint, typecheck, web/domain/mock/backend tests)
+# Run full automated validation (lint, typecheck, production builds, web/domain/mock/backend tests)
 .\scripts\kost-local.ps1 test-all
 ```
+
+> **Runtime Note**: `@kost/api` must always run via TypeScript (`tsc -p tsconfig.build.json` → `node dist/main.js` or `pnpm api:dev`), never via `tsx`/esbuild, because esbuild strips `emitDecoratorMetadata` (`design:paramtypes`) required by NestJS dependency injection. `src/main.ts` fails fast at startup if decorator metadata is missing.
+
 
 ### First-Run Setup Procedure
 1. Open `http://localhost:5173/` (or `https://kost.akio.no/`).
@@ -146,7 +169,7 @@ Helper script: [`scripts/kost-local.ps1`](../../scripts/kost-local.ps1)
 | **Gate A — Foundation** | Backend startup, Prisma migrations, `/health` & `/ready`, `.env` & `.gitignore` secret hygiene, `mock` & `real` modes, same-origin `/api` proxy | **PASS** | `pnpm api:build`, `pnpm build`, live `/api/v1/health` & `/api/v1/ready` (`200 OK`), `git check-ignore` verified, `real-integration.test.tsx` (4/4) |
 | **Gate B — Auth & Isolation** | `SETUP_BOOTSTRAP_TOKEN` setup protection, login, 2FA TOTP & recovery codes, active sessions, logout, RBAC, cross-user private salary & audit isolation | **PASS** | `auth.spec.ts`, `household-authz.spec.ts`, `security-and-auth-hardening.spec.ts`, `three-month-acceptance.spec.ts`, live browser setup/login/session/logout |
 | **Gate C — Financial & Persistence** | 3-month multi-user synthetic household scenario, `PD-01`..`PD-14` invariants, exact minor-unit reconciliation, real OS-process restart persistence, SQLite backup | **PASS** | `three-month-acceptance.spec.ts` (in-process restart) + live browser E2E across OS-process kill/restart (`PID 15188` → `PID 15332`) + `pd-financial-regression.spec.ts` |
-| **Gate D — Quality & Compatibility** | Lint, strict TypeScript (`web` + `api`), production builds, mock-mode regression preservation, explicit no-mock-fallback when backend is down | **PASS** | `pnpm lint`, `pnpm typecheck`, `pnpm api:typecheck`, `pnpm build`, `pnpm api:build`, 86/86 web/package tests, 68/68 backend tests, live backend-down check |
+| **Gate D — Quality & Compatibility** | Lint, strict TypeScript (`web` + `api`), production builds, mock-mode regression preservation, explicit no-mock-fallback when backend is down | **PASS** | `pnpm lint`, `pnpm typecheck`, `pnpm api:typecheck`, `pnpm build`, `pnpm api:build`, 86/86 web/package tests, 70/70 backend tests (incl. `bootstrap-runtime.spec.ts`), live PS 5.1 lifecycle verified |
 | **Gate E — Docker Runtime** | Multi-stage integrated Dockerfile (`@kost/web` + `@kost/api`), `deploy/docker-compose.yml`, `deploy/portainer-stack.yml` | **BLOCKED (Host CLI)** | Static Docker/Compose/Portainer configs upgraded and reviewed; **Docker CLI is not installed on this Windows host**, so live container build/runtime smoke remains deferred to a Linux AMD64 Docker host (see [`docker-validation-procedure.md`](./docker-validation-procedure.md)). |
 
 ---

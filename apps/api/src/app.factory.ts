@@ -62,6 +62,7 @@ export function configureApp(app: INestApplication, env: AppEnv): void {
       "Content-Type",
       "Authorization",
       "X-CSRF-Token",
+      "X-Setup-Token",
       "X-Request-Id",
       "Idempotency-Key",
     ],

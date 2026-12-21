@@ -1,13 +1,29 @@
 import "reflect-metadata";
+import "./config/preload-env";
 import { NestFactory } from "@nestjs/core";
 import { AppModule } from "./app.module";
 import { configureApp } from "./app.factory";
 import { StructuredLogger } from "./common/logger";
 import { getEnv } from "./config/env";
+import { SessionAuthGuard } from "./modules/auth/session.guard";
+
+function assertDecoratorMetadata(): void {
+  const paramTypes = Reflect.getMetadata("design:paramtypes", SessionAuthGuard) as
+    | unknown[]
+    | undefined;
+  if (!Array.isArray(paramTypes) || paramTypes.length < 2) {
+    throw new Error(
+      "TypeScript emitDecoratorMetadata (design:paramtypes) is missing at runtime. " +
+        "Do not run NestJS with tsx/esbuild; compile with tsc (pnpm api:build) and run node dist/main.js or pnpm api:dev.",
+    );
+  }
+}
 
 async function bootstrap(): Promise<void> {
   const env = getEnv();
   const logger = new StructuredLogger(env.LOG_LEVEL);
+  assertDecoratorMetadata();
+
   const app = await NestFactory.create(AppModule, {
     logger: env.NODE_ENV === "development" ? ["error", "warn", "log"] : ["error", "warn"],
   });
@@ -21,4 +37,13 @@ async function bootstrap(): Promise<void> {
   });
 }
 
-void bootstrap();
+bootstrap().catch((err: unknown) => {
+  const logger = new StructuredLogger(process.env["LOG_LEVEL"] ?? "error");
+  logger.error("Kost API failed to start", {
+    error:
+      err instanceof Error
+        ? { name: err.name, message: err.message, stack: err.stack }
+        : String(err),
+  });
+  process.exit(1);
+});
