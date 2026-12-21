@@ -12,7 +12,11 @@ test-results/
 *.db
 *.db-wal
 *.db-shm
+*.db-journal
 *.log
+*.enc
+data/
+apps/api/data/
 backups/
 uploads/
 .DS_Store

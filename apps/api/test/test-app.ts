@@ -81,3 +81,44 @@ export async function createTestApp(): Promise<TestContext> {
     },
   };
 }
+
+export async function createTestAppOnExistingDb(
+  tempDir: string,
+  dbPath: string,
+): Promise<TestContext> {
+  const dbUrl = `file:${dbPath.replace(/\\/g, "/")}`;
+  process.env["NODE_ENV"] = "test";
+  process.env["DATABASE_URL"] = dbUrl;
+  process.env["DATA_DIR"] = tempDir;
+  process.env["BACKUP_DIR"] = join(tempDir, "backups");
+  process.env["UPLOAD_DIR"] = join(tempDir, "uploads");
+  process.env["SCHEDULER_ENABLED"] = "false";
+  process.env["APP_ENCRYPTION_KEY"] =
+    "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2";
+  resetEnvCache();
+
+  const env = loadEnv(process.env);
+  const moduleRef = await Test.createTestingModule({
+    imports: [AppModule],
+  }).compile();
+
+  const app = moduleRef.createNestApplication();
+  configureApp(app, env);
+  await app.init();
+
+  const prisma = app.get(PrismaService);
+  return {
+    app,
+    prisma,
+    tempDir,
+    dbPath,
+    cleanup: async () => {
+      await app.close();
+      try {
+        rmSync(tempDir, { recursive: true, force: true });
+      } catch {
+        // Ignore transient Windows file handle release timing in tmpdir
+      }
+    },
+  };
+}

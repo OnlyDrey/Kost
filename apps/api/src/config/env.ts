@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { z } from "zod";
 
 const booleanString = z
@@ -19,7 +21,9 @@ const envSchema = z.object({
     .string()
     .regex(/^[0-9a-fA-F]{64}$/, "APP_ENCRYPTION_KEY must be a 64-char hex string (32 bytes)")
     .default("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"),
-  CORS_ORIGINS: z.string().default("http://localhost:5173"),
+  SETUP_BOOTSTRAP_TOKEN: z.string().optional().default(""),
+  STATIC_WEB_DIR: z.string().optional().default(""),
+  CORS_ORIGINS: z.string().default("http://localhost:5173,https://kost.akio.no"),
   COOKIE_SECURE: booleanString.default(false),
   COOKIE_SAME_SITE: z.enum(["strict", "lax", "none"]).default("lax"),
   TRUST_PROXY: booleanString.default(false),
@@ -38,9 +42,48 @@ const DEV_DEFAULT_KEY =
   "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 let cachedEnv: AppEnv | null = null;
+let dotenvLoaded = false;
 
-export function loadEnv(raw: Record<string, string | undefined> = process.env): AppEnv {
-  const parsed = envSchema.parse(raw);
+/**
+ * Loads key=value pairs from local apps/api/.env without overriding
+ * already-set process environment variables. Skipped during automated tests.
+ */
+function loadLocalDotenvIfPresent(): void {
+  if (dotenvLoaded || process.env.NODE_ENV === "test") return;
+  dotenvLoaded = true;
+  const candidates = [
+    resolve(process.cwd(), ".env"),
+    resolve(process.cwd(), "apps/api/.env"),
+  ];
+  for (const filePath of candidates) {
+    if (!existsSync(filePath)) continue;
+    const content = readFileSync(filePath, "utf8");
+    for (const rawLine of content.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith("#")) continue;
+      const eq = line.indexOf("=");
+      if (eq <= 0) continue;
+      const key = line.slice(0, eq).trim();
+      if (!/^[A-Z0-9_]+$/i.test(key) || process.env[key] !== undefined) continue;
+      let val = line.slice(eq + 1).trim();
+      if (
+        (val.startsWith('"') && val.endsWith('"')) ||
+        (val.startsWith("'") && val.endsWith("'"))
+      ) {
+        val = val.slice(1, -1);
+      }
+      process.env[key] = val;
+    }
+    break;
+  }
+}
+
+export function loadEnv(raw?: Record<string, string | undefined>): AppEnv {
+  if (!raw) {
+    loadLocalDotenvIfPresent();
+  }
+  const source = raw ?? process.env;
+  const parsed = envSchema.parse(source);
   if (parsed.NODE_ENV === "production" && parsed.APP_ENCRYPTION_KEY === DEV_DEFAULT_KEY) {
     throw new Error(
       "Refusing to start in production with the default development APP_ENCRYPTION_KEY.",

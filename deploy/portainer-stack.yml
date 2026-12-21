@@ -1,0 +1,49 @@
+# Portainer-compatible integrated stack template for Kost v3.0.0 (Linux AMD64)
+# Serves built Web PWA + /api/v1 same-origin behind your HTTPS reverse proxy.
+# Replace `image:` with your locally built or approved registry tag once release is authorized.
+
+version: "3.8"
+
+services:
+  kost:
+    image: kost:3.0.0-alpha.1
+    container_name: kost-app
+    restart: unless-stopped
+    ports:
+      - "3001:3001"
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 3001
+      DATABASE_URL: "file:/data/kost.db"
+      DATA_DIR: "/data"
+      BACKUP_DIR: "/backups"
+      UPLOAD_DIR: "/data/uploads"
+      STATIC_WEB_DIR: "/app/public"
+      # REQUIRED: 64-char hex key (generate via `openssl rand -hex 32`)
+      APP_ENCRYPTION_KEY: "${APP_ENCRYPTION_KEY}"
+      # RECOMMENDED until first-run setup is completed:
+      SETUP_BOOTSTRAP_TOKEN: "${SETUP_BOOTSTRAP_TOKEN}"
+      CORS_ORIGINS: "${CORS_ORIGINS:-https://kost.akio.no}"
+      COOKIE_SECURE: "true"
+      COOKIE_SAME_SITE: "lax"
+      TRUST_PROXY: "true"
+      LOG_LEVEL: "info"
+      SCHEDULER_ENABLED: "true"
+    volumes:
+      - kost_data:/data
+      - kost_backups:/backups
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:' + (process.env.PORT || 3001) + '/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  kost_data:
+  kost_backups:

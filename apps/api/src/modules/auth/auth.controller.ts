@@ -43,19 +43,27 @@ function extractMeta(req: Request): RequestMeta {
   };
 }
 
-export function attachSessionCookies(res: Response, tokens: SessionTokensResult): void {
+export function attachSessionCookies(
+  res: Response,
+  tokens: SessionTokensResult,
+  req?: Request,
+): void {
   const env = getEnv();
+  const forwardedHttps =
+    env.TRUST_PROXY &&
+    (req?.header("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase() === "https");
+  const isSecure = env.COOKIE_SECURE || Boolean(req?.secure || forwardedHttps);
   const maxAge = Math.max(0, tokens.expiresAt.getTime() - Date.now());
   res.cookie(SESSION_COOKIE_NAME, tokens.rawSessionToken, {
     httpOnly: true,
-    secure: env.COOKIE_SECURE,
+    secure: isSecure,
     sameSite: env.COOKIE_SAME_SITE,
     maxAge,
     path: "/",
   });
   res.cookie(CSRF_COOKIE_NAME, tokens.rawCsrfToken, {
     httpOnly: false,
-    secure: env.COOKIE_SECURE,
+    secure: isSecure,
     sameSite: env.COOKIE_SAME_SITE,
     maxAge,
     path: "/",
@@ -83,7 +91,7 @@ export class AuthController {
     @Res({ passthrough: true }) res: Response,
   ) {
     const result = await this.authService.login(dto, extractMeta(req));
-    attachSessionCookies(res, result.tokens);
+    attachSessionCookies(res, result.tokens, req);
     return {
       user: result.user,
       sessionId: result.tokens.sessionId,

@@ -1,0 +1,47 @@
+# Integrated Production Docker Compose for Kost v3.0.0 (Static Web PWA + NestJS API + SQLite)
+# Serves both built frontend assets and /api/v1 same-origin without Vite dev server.
+
+services:
+  kost:
+    build:
+      context: ..
+      dockerfile: apps/api/Dockerfile
+    platform: linux/amd64
+    container_name: kost-app
+    restart: unless-stopped
+    ports:
+      - "${KOST_PORT:-3001}:3001"
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 3001
+      DATABASE_URL: "file:/data/kost.db"
+      DATA_DIR: "/data"
+      BACKUP_DIR: "/backups"
+      UPLOAD_DIR: "/data/uploads"
+      STATIC_WEB_DIR: "/app/public"
+      APP_ENCRYPTION_KEY: "${APP_ENCRYPTION_KEY:?Set 64-hex-char APP_ENCRYPTION_KEY before starting}"
+      SETUP_BOOTSTRAP_TOKEN: "${SETUP_BOOTSTRAP_TOKEN:-}"
+      CORS_ORIGINS: "${CORS_ORIGINS:-https://kost.akio.no}"
+      COOKIE_SECURE: "${COOKIE_SECURE:-true}"
+      COOKIE_SAME_SITE: "${COOKIE_SAME_SITE:-lax}"
+      TRUST_PROXY: "${TRUST_PROXY:-true}"
+      LOG_LEVEL: "${LOG_LEVEL:-info}"
+      SCHEDULER_ENABLED: "true"
+    volumes:
+      - kost_data:/data
+      - kost_backups:/backups
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:' + (process.env.PORT || 3001) + '/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  kost_data:
+  kost_backups:

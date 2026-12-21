@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 import { INestApplication, ValidationPipe } from "@nestjs/common";
 import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
 import cookieParser from "cookie-parser";
@@ -26,6 +28,13 @@ export function configureApp(app: INestApplication, env: AppEnv): void {
   app.use(cookieParser());
   app.use(express.json({ limit: env.JSON_BODY_LIMIT }));
   app.use(express.urlencoded({ extended: true, limit: env.JSON_BODY_LIMIT }));
+
+  // Prevent browsers, proxies, and PWA caches from caching authenticated API responses.
+  app.use("/api", (_req: express.Request, res: express.Response, next: express.NextFunction) => {
+    res.setHeader("Cache-Control", "no-store, private, max-age=0");
+    res.setHeader("Pragma", "no-cache");
+    next();
+  });
 
   const correlation = new RequestCorrelationMiddleware();
   app.use((req: express.Request, res: express.Response, next: express.NextFunction) =>
@@ -87,4 +96,31 @@ export function configureApp(app: INestApplication, env: AppEnv): void {
   SwaggerModule.setup("api/docs", app, document, {
     jsonDocumentUrl: "api/openapi.json",
   });
+
+  // Optional production static frontend serving (used by single-container Docker deployment).
+  if (env.STATIC_WEB_DIR) {
+    const webDir = resolve(env.STATIC_WEB_DIR);
+    const indexHtml = resolve(webDir, "index.html");
+    if (existsSync(indexHtml)) {
+      expressApp.use(
+        express.static(webDir, {
+          index: false,
+          maxAge: "1d",
+          setHeaders: (res, filePath) => {
+            if (filePath.endsWith("index.html") || filePath.endsWith("manifest.webmanifest")) {
+              res.setHeader("Cache-Control", "no-cache");
+            }
+          },
+        }),
+      );
+      expressApp.use((req: express.Request, res: express.Response, next: express.NextFunction) => {
+        if (req.method !== "GET" || req.path.startsWith("/api/") || req.path === "/api") {
+          next();
+          return;
+        }
+        res.setHeader("Cache-Control", "no-cache");
+        res.sendFile(indexHtml);
+      });
+    }
+  }
 }

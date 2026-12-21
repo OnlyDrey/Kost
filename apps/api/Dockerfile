@@ -1,5 +1,5 @@
-# Multi-stage production Dockerfile for Kost v3.0.0 Backend API (@kost/api)
-# Target platform: linux/amd64 (non-root execution, persistent SQLite & backup volumes)
+# Multi-stage production Dockerfile for Kost v3.0.0 (Integrated Web PWA + NestJS API)
+# Target platform: linux/amd64 (non-root execution, persistent SQLite & backup volumes, no Vite dev server)
 
 FROM node:24-bookworm-slim AS builder
 WORKDIR /workspace
@@ -8,7 +8,7 @@ RUN corepack enable && corepack prepare pnpm@11.25.0 --activate
 RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/*
 
 # Copy workspace manifests for reproducible frozen-lockfile install
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.json ./
 COPY apps/api/package.json ./apps/api/package.json
 COPY apps/web/package.json ./apps/web/package.json
 COPY packages/contracts/package.json ./packages/contracts/package.json
@@ -16,12 +16,18 @@ COPY packages/domain/package.json ./packages/domain/package.json
 COPY packages/mock-api/package.json ./packages/mock-api/package.json
 COPY packages/ui/package.json ./packages/ui/package.json
 
-RUN pnpm install --frozen-lockfile --filter @kost/api...
+RUN pnpm install --frozen-lockfile
 
+COPY packages ./packages
 COPY apps/api ./apps/api
+COPY apps/web ./apps/web
 
 ENV DATABASE_URL="file:/data/kost.db"
-RUN pnpm --filter @kost/api db:generate && pnpm --filter @kost/api build
+ENV VITE_KOST_API_MODE="real"
+ENV VITE_KOST_API_BASE_URL="/api/v1"
+RUN pnpm --filter @kost/api db:generate && \
+    pnpm --filter @kost/api build && \
+    pnpm --filter @kost/web build
 
 # ---- Runtime stage ----
 FROM node:24-bookworm-slim AS runner
@@ -37,6 +43,7 @@ ENV DATABASE_URL="file:/data/kost.db"
 ENV DATA_DIR="/data"
 ENV BACKUP_DIR="/backups"
 ENV UPLOAD_DIR="/data/uploads"
+ENV STATIC_WEB_DIR="/app/public"
 ENV SCHEDULER_ENABLED=true
 
 COPY --from=builder /workspace/node_modules ./node_modules
@@ -44,6 +51,7 @@ COPY --from=builder /workspace/apps/api/node_modules ./apps/api/node_modules
 COPY --from=builder /workspace/apps/api/package.json ./apps/api/package.json
 COPY --from=builder /workspace/apps/api/dist ./apps/api/dist
 COPY --from=builder /workspace/apps/api/prisma ./apps/api/prisma
+COPY --from=builder /workspace/apps/web/dist ./public
 COPY apps/api/docker-entrypoint.sh ./docker-entrypoint.sh
 
 RUN mkdir -p /data /data/uploads /backups && \
