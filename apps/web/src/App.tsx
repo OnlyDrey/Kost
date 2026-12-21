@@ -62,6 +62,22 @@ import "@fontsource/inter/latin-600.css";
 import "@fontsource/inter/latin-700.css";
 import "./styles.css";
 import "./register-layout.css";
+import {
+  resolveApiBaseUrl,
+  resolveApiMode,
+  type ApiMode,
+} from "./api/config";
+import { ApiError } from "./api/http-client";
+import {
+  RealBackendClient,
+  type RealWorkspaceMeta,
+  type SetupStatus,
+} from "./api/real-adapter";
+import {
+  BackendUnavailableScreen,
+  LoginScreen,
+  SetupScreen,
+} from "./auth/AuthScreens";
 const {
   LayoutDashboard,
   CalendarDays,
@@ -367,15 +383,205 @@ const getRoute = (): Route => {
   }
   return result;
 };
-export function App({ api = defaultApi }: { api?: KostApi } = {}) {
-  const [data, setData] = useState<Data>(() => api.read());
+export function App({
+  api,
+  mode,
+  baseUrl,
+}: {
+  api?: KostApi;
+  mode?: ApiMode;
+  baseUrl?: string;
+} = {}) {
+  const effectiveMode: ApiMode = api ? "mock" : resolveApiMode(mode);
+  if (effectiveMode === "real") {
+    return <RealAppGate baseUrl={baseUrl ?? resolveApiBaseUrl()} />;
+  }
+  return <AppWorkspace api={api ?? defaultApi} />;
+}
+
+function RealAppGate({ baseUrl }: { baseUrl: string }) {
+  const [client] = useState(() => new RealBackendClient(baseUrl));
+  const [stage, setStage] = useState<
+    "loading" | "unavailable" | "setup" | "login" | "ready"
+  >("loading");
+  const [setupStatus, setSetupStatus] = useState<SetupStatus>({
+    initialized: true,
+  });
+  const [errorMsg, setErrorMsg] = useState("");
+  const [workspace, setWorkspace] = useState<{
+    data: Data;
+    meta: RealWorkspaceMeta;
+    activePeriodKey: string;
+  } | null>(null);
+  const [authLang, setAuthLang] = useState<"nb" | "en">(() =>
+    typeof document !== "undefined" &&
+    document.documentElement.lang.toLowerCase().startsWith("en")
+      ? "en"
+      : "nb",
+  );
+  const t = (nb: string, enText: string) => (authLang === "en" ? enText : nb);
+  const toggleAuthLang = () =>
+    setAuthLang((current) => (current === "nb" ? "en" : "nb"));
+
+  const bootstrap = async (requestedPeriod?: string) => {
+    setErrorMsg("");
+    try {
+      const status = await client.getSetupStatus();
+      setSetupStatus(status);
+      if (!status.initialized) {
+        setStage("setup");
+        return;
+      }
+      try {
+        const loaded = await client.loadWorkspace(requestedPeriod);
+        setWorkspace(loaded);
+        setStage("ready");
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          setWorkspace(null);
+          setStage("login");
+          return;
+        }
+        throw err;
+      }
+    } catch (err) {
+      setErrorMsg(
+        err instanceof ApiError
+          ? err.message
+          : t("Ukjent tilkoblingsfeil.", "Unknown connectivity error."),
+      );
+      setStage("unavailable");
+    }
+  };
+
+  useEffect(() => {
+    void bootstrap();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [client]);
+
+  if (stage === "loading") {
+    return (
+      <div className="auth-shell">
+        <Card className="auth-card">
+          <div className="auth-brand">
+            <span className="brand-mark" aria-hidden="true" />
+            <b>Kost</b>
+          </div>
+          <p className="muted">
+            {t("Kobler til Kost-serveren…", "Connecting to Kost backend…")}
+          </p>
+        </Card>
+      </div>
+    );
+  }
+  if (stage === "unavailable") {
+    return (
+      <BackendUnavailableScreen
+        message={errorMsg}
+        onRetry={() => {
+          setStage("loading");
+          void bootstrap();
+        }}
+        lang={authLang}
+        onToggleLang={toggleAuthLang}
+        t={t}
+      />
+    );
+  }
+  if (stage === "setup") {
+    return (
+      <SetupScreen
+        client={client}
+        status={setupStatus}
+        onComplete={() => {
+          setStage("loading");
+          void bootstrap();
+        }}
+        lang={authLang}
+        onToggleLang={toggleAuthLang}
+        t={t}
+      />
+    );
+  }
+  if (stage === "login" || !workspace) {
+    return (
+      <LoginScreen
+        client={client}
+        onAuthenticated={() => {
+          setStage("loading");
+          void bootstrap();
+        }}
+        lang={authLang}
+        onToggleLang={toggleAuthLang}
+        t={t}
+      />
+    );
+  }
+
+  return (
+    <AppWorkspace
+      api={defaultApi}
+      realClient={client}
+      realMeta={workspace.meta}
+      initialData={workspace.data}
+      initialPeriod={workspace.activePeriodKey}
+      onReloadWorkspace={async (periodKey) => {
+        const loaded = await client.loadWorkspace(periodKey);
+        setWorkspace(loaded);
+        return loaded;
+      }}
+      onSignedOut={() => {
+        setWorkspace(null);
+        setStage("login");
+      }}
+    />
+  );
+}
+
+function AppWorkspace({
+  api = defaultApi,
+  realClient,
+  realMeta,
+  initialData,
+  initialPeriod,
+  onReloadWorkspace,
+  onSignedOut,
+}: {
+  api?: KostApi;
+  realClient?: RealBackendClient;
+  realMeta?: RealWorkspaceMeta;
+  initialData?: Data;
+  initialPeriod?: string;
+  onReloadWorkspace?: (
+    periodKey?: string,
+  ) => Promise<{
+    data: Data;
+    meta: RealWorkspaceMeta;
+    activePeriodKey: string;
+  }>;
+  onSignedOut?: () => void;
+}) {
+  const isRealMode = Boolean(realClient && realMeta);
+  const [data, setData] = useState<Data>(() => initialData ?? api.read());
+  useEffect(() => {
+    if (initialData) setData(initialData);
+  }, [initialData]);
   const [route, setRoute] = useState(getRoute);
-  const [period, setPeriod] = useState(
+  const [period, setPeriodState] = useState(
     () =>
+      initialPeriod ??
       data.periods.find((p) => p.status === "open")?.id ??
       data.periods.at(-1)?.id ??
       "2026-12",
   );
+  const setPeriod = (next: string) => {
+    setPeriodState(next);
+    if (isRealMode && onReloadWorkspace) {
+      void onReloadWorkspace(next).catch((err) => {
+        setToast(err instanceof Error ? err.message : String(err));
+      });
+    }
+  };
   const [scope, setScope] = useState("mine");
   const [modal, setModalState] = useState<Modal | null>(null);
   const openingQuick = useRef(false);
@@ -513,9 +719,16 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
     };
   }, [expenseColumn]);
   const [notice, setNotice] = useState(false);
-  const profile = data.people.find((p) => p.id === "emma");
-  const isAdmin = profile?.role === "Administrator";
-  const isGroupAdmin = profile?.role === "Group Manager";
+  const currentParticipantId = realMeta?.me.participantId ?? "emma";
+  const defaultSharedGroupId =
+    data.groups.find((g) => !g.private)?.id ?? data.groups[0]?.id ?? "house";
+  const profile = data.people.find((p) => p.id === currentParticipantId);
+  const isAdmin = realMeta
+    ? realMeta.me.isAdmin
+    : profile?.role === "Administrator";
+  const isGroupAdmin = realMeta
+    ? realMeta.me.roles.includes("group_manager")
+    : profile?.role === "Group Manager";
   const canAccessSettings = isAdmin || isGroupAdmin;
   const allowedNav = nav.filter(
     (n) => n.id !== "settings" || canAccessSettings,
@@ -624,6 +837,26 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
     return () => clearTimeout(timer);
   }, [toast]);
   const run = (c: Command, close = true) => {
+    if (isRealMode && realClient && realMeta && onReloadWorkspace) {
+      const targetPeriod = c.type === "open" ? c.period : period;
+      void realClient
+        .executeCommand(c, data, realMeta, period)
+        .then(async () => {
+          const refreshed = await onReloadWorkspace(targetPeriod);
+          setData(refreshed.data);
+          setPeriodState(refreshed.activePeriodKey);
+          if (close) setModal(null);
+          setToast(t("Endring lagret", "Changes saved"));
+        })
+        .catch((err) => {
+          if (err instanceof ApiError && err.status === 401) {
+            onSignedOut?.();
+            return;
+          }
+          setToast(err instanceof Error ? err.message : String(err));
+        });
+      return true;
+    }
     try {
       setData(api.execute(c));
       if (close) setModal(null);
@@ -646,10 +879,14 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
     );
   const groups =
     scope === "mine"
-      ? data.groups.filter((g) => g.members.includes("emma")).map((g) => g.id)
+      ? data.groups
+          .filter((g) => g.members.includes(currentParticipantId))
+          .map((g) => g.id)
       : scope === "all"
         ? data.groups
-            .filter((g) => !g.private || g.members.includes("emma"))
+            .filter(
+              (g) => !g.private || g.members.includes(currentParticipantId),
+            )
             .map((g) => g.id)
         : [scope];
   const matchesCategory = (e: Expense, id: string) =>
@@ -675,11 +912,9 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
     contributions: data.contributions.filter((c) => groups.includes(c.group)),
   };
   const summary = periodSummary(scoped, period);
-  const shared = periodSummary(
-    data,
-    period,
-    scope !== "mine" && scope !== "all" ? scope : "house",
-  );
+  const activeSharedGroupId =
+    scope !== "mine" && scope !== "all" ? scope : defaultSharedGroupId;
+  const shared = periodSummary(data, period, activeSharedGroupId);
   const debts = illustrativeDebts(shared.balances)
     .map((d) => ({
       ...d,
@@ -692,8 +927,7 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
                 s.period === period &&
                 s.from === d.from &&
                 s.to === d.to &&
-                s.group ===
-                  (scope === "mine" || scope === "all" ? "house" : scope) &&
+                s.group === activeSharedGroupId &&
                 s.approved,
             )
             .reduce((sum, s) => sum + s.amount, 0),
@@ -708,9 +942,18 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
       { value: "", label: t("Ingen kategori", "No category") },
       ...opts(data.categories),
     ],
-    vendor: opts(data.vendors),
-    method: opts(data.methods),
-    rule: opts(data.rules),
+    vendor: [
+      { value: "", label: t("Ingen leverandør", "No vendor") },
+      ...opts(data.vendors),
+    ],
+    method: [
+      { value: "", label: t("Ingen betalingsmåte", "No payment method") },
+      ...opts(data.methods),
+    ],
+    rule: [
+      { value: "", label: t("Standard for gruppe", "Group default") },
+      ...opts(data.rules),
+    ],
     person: opts(data.people.filter((p) => p.active)),
   };
   const moneyInput = (v: number | null) => (v === null ? "" : String(v / 100));
@@ -776,11 +1019,11 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
     const def = e ?? {
       id: uid(),
       name: "",
-      group: options.group[0]?.value ?? "house",
+      group: options.group[0]?.value ?? defaultSharedGroupId,
       category: null,
-      vendor: "bank",
-      method: "invoice",
-      rule: "income",
+      vendor: data.vendors[0]?.id ?? "",
+      method: data.methods[0]?.id ?? "",
+      rule: data.rules[0]?.id ?? "",
       amount: null,
       expected: 0,
       due: period + "-20",
@@ -892,7 +1135,7 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
       {
         amount: moneyInput(Math.max(0, amountOf(e) - paidOf(e))),
         date: today,
-        payer: "emma",
+        payer: currentParticipantId,
       },
       (f) => {
         if (cent(f, "amount") <= 0)
@@ -1106,11 +1349,11 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
     const a = existing ?? {
       id: uid(),
       name: "",
-      group: options.group[0]?.value ?? "house",
+      group: options.group[0]?.value ?? defaultSharedGroupId,
       category: null,
-      vendor: "bank",
-      method: "invoice",
-      rule: "income",
+      vendor: data.vendors[0]?.id ?? "",
+      method: data.methods[0]?.id ?? "",
+      rule: data.rules[0]?.id ?? "",
       amount: 0,
       day: 1,
       interval: 1,
@@ -1182,10 +1425,10 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
     if (!open) return;
     const a = existing ?? {
       id: uid(),
-      person: "emma",
+      person: currentParticipantId,
       group:
         data.groups.find((g) => groups.includes(g.id) && !g.private)?.id ??
-        "house",
+        defaultSharedGroupId,
       period,
       amount: 0,
       date: today,
@@ -1226,7 +1469,12 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
       },
     );
   }
-  function addSettlement(from = "jon", to = "emma", amount = 0) {
+  function addSettlement(
+    from = data.people.find((p) => p.id !== currentParticipantId)?.id ??
+      currentParticipantId,
+    to = currentParticipantId,
+    amount = 0,
+  ) {
     if (!open) return;
     edit(
       t("Registrer oppgjør", "Record settlement"),
@@ -1251,12 +1499,12 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
             id: uid(),
             from: val(f, "from"),
             to: val(f, "to"),
-            group: scope === "mine" || scope === "all" ? "house" : scope,
+            group: activeSharedGroupId,
             period,
             amount: cent(f, "amount"),
             date: val(f, "date"),
             description: val(f, "description"),
-            approved: f.to === "emma",
+            approved: f.to === currentParticipantId,
           },
         });
       },
@@ -1330,8 +1578,8 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
     const a = l ?? {
       id: uid(),
       name: "",
-      lender: "bank",
-      group: options.group[0]?.value ?? "house",
+      lender: options.vendor[0]?.value ?? "",
+      group: options.group[0]?.value ?? defaultSharedGroupId,
       principal: 0,
       balance: 0,
       rate: 0,
@@ -1339,8 +1587,8 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
       term: 0,
       months: 12,
       day: 15,
-      rule: "income",
-      debtRule: "equal",
+      rule: options.rule[0]?.value ?? "",
+      debtRule: options.rule[0]?.value ?? "",
       type: "annuity",
       active: true,
     };
@@ -1475,8 +1723,8 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
     const a = c ?? {
       id: uid(),
       name: "",
-      vendor: "bank",
-      person: "emma",
+      vendor: options.vendor[0]?.value ?? "",
+      person: currentParticipantId,
       limit: 0,
       balance: 0,
       rate: 0,
@@ -1719,10 +1967,14 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
     const remaining = Math.max(0, total - paid);
     let share = 0;
     if (mode === "share") {
-      try {
-        share = expenseShares(e, data).emma ?? 0;
-      } catch {
-        /* Missing allocation basis in demo. */
+      if (realMeta?.expenseServerShares[e.id]) {
+        share = realMeta.expenseServerShares[e.id]![currentParticipantId] ?? 0;
+      } else {
+        try {
+          share = expenseShares(e, data)[currentParticipantId] ?? 0;
+        } catch {
+          /* Missing allocation basis in demo. */
+        }
       }
     }
     return (
@@ -2806,14 +3058,29 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
   };
   const settlementNet = debts.reduce(
     (sum, d) =>
-      sum + (d.to === "emma" ? d.amount : d.from === "emma" ? -d.amount : 0),
+      sum +
+      (d.to === currentParticipantId
+        ? d.amount
+        : d.from === currentParticipantId
+          ? -d.amount
+          : 0),
     0,
   );
   const unpaidTotal = summary.expenses.reduce(
     (s, e) => s + Math.max(0, amountOf(e) - paidOf(e)),
     0,
   );
-  const remainingContribution = Math.max(0, -(shared.balances.emma ?? 0));
+  const serverGroupRec = realMeta?.reconciliationByGroup[activeSharedGroupId];
+  const serverMeRec = serverGroupRec?.participants.find(
+    (p) => p.participantId === currentParticipantId,
+  );
+  const myBalance = serverMeRec
+    ? serverMeRec.closingBalanceMinor
+    : (shared.balances[currentParticipantId] ?? 0);
+  const myFunded = serverMeRec
+    ? serverMeRec.contributionsMinor
+    : (shared.funded[currentParticipantId] ?? 0);
+  const remainingContribution = Math.max(0, -myBalance);
   const cards: {
     id: string;
     label: string;
@@ -2826,9 +3093,7 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
       id: "income",
       label: t("Forventet nettoinntekt", "Expected net income"),
       value: money(
-        expectedNet(
-          data.people.find((p) => p.id === "emma") ?? data.people[0]!,
-        ),
+        profile ? expectedNet(profile) : 0,
         0,
       ),
       icon: Wallet,
@@ -2846,7 +3111,7 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
     {
       id: "share",
       label: t("Min andel", "My share"),
-      value: money(summary.shares.emma ?? 0, 0),
+      value: money(summary.shares[currentParticipantId] ?? 0, 0),
       icon: Users,
       tone: "default",
       go: () => navigate("month", "overview"),
@@ -2854,7 +3119,7 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
     {
       id: "contributions",
       label: t("Innbetalt", "Contributed"),
-      value: money(shared.funded.emma ?? 0, 0),
+      value: money(myFunded, 0),
       icon: ArrowDownLeft,
       tone: "default",
       go: () => navigate("settlements"),
@@ -3375,7 +3640,10 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
           subtitle={ruleModeLabel(r.mode)}
           meta={(() => {
             try {
-              const g = data.groups.find((g) => g.id === "house")!;
+              const g =
+                data.groups.find((g) => g.id === defaultSharedGroupId) ??
+                data.groups[0];
+              if (!g) return "";
               return Object.entries(allocate(10000, r, g, data.people))
                 .map(
                   ([id, v]) => person(id) + ": " + (v / 100).toFixed(2) + "%",
@@ -3523,12 +3791,14 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
               <dd>{profile.email || t("Ikke registrert", "Not set")}</dd>
             </div>
           </dl>
-          <small className="profile-note">
-            {t(
-              "Bruk kun fiktive profilopplysninger i demoen.",
-              "Use fictional profile details only in the demo.",
-            )}
-          </small>
+          {!isRealMode && (
+            <small className="profile-note">
+              {t(
+                "Bruk kun fiktive profilopplysninger i demoen.",
+                "Use fictional profile details only in the demo.",
+              )}
+            </small>
+          )}
         </Card>
         <Card className="profile-card">
           {head(
@@ -3563,39 +3833,278 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
         </Card>
         <Card className="profile-card profile-security">
           {head(t("Sikkerhet", "Security"))}
-          <div className="profile-settings-list">
-            {(
-              [
-                [Icons.KeyRound, t("Endre passord", "Change password")],
-                [
-                  Shield,
-                  t(
+          {isRealMode && realClient && realMeta ? (
+            <>
+              <div className="profile-settings-list">
+                <Button
+                  tone="ghost"
+                  className="profile-link profile-security-row"
+                  aria-label={t("Endre passord", "Change password")}
+                  onClick={() =>
+                    edit(
+                      t("Endre passord", "Change password"),
+                      [
+                        field(
+                          "currentPassword",
+                          t("Nåværende passord", "Current password"),
+                        ),
+                        field(
+                          "newPassword",
+                          realMeta.me.totpEnabled
+                            ? t("Nytt passord (min. 8 tegn)", "New password (min. 8 chars)")
+                            : t("Nytt passord (min. 15 tegn)", "New password (min. 15 chars)"),
+                        ),
+                      ],
+                      { currentPassword: "", newPassword: "" },
+                      (f) => {
+                        void realClient
+                          .reauthenticate(val(f, "currentPassword"))
+                          .then(() =>
+                            realClient.changePassword(
+                              val(f, "currentPassword"),
+                              val(f, "newPassword"),
+                            ),
+                          )
+                          .then(() => {
+                            setModal(null);
+                            setToast(t("Passord oppdatert", "Password updated"));
+                          })
+                          .catch((err) =>
+                            setToast(err instanceof Error ? err.message : String(err)),
+                          );
+                      },
+                    )
+                  }
+                >
+                  <Icons.KeyRound size={18} />
+                  <span>{t("Endre passord", "Change password")}</span>
+                  <ChevronRight size={16} aria-hidden="true" />
+                </Button>
+                <Button
+                  tone="ghost"
+                  className="profile-link profile-security-row"
+                  aria-label={t(
                     "Tofaktorautentisering (2FA)",
                     "Two-factor authentication (2FA)",
-                  ),
-                ],
-                [Monitor, t("Aktive økter", "Active sessions")],
-              ] as const
-            ).map(([Icon, label]) => (
+                  )}
+                  onClick={() => {
+                    if (realMeta.me.totpEnabled) {
+                      edit(
+                        t("Deaktiver 2FA", "Disable 2FA"),
+                        [
+                          field("password", t("Passord", "Password")),
+                          field("code", t("Tofaktorkode", "2FA code")),
+                          field(
+                            "newPassword",
+                            t(
+                              "Nytt passord (påkrevd hvis < 15 tegn)",
+                              "New password (required if < 15 chars)",
+                            ),
+                          ),
+                        ],
+                        { password: "", code: "", newPassword: "" },
+                        (f) => {
+                          void realClient
+                            .reauthenticate(val(f, "password"), val(f, "code"))
+                            .then(() =>
+                              realClient.disableTotp(
+                                val(f, "code"),
+                                val(f, "newPassword") || undefined,
+                              ),
+                            )
+                            .then(async () => {
+                              await onReloadWorkspace?.(period);
+                              setModal(null);
+                              setToast(t("2FA deaktivert", "2FA disabled"));
+                            })
+                            .catch((err) =>
+                              setToast(err instanceof Error ? err.message : String(err)),
+                            );
+                        },
+                      );
+                    } else {
+                      void realClient
+                        .setupTotp()
+                        .then(({ secret }) => {
+                          edit(
+                            t("Aktiver 2FA (TOTP)", "Enable 2FA (TOTP)"),
+                            [field("code", t("6-sifret kode fra app", "6-digit authenticator code"))],
+                            { code: "" },
+                            (f) => {
+                              void realClient
+                                .enableTotp(val(f, "code"))
+                                .then(async ({ recoveryCodes }) => {
+                                  await onReloadWorkspace?.(period);
+                                  setModal({
+                                    title: t("Gjenopprettingskoder", "Recovery codes"),
+                                    body: (
+                                      <div className="stack">
+                                        <p className="muted">
+                                          {t(
+                                            "Lagre disse engangskodene trygt. De vises kun én gang.",
+                                            "Store these single-use codes safely. They are shown only once.",
+                                          )}
+                                        </p>
+                                        <pre>{recoveryCodes.join("\n")}</pre>
+                                      </div>
+                                    ),
+                                  });
+                                })
+                                .catch((err) =>
+                                  setToast(err instanceof Error ? err.message : String(err)),
+                                );
+                            },
+                            <div className="stack">
+                              <small className="muted">
+                                {t("TOTP-hemmelighet", "TOTP secret")}
+                              </small>
+                              <code>{secret}</code>
+                            </div>,
+                          );
+                        })
+                        .catch((err) =>
+                          setToast(err instanceof Error ? err.message : String(err)),
+                        );
+                    }
+                  }}
+                >
+                  <Shield size={18} />
+                  <span>
+                    {t(
+                      "Tofaktorautentisering (2FA)",
+                      "Two-factor authentication (2FA)",
+                    )}
+                    <small>
+                      {realMeta.me.totpEnabled
+                        ? t("Aktivert", "Enabled")
+                        : t("Ikke aktivert", "Not enabled")}
+                    </small>
+                  </span>
+                  <ChevronRight size={16} aria-hidden="true" />
+                </Button>
+                <Button
+                  tone="ghost"
+                  className="profile-link profile-security-row"
+                  aria-label={t("Aktive økter", "Active sessions")}
+                  onClick={() =>
+                    setModal({
+                      title: t("Aktive økter", "Active sessions"),
+                      body: (
+                        <div className="stack">
+                          {realMeta.sessions.map((s) => (
+                            <div className="row" key={s.id}>
+                              <div className="grow">
+                                <strong>
+                                  {s.deviceLabel || t("Nettleserøkt", "Browser session")}
+                                </strong>
+                                <small className="muted">
+                                  {s.ipAddress || "—"} ·{" "}
+                                  {displayTimestamp(s.lastSeenAt, data.systemSettings.timeZone)}
+                                </small>
+                              </div>
+                              {!s.isCurrent && (
+                                <Button
+                                  tone="danger"
+                                  onClick={() => {
+                                    void realClient
+                                      .revokeSession(s.id)
+                                      .then(() => onReloadWorkspace?.(period))
+                                      .then(() => {
+                                        setModal(null);
+                                        setToast(t("Økt avsluttet", "Session revoked"));
+                                      })
+                                      .catch((err) =>
+                                        setToast(
+                                          err instanceof Error ? err.message : String(err),
+                                        ),
+                                      );
+                                  }}
+                                >
+                                  {t("Avslutt", "Revoke")}
+                                </Button>
+                              )}
+                            </div>
+                          ))}
+                          <Button
+                            tone="danger"
+                            onClick={() => {
+                              void realClient
+                                .logoutAll()
+                                .then(() => {
+                                  setModal(null);
+                                  onSignedOut?.();
+                                })
+                                .catch((err) =>
+                                  setToast(err instanceof Error ? err.message : String(err)),
+                                );
+                            }}
+                          >
+                            {t("Logg ut alle økter", "Sign out all sessions")}
+                          </Button>
+                        </div>
+                      ),
+                    })
+                  }
+                >
+                  <Monitor size={18} />
+                  <span>
+                    {t("Aktive økter", "Active sessions")} ({realMeta.sessions.length})
+                  </span>
+                  <ChevronRight size={16} aria-hidden="true" />
+                </Button>
+              </div>
               <Button
-                key={label}
-                disabled
-                tone="ghost"
-                className="profile-link profile-security-row"
-                aria-label={label}
+                tone="danger"
+                onClick={() => {
+                  void realClient
+                    .logout()
+                    .then(() => onSignedOut?.())
+                    .catch((err) =>
+                      setToast(err instanceof Error ? err.message : String(err)),
+                    );
+                }}
               >
-                <Icon size={18} />
-                <span>{label}</span>
-                <Icons.LockKeyhole size={16} aria-hidden="true" />
+                <Icons.LogOut size={16} aria-hidden="true" />
+                {t("Logg ut", "Sign out")}
               </Button>
-            ))}
-          </div>
-          <small className="profile-note">
-            {t(
-              "Passord, 2FA og økter krever ekte innlogging og er ikke tilgjengelig i demoen.",
-              "Passwords, 2FA and sessions require real sign-in and are unavailable in the demo.",
-            )}
-          </small>
+            </>
+          ) : (
+            <>
+              <div className="profile-settings-list">
+                {(
+                  [
+                    [Icons.KeyRound, t("Endre passord", "Change password")],
+                    [
+                      Shield,
+                      t(
+                        "Tofaktorautentisering (2FA)",
+                        "Two-factor authentication (2FA)",
+                      ),
+                    ],
+                    [Monitor, t("Aktive økter", "Active sessions")],
+                  ] as const
+                ).map(([Icon, label]) => (
+                  <Button
+                    key={label}
+                    disabled
+                    tone="ghost"
+                    className="profile-link profile-security-row"
+                    aria-label={label}
+                  >
+                    <Icon size={18} />
+                    <span>{label}</span>
+                    <Icons.LockKeyhole size={16} aria-hidden="true" />
+                  </Button>
+                ))}
+              </div>
+              <small className="profile-note">
+                {t(
+                  "Passord, 2FA og økter krever ekte innlogging og er ikke tilgjengelig i demoen.",
+                  "Passwords, 2FA and sessions require real sign-in and are unavailable in the demo.",
+                )}
+              </small>
+            </>
+          )}
         </Card>
         <Card className="profile-card">
           {head(t("Personlige innstillinger", "Personal preferences"))}
@@ -4142,7 +4651,8 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
                 : data.people.filter((p) =>
                     data.groups.some(
                       (g) =>
-                        g.members.includes("emma") && g.members.includes(p.id),
+                        g.members.includes(currentParticipantId) &&
+                        g.members.includes(p.id),
                     ),
                   )
             }
@@ -4177,7 +4687,9 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
             items={
               isAdmin
                 ? data.groups
-                : data.groups.filter((g) => g.members.includes("emma"))
+                : data.groups.filter((g) =>
+                    g.members.includes(currentParticipantId),
+                  )
             }
             placeholder={t("Søk grupper…", "Search groups…")}
             render={(g) => (
@@ -4201,64 +4713,128 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
     ) : tab === "system" ? (
       <div className="two-col aligned-cards">
         <Card>
-          {head(t("Demodata", "Demo data"))}
-          <p className="muted">
-            {t(
-              "Eksporter eller importer fiktive data fra demoen.",
-              "Export or import fictional demo data.",
-            )}
-          </p>
-          <div className="demo-data-actions">
-            <Button
-              onClick={() =>
-                download(
-                  "kost-demo.json",
-                  JSON.stringify({ format: "kost-demo-v1", data }, null, 2),
-                )
-              }
-            >
-              <Download size={17} />
-              {t("Eksporter demo", "Export demo")}
-            </Button>
-            <label className="btn btn-secondary file-action">
-              <Upload size={17} />
-              {t("Importer demo", "Import demo")}
-              <input
-                aria-label={t("Importer demo", "Import demo")}
-                type="file"
-                accept=".json"
-                onChange={async (e) => {
-                  try {
-                    const f = e.target.files?.[0];
-                    if (!f) return;
-                    e.target.value = "";
-                    const v = JSON.parse(await f.text());
-                    if (v.format !== "kost-demo-v1")
-                      throw Error("Invalid format");
-                    run({ type: "restore", data: v.data });
-                  } catch {
-                    setToast(t("Ugyldig demofil", "Invalid demo file"));
+          {isRealMode && realClient && realMeta ? (
+            <>
+              {head(t("Data og sikkerhetskopi", "Data & backups"))}
+              <p className="muted">
+                {t(
+                  "Eksporter husholdningsdata eller opprett en transaksjonelt konsistent SQLite-sikkerhetskopi.",
+                  "Export household data or create a transactionally consistent SQLite backup.",
+                )}
+              </p>
+              <div className="demo-data-actions">
+                <Button
+                  onClick={() => {
+                    void realClient
+                      .exportData()
+                      .then((payload) =>
+                        download(
+                          `kost-export-${period}.json`,
+                          JSON.stringify(payload, null, 2),
+                        ),
+                      )
+                      .catch((err) =>
+                        setToast(err instanceof Error ? err.message : String(err)),
+                      );
+                  }}
+                >
+                  <Download size={17} />
+                  {t("Eksporter data", "Export data")}
+                </Button>
+                <Button
+                  tone="primary"
+                  onClick={() => {
+                    void realClient
+                      .createBackup()
+                      .then(async () => {
+                        await onReloadWorkspace?.(period);
+                        setToast(t("Sikkerhetskopi opprettet", "Backup created"));
+                      })
+                      .catch((err) =>
+                        setToast(err instanceof Error ? err.message : String(err)),
+                      );
+                  }}
+                >
+                  <Shield size={17} />
+                  {t("Opprett sikkerhetskopi", "Create backup")}
+                </Button>
+              </div>
+              {realMeta.backups.length > 0 && (
+                <div className="stack">
+                  {realMeta.backups.slice(0, 5).map((b) => (
+                    <Line
+                      key={b.id}
+                      label={b.fileName}
+                      value={`${Math.max(1, Math.round(b.sizeBytes / 1024))} KB`}
+                    />
+                  ))}
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              {head(t("Demodata", "Demo data"))}
+              <p className="muted">
+                {t(
+                  "Eksporter eller importer fiktive data fra demoen.",
+                  "Export or import fictional demo data.",
+                )}
+              </p>
+              <div className="demo-data-actions">
+                <Button
+                  onClick={() =>
+                    download(
+                      "kost-demo.json",
+                      JSON.stringify({ format: "kost-demo-v1", data }, null, 2),
+                    )
                   }
-                }}
-              />
-            </label>
-            <Button
-              className="demo-reset"
-              tone="danger"
-              onClick={() => {
-                if (
-                  confirm(t("Nullstill alle demodata?", "Reset all demo data?"))
-                ) {
-                  run({ type: "reset" });
-                  setPeriod("2026-12");
-                  setScope("mine");
-                }
-              }}
-            >
-              <Trash2 size={17} />
-              {t("Nullstill demo", "Reset demo")}
-            </Button>
-          </div>
+                >
+                  <Download size={17} />
+                  {t("Eksporter demo", "Export demo")}
+                </Button>
+                <label className="btn btn-secondary file-action">
+                  <Upload size={17} />
+                  {t("Importer demo", "Import demo")}
+                  <input
+                    aria-label={t("Importer demo", "Import demo")}
+                    type="file"
+                    accept=".json"
+                    onChange={async (e) => {
+                      try {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        e.target.value = "";
+                        const v = JSON.parse(await f.text());
+                        if (v.format !== "kost-demo-v1")
+                          throw Error("Invalid format");
+                        run({ type: "restore", data: v.data });
+                      } catch {
+                        setToast(t("Ugyldig demofil", "Invalid demo file"));
+                      }
+                    }}
+                  />
+                </label>
+                <Button
+                  className="demo-reset"
+                  tone="danger"
+                  onClick={() => {
+                    if (
+                      confirm(
+                        t("Nullstill alle demodata?", "Reset all demo data?"),
+                      )
+                    ) {
+                      run({ type: "reset" });
+                      setPeriod("2026-12");
+                      setScope("mine");
+                    }
+                  }}
+                >
+                  <Trash2 size={17} />
+                  {t("Nullstill demo", "Reset demo")}
+                </Button>
+              </div>
+            </>
+          )}
         </Card>
         <Card>
           {head(t("Systeminnstillinger", "System settings"))}
@@ -4298,11 +4874,31 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
         </Card>
         <Card>
           {head(t("Systemstatus", "System status"))}
-          <Line label={t("Versjon", "Version")} value="3.0.0-alpha.1" />
-          <Line label="API" value={<Chip>{t("Demo", "Demo")}</Chip>} />
+          <Line
+            label={t("Versjon", "Version")}
+            value={realMeta?.systemStatus?.version ?? "3.0.0-alpha.1"}
+          />
+          <Line
+            label="API"
+            value={
+              isRealMode ? (
+                <Chip tone="success">{t("Backend API (v1)", "Backend API (v1)")}</Chip>
+              ) : (
+                <Chip>{t("Demo", "Demo")}</Chip>
+              )
+            }
+          />
           <Line
             label={t("Database", "Database")}
-            value={<Chip>{t("Ikke tilkoblet", "Not connected")}</Chip>}
+            value={
+              isRealMode ? (
+                <Chip tone="success">
+                  {realMeta?.systemStatus?.database ?? t("SQLite (tilkoblet)", "SQLite (connected)")}
+                </Chip>
+              ) : (
+                <Chip>{t("Ikke tilkoblet", "Not connected")}</Chip>
+              )
+            }
           />
         </Card>
       </div>
@@ -4643,14 +5239,19 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
                   ...data.groups
                     .filter(
                       (g) =>
-                        g.id !== "house" &&
-                        (!g.private || g.members.includes("emma")),
+                        g.id !== defaultSharedGroupId &&
+                        (!g.private ||
+                          g.members.includes(currentParticipantId)),
                     )
                     .map((g) => ({ value: g.id, label: g.name })),
-                  {
-                    value: "house",
-                    label: t("Felles økonomi", "Shared finances"),
-                  },
+                  ...(data.groups.some((g) => g.id === defaultSharedGroupId)
+                    ? [
+                        {
+                          value: defaultSharedGroupId,
+                          label: t("Felles økonomi", "Shared finances"),
+                        },
+                      ]
+                    : []),
                 ]}
               />
             </div>
@@ -4795,7 +5396,14 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
             )}
           <div className="page-content">{content}</div>
           <footer className="app-footer">
-            Kost 3.0.0-alpha.1 · {t("Fiktive demodata", "Fictional demo data")}
+            Kost 3.0.0-alpha.1 ·{" "}
+            {isRealMode ? (
+              <span className="mode-pill mode-real">
+                {t("Backend API", "Backend API")}
+              </span>
+            ) : (
+              t("Fiktive demodata", "Fictional demo data")
+            )}
           </footer>
         </main>
       </div>

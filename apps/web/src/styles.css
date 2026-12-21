@@ -3759,3 +3759,64 @@ th {
     gap: 2px 8px;
   }
 }
+
+
+/* Authentication & First-Run Setup Screens (Real Backend Mode) */
+.auth-shell {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: calc(16px + env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom));
+  background: var(--bg);
+}
+.auth-card {
+  width: min(440px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.auth-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.05em;
+}
+.auth-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.auth-heading h1 {
+  font-size: 24px;
+}
+.auth-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--danger-bg);
+  color: var(--danger);
+  font-size: 13px;
+}
+.auth-alert svg {
+  flex: none;
+  margin-top: 2px;
+}
+.mode-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--surface-muted);
+  color: var(--muted);
+}
+.mode-pill.mode-real {
+  background: var(--success-bg);
+  color: var(--success);
+}
