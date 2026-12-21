@@ -1,0 +1,44 @@
+# Financial Calculations & Precision Specification (Backend)
+
+## 1. Monetary Representation & Precision
+
+- **Database storage**: 64-bit signed integer minor units (`BigInt` in Prisma → SQLite `INTEGER` / PostgreSQL `BIGINT`). Example: `1250.50 kr` = `125050n`. Avoids both IEEE 754 binary floating-point errors and 32-bit signed integer overflow on multi-million mortgages.
+- **API wire format**: Signed integer minor-unit decimal strings (e.g. `"125050"`, `"-5000"`). All responses pass through `BigIntSerializationInterceptor`.
+- **Percentages & interest rates**: Integer basis points (`bps`) where `10000 = 100.00%`, `510 = 5.10%`.
+- **Intermediate math**: `decimal.js` configured to `precision: 28`, `ROUND_HALF_UP`, rounding strictly at domain boundaries.
+- **Currency display symbol**: Household setting (`kr`, `€`, `$`, `£`) affects presentation only and **never** converts or reinterprets persisted numeric values.
+
+## 2. Dates, Time Zones & Recurrence
+
+- **Event / audit timestamps**: UTC ISO-8601 (`DateTime`).
+- **Calendar dates** (due dates, payment dates, effective dates): Date-only ISO strings (`YYYY-MM-DD`).
+- **Financial periods**: 7-character `YYYY-MM` keys derived strictly from expense due date (`dueDate.slice(0, 7)`).
+- **Household time zone**: Validated IANA time zone (default `Europe/Oslo`) governs "today" for overdue/job evaluation.
+- **Recurrence**: Supports `DAY`, `WEEK`, `MONTH`, `YEAR` with arbitrary integer intervals (`1..365`), start date, optional end date, optional max occurrence count, and preserved calendar anchor day (`Jan 31 → Feb 28/29 → Mar 31`). Unique `occurrence_key = "<templateId>:<dueDate>"` enforces idempotent generation.
+
+## 3. Allocation Engine & Invariants (`src/domain/allocation.ts`)
+
+- **Precedence**: Explicit expense/loan rule → Category default rule (skipped when `categoryId === null`) → Financial group default rule.
+- **Methods**: `EQUAL`, `INCOME`, `PERCENT`, `FIXED`, `SINGLE`, `WEIGHT`, `FIXED_PLUS_REMAINDER`, `COMBINED`.
+- **Rounding & tie-breaking**: Exact proportional shares computed in 28-digit decimal; floored to minor units; remaining minor units distributed 1 each by descending fractional remainder with ascending `participantId` tie-breaking.
+- **Invariant**: `sum(shareMinor) === totalMinor` strictly asserted after every calculation (including negative reversals).
+- **No silent fallback**: Missing or zero income in `INCOME` mode, percentages `!== 10000 bps`, fixed sum mismatch/overflow, or zero weights return explicit `400`/`422` errors requiring explicit manual resolution.
+- **Salary privacy**: Allocation responses include `shareMinor`, `sharePercentBps`, and `indirectSalaryInferenceNotice` without ever returning private gross salary amounts.
+
+## 4. Loans, Amortization & Refinancing (`src/domain/loans.ts`)
+
+- **Models**: `ANNUITY`, `SERIAL`, `INTEREST_FREE`, `INTEREST_ONLY`, `STANDALONE`.
+- **Invariants**:
+  - Final installment reconciles `closingBalanceMinor` to exactly `0n` for amortizing loans (`sum(principalMinor) === openingPrincipalMinor`).
+  - Full payment on a loan-linked installment posts scheduled principal **once** (enforced by unique `loan_principal_events.source_payment_id`).
+  - Partial payment on a loan-linked installment requires explicit `loanPrincipalMinor` (`BR-OPEN-03`).
+  - Extra repayments create a `LoanPrincipalEvent` (and optional linked expense) and regenerate the schedule (`SHORTEN_TERM` or `ADJUST_PAYMENT`).
+  - Refinancing computes weighted ownership percentages across shared + individual old debts + fees (`RESULTING_SPLIT` or `OVERRIDE`) without automatically deleting old loans (`FR-053`).
+
+## 5. Contributions, Settlements & Period Lifecycle
+
+- **Strict separation**: Expense payments, group contributions, funding coverage attributions, and direct peer settlements are distinct entities.
+- **No fabricated peer debt**: Simultaneous underfunding by two participants produces individual `groupShortfallMinor` values and `peerDebts: []`. Genuine peer debt arises ONLY from explicit `CoverageAttribution` records minus `CONFIRMED` settlements.
+- **Unmatched funding**: `unmatchedFundingMinor = max(0, totalExpensesPaidMinor - totalContributionsMinor)` is surfaced explicitly (`BR-OPEN-01`).
+- **Carry-forward**: Positive contributions extinguish own carried deficit before creating forward credit (`BR-OPEN-02`).
+- **Closed-period immutability**: Closing freezes allocations and appends an immutable `PeriodRevision` JSON snapshot; post-close corrections append traceable `PeriodCorrection` deltas to the active period; admin-only re-authenticated reopen temporarily sets the current active period to `FROZEN` and restores it upon re-closing.

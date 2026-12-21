@@ -1,0 +1,2209 @@
+{
+  "openapi": "3.0.0",
+  "paths": {
+    "/api/v1/audit": {
+      "get": {
+        "operationId": "AuditController_listAudit",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Central immutable audit history with text, module, entityType, and actor filters",
+        "tags": [
+          "audit-and-security-history"
+        ]
+      }
+    },
+    "/api/v1/security-events": {
+      "get": {
+        "operationId": "AuditController_listSecurityEvents",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Security event history (admin sees household; users see own login and temp-admin access events)",
+        "tags": [
+          "audit-and-security-history"
+        ]
+      }
+    },
+    "/api/v1/health": {
+      "get": {
+        "operationId": "HealthController_health",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Liveness probe",
+        "tags": [
+          "health"
+        ]
+      }
+    },
+    "/api/v1/ready": {
+      "get": {
+        "operationId": "HealthController_ready",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Readiness probe including database check and setup state",
+        "tags": [
+          "health"
+        ]
+      }
+    },
+    "/api/v1/setup/status": {
+      "get": {
+        "operationId": "SetupController_status",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Check whether first-time application setup has been completed",
+        "tags": [
+          "setup"
+        ]
+      }
+    },
+    "/api/v1/setup/initialize": {
+      "post": {
+        "operationId": "SetupController_initialize",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "First-time setup wizard: initialize household, admin account, roles, and initial period",
+        "tags": [
+          "setup"
+        ]
+      }
+    },
+    "/api/v1/auth/login": {
+      "post": {
+        "operationId": "AuthController_login",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Authenticate with username or email, password, and optional TOTP/recovery code",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/logout": {
+      "post": {
+        "operationId": "AuthController_logout",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Log out and revoke current session",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/logout-all": {
+      "post": {
+        "operationId": "AuthController_logoutAll",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Revoke all active sessions for current user",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/me": {
+      "get": {
+        "operationId": "AuthController_me",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Return authenticated identity, roles, and preferences",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/reauthenticate": {
+      "post": {
+        "operationId": "AuthController_reauthenticate",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Re-verify password (and TOTP if enabled) for sensitive operations",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/password": {
+      "post": {
+        "operationId": "AuthController_changePassword",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Change own password (requires recent re-authentication)",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/password-reset/issue": {
+      "post": {
+        "operationId": "AuthController_issuePasswordReset",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Administrator issues one-time temporary password reset token",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/password-reset/confirm": {
+      "post": {
+        "operationId": "AuthController_confirmPasswordReset",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Complete password reset using one-time token",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/totp/setup": {
+      "post": {
+        "operationId": "AuthController_setupTotp",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Begin TOTP 2FA enrollment",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/totp/enable": {
+      "post": {
+        "operationId": "AuthController_enableTotp",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Verify TOTP code to activate 2FA and issue single-use recovery codes",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/totp/disable": {
+      "post": {
+        "operationId": "AuthController_disableTotp",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Disable TOTP 2FA (requires recent re-authentication)",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/recovery-codes/regenerate": {
+      "post": {
+        "operationId": "AuthController_regenerateRecoveryCodes",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Regenerate single-use recovery codes (requires recent re-authentication)",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/sessions": {
+      "get": {
+        "operationId": "AuthController_listSessions",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List active and recent sessions for current user",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/sessions/{id}": {
+      "delete": {
+        "operationId": "AuthController_revokeSession",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Revoke a specific session remotely",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/invitations": {
+      "get": {
+        "operationId": "AuthController_listInvitations",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List household user invitations (admin)",
+        "tags": [
+          "auth"
+        ]
+      },
+      "post": {
+        "operationId": "AuthController_createInvitation",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Create a one-time manually shareable user invitation (admin)",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/invitations/{id}/revoke": {
+      "post": {
+        "operationId": "AuthController_revokeInvitation",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Revoke a pending invitation (admin)",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/invitations/accept": {
+      "post": {
+        "operationId": "AuthController_acceptInvitation",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Accept a one-time invitation and create local user credentials",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/household": {
+      "get": {
+        "operationId": "HouseholdController_getHousehold",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Get household details and settings",
+        "tags": [
+          "household-and-access"
+        ]
+      },
+      "patch": {
+        "operationId": "HouseholdController_updateHousehold",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Update household name (admin)",
+        "tags": [
+          "household-and-access"
+        ]
+      }
+    },
+    "/api/v1/household/settings": {
+      "get": {
+        "operationId": "HouseholdController_getSettings",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Get household display currency, time zone, and operational settings",
+        "tags": [
+          "household-and-access"
+        ]
+      },
+      "patch": {
+        "operationId": "HouseholdController_updateSettings",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Update household settings (admin only; currency symbol does not convert stored values)",
+        "tags": [
+          "household-and-access"
+        ]
+      }
+    },
+    "/api/v1/me/preferences": {
+      "get": {
+        "operationId": "HouseholdController_getPreferences",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Get current user personal preferences",
+        "tags": [
+          "household-and-access"
+        ]
+      },
+      "patch": {
+        "operationId": "HouseholdController_updatePreferences",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Update current user personal preferences (language, theme, accent, dashboard layout)",
+        "tags": [
+          "household-and-access"
+        ]
+      }
+    },
+    "/api/v1/me/profile": {
+      "patch": {
+        "operationId": "HouseholdController_updateProfile",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Update current user display name or email",
+        "tags": [
+          "household-and-access"
+        ]
+      }
+    },
+    "/api/v1/participants": {
+      "get": {
+        "operationId": "HouseholdController_listParticipants",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List household participants (paginated, default 5 per page)",
+        "tags": [
+          "household-and-access"
+        ]
+      },
+      "post": {
+        "operationId": "HouseholdController_createParticipant",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Create a participant (with or without login)",
+        "tags": [
+          "household-and-access"
+        ]
+      }
+    },
+    "/api/v1/participants/{id}": {
+      "patch": {
+        "operationId": "HouseholdController_updateParticipant",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Update participant display name",
+        "tags": [
+          "household-and-access"
+        ]
+      },
+      "delete": {
+        "operationId": "HouseholdController_deleteParticipant",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Permanently delete an unused test participant (requires re-auth; rejects if history exists)",
+        "tags": [
+          "household-and-access"
+        ]
+      }
+    },
+    "/api/v1/participants/{id}/archive": {
+      "post": {
+        "operationId": "HouseholdController_archiveParticipant",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Archive a participant preserving historical references",
+        "tags": [
+          "household-and-access"
+        ]
+      }
+    },
+    "/api/v1/users": {
+      "get": {
+        "operationId": "HouseholdController_listUsers",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List user accounts (admin)",
+        "tags": [
+          "household-and-access"
+        ]
+      },
+      "post": {
+        "operationId": "HouseholdController_createUser",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Admin directly creates a user account",
+        "tags": [
+          "household-and-access"
+        ]
+      }
+    },
+    "/api/v1/users/{id}/status": {
+      "patch": {
+        "operationId": "HouseholdController_updateUserStatus",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Activate or deactivate a user account (protects last admin; revokes sessions)",
+        "tags": [
+          "household-and-access"
+        ]
+      }
+    },
+    "/api/v1/users/{id}/roles": {
+      "put": {
+        "operationId": "HouseholdController_assignRoles",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Assign roles to a user (requires re-auth; protects last admin)",
+        "tags": [
+          "household-and-access"
+        ]
+      }
+    },
+    "/api/v1/groups": {
+      "get": {
+        "operationId": "HouseholdController_listGroups",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List accessible financial groups (scoped)",
+        "tags": [
+          "household-and-access"
+        ]
+      },
+      "post": {
+        "operationId": "HouseholdController_createGroup",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Create a shared or private financial group",
+        "tags": [
+          "household-and-access"
+        ]
+      }
+    },
+    "/api/v1/groups/{id}": {
+      "get": {
+        "operationId": "HouseholdController_getGroup",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Get financial group detail (enforces private/group isolation)",
+        "tags": [
+          "household-and-access"
+        ]
+      },
+      "patch": {
+        "operationId": "HouseholdController_updateGroup",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Update financial group settings",
+        "tags": [
+          "household-and-access"
+        ]
+      }
+    },
+    "/api/v1/groups/{id}/members": {
+      "post": {
+        "operationId": "HouseholdController_upsertGroupMember",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Add or update a participant's membership in a shared group",
+        "tags": [
+          "household-and-access"
+        ]
+      }
+    },
+    "/api/v1/roles": {
+      "get": {
+        "operationId": "HouseholdController_listRoles",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List built-in and custom roles with permission grants",
+        "tags": [
+          "household-and-access"
+        ]
+      },
+      "post": {
+        "operationId": "HouseholdController_createRole",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Create a custom role with ALLOW/DENY grants (admin)",
+        "tags": [
+          "household-and-access"
+        ]
+      }
+    },
+    "/api/v1/access/grants": {
+      "get": {
+        "operationId": "HouseholdController_listAccessGrants",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List individual access grants",
+        "tags": [
+          "household-and-access"
+        ]
+      },
+      "post": {
+        "operationId": "HouseholdController_createAccessGrant",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Create an explicit ALLOW or DENY access grant",
+        "tags": [
+          "household-and-access"
+        ]
+      }
+    },
+    "/api/v1/access/grants/{id}": {
+      "delete": {
+        "operationId": "HouseholdController_revokeAccessGrant",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Revoke an access grant",
+        "tags": [
+          "household-and-access"
+        ]
+      }
+    },
+    "/api/v1/access/requests": {
+      "get": {
+        "operationId": "HouseholdController_listAccessRequests",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List access requests",
+        "tags": [
+          "household-and-access"
+        ]
+      },
+      "post": {
+        "operationId": "HouseholdController_createAccessRequest",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Request access to a group or module",
+        "tags": [
+          "household-and-access"
+        ]
+      }
+    },
+    "/api/v1/access/requests/{id}/review": {
+      "post": {
+        "operationId": "HouseholdController_reviewAccessRequest",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Approve or reject an access request",
+        "tags": [
+          "household-and-access"
+        ]
+      }
+    },
+    "/api/v1/access/effective": {
+      "get": {
+        "operationId": "HouseholdController_getEffectivePermissions",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Inspect effective permissions for current user or specified user (admin)",
+        "tags": [
+          "household-and-access"
+        ]
+      }
+    },
+    "/api/v1/access/temporary-admin": {
+      "get": {
+        "operationId": "HouseholdController_listTempAdmin",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List temporary administrative private-access history",
+        "tags": [
+          "household-and-access"
+        ]
+      },
+      "post": {
+        "operationId": "HouseholdController_grantTempAdmin",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Grant time-limited reasoned private access to an administrator (requires re-auth)",
+        "tags": [
+          "household-and-access"
+        ]
+      }
+    },
+    "/api/v1/access/temporary-admin/{id}": {
+      "delete": {
+        "operationId": "HouseholdController_revokeTempAdmin",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Revoke an active temporary admin access grant immediately",
+        "tags": [
+          "household-and-access"
+        ]
+      }
+    },
+    "/api/v1/registers/{type}": {
+      "get": {
+        "operationId": "RegistersController_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List paginated register items (categories, vendors, methods; default 5 per page)",
+        "tags": [
+          "registers"
+        ]
+      },
+      "post": {
+        "operationId": "RegistersController_create",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Create a register item with validated artwork metadata",
+        "tags": [
+          "registers"
+        ]
+      }
+    },
+    "/api/v1/registers/{type}/{id}": {
+      "patch": {
+        "operationId": "RegistersController_update",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Update or archive a register item",
+        "tags": [
+          "registers"
+        ]
+      }
+    },
+    "/api/v1/registers/{type}/{id}/artwork": {
+      "post": {
+        "operationId": "RegistersController_uploadArtwork",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Upload validated PNG/JPEG/WebP artwork image for a register item",
+        "tags": [
+          "registers"
+        ]
+      }
+    },
+    "/api/v1/salaries/me": {
+      "get": {
+        "operationId": "SalariesController_getOwn",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Get own employment profile, salary history, and expected net pay",
+        "tags": [
+          "salaries"
+        ]
+      }
+    },
+    "/api/v1/salaries/{participantId}": {
+      "get": {
+        "operationId": "SalariesController_getByParticipant",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Get a participant's salary profile (strictly private; requires self, grant, or temp admin)",
+        "tags": [
+          "salaries"
+        ]
+      }
+    },
+    "/api/v1/salaries/{participantId}/profile": {
+      "patch": {
+        "operationId": "SalariesController_upsertProfile",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Update employment metadata for a participant",
+        "tags": [
+          "salaries"
+        ]
+      }
+    },
+    "/api/v1/salaries/{participantId}/versions": {
+      "post": {
+        "operationId": "SalariesController_addVersion",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Add an effective-dated salary/tax/component version",
+        "tags": [
+          "salaries"
+        ]
+      }
+    },
+    "/api/v1/salaries/{participantId}/actuals": {
+      "post": {
+        "operationId": "SalariesController_upsertActual",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Record period-specific actual net payout",
+        "tags": [
+          "salaries"
+        ]
+      }
+    },
+    "/api/v1/allocation-rules": {
+      "get": {
+        "operationId": "AllocationRulesController_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List versioned allocation rules accessible in current scope",
+        "tags": [
+          "allocation-rules"
+        ]
+      },
+      "post": {
+        "operationId": "AllocationRulesController_create",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Create a versioned allocation rule",
+        "tags": [
+          "allocation-rules"
+        ]
+      }
+    },
+    "/api/v1/allocation-rules/{id}/versions": {
+      "post": {
+        "operationId": "AllocationRulesController_addVersion",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Append a new effective-dated allocation rule version",
+        "tags": [
+          "allocation-rules"
+        ]
+      }
+    },
+    "/api/v1/allocation-rules/preview": {
+      "post": {
+        "operationId": "AllocationRulesController_preview",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Preview calculated shares and percentages without exposing private gross salaries",
+        "tags": [
+          "allocation-rules"
+        ]
+      }
+    },
+    "/api/v1/expenses": {
+      "get": {
+        "operationId": "ExpensesController_listExpenses",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List expenses with scoped filtering, sorting (dueDate asc default), and derived payment status",
+        "tags": [
+          "expenses-templates-subscriptions"
+        ]
+      },
+      "post": {
+        "operationId": "ExpensesController_createExpense",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Create an expense with optional auto-summing invoice lines and authoritative allocation",
+        "tags": [
+          "expenses-templates-subscriptions"
+        ]
+      }
+    },
+    "/api/v1/expenses/{id}": {
+      "get": {
+        "operationId": "ExpensesController_getExpense",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Get full expense detail including lines, allocations, and payments",
+        "tags": [
+          "expenses-templates-subscriptions"
+        ]
+      },
+      "patch": {
+        "operationId": "ExpensesController_updateExpense",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Edit an open-period expense (preserves payments and recomputes status/allocations)",
+        "tags": [
+          "expenses-templates-subscriptions"
+        ]
+      }
+    },
+    "/api/v1/expenses/{id}/cancel": {
+      "post": {
+        "operationId": "ExpensesController_cancelExpense",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Cancel an open-period expense with reason",
+        "tags": [
+          "expenses-templates-subscriptions"
+        ]
+      }
+    },
+    "/api/v1/expenses/{id}/duplicate": {
+      "post": {
+        "operationId": "ExpensesController_duplicateExpense",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Duplicate an expense into an open period without copying payments",
+        "tags": [
+          "expenses-templates-subscriptions"
+        ]
+      }
+    },
+    "/api/v1/expenses/{id}/create-template": {
+      "post": {
+        "operationId": "ExpensesController_createTemplateFromExpense",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Create a recurring template from an existing expense",
+        "tags": [
+          "expenses-templates-subscriptions"
+        ]
+      }
+    },
+    "/api/v1/expenses/bulk-status": {
+      "post": {
+        "operationId": "ExpensesController_bulkAction",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Perform bulk cancel or estimate confirmation respecting open-period guards",
+        "tags": [
+          "expenses-templates-subscriptions"
+        ]
+      }
+    },
+    "/api/v1/recurring-templates": {
+      "get": {
+        "operationId": "ExpensesController_listTemplates",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List recurring expense templates",
+        "tags": [
+          "expenses-templates-subscriptions"
+        ]
+      },
+      "post": {
+        "operationId": "ExpensesController_createTemplate",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Create a recurring expense template (DAY/WEEK/MONTH/YEAR, anchor day, end/count)",
+        "tags": [
+          "expenses-templates-subscriptions"
+        ]
+      }
+    },
+    "/api/v1/recurring-templates/{id}": {
+      "patch": {
+        "operationId": "ExpensesController_updateTemplate",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Update a recurring template (propagates amount changes to open unpaid instances only)",
+        "tags": [
+          "expenses-templates-subscriptions"
+        ]
+      }
+    },
+    "/api/v1/recurring-templates/{id}/pause": {
+      "post": {
+        "operationId": "ExpensesController_pauseTemplate",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Pause a recurring template while preserving already generated expenses",
+        "tags": [
+          "expenses-templates-subscriptions"
+        ]
+      }
+    },
+    "/api/v1/recurring-templates/{id}/resume": {
+      "post": {
+        "operationId": "ExpensesController_resumeTemplate",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Resume a paused recurring template",
+        "tags": [
+          "expenses-templates-subscriptions"
+        ]
+      }
+    },
+    "/api/v1/recurring-templates/{id}/stop": {
+      "post": {
+        "operationId": "ExpensesController_stopTemplate",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Stop a recurring template permanently while preserving existing instances",
+        "tags": [
+          "expenses-templates-subscriptions"
+        ]
+      }
+    },
+    "/api/v1/subscriptions": {
+      "get": {
+        "operationId": "ExpensesController_listSubscriptions",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List subscriptions linked to recurring templates",
+        "tags": [
+          "expenses-templates-subscriptions"
+        ]
+      },
+      "post": {
+        "operationId": "ExpensesController_createSubscription",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Create a subscription with linked recurring template and price history",
+        "tags": [
+          "expenses-templates-subscriptions"
+        ]
+      }
+    },
+    "/api/v1/subscriptions/{id}/price-versions": {
+      "post": {
+        "operationId": "ExpensesController_addSubscriptionPrice",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Record an effective-dated subscription price change",
+        "tags": [
+          "expenses-templates-subscriptions"
+        ]
+      }
+    },
+    "/api/v1/subscriptions/{id}/cancel": {
+      "post": {
+        "operationId": "ExpensesController_cancelSubscription",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Cancel a subscription and stop its recurring template",
+        "tags": [
+          "expenses-templates-subscriptions"
+        ]
+      }
+    },
+    "/api/v1/loans": {
+      "get": {
+        "operationId": "LoansController_listLoans",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List accessible loans",
+        "tags": [
+          "loans-credit-cards-private-loans"
+        ]
+      },
+      "post": {
+        "operationId": "LoansController_createLoan",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Create a loan and generate deterministic amortization schedule",
+        "tags": [
+          "loans-credit-cards-private-loans"
+        ]
+      }
+    },
+    "/api/v1/loans/{id}": {
+      "get": {
+        "operationId": "LoansController_getLoan",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Get loan details, active amortization schedule, term/debt allocations, and principal history",
+        "tags": [
+          "loans-credit-cards-private-loans"
+        ]
+      }
+    },
+    "/api/v1/loans/{id}/rate-change": {
+      "post": {
+        "operationId": "LoansController_rateChange",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Record an effective-dated interest rate or fee change and regenerate schedule",
+        "tags": [
+          "loans-credit-cards-private-loans"
+        ]
+      }
+    },
+    "/api/v1/loans/{id}/deferral": {
+      "post": {
+        "operationId": "LoansController_deferral",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Record an interest-only or capitalized-interest deferral period",
+        "tags": [
+          "loans-credit-cards-private-loans"
+        ]
+      }
+    },
+    "/api/v1/loans/{id}/extra-repayment": {
+      "post": {
+        "operationId": "LoansController_extraRepayment",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Record an extra principal repayment with optional linked expense and schedule update",
+        "tags": [
+          "loans-credit-cards-private-loans"
+        ]
+      }
+    },
+    "/api/v1/loans/{id}/reconcile": {
+      "post": {
+        "operationId": "LoansController_reconcile",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Manually reconcile actual loan balance against lender statement",
+        "tags": [
+          "loans-credit-cards-private-loans"
+        ]
+      }
+    },
+    "/api/v1/loans/{id}/close": {
+      "post": {
+        "operationId": "LoansController_closeLoan",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Close a loan preserving full historical schedule and events",
+        "tags": [
+          "loans-credit-cards-private-loans"
+        ]
+      }
+    },
+    "/api/v1/loans/refinance/preview": {
+      "post": {
+        "operationId": "LoansController_previewRefinance",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Preview weighted refinancing debt ownership split without persisting",
+        "tags": [
+          "loans-credit-cards-private-loans"
+        ]
+      }
+    },
+    "/api/v1/loans/refinance": {
+      "post": {
+        "operationId": "LoansController_executeRefinance",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Create new refinanced loan with weighted debt allocation rule while preserving old loans",
+        "tags": [
+          "loans-credit-cards-private-loans"
+        ]
+      }
+    },
+    "/api/v1/credit-cards": {
+      "get": {
+        "operationId": "LoansController_listCreditCards",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List accessible credit cards (carried debt separate from monthly invoice)",
+        "tags": [
+          "loans-credit-cards-private-loans"
+        ]
+      },
+      "post": {
+        "operationId": "LoansController_createCreditCard",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Create a credit card record",
+        "tags": [
+          "loans-credit-cards-private-loans"
+        ]
+      }
+    },
+    "/api/v1/credit-cards/{id}/debt-repayments": {
+      "post": {
+        "operationId": "LoansController_repayCardDebt",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Record repayment against carried credit card debt without double counting monthly invoice",
+        "tags": [
+          "loans-credit-cards-private-loans"
+        ]
+      }
+    },
+    "/api/v1/private-loans": {
+      "get": {
+        "operationId": "LoansController_listPrivateLoans",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List own private loans (filterable by direction: LENT | BORROWED)",
+        "tags": [
+          "loans-credit-cards-private-loans"
+        ]
+      },
+      "post": {
+        "operationId": "LoansController_createPrivateLoan",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Create a private lent or borrowed loan",
+        "tags": [
+          "loans-credit-cards-private-loans"
+        ]
+      }
+    },
+    "/api/v1/private-loans/{id}/repayments": {
+      "post": {
+        "operationId": "LoansController_repayPrivateLoan",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Record repayment on a private loan (incoming reduces receivable, never salary)",
+        "tags": [
+          "loans-credit-cards-private-loans"
+        ]
+      }
+    },
+    "/api/v1/expenses/{id}/payments": {
+      "post": {
+        "operationId": "PaymentsController_recordPayment",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Register an actual payment on an expense (idempotent, posts loan principal if loan-linked)",
+        "tags": [
+          "payments-contributions-settlements"
+        ]
+      }
+    },
+    "/api/v1/expenses/{id}/payments/{paymentId}/reverse": {
+      "post": {
+        "operationId": "PaymentsController_reversePayment",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Reverse an erroneous payment with auditable reason without deleting records",
+        "tags": [
+          "payments-contributions-settlements"
+        ]
+      }
+    },
+    "/api/v1/contributions": {
+      "get": {
+        "operationId": "PaymentsController_listContributions",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List group contributions (separate from direct bill payments)",
+        "tags": [
+          "payments-contributions-settlements"
+        ]
+      },
+      "post": {
+        "operationId": "PaymentsController_createContribution",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Register an actual contribution to a financial group for a period",
+        "tags": [
+          "payments-contributions-settlements"
+        ]
+      }
+    },
+    "/api/v1/contributions/coverage": {
+      "post": {
+        "operationId": "PaymentsController_createCoverage",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Record explicit funding coverage attribution when one participant covers another's share",
+        "tags": [
+          "payments-contributions-settlements"
+        ]
+      }
+    },
+    "/api/v1/settlements": {
+      "get": {
+        "operationId": "PaymentsController_listSettlements",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List direct peer settlements",
+        "tags": [
+          "payments-contributions-settlements"
+        ]
+      },
+      "post": {
+        "operationId": "PaymentsController_createSettlement",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Create direct peer settlement (sender -> pending; receiver -> auto-confirmed)",
+        "tags": [
+          "payments-contributions-settlements"
+        ]
+      }
+    },
+    "/api/v1/settlements/{id}/approve": {
+      "post": {
+        "operationId": "PaymentsController_approveSettlement",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Approve a pending settlement (receiver, or authorized proxy for non-login receiver)",
+        "tags": [
+          "payments-contributions-settlements"
+        ]
+      }
+    },
+    "/api/v1/settlements/{id}/reject": {
+      "post": {
+        "operationId": "PaymentsController_rejectSettlement",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Reject a pending settlement",
+        "tags": [
+          "payments-contributions-settlements"
+        ]
+      }
+    },
+    "/api/v1/balance-adjustments": {
+      "post": {
+        "operationId": "PaymentsController_createAdjustment",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Record a reasoned manual balance adjustment",
+        "tags": [
+          "payments-contributions-settlements"
+        ]
+      }
+    },
+    "/api/v1/repayment-plans": {
+      "get": {
+        "operationId": "PaymentsController_listPlans",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List multi-month peer repayment plans",
+        "tags": [
+          "payments-contributions-settlements"
+        ]
+      },
+      "post": {
+        "operationId": "PaymentsController_createPlan",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Create a multi-month peer repayment plan",
+        "tags": [
+          "payments-contributions-settlements"
+        ]
+      }
+    },
+    "/api/v1/groups/{groupId}/reconciliation": {
+      "get": {
+        "operationId": "PaymentsController_getReconciliation",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Compute authoritative group period reconciliation (shortfalls, credits, unmatched funding, genuine peer debt)",
+        "tags": [
+          "payments-contributions-settlements"
+        ]
+      }
+    },
+    "/api/v1/periods": {
+      "get": {
+        "operationId": "PeriodsController_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List all financial periods and latest snapshot metadata",
+        "tags": [
+          "periods"
+        ]
+      }
+    },
+    "/api/v1/periods/active": {
+      "get": {
+        "operationId": "PeriodsController_getActive",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Get the currently active open financial period",
+        "tags": [
+          "periods"
+        ]
+      }
+    },
+    "/api/v1/periods/{periodKey}": {
+      "get": {
+        "operationId": "PeriodsController_getDetail",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Get financial period details, immutable revisions, and post-close corrections",
+        "tags": [
+          "periods"
+        ]
+      }
+    },
+    "/api/v1/periods/open": {
+      "post": {
+        "operationId": "PeriodsController_open",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Open a new financial period and idempotently generate recurring bills and loan installments",
+        "tags": [
+          "periods"
+        ]
+      }
+    },
+    "/api/v1/periods/{periodKey}/close-checklist": {
+      "get": {
+        "operationId": "PeriodsController_closeChecklist",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Run pre-close validation checklist (unknown amounts, unpaid bills, shortfalls, pending settlements)",
+        "tags": [
+          "periods"
+        ]
+      }
+    },
+    "/api/v1/periods/{periodKey}/close": {
+      "post": {
+        "operationId": "PeriodsController_close",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Transactionally close an open period, freeze allocations, and capture immutable revision snapshot",
+        "tags": [
+          "periods"
+        ]
+      }
+    },
+    "/api/v1/periods/{periodKey}/reopen": {
+      "post": {
+        "operationId": "PeriodsController_reopen",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Admin-only re-authenticated historical reopen (temporarily freezes active period)",
+        "tags": [
+          "periods"
+        ]
+      }
+    },
+    "/api/v1/periods/{periodKey}/corrections": {
+      "post": {
+        "operationId": "PeriodsController_correction",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Record an authorized post-close correction propagating delta to active period without mutating snapshots",
+        "tags": [
+          "periods"
+        ]
+      }
+    },
+    "/api/v1/dashboard": {
+      "get": {
+        "operationId": "ReportsController_getDashboard",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Authorization-scoped dashboard metrics (personal, household, or group)",
+        "tags": [
+          "dashboard-reports-forecast-search"
+        ]
+      }
+    },
+    "/api/v1/reports/summary": {
+      "get": {
+        "operationId": "ReportsController_getReport",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Monthly/yearly/category/allocation report with optional period comparison",
+        "tags": [
+          "dashboard-reports-forecast-search"
+        ]
+      }
+    },
+    "/api/v1/reports/export.csv": {
+      "get": {
+        "operationId": "ReportsController_exportCsv",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Export authorized scoped expenses as formula-safe CSV",
+        "tags": [
+          "dashboard-reports-forecast-search"
+        ]
+      }
+    },
+    "/api/v1/reports/saved": {
+      "get": {
+        "operationId": "ReportsController_listSaved",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List own and shared saved report configurations",
+        "tags": [
+          "dashboard-reports-forecast-search"
+        ]
+      },
+      "post": {
+        "operationId": "ReportsController_createSaved",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Save a report filter configuration (sharing config never grants underlying data access)",
+        "tags": [
+          "dashboard-reports-forecast-search"
+        ]
+      }
+    },
+    "/api/v1/reports/saved/{id}": {
+      "delete": {
+        "operationId": "ReportsController_deleteSaved",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Delete a saved report configuration",
+        "tags": [
+          "dashboard-reports-forecast-search"
+        ]
+      }
+    },
+    "/api/v1/forecast/expenses": {
+      "get": {
+        "operationId": "ReportsController_expenseForecast",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Expense forecast timeline (default 12, max 60 months, estimated markers)",
+        "tags": [
+          "dashboard-reports-forecast-search"
+        ]
+      }
+    },
+    "/api/v1/forecast/debt": {
+      "get": {
+        "operationId": "ReportsController_debtForecast",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Full remaining debt forecast schedule and projected debt-free date",
+        "tags": [
+          "dashboard-reports-forecast-search"
+        ]
+      }
+    },
+    "/api/v1/search": {
+      "get": {
+        "operationId": "ReportsController_search",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Authorization-scoped global search across accessible financial records",
+        "tags": [
+          "dashboard-reports-forecast-search"
+        ]
+      }
+    },
+    "/api/v1/notifications": {
+      "get": {
+        "operationId": "NotificationsController_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List in-app notifications for current user (never contains sensitive amounts)",
+        "tags": [
+          "notifications-and-jobs"
+        ]
+      }
+    },
+    "/api/v1/notifications/{id}/read": {
+      "post": {
+        "operationId": "NotificationsController_markRead",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Mark a notification as read",
+        "tags": [
+          "notifications-and-jobs"
+        ]
+      }
+    },
+    "/api/v1/notifications/read-all": {
+      "post": {
+        "operationId": "NotificationsController_markAllRead",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Mark all notifications as read",
+        "tags": [
+          "notifications-and-jobs"
+        ]
+      }
+    },
+    "/api/v1/notifications/push-subscriptions": {
+      "post": {
+        "operationId": "NotificationsController_registerPush",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Register an opt-in PWA Web Push subscription for current device",
+        "tags": [
+          "notifications-and-jobs"
+        ]
+      }
+    },
+    "/api/v1/notifications/push-subscriptions/{id}": {
+      "delete": {
+        "operationId": "NotificationsController_removePush",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Remove a PWA Web Push subscription",
+        "tags": [
+          "notifications-and-jobs"
+        ]
+      }
+    },
+    "/api/v1/jobs": {
+      "get": {
+        "operationId": "NotificationsController_listJobs",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List recent background job execution runs (admin)",
+        "tags": [
+          "notifications-and-jobs"
+        ]
+      }
+    },
+    "/api/v1/jobs/run": {
+      "post": {
+        "operationId": "NotificationsController_runJobs",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Trigger idempotent background job cycle (admin)",
+        "tags": [
+          "notifications-and-jobs"
+        ]
+      }
+    },
+    "/api/v1/data/export": {
+      "get": {
+        "operationId": "DataController_exportData",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Export authorized financial objects in Kost v3.0.0 versioned JSON format",
+        "tags": [
+          "data-backup-system"
+        ]
+      }
+    },
+    "/api/v1/data/import/preview": {
+      "post": {
+        "operationId": "DataController_previewImport",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Validate and preview a Kost v3.0.0 export file without modifying data",
+        "tags": [
+          "data-backup-system"
+        ]
+      }
+    },
+    "/api/v1/data/import/apply": {
+      "post": {
+        "operationId": "DataController_applyImport",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Atomically import a validated Kost v3.0.0 export file (admin)",
+        "tags": [
+          "data-backup-system"
+        ]
+      }
+    },
+    "/api/v1/backups": {
+      "get": {
+        "operationId": "DataController_listBackups",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List recorded SQLite database backups (admin)",
+        "tags": [
+          "data-backup-system"
+        ]
+      },
+      "post": {
+        "operationId": "DataController_createBackup",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Create a consistent WAL-safe SQLite backup with optional AES-256-GCM encryption (admin)",
+        "tags": [
+          "data-backup-system"
+        ]
+      }
+    },
+    "/api/v1/backups/{id}/download": {
+      "get": {
+        "operationId": "DataController_downloadBackup",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Download a verified database backup (admin + re-authentication required)",
+        "tags": [
+          "data-backup-system"
+        ]
+      }
+    },
+    "/api/v1/backups/restore": {
+      "post": {
+        "operationId": "DataController_restoreBackup",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Restore database from backup in maintenance mode with pre-restore safety backup & rollback (admin + re-auth)",
+        "tags": [
+          "data-backup-system"
+        ]
+      }
+    },
+    "/api/v1/system/status": {
+      "get": {
+        "operationId": "DataController_systemStatus",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Operational system status: DB health, last backup, background jobs, version (admin)",
+        "tags": [
+          "data-backup-system"
+        ]
+      }
+    }
+  },
+  "info": {
+    "title": "Kost v3.0.0 API",
+    "description": "Self-hosted household finance planning and administration API. Monetary values are serialized as signed integer minor-unit strings.",
+    "version": "3.0.0-alpha.1",
+    "contact": {}
+  },
+  "tags": [],
+  "servers": [],
+  "components": {
+    "securitySchemes": {
+      "cookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "kost_session"
+      },
+      "bearer": {
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "type": "http"
+      }
+    },
+    "schemas": {}
+  }
+}

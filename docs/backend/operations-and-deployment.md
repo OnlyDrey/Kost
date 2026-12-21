@@ -1,0 +1,92 @@
+# Operations, Deployment, Backup & Restore Guide (Backend)
+
+## 1. Local Development Commands
+
+> The existing frontend mock demo (`pnpm dev`, `pnpm build`, `pnpm check`) remains completely unchanged and requires no backend or SQLite setup.
+
+```powershell
+# Install workspace dependencies
+pnpm install --frozen-lockfile
+
+# Generate Prisma Client (SQLite)
+pnpm --filter @kost/api db:generate
+
+# Copy example environment configuration
+Copy-Item apps/api/.env.example apps/api/.env
+
+# Apply SQLite migrations
+$env:DATABASE_URL="file:../data/kost-dev.db"
+pnpm api:db:migrate
+
+# Optional: Seed fictional development household (refuses to run in NODE_ENV=production)
+pnpm api:db:seed
+
+# Start backend development server (http://127.0.0.1:3001)
+pnpm api:dev
+```
+
+- **OpenAPI interactive docs**: `http://127.0.0.1:3001/api/docs`
+- **OpenAPI JSON contract**: `http://127.0.0.1:3001/api/openapi.json` (and static generated snapshot at [openapi.json](openapi.json))
+- **Health / Readiness**: `GET /api/v1/health`, `GET /api/v1/ready`
+
+## 2. Testing & Validation Commands
+
+```powershell
+pnpm api:typecheck
+pnpm api:build
+pnpm api:test
+pnpm lint
+pnpm --filter @kost/api openapi:generate
+```
+
+## 3. Isolated Docker & Portainer Deployment (Linux AMD64)
+
+Docker configurations are isolated in `apps/api/Dockerfile`, `deploy/docker-compose.backend.yml`, and `deploy/portainer-stack.backend.yml` without altering frontend defaults.
+
+> Note: Docker CLI was not installed on the development host during implementation, so `docker build` / container startup smoke testing could not be executed locally and must be verified on a Linux AMD64 Docker host prior to release.
+
+```bash
+# Generate a 32-byte (64-hex-char) encryption key
+export APP_ENCRYPTION_KEY="$(openssl rand -hex 32)"
+
+# Build and start isolated backend container
+docker compose -f deploy/docker-compose.backend.yml up -d --build
+
+# Verify liveness & readiness
+curl -fsS http://127.0.0.1:3001/api/v1/health
+curl -fsS http://127.0.0.1:3001/api/v1/ready
+```
+
+Persistent volumes:
+- `/data` — SQLite database (`kost.db`, WAL sidecars) and uploaded register artwork (`/data/uploads`)
+- `/backups` — Consistent SQLite backups (`.sqlite` / `.sqlite.kostenc`)
+
+## 4. Backup, Restore, Upgrade & Rollback Procedures
+
+### Backup (UI/API or CLI)
+- **API**: `POST /api/v1/backups` (optional `password` for AES-256-GCM encryption), `GET /api/v1/backups/:id/download` (admin + re-auth).
+- **CLI**:
+  ```sh
+  pnpm --filter @kost/api cli:backup --out /backups/manual.sqlite --password "<pass>"
+  ```
+- Uses SQLite `VACUUM INTO` for transactionally consistent WAL-safe snapshots with SHA-256 verification.
+
+### Restore (UI/API or CLI)
+- **API**: `POST /api/v1/backups/restore` (admin + re-auth + `confirmRestore: true`). Automatically takes a `PRE_RESTORE` safety backup, enters maintenance mode, verifies `PRAGMA integrity_check`, revokes stale sessions, and automatically rolls back on any failure.
+- **CLI**:
+  ```sh
+  pnpm --filter @kost/api cli:restore --file /backups/manual.sqlite.kostenc --password "<pass>"
+  ```
+
+### Upgrade & Rollback
+1. Create a pre-migration backup (`POST /api/v1/backups` with `trigger: "PRE_MIGRATION"` or `cli:backup`).
+2. Stop the running container gracefully (`SIGTERM` triggers NestJS `enableShutdownHooks()` + Prisma `$disconnect()`).
+3. Start the new image — `docker-entrypoint.sh` runs `prisma migrate deploy` automatically before starting `node dist/main.js`.
+4. If an upgrade fails, restore the pre-migration backup and restart the previous image tag.
+
+## 5. PostgreSQL Migration Path
+
+The Prisma schema (`apps/api/prisma/schema.prisma`) uses portable relational primitives (`String` UUIDs, `BigInt` minor units, `DateTime` UTC timestamps, standard unique/FK indexes, zero SQLite-specific SQL in domain services). Migrating to PostgreSQL requires:
+1. Updating `datasource db { provider = "postgresql" }` in `schema.prisma`.
+2. Regenerating Prisma migrations for PostgreSQL.
+3. Replacing `VACUUM INTO` in `DataManagementService` with `pg_dump` / `pg_restore`.

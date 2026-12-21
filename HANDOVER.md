@@ -78,10 +78,20 @@ Category charts now navigate to Month → Expenses with exact category-ID filter
 
 ## Read next
 
+- [Backend implementation tracker & readiness docs](docs/backend/README.md) — complete WP-00–WP-14 backend implementation status, OpenAPI contract, security threat model, and deferred integration plan
 - [Frontend handoff and acceptance evidence](docs/development/frontend-handoff.md) — exact scope, known gaps and AI instructions
 - [Implementation plan](docs/development/implementation-plan.md)
 - [Business rules](docs/requirements/business-rules.md)
 - [Decision register](docs/requirements/decision-register.md)
 - [AGENTS.md](AGENTS.md)
 
-Do not import the source Excel or previous codebases. WP-07 backend foundation may now begin in parallel; track remaining frontend acceptance gaps and obtain approval before switching the frontend to the real API. Production backend, authenticating sessions, permissions, encryption, testing, official Docker images and releases are not part of this demo.
+## Production backend implementation (isolated alongside mock frontend)
+
+A complete local production backend (`apps/api`, `@kost/api`) has been implemented on `v3.0.0` alongside the untouched frontend and mock backend:
+
+- **Strict isolation preserved**: zero files modified in `apps/web/**`, `packages/ui/**`, `packages/contracts/**`, `packages/domain/**`, or `packages/mock-api/**`. Existing frontend startup (`pnpm dev`), build (`pnpm build`), and mock defaults remain unchanged.
+- **Scope delivered**: NestJS modular monolith, 51-model Prisma SQLite schema + initial migration (`20261221120000_init`) with PostgreSQL portability, 122 REST endpoints / 149 OpenAPI 3.0 operations (`docs/backend/openapi.json`), setup wizard, local auth (`scrypt`), server sessions + CSRF, TOTP + single-use recovery codes, deny-by-default RBAC with explicit DENY precedence & private isolation + time-limited re-authenticated temporary admin access, pure `BigInt` + `decimal.js` financial domain engines, full income/expenses/templates/subscriptions/loans/refinancing/credit-cards/private-loans/payments/contributions/settlements/periods/dashboard/reports/forecast/search/audit/notifications/jobs/backup-restore workflows, operator CLI tools, and isolated Docker/Portainer configs (`apps/api/Dockerfile`, `deploy/`).
+- **Commands**: `pnpm api:typecheck`, `pnpm api:build`, `pnpm api:test`, `pnpm api:db:migrate`, `pnpm api:db:seed`, `pnpm api:dev`, `pnpm --filter @kost/api openapi:generate`.
+- **Status distinction**: Backend implementation complete & backend integration ready. Frontend cutover has NOT been performed, Docker container build/runtime smoke requires a host with Docker CLI installed, and `BR-OPEN-01`..`BR-OPEN-07` policy sign-offs remain documented for owner review. No remote push or merge was performed.
+
+Do not import the source Excel or previous codebases. Track remaining frontend acceptance gaps and obtain product-owner approval before switching the frontend from the mock transport to the real API.
