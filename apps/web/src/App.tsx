@@ -384,15 +384,58 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
   }, []);
   const [collapsed, setCollapsed] = useState(false);
   const [expanded, setExpanded] = useState<string[]>([]);
-  const [sidebarExpanded, setSidebarExpanded] = useState<string[]>(() => [
-    route.page,
-  ]);
+  const [sidebarExpanded, setSidebarExpanded] = useState<string[]>([]);
   useEffect(() => {
-    // A newly active destination is visible, but an explicit toggle may close it.
-    setSidebarExpanded((previous) =>
-      previous.includes(route.page) ? previous : [...previous, route.page],
-    );
-  }, [route.page]);
+    if (!sidebarExpanded.length) return;
+    const outside = (event: PointerEvent) => {
+      if (
+        !(event.target instanceof Element) ||
+        !event.target.closest(".sidebar .nav-chevron, .sidebar .subnav")
+      ) {
+        setSidebarExpanded([]);
+      }
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setSidebarExpanded([]);
+    };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [sidebarExpanded]);
+  useEffect(() => {
+    if (!expenseColumn) return;
+    const outside = (event: PointerEvent) => {
+      if (!document.querySelector(".expense-filter-popover")) return;
+      if (
+        !(event.target instanceof Element) ||
+        !event.target.closest(".expense-filter-popover, .expense-filter-button")
+      ) {
+        setExpenseColumn("");
+      }
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (
+        event.key === "Escape" &&
+        document.querySelector(".expense-filter-popover")
+      ) {
+        document
+          .querySelector<HTMLButtonElement>(
+            '.expense-filter-button[aria-expanded="true"]',
+          )
+          ?.focus();
+        setExpenseColumn("");
+      }
+    };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [expenseColumn]);
   const [notice, setNotice] = useState(false);
   const profile = data.people.find((p) => p.id === "emma");
   const isAdmin = profile?.role === "Administrator";
@@ -443,6 +486,8 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
     location.hash = "/" + p + (s ? "/" + s : "");
     setRoute({ page: p, tab: s });
     setMore(false);
+    setExpanded([]);
+    setSidebarExpanded([]);
     setNewOpen(false);
     setQuery("");
     setFilter("all");
@@ -455,7 +500,12 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
     window.scrollTo(0, 0);
   };
   useEffect(() => {
-    const listener = () => setRoute(getRoute());
+    const listener = () => {
+      setRoute(getRoute());
+      setSidebarExpanded([]);
+      setExpanded([]);
+      setExpenseColumn("");
+    };
     window.addEventListener("hashchange", listener);
     return () => window.removeEventListener("hashchange", listener);
   }, []);
@@ -1723,6 +1773,87 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
         />
       </Field>
     );
+    const closeColumnFilter = () => {
+      document
+        .querySelector<HTMLButtonElement>(
+          '.expense-filter-button[aria-expanded="true"]',
+        )
+        ?.focus();
+      setExpenseColumn("");
+    };
+    const filterOptions = (
+      options: { value: string; label: string }[],
+      value: string,
+      update: (value: string) => void,
+    ) => (
+      <div className="expense-filter-options">
+        {options.map((option) => (
+          <button
+            type="button"
+            key={option.value}
+            aria-pressed={option.value === value}
+            onClick={() => {
+              update(option.value);
+              closeColumnFilter();
+            }}
+          >
+            <span>{option.label}</span>
+            {option.value === value && <Check size={14} aria-hidden="true" />}
+          </button>
+        ))}
+      </div>
+    );
+    const columnFilter = (key: ExpenseSortKey, label: string) => (
+      <div
+        className="expense-filter-popover"
+        role="group"
+        aria-label={t("Filtrer etter", "Filter by") + " " + label}
+      >
+        {key === "status" ? (
+          filterOptions(statusOptions, filter, setFilter)
+        ) : key === "name" ? (
+          filterOptions(
+            [
+              { value: "", label: t("Alle leverandører", "All vendors") },
+              ...data.vendors.map((v) => ({ value: v.id, label: v.name })),
+            ],
+            expenseFilters.vendor,
+            (value) => changeFilter("vendor", value),
+          )
+        ) : (
+          <>
+            {key === "due" ? (
+              <>
+                {filterField("from", t("Fra dato", "From date"), true)}
+                {filterField("to", t("Til dato", "To date"), true)}
+              </>
+            ) : (
+              <>
+                {filterField("min", t("Minste beløp", "Minimum amount"))}
+                {filterField("max", t("Største beløp", "Maximum amount"))}
+              </>
+            )}
+            <div className="expense-filter-actions">
+              <Button
+                tone="ghost"
+                onClick={() =>
+                  setExpenseFilters((old) =>
+                    key === "due"
+                      ? { ...old, from: "", to: "" }
+                      : { ...old, min: "", max: "" },
+                  )
+                }
+              >
+                {t("Nullstill", "Clear")}
+              </Button>
+              <Button tone="primary" onClick={closeColumnFilter}>
+                {t("Ferdig", "Done")}
+              </Button>
+            </div>
+          </>
+        )}
+      </div>
+    );
     return (
       <Card className="compact-card expense-register-card">
         <ExpenseRegisterLayout>
@@ -1836,28 +1967,31 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
                           {label}
                           <SortIcon size={12} aria-hidden="true" />
                         </button>
-                        <button
-                          type="button"
-                          className={
-                            "expense-filter-button" +
-                            (active(key) ? " filtered" : "")
-                          }
-                          aria-label={
-                            t("Filtrer etter", "Filter by") + " " + label
-                          }
-                          aria-expanded={expenseColumn === key}
-                          onClick={() =>
-                            setExpenseColumn(expenseColumn === key ? "" : key)
-                          }
-                        >
-                          <Filter size={13} aria-hidden="true" />
-                        </button>
+                        <div className="expense-filter-anchor">
+                          <button
+                            type="button"
+                            className={
+                              "expense-filter-button" +
+                              (active(key) ? " filtered" : "")
+                            }
+                            aria-label={
+                              t("Filtrer etter", "Filter by") + " " + label
+                            }
+                            aria-expanded={expenseColumn === key}
+                            onClick={() =>
+                              setExpenseColumn(expenseColumn === key ? "" : key)
+                            }
+                          >
+                            <Filter size={13} aria-hidden="true" />
+                          </button>
+                          {expenseColumn === key && columnFilter(key, label)}
+                        </div>
                       </div>
                     );
                   })}
                 </div>
               )}
-              {expenseColumn && (
+              {!showColumns && expenseColumn && (
                 <div className="expense-filter-panel">
                   {expenseColumn === "name" && (
                     <Field label={t("Leverandør", "Vendor")}>
@@ -3381,6 +3515,10 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
             <Select
               label={t("Tidssone", "Time zone")}
               value={data.systemSettings.timeZone}
+              search={{
+                placeholder: t("Søk tidssone…", "Search time zone…"),
+                emptyLabel: t("Ingen tidssoner funnet", "No time zones found"),
+              }}
               onChange={(timeZone) => systemPrefs({ timeZone })}
               options={Array.from(
                 new Set([...timeZones, data.systemSettings.timeZone]),
@@ -3520,7 +3658,7 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
     const active = route.page === n.id;
     const label = t(n.nb, n.en);
     const menuTabs = tabsFor(n);
-    const hasTabs = menuTabs.length > 0;
+    const hasTabs = menuTabs.length > 1;
     const submenuOpen = hasTabs && !collapsed && sidebarExpanded.includes(n.id);
     const submenuId = `sidebar-subnav-${n.id}`;
     return (
@@ -3545,14 +3683,7 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
             style={{ gridColumn: 1, gridRow: 1, minWidth: 0 }}
             aria-label={label}
             title={collapsed ? label : undefined}
-            onClick={() => {
-              if (hasTabs) {
-                setSidebarExpanded((previous) =>
-                  previous.includes(n.id) ? previous : [...previous, n.id],
-                );
-              }
-              navigate(n.id);
-            }}
+            onClick={() => navigate(n.id)}
           >
             <n.icon size={20} />
             <span>{label}</span>
@@ -3584,9 +3715,7 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
               aria-controls={submenuOpen ? submenuId : undefined}
               onClick={() =>
                 setSidebarExpanded((previous) =>
-                  previous.includes(n.id)
-                    ? previous.filter((id) => id !== n.id)
-                    : [...previous, n.id],
+                  previous.includes(n.id) ? [] : [n.id],
                 )
               }
             >
@@ -3722,7 +3851,10 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
                 ? t("Utvid meny", "Expand menu")
                 : t("Minimer meny", "Collapse menu")
             }
-            onClick={() => setCollapsed(!collapsed)}
+            onClick={() => {
+              setSidebarExpanded([]);
+              setCollapsed(!collapsed);
+            }}
           >
             {collapsed ? (
               <PanelLeftOpen size={18} />
@@ -3887,7 +4019,7 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
               tab === "loans" &&
               newButton(t("Nytt lån", "New loan"), () => editLoan())}
           </div>
-          {pageTabs.length > 0 &&
+          {pageTabs.length > 1 &&
             (route.page !== "settings" || canAccessSettings) && (
               <Tabs
                 items={pageTabs.map(([id, nb, eng, icon]) => ({
@@ -3953,33 +4085,40 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
         })}
       </nav>
       {more && (
-        <Dialog title={t("Mer", "More")} onClose={() => setMore(false)}>
+        <Dialog
+          title={t("Mer", "More")}
+          onClose={() => {
+            setExpanded([]);
+            setMore(false);
+          }}
+        >
           {allowedNav
             .filter(
               (n) => !["home", "month", "expenses", "profile"].includes(n.id),
             )
             .map((n) => (
               <div key={n.id}>
-                <button
-                  className="more-row"
-                  onClick={() =>
-                    tabsFor(n).length
-                      ? setExpanded((old) =>
-                          old.includes(n.id)
-                            ? old.filter((x) => x !== n.id)
-                            : [...old, n.id],
-                        )
-                      : navigate(n.id)
-                  }
-                >
-                  <n.icon size={20} />
-                  <span>{en ? n.en : n.nb}</span>
-                  {tabsFor(n).length ? (
-                    <ChevronDown size={16} />
-                  ) : (
-                    <ChevronRight size={16} />
+                <div className="more-nav-row">
+                  <button className="more-row" onClick={() => navigate(n.id)}>
+                    <n.icon size={20} />
+                    <span>{t(n.nb, n.en)}</span>
+                  </button>
+                  {tabsFor(n).length > 1 && (
+                    <button
+                      type="button"
+                      className="more-toggle"
+                      aria-label={
+                        t("Undermeny for ", "Submenu for ") + t(n.nb, n.en)
+                      }
+                      aria-expanded={expanded.includes(n.id)}
+                      onClick={() =>
+                        setExpanded((old) => (old.includes(n.id) ? [] : [n.id]))
+                      }
+                    >
+                      <ChevronRight size={16} />
+                    </button>
                   )}
-                </button>
+                </div>
                 {expanded.includes(n.id) &&
                   tabsFor(n).map(([id, nb, eng, I]) => (
                     <button

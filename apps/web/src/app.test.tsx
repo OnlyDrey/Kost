@@ -204,55 +204,49 @@ describe("frontend shell", () => {
       expect(screen.getByRole("heading", { name })).toBeTruthy();
     }
   });
-  it("toggles desktop submenus independently of navigation and preserves the active tab", () => {
+  it("opens desktop submenus only explicitly, one at a time, and resets on navigation", () => {
     location.hash = "#/month/contributions";
     render(<App />);
     const sidebar = within(document.querySelector(".sidebar") as HTMLElement);
-    const closeMonth = sidebar.getByRole("button", {
-      name: "Lukk undermeny for Måned",
-    });
-    expect(closeMonth.getAttribute("aria-expanded")).toBe("true");
-    fireEvent.click(closeMonth);
-    expect(location.hash).toBe("#/month/contributions");
-    expect(document.getElementById("sidebar-subnav-month")).toBeNull();
-    const openMonth = sidebar.getByRole("button", {
-      name: "Åpne undermeny for Måned",
-    });
-    expect(openMonth.getAttribute("aria-expanded")).toBe("false");
-    fireEvent.click(openMonth);
+    expect(document.querySelector(".sidebar .subnav")).toBeNull();
+    expect(
+      sidebar.queryByRole("button", { name: /undermeny for Oppgjør/ }),
+    ).toBeNull();
+    expect(
+      sidebar.queryByRole("button", { name: /undermeny for Lønn$/ }),
+    ).toBeNull();
+    fireEvent.click(
+      sidebar.getByRole("button", { name: "Åpne undermeny for Måned" }),
+    );
     const month = within(document.getElementById("sidebar-subnav-month")!);
     expect(
       month
         .getByRole("button", { name: "Innbetalinger" })
         .getAttribute("aria-current"),
     ).toBe("page");
+    expect(location.hash).toBe("#/month/contributions");
     fireEvent.click(
       sidebar.getByRole("button", { name: "Åpne undermeny for Utgifter" }),
     );
-    expect(location.hash).toBe("#/month/contributions");
-    const expenseMenu = within(
-      document.getElementById("sidebar-subnav-expenses")!,
+    expect(document.getElementById("sidebar-subnav-month")).toBeNull();
+    fireEvent.click(
+      within(document.getElementById("sidebar-subnav-expenses")!).getByRole(
+        "button",
+        { name: "Faste utgifter" },
+      ),
     );
-    const recurring = expenseMenu.getByRole("button", {
-      name: "Faste utgifter",
-    });
-    expect(recurring.getAttribute("aria-current")).toBeNull();
-    fireEvent.click(recurring);
     expect(location.hash).toBe("#/expenses/templates");
-    expect(recurring.getAttribute("aria-current")).toBe("page");
-    expect(
-      month
-        .getByRole("button", { name: "Innbetalinger" })
-        .getAttribute("aria-current"),
-    ).toBeNull();
-    fireEvent.click(sidebar.getByRole("button", { name: "Minimer meny" }));
-    expect(sidebar.queryByRole("button", { name: /undermeny for/ })).toBeNull();
-    fireEvent.click(sidebar.getByRole("button", { name: "Utvid meny" }));
-    expect(
-      sidebar.getByRole("button", { name: "Lukk undermeny for Utgifter" }),
-    ).toBeTruthy();
+    expect(document.querySelector(".sidebar .subnav")).toBeNull();
+    fireEvent.click(
+      sidebar.getByRole("button", { name: "Åpne undermeny for Måned" }),
+    );
+    fireEvent.pointerDown(document.querySelector("main")!);
+    expect(document.querySelector(".sidebar .subnav")).toBeNull();
     fireEvent.click(sidebar.getByRole("button", { name: "Måned" }));
     expect(location.hash).toBe("#/month");
+    expect(document.querySelector(".sidebar .subnav")).toBeNull();
+    fireEvent.click(sidebar.getByRole("button", { name: "Oppgjør" }));
+    expect(document.querySelector("main .tabs")).toBeNull();
   });
   it("places the desktop quick action outside the sidebar", () => {
     render(<App />);
@@ -778,6 +772,15 @@ describe("expense register columns and centralized preferences", () => {
       fireEvent.click(
         screen.getByRole("button", { name: "Filtrer etter Beløp" }),
       );
+      fireEvent.keyDown(screen.getByRole("textbox", { name: "Minste beløp" }), {
+        key: "Escape",
+      });
+      expect(
+        screen.queryByRole("textbox", { name: "Minste beløp" }),
+      ).toBeNull();
+      fireEvent.click(
+        screen.getByRole("button", { name: "Filtrer etter Beløp" }),
+      );
       fireEvent.change(screen.getByRole("textbox", { name: "Minste beløp" }), {
         target: { value: "600" },
       });
@@ -802,7 +805,15 @@ describe("expense register columns and centralized preferences", () => {
       fireEvent.click(
         screen.getByRole("button", { name: "Filtrer etter Status" }),
       );
-      selectOption("Statusfilter", "paid");
+      const popover = screen.getByRole("group", {
+        name: "Filtrer etter Status",
+      });
+      expect(popover.closest(".expense-column-status")).toBeTruthy();
+      expect(document.querySelector(".expense-filter-panel")).toBeNull();
+      fireEvent.click(within(popover).getByRole("button", { name: "Betalt" }));
+      expect(
+        screen.queryByRole("group", { name: "Filtrer etter Status" }),
+      ).toBeNull();
       expect(names()).toHaveLength(5);
       fireEvent.click(
         screen.getByRole("button", { name: "Sorter etter Forfall" }),
@@ -907,7 +918,18 @@ describe("expense register columns and centralized preferences", () => {
     const api = createMockApi();
     location.hash = "#/settings/system";
     render(<App api={api} />);
-    selectOption("Tidssone", "UTC");
+    fireEvent.click(screen.getByRole("combobox", { name: "Tidssone" }));
+    const search = screen.getByRole("textbox", { name: "Søk tidssone…" });
+    fireEvent.change(search, { target: { value: "not-a-time-zone" } });
+    expect(screen.queryAllByRole("option")).toHaveLength(0);
+    expect(screen.getByText("Ingen tidssoner funnet")).toBeTruthy();
+    fireEvent.change(search, { target: { value: "UTC" } });
+    expect(
+      within(screen.getByRole("listbox", { name: "Tidssone" })).getAllByRole(
+        "option",
+      ),
+    ).toHaveLength(1);
+    fireEvent.keyDown(search, { key: "Enter" });
     selectOption("Valutasymbol", "€");
     expect(api.read().systemSettings).toEqual({
       timeZone: "UTC",

@@ -217,3 +217,77 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Desktop column filters float next to the actual filter control. */
+.expense-filter-anchor {
+  position: relative;
+  flex: none;
+}
+.expense-filter-popover {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 4px);
+  left: 0;
+  width: 220px;
+  padding: 8px;
+  display: grid;
+  gap: 8px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  box-shadow: var(--shadow);
+  font-size: 13px;
+}
+.expense-column-status .expense-filter-popover,
+.expense-column-amount .expense-filter-popover {
+  left: auto;
+  right: 0;
+}
+.expense-filter-options {
+  max-height: 240px;
+  overflow-y: auto;
+  display: grid;
+  gap: 2px;
+}
+.expense-filter-options button {
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  padding: 8px;
+  text-align: left;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+.expense-filter-options button:hover,
+.expense-filter-options button[aria-pressed="true"] {
+  background: var(--surface-muted);
+  color: var(--accent-ink);
+}
+.expense-filter-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.more-nav-row {
+  display: flex;
+  border-bottom: 1px solid var(--line);
+}
+.more-nav-row > .more-row {
+  flex: 1;
+  border: 0;
+}
+.more-toggle {
+  flex: none;
+  width: 44px;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  border: 0;
+  color: var(--muted);
+}
+.more-toggle[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}

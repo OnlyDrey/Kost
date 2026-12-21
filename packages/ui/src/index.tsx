@@ -79,17 +79,32 @@ export function Select({
   onChange,
   label,
   className,
+  search,
 }: {
   value: string;
   options: { value: string; label: string }[];
   onChange: (value: string) => void;
   label: string;
   className?: string;
+  search?: { placeholder: string; emptyLabel: string };
 }) {
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
+  const normalize = (value: string) =>
+    value.toLocaleLowerCase().replaceAll("_", " ");
+  const filtered =
+    open && search && query.trim()
+      ? options.filter(
+          (option) =>
+            normalize(option.label).includes(normalize(query.trim())) ||
+            normalize(option.value).includes(normalize(query.trim())),
+        )
+      : options;
   const selected = options.findIndex((option) => option.value === value);
   const [active, setActive] = useState(Math.max(0, selected));
   const [position, setPosition] = useState({
@@ -103,7 +118,7 @@ export function Select({
     if (!rect) return;
     const below = window.innerHeight - rect.bottom - 10;
     const above = rect.top - 10;
-    const desired = Math.min(280, options.length * 40 + 12);
+    const desired = Math.min(280, options.length * 40 + 12 + (search ? 48 : 0));
     const upward = below < desired && above > below;
     const maxHeight = Math.max(0, Math.min(desired, upward ? above : below));
     const width = Math.min(window.innerWidth - 16, Math.max(rect.width, 122));
@@ -115,12 +130,14 @@ export function Select({
     });
   };
   const show = () => {
+    setQuery("");
     setActive(Math.max(0, selected));
     place();
     setOpen(true);
   };
   const choose = (index: number) => {
-    if (options[index]) onChange(options[index].value);
+    if (!filtered[index]) return;
+    onChange(filtered[index].value);
     setOpen(false);
     trigger.current?.focus({ preventScroll: true });
   };
@@ -149,7 +166,8 @@ export function Select({
   }, [open]);
   useEffect(() => {
     if (!open || !panel.current) return;
-    const list = panel.current;
+    const list = listRef.current;
+    if (!list) return;
     const option = list.querySelector<HTMLElement>('[data-active="true"]');
     if (!option) return;
     const bounds = list.getBoundingClientRect();
@@ -157,7 +175,10 @@ export function Select({
     if (item.top < bounds.top) list.scrollTop -= bounds.top - item.top;
     else if (item.bottom > bounds.bottom)
       list.scrollTop += item.bottom - bounds.bottom;
-  }, [open, active]);
+  }, [open, active, query]);
+  useEffect(() => {
+    if (open) searchRef.current?.focus({ preventScroll: true });
+  }, [open]);
   return (
     <>
       <button
@@ -168,7 +189,7 @@ export function Select({
         aria-expanded={open}
         aria-controls={id}
         aria-activedescendant={
-          open && options[active] ? id + "-" + active : undefined
+          open && filtered[active] ? id + "-" + active : undefined
         }
         className={cn("select-control", className)}
         data-value={value}
@@ -190,11 +211,11 @@ export function Select({
                 key === "Home"
                   ? 0
                   : key === "End"
-                    ? Math.max(0, options.length - 1)
+                    ? Math.max(0, filtered.length - 1)
                     : Math.max(
                         0,
                         Math.min(
-                          options.length - 1,
+                          filtered.length - 1,
                           index + (key === "ArrowDown" ? 1 : -1),
                         ),
                       ),
@@ -209,7 +230,7 @@ export function Select({
             !event.metaKey &&
             !event.altKey
           ) {
-            const index = options.findIndex((option) =>
+            const index = filtered.findIndex((option) =>
               option.label
                 .toLocaleLowerCase()
                 .startsWith(key.toLocaleLowerCase()),
@@ -227,32 +248,80 @@ export function Select({
       </button>
       {open &&
         createPortal(
-          <div
-            id={id}
-            ref={panel}
-            role="listbox"
-            aria-label={label}
-            className="select-popover"
-            style={position}
-          >
-            {options.map((option, index) => (
-              <div
-                key={option.value}
-                id={id + "-" + index}
-                role="option"
-                aria-selected={option.value === value}
-                data-value={option.value}
-                data-active={index === active}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => choose(index)}
-                className="select-option"
-              >
-                <span>{option.label}</span>
-                {option.value === value && (
-                  <Check size={16} aria-hidden="true" />
-                )}
+          <div ref={panel} className="select-popover" style={position}>
+            {search && (
+              <input
+                ref={searchRef}
+                className="input select-search"
+                aria-label={search.placeholder}
+                placeholder={search.placeholder}
+                aria-controls={id}
+                value={query}
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  setActive(0);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setOpen(false);
+                    trigger.current?.focus({ preventScroll: true });
+                  } else if (
+                    event.key === "ArrowDown" ||
+                    event.key === "ArrowUp"
+                  ) {
+                    event.preventDefault();
+                    setActive((index) =>
+                      Math.max(
+                        0,
+                        Math.min(
+                          filtered.length - 1,
+                          index + (event.key === "ArrowDown" ? 1 : -1),
+                        ),
+                      ),
+                    );
+                  } else if (event.key === "Enter") {
+                    event.preventDefault();
+                    choose(active);
+                  } else if (event.key === "Tab") {
+                    setOpen(false);
+                    trigger.current?.focus({ preventScroll: true });
+                  }
+                }}
+              />
+            )}
+            <div
+              ref={listRef}
+              id={id}
+              role="listbox"
+              aria-label={label}
+              className="select-options"
+            >
+              {filtered.map((option, index) => (
+                <div
+                  key={option.value}
+                  id={id + "-" + index}
+                  role="option"
+                  aria-selected={option.value === value}
+                  data-value={option.value}
+                  data-active={index === active}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => choose(index)}
+                  className="select-option"
+                >
+                  <span>{option.label}</span>
+                  {option.value === value && (
+                    <Check size={16} aria-hidden="true" />
+                  )}
+                </div>
+              ))}
+            </div>
+            {search && !filtered.length && (
+              <div role="status" className="select-empty">
+                {search.emptyLabel}
               </div>
-            ))}
+            )}
           </div>,
           trigger.current?.closest('[role="dialog"]') ?? document.body,
         )}
