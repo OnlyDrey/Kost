@@ -6,9 +6,11 @@ import {
   Calendar,
   Check,
   ChevronDown,
+  Copy,
   Eye,
   EyeOff,
   Globe,
+  HelpCircle,
   KeyRound,
   Lock,
   Monitor,
@@ -16,6 +18,7 @@ import {
   RefreshCw,
   Shield,
   Sun,
+  Terminal,
 } from "lucide-react";
 import { Button, Card, Field, Input, Select } from "@kost/ui";
 import { ApiError } from "../api/http-client";
@@ -419,6 +422,418 @@ function MaskedField({
   );
 }
 
+type ActivationMethod = "docker" | "portainer" | "windows";
+
+type ActivationErrorState =
+  | { kind: "none" }
+  | { kind: "incomplete" }
+  | { kind: "invalid"; remainingAttempts?: number }
+  | { kind: "expired" }
+  | { kind: "consumed" }
+  | { kind: "locked" }
+  | { kind: "rateLimited" }
+  | { kind: "alreadyInitialized" }
+  | { kind: "network" }
+  | { kind: "api"; message: string };
+
+const DEPLOYMENT_COMMANDS: Record<
+  ActivationMethod,
+  {
+    label: string;
+    command: string;
+    instructionNb: string;
+    instructionEn: string;
+  }
+> = {
+  docker: {
+    label: "Docker Compose",
+    command: "docker compose exec kost kost setup-code",
+    instructionNb: "Kjør fra mappen som inneholder Compose-filen:",
+    instructionEn: "Run from the directory containing the Compose file:",
+  },
+  portainer: {
+    label: "Portainer",
+    command: "kost setup-code",
+    instructionNb: "Åpne konsollen til Kost-containeren og kjør:",
+    instructionEn: "Open the console of the Kost container and run:",
+  },
+  windows: {
+    label: "Windows",
+    command: ".\\scripts\\kost-local.ps1 setup-code",
+    instructionNb: "Åpne PowerShell i Kost-mappen og kjør:",
+    instructionEn: "Open PowerShell in the Kost repository and run:",
+  },
+};
+
+export function ActivationScreen({
+  client,
+  status,
+  sessionExpiredNotice = false,
+  onActivated,
+  ...chrome
+}: AuthChromeProps & {
+  client: RealBackendClient;
+  status: SetupStatus;
+  sessionExpiredNotice?: boolean;
+  onActivated: () => void;
+}) {
+  const { t } = chrome;
+  const [digits, setDigits] = useState("");
+  const [focused, setFocused] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [method, setMethod] = useState<ActivationMethod>("docker");
+  const [copied, setCopied] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [errorState, setErrorState] = useState<ActivationErrorState>({ kind: "none" });
+  const submittingRef = useRef(false);
+  const copyTimerRef = useRef<number | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const codeId = useId();
+  const helpPanelId = useId();
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  const updateDigits = (raw: string) => {
+    const clean = raw.replace(/[^\d]/g, "").slice(0, 6);
+    setDigits(clean);
+    if (errorState.kind !== "none") setErrorState({ kind: "none" });
+  };
+
+  const handleCopyCommand = async () => {
+    const cmd = DEPLOYMENT_COMMANDS[method].command;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        await navigator.clipboard.writeText(cmd);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = cmd;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
+      setCopied(true);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (submittingRef.current || busy) return;
+    if (digits.length !== 6) {
+      setErrorState({ kind: "incomplete" });
+      inputRef.current?.focus();
+      return;
+    }
+
+    submittingRef.current = true;
+    setBusy(true);
+    setErrorState({ kind: "none" });
+    try {
+      await client.activateSetup(digits);
+      onActivated();
+    } catch (err) {
+      if (err instanceof ApiError) {
+        if (err.code === "ACTIVATION_CODE_EXPIRED") {
+          setErrorState({ kind: "expired" });
+        } else if (err.code === "ACTIVATION_CODE_CONSUMED") {
+          setErrorState({ kind: "consumed" });
+        } else if (err.code === "ACTIVATION_CODE_LOCKED") {
+          setErrorState({ kind: "locked" });
+        } else if (err.code === "ALREADY_INITIALIZED") {
+          setErrorState({ kind: "alreadyInitialized" });
+        } else if (err.status === 429 || err.code === "RATE_LIMITED") {
+          setErrorState({ kind: "rateLimited" });
+        } else if (err.isNetworkError) {
+          setErrorState({ kind: "network" });
+        } else if (err.code === "ACTIVATION_CODE_INVALID") {
+          const remaining =
+            typeof err.details?.remainingAttempts === "number"
+              ? err.details.remainingAttempts
+              : undefined;
+          setErrorState({ kind: "invalid", remainingAttempts: remaining });
+        } else {
+          setErrorState({ kind: "api", message: err.message });
+        }
+      } else {
+        setErrorState({
+          kind: "api",
+          message: t("Kunne ikke aktivere installasjonen.", "Could not activate installation."),
+        });
+      }
+    } finally {
+      submittingRef.current = false;
+      setBusy(false);
+    }
+  };
+
+  const renderedError =
+    errorState.kind === "incomplete"
+      ? t("Skriv inn alle 6 sifrene i aktiveringskoden.", "Enter all 6 digits of the activation code.")
+      : errorState.kind === "invalid"
+        ? errorState.remainingAttempts !== undefined
+          ? t(
+              `Ugyldig aktiveringskode. Kontroller de 6 sifrene og prøv igjen (${errorState.remainingAttempts} forsøk igjen).`,
+              `Invalid activation code. Check the 6 digits and try again (${errorState.remainingAttempts} attempts remaining).`,
+            )
+          : t(
+              "Ugyldig aktiveringskode. Generer en ny kode eller kontroller de 6 sifrene og prøv igjen.",
+              "Invalid activation code. Generate a new code or check the 6 digits and try again.",
+            )
+        : errorState.kind === "expired"
+          ? t(
+              "Aktiveringskoden har utløpt. Generer en ny kode for å fortsette.",
+              "This activation code has expired. Generate a new code to continue.",
+            )
+          : errorState.kind === "consumed"
+            ? t(
+                "Aktiveringskoden er allerede brukt. Generer en ny kode hvis oppsettet ikke er fullført.",
+                "This activation code has already been used. Generate a new code if setup is not complete.",
+              )
+            : errorState.kind === "locked"
+              ? t(
+                  "For mange feilede forsøk på denne aktiveringskoden. Generer en ny kode for å fortsette.",
+                  "Too many failed attempts for this activation code. Generate a new code to continue.",
+                )
+              : errorState.kind === "rateLimited"
+                ? t(
+                    "For mange forsøk på kort tid. Vent et øyeblikk og prøv igjen.",
+                    "Too many requests in a short time. Wait a moment and try again.",
+                  )
+                : errorState.kind === "alreadyInitialized"
+                  ? t(
+                      "Denne Kost-installasjonen er allerede aktivert. Last siden på nytt for å logge inn.",
+                      "This Kost installation is already initialized. Reload the page to sign in.",
+                    )
+                  : errorState.kind === "network"
+                    ? t(
+                        "Kan ikke nå Kost-serveren. Kontroller at backend kjører og prøv igjen.",
+                        "Cannot reach the Kost server. Check that the backend is running and try again.",
+                      )
+                    : errorState.kind === "api"
+                      ? errorState.message
+                      : "";
+
+  const activeMethod = DEPLOYMENT_COMMANDS[method];
+  const activeSlotIndex = Math.min(digits.length, 5);
+
+  return (
+    <AuthShell
+      {...chrome}
+      version={status.version ?? chrome.version ?? DEFAULT_VERSION}
+      title={t("Velkommen til Kost", "Welcome to Kost")}
+      subtitle={t(
+        "Aktiver installasjonen for å opprette husholdningen din.",
+        "Activate your installation to create your household.",
+      )}
+    >
+      {sessionExpiredNotice && errorState.kind === "none" && (
+        <div className="auth-alert is-info" role="status">
+          <AlertTriangle size={16} aria-hidden="true" />
+          <span>
+            {t(
+              "Aktiveringsøkten utløp før oppsettet ble fullført. Generer en ny aktiveringskode for å fortsette.",
+              "Your activation session expired before setup was completed. Generate a new activation code to continue.",
+            )}
+          </span>
+        </div>
+      )}
+
+      <form className="auth-form" onSubmit={handleSubmit} noValidate>
+        <div className="auth-field">
+          <label className="auth-field-label" htmlFor={codeId}>
+            {t("Aktiveringskode", "Activation code")}
+          </label>
+          <div
+            className={`activation-code-group${focused ? " is-focused" : ""}${
+              errorState.kind !== "none" ? " is-invalid" : ""
+            }`}
+            onClick={() => inputRef.current?.focus()}
+          >
+            <input
+              ref={inputRef}
+              id={codeId}
+              type="text"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              autoComplete="one-time-code"
+              autoCapitalize="none"
+              spellCheck={false}
+              maxLength={7}
+              value={digits}
+              onFocus={() => setFocused(true)}
+              onBlur={() => setFocused(false)}
+              onChange={(e) => updateDigits(e.target.value)}
+              onPaste={(e) => {
+                const pasted = e.clipboardData.getData("text");
+                if (pasted) {
+                  e.preventDefault();
+                  updateDigits(pasted);
+                }
+              }}
+              aria-invalid={errorState.kind !== "none"}
+              className="activation-code-input"
+            />
+            <div className="activation-code-slots" aria-hidden="true">
+              <div className="activation-slot-triplet">
+                {[0, 1, 2].map((idx) => (
+                  <span
+                    key={idx}
+                    className={`activation-slot${
+                      focused && activeSlotIndex === idx ? " is-current" : ""
+                    }${digits[idx] ? " is-filled" : ""}`}
+                  >
+                    {digits[idx] ?? ""}
+                  </span>
+                ))}
+              </div>
+              <span className="activation-slot-sep" />
+              <div className="activation-slot-triplet">
+                {[3, 4, 5].map((idx) => (
+                  <span
+                    key={idx}
+                    className={`activation-slot${
+                      focused && activeSlotIndex === idx ? " is-current" : ""
+                    }${digits[idx] ? " is-filled" : ""}`}
+                  >
+                    {digits[idx] ?? ""}
+                  </span>
+                ))}
+              </div>
+            </div>
+          </div>
+          <p className="auth-field-help">
+            {t(
+              "Skriv inn den 6-sifrede engangskoden generert på serveren.",
+              "Enter the 6-digit one-time code generated on your server.",
+            )}
+          </p>
+        </div>
+
+        {renderedError && (
+          <div className="auth-alert" role="alert">
+            <Shield size={16} aria-hidden="true" />
+            <span>{renderedError}</span>
+          </div>
+        )}
+
+        <Button
+          tone="primary"
+          type="submit"
+          disabled={busy}
+          className="auth-submit-btn"
+        >
+          <KeyRound size={16} aria-hidden="true" />
+          {busy
+            ? t("Aktiverer…", "Activating…")
+            : t("Aktiver Kost", "Activate Kost")}
+        </Button>
+      </form>
+
+      <div className="activation-help">
+        <button
+          type="button"
+          className="activation-help-toggle"
+          aria-expanded={helpOpen}
+          aria-controls={helpPanelId}
+          onClick={() => setHelpOpen((v) => !v)}
+        >
+          <span className="activation-help-title">
+            <HelpCircle size={16} aria-hidden="true" />
+            <span>
+              {t(
+                "Hvordan får jeg en aktiveringskode?",
+                "How do I get an activation code?",
+              )}
+            </span>
+          </span>
+          <ChevronDown
+            size={16}
+            aria-hidden="true"
+            className={`activation-help-chevron${helpOpen ? " is-open" : ""}`}
+          />
+        </button>
+
+        {helpOpen && (
+          <div id={helpPanelId} className="activation-help-panel">
+            <div
+              className="activation-method-tabs"
+              role="tablist"
+              aria-label={t("Installasjonsmetode", "Installation method")}
+            >
+              {(["docker", "portainer", "windows"] as const).map((key) => (
+                <button
+                  key={key}
+                  type="button"
+                  role="tab"
+                  aria-selected={method === key}
+                  className={`activation-method-tab${method === key ? " is-active" : ""}`}
+                  onClick={() => {
+                    setMethod(key);
+                    setCopied(false);
+                  }}
+                >
+                  {DEPLOYMENT_COMMANDS[key].label}
+                </button>
+              ))}
+            </div>
+
+            <div className="activation-method-body" role="tabpanel">
+              <p className="auth-field-help">
+                {t(activeMethod.instructionNb, activeMethod.instructionEn)}
+              </p>
+              <div className="activation-cmd-box">
+                <div className="activation-cmd-code">
+                  <Terminal size={14} aria-hidden="true" />
+                  <code>{activeMethod.command}</code>
+                </div>
+                <button
+                  type="button"
+                  className="activation-copy-btn"
+                  aria-label={
+                    copied
+                      ? t("Kommando kopiert", "Command copied")
+                      : t("Kopier kommando", "Copy command")
+                  }
+                  onClick={() => void handleCopyCommand()}
+                >
+                  {copied ? (
+                    <>
+                      <Check size={14} aria-hidden="true" />
+                      <span>{t("Kopiert", "Copied")}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy size={14} aria-hidden="true" />
+                      <span>{t("Kopier", "Copy")}</span>
+                    </>
+                  )}
+                </button>
+              </div>
+              <p className="activation-help-note">
+                {t(
+                  "Koden er midlertidig (gyldig i 15 minutter) og kan kun brukes én gang.",
+                  "The generated code is temporary (valid for 15 minutes) and single-use.",
+                )}
+              </p>
+            </div>
+          </div>
+        )}
+      </div>
+    </AuthShell>
+  );
+}
+
 type SetupFieldErrors = Partial<
   Record<
     "householdName" | "setupToken" | "adminDisplayName" | "adminUsername" | "adminEmail" | "adminPassword",
@@ -437,11 +852,13 @@ export function SetupScreen({
   client,
   status,
   onComplete,
+  onSessionExpired,
   ...chrome
 }: AuthChromeProps & {
   client: RealBackendClient;
   status: SetupStatus;
   onComplete: () => void;
+  onSessionExpired?: () => void;
 }) {
   const { lang, onChangeLang, theme, onChangeTheme, t } = chrome;
   const now = new Date();
@@ -600,6 +1017,13 @@ export function SetupScreen({
       }
       onComplete();
     } catch (err) {
+      if (
+        err instanceof ApiError &&
+        (err.code === "SETUP_SESSION_EXPIRED" || err.code === "SETUP_ACTIVATION_REQUIRED")
+      ) {
+        onSessionExpired?.();
+        return;
+      }
       if (err instanceof ApiError && err.code === "SETUP_TOKEN_INVALID") {
         setSubmitError({ kind: "invalidToken" });
       } else if (err instanceof ApiError && err.code === "ALREADY_INITIALIZED") {

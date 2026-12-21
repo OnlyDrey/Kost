@@ -34,19 +34,50 @@ The initial interactive frontend is available for WP-06 review. It uses fictiona
 
 The implementation is frontend-first: React/TypeScript/Vite, reusable UI components, a typed API boundary and fictional mock data. After review, build the NestJS/Prisma/SQLite backend separately and replace the mock transport. Do not use the prototype as a financial engine. See [HANDOVER.md](HANDOVER.md) before contributing.
 
-## Run the frontend demo
+## Quick start — First-run activation
 
-Requires Node.js 24 and pnpm (see the pinned version in `package.json`). For Windows, use a recent Node.js installation and Corepack or install the pinned pnpm version.
+Kost v3.0.0 uses a deployment-independent **interactive activation** lifecycle (`KOST_SETUP_MODE=interactive` by default). Ordinary installations do not need to edit `.env` files to retrieve a bootstrap token.
+
+### Docker Compose (primary production target)
+
+```bash
+# Set a 64-hex-char APP_ENCRYPTION_KEY in your environment, then start Kost:
+docker compose -f deploy/docker-compose.yml up -d
+
+# Generate a temporary, single-use 6-digit activation code (valid 15 minutes):
+docker compose -f deploy/docker-compose.yml exec kost kost setup-code
+```
+
+### Portainer
+
+Deploy [`deploy/portainer-stack.yml`](deploy/portainer-stack.yml), open the **kost** container console in Portainer, and run:
+
+```bash
+kost setup-code
+```
+
+### Windows PowerShell 5.1 (local development & testing)
+
+Requires Node.js 24 and pnpm (see the pinned version in `package.json`).
 
 ```powershell
 corepack enable
 pnpm install --frozen-lockfile
+.\scripts\kost-local.ps1 init-env
+.\scripts\kost-local.ps1 migrate
+.\scripts\kost-local.ps1 start
+.\scripts\kost-local.ps1 setup-code
+```
+
+Open `http://localhost:5173`, enter the 6-digit activation code, and complete the three-step onboarding wizard (Household → Administrator account → Preferences). For unattended automation, see **Advanced bootstrap mode** in [Backend integration, runtime & operations guide](docs/backend/integration-and-runtime-guide.md).
+
+## Run the isolated frontend demo (mock mode)
+
+```powershell
 pnpm dev
 ```
 
-Open http://localhost:5173. Use Settings → Data & system → Reset demo to return to the fictional starting values. Run `pnpm check` for the targeted local checks.
-
-**Do not enter real financial data.** See [WP-06 review and handoff](docs/development/frontend-handoff.md) for limitations and the next steps.
+Open http://localhost:5173 (or run `.\scripts\kost-local.ps1 start-mock`). Use Settings → Data & system → Reset demo to return to the fictional starting values. Run `pnpm check` for targeted frontend checks. **Do not enter real financial data in mock mode.**
 
 ## Start here
 

@@ -190,15 +190,16 @@ export function Select({
   useEffect(() => {
     if (!open) return;
     const outside = (event: PointerEvent) => {
-      const target = event.target as Node;
+      const target = event.target instanceof Node ? event.target : null;
       if (
-        !trigger.current?.contains(target) &&
-        !panel.current?.contains(target)
+        (!target || !trigger.current?.contains(target)) &&
+        (!target || !panel.current?.contains(target))
       )
         setOpen(false);
     };
     const moved = (event: Event) => {
-      if (!panel.current?.contains(event.target as Node)) setOpen(false);
+      const target = event.target instanceof Node ? event.target : null;
+      if (!target || !panel.current?.contains(target)) setOpen(false);
     };
     document.addEventListener("pointerdown", outside);
     window.addEventListener("resize", moved);

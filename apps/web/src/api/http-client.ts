@@ -49,6 +49,7 @@ function readCookie(name: string): string {
 
 export class HttpClient {
   private csrfToken = "";
+  private setupCsrfToken = "";
 
   constructor(private readonly baseUrl: string) {}
 
@@ -56,7 +57,19 @@ export class HttpClient {
     this.csrfToken = token;
   }
 
-  getCsrfToken(): string {
+  setSetupCsrfToken(token: string) {
+    this.setupCsrfToken = token;
+  }
+
+  getCsrfToken(path = ""): string {
+    if (path.startsWith("/setup")) {
+      return (
+        readCookie("kost_setup_csrf") ||
+        this.setupCsrfToken ||
+        readCookie("kost_csrf") ||
+        this.csrfToken
+      );
+    }
     return readCookie("kost_csrf") || this.csrfToken;
   }
 
@@ -78,7 +91,7 @@ export class HttpClient {
       headers["Content-Type"] = "application/json";
     }
     if (method !== "GET") {
-      const csrf = this.getCsrfToken();
+      const csrf = this.getCsrfToken(path);
       if (csrf) headers["X-CSRF-Token"] = csrf;
       if (options.idempotent) {
         headers["Idempotency-Key"] = randomIdempotencyKey();

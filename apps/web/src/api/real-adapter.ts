@@ -18,9 +18,19 @@ import type {
 } from "@kost/contracts";
 import { ApiError, HttpClient } from "./http-client";
 
+export type SetupLifecycleState =
+  | "INITIALIZED"
+  | "ACTIVATION_REQUIRED"
+  | "ACTIVATION_VERIFIED"
+  | "BOOTSTRAP_REQUIRED";
+
 export interface SetupStatus {
   initialized: boolean;
   version?: string;
+  setupMode?: "interactive" | "bootstrap";
+  state?: SetupLifecycleState;
+  activationVerified?: boolean;
+  setupSessionExpiresAt?: string;
   bootstrapTokenRequired?: boolean;
 }
 
@@ -203,6 +213,26 @@ export class RealBackendClient {
     return this.http.request<SetupStatus>("GET", "/setup/status");
   }
 
+  async activateSetup(
+    code: string,
+  ): Promise<{ activated: boolean; state: SetupLifecycleState; expiresAt: string; csrfToken: string }> {
+    const res = await this.http.request<{
+      activated: boolean;
+      state: SetupLifecycleState;
+      expiresAt: string;
+      csrfToken?: string;
+    }>("POST", "/setup/activate", {
+      body: { code },
+    });
+    if (res?.csrfToken) this.http.setSetupCsrfToken(res.csrfToken);
+    return {
+      activated: Boolean(res?.activated),
+      state: res?.state ?? "ACTIVATION_VERIFIED",
+      expiresAt: res?.expiresAt ?? "",
+      csrfToken: res?.csrfToken ?? "",
+    };
+  }
+
   async initializeSetup(
     payload: {
       householdName: string;
@@ -225,6 +255,7 @@ export class RealBackendClient {
         headers: setupToken ? { "X-Setup-Token": setupToken } : undefined,
       },
     );
+    this.http.setSetupCsrfToken("");
     if (res?.csrfToken) this.http.setCsrfToken(res.csrfToken);
     return { csrfToken: res?.csrfToken ?? "" };
   }

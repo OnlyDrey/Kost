@@ -67,6 +67,11 @@ function jsonResponse(body: unknown, status = 200) {
 function makeWorkspaceFetch(opts: {
   initialized?: boolean;
   authenticated?: boolean;
+  setupMode?: "interactive" | "bootstrap";
+  activationVerified?: boolean;
+  validActivationCode?: string;
+  activationErrorCode?: "ACTIVATION_CODE_EXPIRED" | "ACTIVATION_CODE_LOCKED" | "ACTIVATION_CODE_CONSUMED";
+  expireSetupSessionOnInit?: boolean;
   bootstrapTokenRequired?: boolean;
   rejectSetupToken?: boolean;
   setupDelayMs?: number;
@@ -74,21 +79,72 @@ function makeWorkspaceFetch(opts: {
 }) {
   let initialized = opts.initialized ?? false;
   let authenticated = opts.authenticated ?? false;
+  const setupMode = opts.setupMode ?? (opts.bootstrapTokenRequired ? "bootstrap" : "interactive");
+  let activationVerified = opts.activationVerified ?? (setupMode === "bootstrap");
   let initCalls = 0;
 
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.endsWith("/setup/status")) {
+      const state = initialized
+        ? "INITIALIZED"
+        : setupMode === "bootstrap"
+          ? "BOOTSTRAP_REQUIRED"
+          : activationVerified
+            ? "ACTIVATION_VERIFIED"
+            : "ACTIVATION_REQUIRED";
       return jsonResponse({
         initialized,
         version: "3.0.0-alpha.1",
-        bootstrapTokenRequired: opts.bootstrapTokenRequired ?? true,
+        setupMode,
+        state,
+        activationVerified,
+        bootstrapTokenRequired: !initialized && setupMode === "bootstrap",
+      });
+    }
+    if (url.endsWith("/setup/activate") && init?.method === "POST") {
+      const body = JSON.parse(String(init.body)) as { code: string };
+      if (opts.activationErrorCode) {
+        const status =
+          opts.activationErrorCode === "ACTIVATION_CODE_EXPIRED"
+            ? 410
+            : opts.activationErrorCode === "ACTIVATION_CODE_LOCKED"
+              ? 423
+              : 409;
+        return jsonResponse(
+          { code: opts.activationErrorCode, message: "Activation failed" },
+          status,
+        );
+      }
+      if (opts.validActivationCode && body.code !== opts.validActivationCode) {
+        return jsonResponse(
+          {
+            code: "ACTIVATION_CODE_INVALID",
+            message: "Invalid activation code",
+            details: { remainingAttempts: 4 },
+          },
+          400,
+        );
+      }
+      activationVerified = true;
+      return jsonResponse({
+        activated: true,
+        state: "ACTIVATION_VERIFIED",
+        expiresAt: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+        csrfToken: "csrf-setup-session",
       });
     }
     if (url.endsWith("/setup/initialize") && init?.method === "POST") {
       initCalls += 1;
       if (opts.setupDelayMs) {
         await new Promise((r) => setTimeout(r, opts.setupDelayMs));
+      }
+      if (opts.expireSetupSessionOnInit) {
+        activationVerified = false;
+        return jsonResponse(
+          { code: "SETUP_SESSION_EXPIRED", message: "Setup session expired" },
+          401,
+        );
       }
       const headers = (init.headers ?? {}) as Record<string, string>;
       const token = headers["X-Setup-Token"] ?? "";
@@ -447,6 +503,146 @@ describe("dual-mode real backend & redesigned auth/onboarding experience", () =>
     expect(progress.getAttribute("aria-valuemax")).toBe("3");
     const inputs = container.querySelectorAll("input.auth-input");
     expect(inputs.length).toBe(2);
+  });
+
+  it("drives interactive ActivationScreen with 6-digit paste, leading zeros, deployment help tabs, copy command, error states, and transition to interactive wizard without setup-key field", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+
+    const { fetchMock } = makeWorkspaceFetch({
+      initialized: false,
+      setupMode: "interactive",
+      activationVerified: false,
+      validActivationCode: "004812",
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<App mode="real" baseUrl="/api/v1" />);
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("heading", { name: "Velkommen til Kost" }),
+      ).toBeTruthy(),
+    );
+    expect(
+      screen.getByText("Aktiver installasjonen for å opprette husholdningen din."),
+    ).toBeTruthy();
+    expect(screen.queryByText(/\.env/)).toBeNull();
+    expect(screen.queryByText(/SETUP_BOOTSTRAP_TOKEN/)).toBeNull();
+
+    // Open deployment-specific help and verify Docker Compose (default), Portainer, Windows + Copy
+    fireEvent.click(
+      screen.getByRole("button", { name: /Hvordan får jeg en aktiveringskode/i }),
+    );
+    expect(
+      screen.getByText("docker compose exec kost kost setup-code"),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Kopier kommando" }));
+    expect(writeText).toHaveBeenCalledWith(
+      "docker compose exec kost kost setup-code",
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Portainer" }));
+    expect(screen.getByText("kost setup-code")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Windows" }));
+    expect(screen.getByText(".\\scripts\\kost-local.ps1 setup-code")).toBeTruthy();
+
+    // Test invalid code displays remaining attempts
+    const codeInput = screen.getByLabelText("Aktiveringskode") as HTMLInputElement;
+    fireEvent.change(codeInput, { target: { value: "999 999" } });
+    fireEvent.click(screen.getByRole("button", { name: "Aktiver Kost" }));
+    await waitFor(() =>
+      expect(screen.getByText(/4 forsøk igjen/)).toBeTruthy(),
+    );
+
+    // Switch language globally to English -> error re-translates cleanly
+    fireEvent.click(screen.getByRole("button", { name: /Velg språk/i }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /English/i }));
+    expect(screen.getByText(/4 attempts remaining/)).toBeTruthy();
+
+    // Paste valid leading-zero code with space -> preserves "004812" and transitions to 3-step wizard
+    fireEvent.change(screen.getByLabelText("Activation code"), {
+      target: { value: "004 812" },
+    });
+    expect((screen.getByLabelText("Activation code") as HTMLInputElement).value).toBe(
+      "004812",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Activate Kost" }));
+
+    await waitFor(() =>
+      expect(screen.getByText("Step 1 of 3")).toBeTruthy(),
+    );
+    // Setup key field MUST NOT appear in interactive wizard!
+    expect(screen.queryByLabelText("Setup key")).toBeNull();
+    expect(screen.queryByLabelText("Oppsettsnøkkel")).toBeNull();
+
+    // Activation code NEVER persisted to browser storage
+    expect(JSON.stringify(localStorage)).not.toContain("004812");
+    expect(JSON.stringify(sessionStorage)).not.toContain("004812");
+  });
+
+  it("handles expired activation code and returns to activation screen if setup session expires during wizard submission", async () => {
+    const { fetchMock: expiredFetch } = makeWorkspaceFetch({
+      initialized: false,
+      setupMode: "interactive",
+      activationVerified: false,
+      activationErrorCode: "ACTIVATION_CODE_EXPIRED",
+    });
+    vi.stubGlobal("fetch", expiredFetch);
+
+    render(<App mode="real" baseUrl="/api/v1" />);
+    await waitFor(() =>
+      expect(screen.getByLabelText("Aktiveringskode")).toBeTruthy(),
+    );
+    fireEvent.change(screen.getByLabelText("Aktiveringskode"), {
+      target: { value: "123456" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Aktiver Kost" }));
+    await waitFor(() =>
+      expect(screen.getByText(/Aktiveringskoden har utløpt/)).toBeTruthy(),
+    );
+
+    cleanup();
+
+    // Now test setup session expiration during Step 3 submit -> returns to ActivationScreen with clear notice
+    const { fetchMock: expSessionFetch } = makeWorkspaceFetch({
+      initialized: false,
+      setupMode: "interactive",
+      activationVerified: true,
+      expireSetupSessionOnInit: true,
+    });
+    vi.stubGlobal("fetch", expSessionFetch);
+
+    render(<App mode="real" baseUrl="/api/v1" />);
+    await waitFor(() =>
+      expect(screen.getByText("Steg 1 av 3")).toBeTruthy(),
+    );
+    fireEvent.change(screen.getByLabelText("Husholdningsnavn"), {
+      target: { value: "Solberg" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Fortsett" }));
+    fireEvent.change(screen.getByLabelText("Visningsnavn"), {
+      target: { value: "Nora" },
+    });
+    fireEvent.change(screen.getByLabelText("Brukernavn"), {
+      target: { value: "nora" },
+    });
+    fireEvent.change(screen.getByLabelText("Passord"), {
+      target: { value: "ValidPassphrase12345!" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Fortsett" }));
+    fireEvent.click(screen.getByRole("button", { name: "Fullfør oppsett" }));
+
+    await waitFor(() =>
+      expect(
+        screen.getByText(/Aktiveringsøkten utløp før oppsettet ble fullført/),
+      ).toBeTruthy(),
+    );
+    expect(screen.getByLabelText("Aktiveringskode")).toBeTruthy();
   });
 
   it("handles real-mode login, password visibility, 2FA TOTP paste, recovery code toggle, and sign-out cleanly", async () => {

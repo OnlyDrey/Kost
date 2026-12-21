@@ -1,32 +1,32 @@
-# Docker Static Audit & Reproducible Linux AMD64 Smoke Procedure (QA-09)
+# Docker Static Audit & Reproducible Linux AMD64 Smoke Procedure (QA-09 / Gate E)
 
-> **Validation Status:** **Static verification PASSED; live container build & runtime smoke test DEFERRED** because the Docker CLI (`docker`) is not installed on the local Windows development host. Per project integrity rules, Docker runtime validation is **NOT** claimed as passed until executed on a host with Docker installed.
+> **Validation Status:** **Static verification PASSED; live container build & runtime smoke test BLOCKED / DEFERRED** because the Docker CLI (`docker`) is not installed on the local Windows development host. Per project integrity rules, Docker runtime validation is **NOT** claimed as passed until executed on a host with Docker installed.
 
-## 1. Static Verification Audit (`QA-09`)
+## 1. Static Verification Audit
 
 Audited files:
 - `apps/api/Dockerfile`
 - `apps/api/docker-entrypoint.sh`
 - `.gitattributes`
-- `deploy/docker-compose.backend.yml`
-- `deploy/portainer-stack.backend.yml`
+- `deploy/docker-compose.yml` (integrated service `kost`)
+- `deploy/portainer-stack.yml` (integrated service `kost`)
 
 | Check | Result | Verification Evidence |
 |---|---|---|
-| Multi-stage build (`builder` → `runner`) | **Pass** | `node:24-bookworm-slim` for both stages; source TypeScript & build tools excluded from `runner`. |
-| Reproducible workspace install | **Pass** | Copies root `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, and workspace `package.json` manifests; runs `pnpm install --frozen-lockfile --filter @kost/api...`. |
-| Prisma Client & SQLite OpenSSL runtime compatibility | **Pass** | Installs `openssl` and `ca-certificates` in both `builder` and `runner`; runs `pnpm --filter @kost/api db:generate` before `build` and copies `apps/api/prisma` (schema + both migrations `20261221120000_init` and `20261221150000_pd_owner_decisions`). |
-| pnpm symlink resolution in `runner` | **Pass** | Both `/workspace/node_modules` → `/app/node_modules` and `/workspace/apps/api/node_modules` → `/app/apps/api/node_modules` preserve exact 4-level relative symlink depth for `.bin/prisma` and `@prisma/client`. |
-| Linux AMD64 platform target | **Pass** | `platform: linux/amd64` declared in `deploy/docker-compose.backend.yml`. |
+| Multi-stage integrated build (`builder` → `runner`) | **Pass** | `node:24-bookworm-slim` for both stages; builds `@kost/api` (`tsc -p tsconfig.build.json`) and `@kost/web` (`VITE_KOST_API_MODE=real`, `VITE_KOST_API_BASE_URL=/api/v1`) and serves `/app/public` directly from NestJS (`STATIC_WEB_DIR=/app/public`, no Vite dev server). |
+| Reproducible workspace install | **Pass** | Copies root `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `tsconfig.json`, and all workspace `package.json` manifests; runs `pnpm install --frozen-lockfile`. |
+| Prisma Client & SQLite OpenSSL runtime compatibility | **Pass** | Installs `openssl` and `ca-certificates` in both `builder` and `runner`; runs `pnpm --filter @kost/api db:generate` before `build` and copies `apps/api/prisma` (schema + all 3 additive migrations: `20261221120000_init`, `20261221150000_pd_owner_decisions`, `20261221223000_setup_activation`). |
+| Shared `/usr/local/bin/kost` CLI executable | **Pass** | Installed in `runner` with `chmod 0755` (`cd /app/apps/api && exec node /app/apps/api/dist/cli/kost.js "$@"`), executable by non-root `kost` user for `docker compose exec kost kost setup-code` and Portainer console `kost setup-code`. |
+| Interactive setup mode default | **Pass** | `ENV KOST_SETUP_MODE="interactive"` in `Dockerfile`, `KOST_SETUP_MODE: "${KOST_SETUP_MODE:-interactive}"` in both `deploy/docker-compose.yml` and `deploy/portainer-stack.yml`; never auto-generates activation codes at startup. |
+| Linux AMD64 platform target | **Pass** | `platform: linux/amd64` declared in `deploy/docker-compose.yml`. |
 | Non-root runtime execution | **Pass** | Creates system group/user `kost` (`uid=1001`, `gid=1001`), owns `/app`, `/data`, `/backups`, drops all Linux capabilities (`cap_drop: [ALL]`), enables `no-new-privileges:true`, switches to `USER kost`. |
-| Entrypoint LF endings & PID 1 signal handling | **Pass (Hardened via `DEF-013`)** | `.gitattributes` enforces `*.sh text eol=lf`, `Dockerfile` strips any `\r` via `sed -i 's/\r$//' /app/docker-entrypoint.sh`, and `exec node dist/main.js` ensures `SIGTERM`/`SIGINT` reach NestJS `enableShutdownHooks()`. |
-| Healthcheck configuration | **Pass (Hardened via `DEF-014`)** | Both `Dockerfile`, `docker-compose.backend.yml`, and `portainer-stack.backend.yml` probe `http://127.0.0.1:${PORT:-3001}/api/v1/health` using built-in Node 24 `fetch` (no `curl` attack surface needed). |
-| Persistent database & backup storage | **Pass** | Named volumes `kost_data:/data` and `kost_backups:/backups`; `DATABASE_URL="file:/data/kost.db"`, `UPLOAD_DIR="/data/uploads"`; zero data written inside ephemeral container layers. |
-| Frontend & mock isolation | **Pass** | Isolated compose/Portainer manifests under `deploy/`; does not replace or alter `pnpm dev` or frontend build. |
+| Entrypoint LF endings & PID 1 signal handling | **Pass** | `.gitattributes` enforces `*.sh text eol=lf`, `Dockerfile` strips any `\r` via `sed -i 's/\r$//' /app/docker-entrypoint.sh`, runs `prisma migrate deploy`, and `exec node dist/main.js` ensures `SIGTERM`/`SIGINT` reach NestJS `enableShutdownHooks()`. |
+| Healthcheck configuration | **Pass** | `Dockerfile`, `docker-compose.yml`, and `portainer-stack.yml` probe `http://127.0.0.1:${PORT:-3001}/api/v1/health` via Node 24 `fetch` (no `curl` needed). |
+| Persistent database & backup storage | **Pass** | Named volumes `kost_data:/data` and `kost_backups:/backups`; `DATABASE_URL="file:/data/kost.db"`, `UPLOAD_DIR="/data/uploads"`. |
 
 ## 2. Reproducible Linux AMD64 Runtime Smoke-Test Procedure
 
-Run the following procedure on any Linux AMD64 (or Docker Desktop) host to complete live Docker runtime acceptance:
+Run the following procedure on any Linux AMD64 (or Docker Desktop) host to complete live Gate E Docker runtime acceptance:
 
 ```bash
 #!/usr/bin/env bash
@@ -34,40 +34,62 @@ set -euo pipefail
 
 # 1. Generate a test 64-hex encryption key
 export APP_ENCRYPTION_KEY="$(openssl rand -hex 32)"
-export KOST_API_PORT=3001
+export KOST_PORT=3001
+export COOKIE_SECURE=false
+export CORS_ORIGINS="http://127.0.0.1:3001"
 
-# 2. Build the isolated Linux AMD64 backend image (do NOT push)
-docker compose -f deploy/docker-compose.backend.yml build
+# 2. Build the integrated Linux AMD64 image (do NOT push)
+docker compose -f deploy/docker-compose.yml build
 
 # 3. Start container and wait for HEALTHCHECK to report healthy
-docker compose -f deploy/docker-compose.backend.yml up -d
+docker compose -f deploy/docker-compose.yml up -d
 for i in $(seq 1 30); do
-  STATUS="$(docker inspect --format='{{.State.Health.Status}}' kost-api 2>/dev/null || echo starting)"
+  STATUS="$(docker inspect --format='{{.State.Health.Status}}' kost-app 2>/dev/null || echo starting)"
   echo "Health status ($i/30): $STATUS"
   if [ "$STATUS" = "healthy" ]; then break; fi
   sleep 2
 done
 [ "$STATUS" = "healthy" ]
 
-# 4. Verify non-root execution (uid=1001) and applied migrations
-docker exec kost-api id
-curl -fsS "http://127.0.0.1:${KOST_API_PORT}/api/v1/health"
-curl -fsS "http://127.0.0.1:${KOST_API_PORT}/api/v1/ready"
-curl -fsS "http://127.0.0.1:${KOST_API_PORT}/api/v1/setup/status"
+# 4. Verify non-root execution (uid=1001), health/readiness, and interactive setup state
+docker compose -f deploy/docker-compose.yml exec -T kost id
+curl -fsS "http://127.0.0.1:${KOST_PORT}/api/v1/health"
+curl -fsS "http://127.0.0.1:${KOST_PORT}/api/v1/ready"
+curl -fsS "http://127.0.0.1:${KOST_PORT}/api/v1/setup/status" | grep -q '"state":"ACTIVATION_REQUIRED"'
 
-# 5. Initialize household & create a test expense
-INIT_RESP="$(curl -fsS -X POST "http://127.0.0.1:${KOST_API_PORT}/api/v1/setup/initialize" \
+# 5. Verify no activation code was auto-generated in container logs
+! docker compose -f deploy/docker-compose.yml logs kost | grep -q "Activation code:"
+
+# 6. Generate one-time 6-digit activation code via shared CLI inside container
+CLI_OUT="$(docker compose -f deploy/docker-compose.yml exec -T kost kost setup-code)"
+echo "$CLI_OUT"
+CODE="$(echo "$CLI_OUT" | sed -n 's/^Activation code: \([0-9]\{3\}\) \([0-9]\{3\}\)$/\1\2/p')"
+[ "${#CODE}" -eq 6 ]
+
+# 7. Activate and initialize using restricted setup session + CSRF cookies
+COOKIE_JAR="$(mktemp)"
+curl -fsS -c "$COOKIE_JAR" -X POST "http://127.0.0.1:${KOST_PORT}/api/v1/setup/activate" \
   -H "Content-Type: application/json" \
+  -d "{\"code\":\"${CODE}\"}" > /dev/null
+SETUP_CSRF="$(awk '$6=="kost_setup_csrf"{print $7}' "$COOKIE_JAR")"
+
+INIT_RESP="$(curl -fsS -b "$COOKIE_JAR" -c "$COOKIE_JAR" -X POST "http://127.0.0.1:${KOST_PORT}/api/v1/setup/initialize" \
+  -H "Content-Type: application/json" \
+  -H "X-CSRF-Token: ${SETUP_CSRF}" \
   -d '{"householdName":"Docker Smoke Household","adminDisplayName":"Admin","adminUsername":"smokeadmin","adminPassword":"DockerSmokePassphrase2026","initialPeriodKey":"2026-12"}')"
-TOKEN="$(echo "$INIT_RESP" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(d.accessToken)")"
+echo "$INIT_RESP" | grep -q '"householdId"'
 
-# 6. Restart container and verify SQLite WAL persistence across restart
-docker compose -f deploy/docker-compose.backend.yml restart kost-api
+# 8. Confirm CLI refuses code generation after initialization
+! docker compose -f deploy/docker-compose.yml exec -T kost kost setup-code
+
+# 9. Restart container and verify SQLite WAL persistence across restart
+docker compose -f deploy/docker-compose.yml restart kost
 sleep 3
-curl -fsS "http://127.0.0.1:${KOST_API_PORT}/api/v1/setup/status" | grep -q '"initialized":true'
-curl -fsS -H "Authorization: Bearer ${TOKEN}" "http://127.0.0.1:${KOST_API_PORT}/api/v1/household" | grep -q "Docker Smoke Household"
+curl -fsS "http://127.0.0.1:${KOST_PORT}/api/v1/setup/status" | grep -q '"initialized":true'
+curl -fsS -b "$COOKIE_JAR" "http://127.0.0.1:${KOST_PORT}/api/v1/household" | grep -q "Docker Smoke Household"
 
-# 7. Verify graceful shutdown (exit code 0 or 143 within 5s)
-docker compose -f deploy/docker-compose.backend.yml down -v
+# 10. Verify graceful shutdown and cleanup
+rm -f "$COOKIE_JAR"
+docker compose -f deploy/docker-compose.yml down -v
 echo "Docker Linux AMD64 runtime smoke test PASSED."
 ```

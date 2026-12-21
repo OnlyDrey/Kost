@@ -40,8 +40,9 @@ Safe placeholder templates live at:
 | `PORT` | `3001` | Internal NestJS port. |
 | `DATABASE_URL` | `file:./data/kost-integration.db` | Persistent SQLite database path (isolated from tests and production). |
 | `BACKUP_DIR` | `./data/backups` | Persistent directory for WAL-safe SQLite backups. |
-| `APP_ENCRYPTION_KEY` | 64 hex chars (32 random bytes) | Required AES-256-GCM key for encrypting TOTP secrets and encrypted backups. Never use placeholder values. |
-| `SETUP_BOOTSTRAP_TOKEN` | 32–64 random hex chars | When set, `POST /api/v1/setup/initialize` requires a matching `X-Setup-Token` header (timing-safe comparison). Prevents unauthorized claiming of an uninitialized instance exposed behind `https://kost.akio.no`. |
+| `APP_ENCRYPTION_KEY` | 64 hex chars (32 random bytes) | Required AES-256-GCM key for encrypting TOTP secrets, encrypted backups, and deriving the keyed HMAC-SHA256 activation-code verification key. Never use placeholder values. |
+| `KOST_SETUP_MODE` | `interactive` *(default)* or `bootstrap` | Selects first-run activation mode. `interactive` requires a temporary single-use 6-digit code generated via the `kost setup-code` CLI. `bootstrap` is an explicit advanced opt-in for unattended automation requiring `SETUP_BOOTSTRAP_TOKEN`. |
+| `SETUP_BOOTSTRAP_TOKEN` | Optional (min 16 chars; required only if `KOST_SETUP_MODE=bootstrap`) | Ignored in `interactive` mode (a legacy token never silently enables bootstrap mode). When `KOST_SETUP_MODE=bootstrap` is explicitly set, `POST /api/v1/setup/initialize` enforces a timing-safe `X-Setup-Token` check. |
 | `TRUST_PROXY` | `true` | Enables reading `X-Forwarded-Proto` from the reverse proxy so session cookies automatically set `Secure` over HTTPS while remaining usable over local HTTP. |
 | `CORS_ORIGINS` | `http://localhost:5173,https://kost.akio.no` | Strict allowlist; no wildcard `*`. |
 | `STATIC_WEB_DIR` | *(unset in dev; `/app/public` in Docker)* | When set, NestJS serves the built frontend SPA directly alongside `/api/v1/*` (no Vite dev server in production). |
@@ -103,6 +104,9 @@ Helper script (Windows PowerShell 5.1 compatible): [`scripts/kost-local.ps1`](..
 # Verifies health, readiness, and same-origin /api proxy before reporting success
 .\scripts\kost-local.ps1 start
 
+# First-time only (while awaiting activation): generate a single-use 6-digit activation code
+.\scripts\kost-local.ps1 setup-code
+
 # Inspect live PIDs, ports, DB status, health, readiness, and API proxy status
 .\scripts\kost-local.ps1 status
 
@@ -110,10 +114,10 @@ Helper script (Windows PowerShell 5.1 compatible): [`scripts/kost-local.ps1`](..
 .\scripts\kost-local.ps1 logs
 .\scripts\kost-local.ps1 logs -Service backend -Tail 80
 
-# Stop and restart both managed services cleanly
+# Stop and restart both managed service process trees cleanly
 .\scripts\kost-local.ps1 restart
 
-# Gracefully stop both managed services (never terminates unrelated processes)
+# Gracefully stop both managed service process trees (never terminates unrelated processes)
 .\scripts\kost-local.ps1 stop
 ```
 
@@ -139,12 +143,19 @@ Helper script (Windows PowerShell 5.1 compatible): [`scripts/kost-local.ps1`](..
 > **Runtime Note**: `@kost/api` must always run via TypeScript (`tsc -p tsconfig.build.json` → `node dist/main.js` or `pnpm api:dev`), never via `tsx`/esbuild, because esbuild strips `emitDecoratorMetadata` (`design:paramtypes`) required by NestJS dependency injection. `src/main.ts` fails fast at startup if decorator metadata is missing.
 
 
-### First-Run Setup Procedure
-1. Open `http://localhost:5173/` (or `https://kost.akio.no/`).
-2. Enter the `SETUP_BOOTSTRAP_TOKEN` from your local `apps/api/.env` (required when set).
-3. Create the household, initial administrator account (minimum 15 characters for password-only login per `PD-14`), currency symbol, language, and initial period (`YYYY-MM`).
-4. After initialization completes, `POST /api/v1/setup/initialize` is permanently locked (`409 ALREADY_INITIALIZED`), and you may remove `SETUP_BOOTSTRAP_TOKEN` from `apps/api/.env`.
-5. No demo data is seeded automatically — the household starts clean. For optional synthetic demo seeding in a disposable dev DB, run `pnpm api:db:seed`.
+### First-Run Activation & Setup Procedure (Interactive mode — default)
+1. Start Kost (`docker compose -f deploy/docker-compose.yml up -d`, Portainer stack, or `.\scripts\kost-local.ps1 start`).
+2. Generate a temporary, single-use 6-digit activation code using the shared CLI (never generated automatically at startup, never persisted in plaintext):
+   - **Docker Compose**: `docker compose exec kost kost setup-code`
+   - **Portainer console**: `kost setup-code`
+   - **Windows PowerShell**: `.\scripts\kost-local.ps1 setup-code`
+3. Open `http://localhost:5173/` (or `https://kost.akio.no/`). Enter the 6-digit activation code (valid 15 minutes; global 5-attempt lockout; leading zeros preserved).
+4. After activation succeeds, Kost issues a restricted 30-minute HttpOnly `kost_setup_session` cookie (scoped strictly to `/api/v1/setup` with CSRF protection) and opens the three-step onboarding wizard (**Step 1: Household**, **Step 2: Administrator account**, **Step 3: Preferences**).
+5. On completion, Kost atomically initializes the household and administrator, invalidates all activation codes and setup sessions, locks further setup permanently (`409 ALREADY_INITIALIZED`), and starts a normal authenticated administrator session.
+6. No demo data is seeded automatically — the household starts clean. For optional synthetic demo seeding in a disposable dev DB, run `pnpm api:db:seed`.
+
+### Advanced: Unattended Bootstrap Mode
+To automate setup without interactive CLI access, set `KOST_SETUP_MODE=bootstrap` and `SETUP_BOOTSTRAP_TOKEN=<min-16-char-secret>` in `apps/api/.env` (or container environment), then supply the token in the `X-Setup-Token` header on `POST /api/v1/setup/initialize`. A legacy `SETUP_BOOTSTRAP_TOKEN` in `.env` does **not** silently enable bootstrap mode while `KOST_SETUP_MODE` is `interactive` or unset.
 
 ### Database Separation
 1. **Automated tests**: Ephemeral OS temp SQLite files created per test file and deleted on teardown (`apps/api/test/test-app.ts`).
@@ -166,11 +177,11 @@ Helper script (Windows PowerShell 5.1 compatible): [`scripts/kost-local.ps1`](..
 
 | Gate | Scope | Status | Evidence |
 |---|---|---|---|
-| **Gate A — Foundation** | Backend startup, Prisma migrations, `/health` & `/ready`, `.env` & `.gitignore` secret hygiene, `mock` & `real` modes, same-origin `/api` proxy | **PASS** | `pnpm api:build`, `pnpm build`, live `/api/v1/health` & `/api/v1/ready` (`200 OK`), `git check-ignore` verified, `real-integration.test.tsx` (4/4) |
-| **Gate B — Auth & Isolation** | `SETUP_BOOTSTRAP_TOKEN` setup protection, login, 2FA TOTP & recovery codes, active sessions, logout, RBAC, cross-user private salary & audit isolation | **PASS** | `auth.spec.ts`, `household-authz.spec.ts`, `security-and-auth-hardening.spec.ts`, `three-month-acceptance.spec.ts`, live browser setup/login/session/logout |
-| **Gate C — Financial & Persistence** | 3-month multi-user synthetic household scenario, `PD-01`..`PD-14` invariants, exact minor-unit reconciliation, real OS-process restart persistence, SQLite backup | **PASS** | `three-month-acceptance.spec.ts` (in-process restart) + live browser E2E across OS-process kill/restart (`PID 15188` → `PID 15332`) + `pd-financial-regression.spec.ts` |
-| **Gate D — Quality & Compatibility** | Lint, strict TypeScript (`web` + `api`), production builds, mock-mode regression preservation, explicit no-mock-fallback when backend is down | **PASS** | `pnpm lint`, `pnpm typecheck`, `pnpm api:typecheck`, `pnpm build`, `pnpm api:build`, 86/86 web/package tests, 70/70 backend tests (incl. `bootstrap-runtime.spec.ts`), live PS 5.1 lifecycle verified |
-| **Gate E — Docker Runtime** | Multi-stage integrated Dockerfile (`@kost/web` + `@kost/api`), `deploy/docker-compose.yml`, `deploy/portainer-stack.yml` | **BLOCKED (Host CLI)** | Static Docker/Compose/Portainer configs upgraded and reviewed; **Docker CLI is not installed on this Windows host**, so live container build/runtime smoke remains deferred to a Linux AMD64 Docker host (see [`docker-validation-procedure.md`](./docker-validation-procedure.md)). |
+| **Gate A — Foundation** | Backend startup, Prisma migrations (3 additive migrations), `/health` & `/ready`, `.env` & `.gitignore` secret hygiene, `mock` & `real` modes, same-origin `/api` proxy | **PASS** | `pnpm api:build`, `pnpm build`, additive migration verified on both empty and pre-activation DB copies, live `/api/v1/health` & `/api/v1/ready` (`200 OK`), `git check-ignore` verified, `real-integration.test.tsx` (9/9) |
+| **Gate B — Auth & Isolation** | Unified interactive 6-digit activation (`kost setup-code`), keyed HMAC, 15m TTL, global 5-attempt lockout, restricted 30m setup session + CSRF, explicit bootstrap opt-in, login, 2FA TOTP & recovery codes, active sessions, logout, RBAC, private isolation | **PASS** | `setup-activation.spec.ts` (4/4), `bootstrap-runtime.spec.ts` (2/2), `auth.spec.ts`, `household-authz.spec.ts`, `security-and-auth-hardening.spec.ts`, `three-month-acceptance.spec.ts`, live browser interactive activation + 3-step wizard + replay refusal |
+| **Gate C — Financial & Persistence** | 3-month multi-user synthetic household scenario, `PD-01`..`PD-14` invariants, exact minor-unit reconciliation, real OS-process restart persistence, SQLite backup/restore setup-artifact invalidation | **PASS** | `three-month-acceptance.spec.ts` + live Windows `start` → `restart` → post-restart login → `stop` + `pd-financial-regression.spec.ts` |
+| **Gate D — Quality & Compatibility** | Lint, strict TypeScript (`web` + `api`), production builds, mock-mode regression preservation, explicit no-mock-fallback when backend is down, full process-tree shutdown & Prisma DLL release | **PASS** | `pnpm lint`, `pnpm typecheck`, `pnpm api:typecheck`, `pnpm build`, `pnpm api:build`, **91/91** web/package tests, **74/74** backend tests, OpenAPI (130 paths), live PS 5.1 lifecycle + `stop` → immediate `prisma generate` verified |
+| **Gate E — Docker Runtime** | Multi-stage integrated Dockerfile (`@kost/web` + `@kost/api` + `/usr/local/bin/kost`), `deploy/docker-compose.yml`, `deploy/portainer-stack.yml` | **BLOCKED (Host CLI)** | Static Docker/Compose/Portainer configs upgraded and audited; **Docker CLI is not installed on this Windows host**, so live container build/runtime smoke remains deferred to a Linux AMD64 Docker host (see [`docker-validation-procedure.md`](./docker-validation-procedure.md)). |
 
 ---
 

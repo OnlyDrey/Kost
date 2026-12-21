@@ -6,6 +6,7 @@
   Manages the full local Kost v3.0.0 stack from C:\Users\arkasa\Git\Kost without
   requiring administrator privileges or multiple manually opened terminals:
     - start          : Validate env/DB/ports, build & start backend (127.0.0.1:3001) + real-mode frontend (0.0.0.0:5173), verify health/readiness/proxy
+    - setup-code     : Generate a temporary single-use 6-digit first-run activation code via the shared Kost CLI
     - stop           : Gracefully stop managed backend and frontend processes (never kills unrelated processes)
     - restart        : Stop and restart both managed services
     - status         : Show managed PIDs, ports, API mode, and live health/readiness/proxy checks
@@ -29,6 +30,7 @@ param(
   [Parameter(Position = 0)]
   [ValidateSet(
     "start",
+    "setup-code",
     "stop",
     "restart",
     "status",
@@ -134,20 +136,72 @@ function Remove-RuntimeState {
   }
 }
 
-function Test-TrackedProcessRunning($Record) {
-  if ($null -eq $Record -or $null -eq $Record.pid) { return $false }
-  $proc = Get-Process -Id ([int]$Record.pid) -ErrorAction SilentlyContinue
-  if ($null -eq $proc) { return $false }
+function Get-TrackedProcessState($Record) {
+  if ($null -eq $Record -or $null -eq $Record.pid) { return "Stopped" }
+  $targetPid = [int]$Record.pid
+  $proc = Get-Process -Id $targetPid -ErrorAction SilentlyContinue
+  if ($null -eq $proc) { return "Stopped" }
   if ($Record.startTimeTicks) {
     try {
       if ($proc.StartTime.ToUniversalTime().Ticks -ne [int64]$Record.startTimeTicks) {
-        return $false
+        return "PidReused"
       }
     } catch {
-      return $false
+      # Reading StartTime on a process started in an elevated session throws Access Denied.
+      # Never misclassify an elevated live process as stopped.
+      $portOwner = if ($Record.port) { Get-ListeningPortOwner -Port ([int]$Record.port) } else { $null }
+      if ($portOwner -eq $targetPid -or $proc.ProcessName -eq "node") {
+        return "AccessDenied"
+      }
+      return "PidReused"
     }
   }
-  return (-not $proc.HasExited)
+  try {
+    if ($proc.HasExited) { return "Stopped" }
+  } catch {
+    return "AccessDenied"
+  }
+  return "Running"
+}
+
+function Test-TrackedProcessRunning($Record) {
+  $st = Get-TrackedProcessState $Record
+  return ($st -eq "Running" -or $st -eq "AccessDenied")
+}
+
+function Get-DescendantProcessIds([int]$RootPid) {
+  $allProcs = @()
+  try {
+    $allProcs = Get-CimInstance Win32_Process -ErrorAction Stop | Select-Object ProcessId, ParentProcessId
+  } catch {
+    try {
+      $allProcs = Get-WmiObject Win32_Process -ErrorAction SilentlyContinue | Select-Object ProcessId, ParentProcessId
+    } catch {
+      $allProcs = @()
+    }
+  }
+  $childrenByParent = @{}
+  foreach ($p in $allProcs) {
+    $ppid = [int]$p.ParentProcessId
+    if (-not $childrenByParent.ContainsKey($ppid)) {
+      $childrenByParent[$ppid] = New-Object System.Collections.ArrayList
+    }
+    [void]$childrenByParent[$ppid].Add([int]$p.ProcessId)
+  }
+  $ordered = New-Object System.Collections.ArrayList
+  $visited = @{}
+  function Visit-Tree([int]$CurrentPid) {
+    if ($visited.ContainsKey($CurrentPid)) { return }
+    $visited[$CurrentPid] = $true
+    if ($childrenByParent.ContainsKey($CurrentPid)) {
+      foreach ($childPid in $childrenByParent[$CurrentPid]) {
+        Visit-Tree $childPid
+      }
+    }
+    [void]$ordered.Add($CurrentPid)
+  }
+  Visit-Tree $RootPid
+  return @($ordered)
 }
 
 function Get-ListeningPortOwner([int]$Port) {
@@ -226,31 +280,76 @@ function Wait-ForProbe([string]$Url, [System.Diagnostics.Process]$Process, [int]
 }
 
 function Stop-TrackedProcess($Record, [string]$Label) {
-  if (-not (Test-TrackedProcessRunning $Record)) {
-    return $false
+  $state = Get-TrackedProcessState $Record
+  if ($state -eq "Stopped" -or $state -eq "PidReused") {
+    return @{ Ok = $true; Stopped = $false; StillRunning = $false; Reason = $state }
   }
   $targetPid = [int]$Record.pid
-  try {
-    Stop-Process -Id $targetPid -ErrorAction SilentlyContinue
-  } catch { }
+  if ($state -eq "AccessDenied") {
+    Write-Host "Error: cannot stop $Label (PID $targetPid): access denied (started from an elevated PowerShell session)." -ForegroundColor Red
+    Write-Host "Run '.\scripts\kost-local.ps1 stop' from that elevated PowerShell session." -ForegroundColor Red
+    return @{ Ok = $false; Stopped = $false; StillRunning = $true; Reason = "AccessDenied" }
+  }
+
+  # Enumerate full managed process tree (deepest children first, then root PID)
+  $treePids = Get-DescendantProcessIds -RootPid $targetPid
+  foreach ($pidToStop in $treePids) {
+    try {
+      Stop-Process -Id $pidToStop -ErrorAction SilentlyContinue
+    } catch { }
+  }
+
   $deadline = (Get-Date).AddSeconds(5)
   while ((Get-Date) -lt $deadline) {
-    $p = Get-Process -Id $targetPid -ErrorAction SilentlyContinue
-    if ($null -eq $p) {
-      Write-Host "Stopped $Label (PID $targetPid)." -ForegroundColor Green
-      return $true
+    $alive = @()
+    foreach ($pidToCheck in $treePids) {
+      if (Get-Process -Id $pidToCheck -ErrorAction SilentlyContinue) {
+        $alive += $pidToCheck
+      }
+    }
+    if ($alive.Count -eq 0) {
+      $childCount = $treePids.Count - 1
+      $treeNote = if ($childCount -gt 0) { " (+ $childCount child process(es))" } else { "" }
+      Write-Host "Stopped $Label (PID $targetPid$treeNote)." -ForegroundColor Green
+      return @{ Ok = $true; Stopped = $true; StillRunning = $false; Reason = "Stopped" }
     }
     Start-Sleep -Milliseconds 200
   }
-  try {
-    Stop-Process -Id $targetPid -Force -ErrorAction SilentlyContinue
-    Start-Sleep -Milliseconds 300
-    Write-Host "Stopped $Label (PID $targetPid)." -ForegroundColor Green
-    return $true
-  } catch {
-    Write-Host "Warning: could not stop $Label (PID $targetPid): $($_.Exception.Message)" -ForegroundColor Yellow
-    return $false
+
+  # Re-scan descendants in case a child spawned during shutdown, then force-stop tree
+  $remainingTree = Get-DescendantProcessIds -RootPid $targetPid
+  $allCandidatePids = @($remainingTree + $treePids | Select-Object -Unique)
+  $accessErr = $null
+  foreach ($pidToKill in $allCandidatePids) {
+    if (Get-Process -Id $pidToKill -ErrorAction SilentlyContinue) {
+      try {
+        Stop-Process -Id $pidToKill -Force -ErrorAction Stop
+      } catch {
+        $accessErr = $_.Exception.Message
+      }
+    }
   }
+
+  $forceDeadline = (Get-Date).AddSeconds(3)
+  while ((Get-Date) -lt $forceDeadline) {
+    $stillAlive = @()
+    foreach ($pidToCheck in $allCandidatePids) {
+      if (Get-Process -Id $pidToCheck -ErrorAction SilentlyContinue) {
+        $stillAlive += $pidToCheck
+      }
+    }
+    if ($stillAlive.Count -eq 0) {
+      $childCount = $allCandidatePids.Count - 1
+      $treeNote = if ($childCount -gt 0) { " (+ $childCount child process(es))" } else { "" }
+      Write-Host "Stopped $Label (PID $targetPid$treeNote)." -ForegroundColor Green
+      return @{ Ok = $true; Stopped = $true; StillRunning = $false; Reason = "StoppedForced" }
+    }
+    Start-Sleep -Milliseconds 200
+  }
+
+  $stillAliveFinal = @($allCandidatePids | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue })
+  Write-Host "Error: $Label process tree still running (PID(s): $($stillAliveFinal -join ', ')). $accessErr" -ForegroundColor Red
+  return @{ Ok = $false; Stopped = $false; StillRunning = $true; Reason = "StillRunning" }
 }
 
 function Show-RecentLog([string]$Path, [string]$Heading, [int]$Lines = 25) {
@@ -288,17 +387,32 @@ function Invoke-StopManaged {
   $state = Read-RuntimeState
   if ($null -eq $state) {
     Write-Host "No managed Kost processes are currently tracked (.kost-runtime\state.json not found)." -ForegroundColor Yellow
-    return
+    return $true
   }
-  $stoppedAny = $false
-  if (Stop-TrackedProcess -Record $state.frontend -Label "Frontend") { $stoppedAny = $true }
-  if (Stop-TrackedProcess -Record $state.backend -Label "Backend") { $stoppedAny = $true }
+  $feRes = Stop-TrackedProcess -Record $state.frontend -Label "Frontend"
+  $beRes = Stop-TrackedProcess -Record $state.backend -Label "Backend"
+
+  if (-not $feRes.Ok -or -not $beRes.Ok) {
+    # Preserve state.json for any still-running managed process so it never becomes an untracked orphan
+    $updatedState = @{
+      startedAt      = $state.startedAt
+      apiMode        = $state.apiMode
+      externalDomain = $state.externalDomain
+      backend        = if ($beRes.StillRunning) { $state.backend } else { $null }
+      frontend       = if ($feRes.StillRunning) { $state.frontend } else { $null }
+    }
+    Save-RuntimeState $updatedState
+    Write-Host "Kost stop incomplete: preserved .kost-runtime\state.json for remaining running managed process(es)." -ForegroundColor Red
+    return $false
+  }
+
   Remove-RuntimeState
-  if (-not $stoppedAny) {
+  if (-not $feRes.Stopped -and -not $beRes.Stopped) {
     Write-Host "Managed Kost processes were already stopped. Cleaned stale state file." -ForegroundColor Yellow
   } else {
-    Write-Host "Kost stopped cleanly." -ForegroundColor Cyan
+    Write-Host "Kost stopped cleanly (all managed process trees exited)." -ForegroundColor Cyan
   }
+  return $true
 }
 
 function Invoke-StartManaged {
@@ -510,6 +624,9 @@ function Invoke-StartManaged {
   Write-Host "Health      : OK"
   Write-Host "Readiness   : OK"
   Write-Host "API proxy   : OK"
+  if ($readyRes.Json -and -not $readyRes.Json.initialized) {
+    Write-Host "Setup       : Awaiting activation (run '.\scripts\kost-local.ps1 setup-code')"
+  }
   Write-Host "----------------------------------------"
   Write-Host "Local URL   : http://localhost:$WebPort"
   Write-Host "External URL: https://$ExternalDomain (configured; external HTTPS not probed locally)"
@@ -529,9 +646,13 @@ function Invoke-Status {
   $mode = "Unknown"
   $extHost = $ExternalDomain
 
+  $beState = "Stopped"
+  $feState = "Stopped"
   if ($null -ne $state) {
-    $beRunning = Test-TrackedProcessRunning $state.backend
-    $feRunning = Test-TrackedProcessRunning $state.frontend
+    $beState = Get-TrackedProcessState $state.backend
+    $feState = Get-TrackedProcessState $state.frontend
+    $beRunning = ($beState -eq "Running" -or $beState -eq "AccessDenied")
+    $feRunning = ($feState -eq "Running" -or $feState -eq "AccessDenied")
     if ($beRunning) { $bePid = "$($state.backend.pid)" }
     if ($feRunning) { $fePid = "$($state.frontend.pid)" }
     if ($state.backend.port) { $bePort = [int]$state.backend.port }
@@ -553,8 +674,10 @@ function Invoke-Status {
     "Not connected (backend stopped)"
   }
 
-  $beStatus = if ($beRunning) { "Running (127.0.0.1:$bePort, PID $bePid)" } else { "Stopped" }
-  $feStatus = if ($feRunning) { "Running (0.0.0.0:$fePort, PID $fePid)" } else { "Stopped" }
+  $beOwner = if (-not $beRunning) { Get-ListeningPortOwner -Port $bePort } else { $null }
+  $feOwner = if (-not $feRunning) { Get-ListeningPortOwner -Port $fePort } else { $null }
+  $beStatus = if ($beState -eq "AccessDenied") { "Running (elevated, 127.0.0.1:$bePort, PID $bePid)" } elseif ($beRunning) { "Running (127.0.0.1:$bePort, PID $bePid)" } elseif ($beOwner) { "Running (unmanaged, 127.0.0.1:$bePort, PID $beOwner)" } else { "Stopped" }
+  $feStatus = if ($feState -eq "AccessDenied") { "Running (elevated, 0.0.0.0:$fePort, PID $fePid)" } elseif ($feRunning) { "Running (0.0.0.0:$fePort, PID $fePid)" } elseif ($feOwner) { "Running (unmanaged, 0.0.0.0:$fePort, PID $feOwner)" } else { "Stopped" }
   $healthLabel = if ($healthRes.Ok) { "OK (HTTP 200)" } else { "Unavailable (HTTP $($healthRes.StatusCode))" }
   $readyLabel = if ($readyRes.Ok) { "OK (HTTP 200)" } else { "Unavailable (HTTP $($readyRes.StatusCode))" }
   $proxyLabel = if ($proxyRes.Ok) { "OK (HTTP 200)" } else { "Unavailable (HTTP $($proxyRes.StatusCode))" }
@@ -616,12 +739,41 @@ switch ($Action) {
     Invoke-StartManaged
   }
 
+  "setup-code" {
+    if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+      Write-Error "Node.js is not available on PATH."
+      exit 1
+    }
+    $cliJs = Join-Path $ApiDir "dist\cli\kost.js"
+    if (-not (Test-Path $cliJs)) {
+      Write-Host "Building @kost/api CLI..." -ForegroundColor Cyan
+      pnpm --filter @kost/api build
+      if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
+    $savedDb = $env:DATABASE_URL
+    if ($DatabaseUrl) { $env:DATABASE_URL = $DatabaseUrl }
+    Push-Location $ApiDir
+    try {
+      & node "dist/cli/kost.js" "setup-code"
+      $code = $LASTEXITCODE
+    } finally {
+      Pop-Location
+      $env:DATABASE_URL = $savedDb
+    }
+    exit $code
+  }
+
   "stop" {
-    Invoke-StopManaged
+    $ok = Invoke-StopManaged
+    if (-not $ok) { exit 1 }
   }
 
   "restart" {
-    Invoke-StopManaged
+    $ok = Invoke-StopManaged
+    if (-not $ok) {
+      Write-Host "Restart aborted because existing managed process(es) could not be stopped." -ForegroundColor Red
+      exit 1
+    }
     Start-Sleep -Milliseconds 500
     Invoke-StartManaged
   }
@@ -639,7 +791,6 @@ switch ($Action) {
       Write-Host "Keeping existing $ApiEnvPath (never overwritten automatically)." -ForegroundColor Yellow
     } else {
       $encKey = New-HexSecret 32
-      $setupToken = New-HexSecret 24
       $db = if ($DatabaseUrl) { $DatabaseUrl } else { "file:../data/kost-integration.db" }
       $apiEnvContent = @"
 NODE_ENV=development
@@ -650,7 +801,7 @@ DATA_DIR="./data"
 BACKUP_DIR="./data/backups"
 UPLOAD_DIR="./data/uploads"
 APP_ENCRYPTION_KEY="$encKey"
-SETUP_BOOTSTRAP_TOKEN="$setupToken"
+KOST_SETUP_MODE="interactive"
 CORS_ORIGINS="http://localhost:$WebPort,https://$ExternalDomain"
 COOKIE_SECURE=false
 COOKIE_SAME_SITE="lax"
@@ -659,8 +810,8 @@ LOG_LEVEL="info"
 SCHEDULER_ENABLED=true
 "@ + "`r`n"
       Write-Utf8NoBom -Path $ApiEnvPath -Content $apiEnvContent
-      Write-Host "Created $ApiEnvPath (UTF-8 without BOM) with freshly generated APP_ENCRYPTION_KEY and SETUP_BOOTSTRAP_TOKEN." -ForegroundColor Green
-      Write-Host "Setup bootstrap token saved inside apps\api\.env (do not share or commit)." -ForegroundColor Cyan
+      Write-Host "Created $ApiEnvPath (UTF-8 without BOM) with freshly generated APP_ENCRYPTION_KEY and interactive setup mode." -ForegroundColor Green
+      Write-Host "After starting Kost, generate a one-time activation code with: .\scripts\kost-local.ps1 setup-code" -ForegroundColor Cyan
     }
 
     if (Test-Path $WebEnvPath) {
@@ -733,3 +884,5 @@ VITE_KOST_API_BASE_URL=/api/v1
     exit $LASTEXITCODE
   }
 }
+
+exit 0

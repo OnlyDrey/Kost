@@ -74,6 +74,7 @@ import {
   type SetupStatus,
 } from "./api/real-adapter";
 import {
+  ActivationScreen,
   AuthLoadingScreen,
   BackendUnavailableScreen,
   LoginScreen,
@@ -412,11 +413,12 @@ export function App({
 function RealAppGate({ baseUrl }: { baseUrl: string }) {
   const [client] = useState(() => new RealBackendClient(baseUrl));
   const [stage, setStage] = useState<
-    "loading" | "unavailable" | "setup" | "login" | "ready"
+    "loading" | "unavailable" | "activate" | "setup" | "login" | "ready"
   >("loading");
   const [setupStatus, setSetupStatus] = useState<SetupStatus>({
     initialized: true,
   });
+  const [sessionExpiredNotice, setSessionExpiredNotice] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [workspace, setWorkspace] = useState<{
     data: Data;
@@ -456,7 +458,15 @@ function RealAppGate({ baseUrl }: { baseUrl: string }) {
       const status = await client.getSetupStatus();
       setSetupStatus(status);
       if (!status.initialized) {
-        setStage("setup");
+        const needsActivation =
+          status.state === "ACTIVATION_REQUIRED" ||
+          (status.setupMode === "interactive" && !status.activationVerified);
+        if (needsActivation) {
+          setStage("activate");
+        } else {
+          setSessionExpiredNotice(false);
+          setStage("setup");
+        }
         return;
       }
       try {
@@ -512,6 +522,26 @@ function RealAppGate({ baseUrl }: { baseUrl: string }) {
       />
     );
   }
+  if (stage === "activate") {
+    return (
+      <ActivationScreen
+        {...chrome}
+        client={client}
+        status={setupStatus}
+        sessionExpiredNotice={sessionExpiredNotice}
+        onActivated={() => {
+          setSessionExpiredNotice(false);
+          setSetupStatus((prev) => ({
+            ...prev,
+            state: "ACTIVATION_VERIFIED",
+            activationVerified: true,
+            bootstrapTokenRequired: false,
+          }));
+          setStage("setup");
+        }}
+      />
+    );
+  }
   if (stage === "setup") {
     return (
       <SetupScreen
@@ -521,6 +551,15 @@ function RealAppGate({ baseUrl }: { baseUrl: string }) {
         onComplete={() => {
           setStage("loading");
           void bootstrap();
+        }}
+        onSessionExpired={() => {
+          setSessionExpiredNotice(true);
+          setSetupStatus((prev) => ({
+            ...prev,
+            state: "ACTIVATION_REQUIRED",
+            activationVerified: false,
+          }));
+          setStage("activate");
         }}
       />
     );
