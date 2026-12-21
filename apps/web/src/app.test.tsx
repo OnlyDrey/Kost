@@ -78,6 +78,101 @@ describe("frontend shell", () => {
     expect(screen.getByText(categories[5]!.name)).toBeTruthy();
     expect(document.querySelectorAll(".list-row")).toHaveLength(1);
   });
+  it("shows all three independent registries on wide desktop", () => {
+    vi.mocked(window.matchMedia).mockImplementation(
+      (query) =>
+        ({
+          matches: query === "(min-width: 1280px)",
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+        }) as unknown as MediaQueryList,
+    );
+    location.hash = "#/settings/registers";
+    render(<App />);
+    const card = (name: string) =>
+      screen.getByRole("heading", { name }).closest(".card") as HTMLElement;
+    for (const name of ["Kategorier", "Leverandører", "Betalingsmåter"]) {
+      expect(
+        within(card(name)).getByRole("textbox", { name: "Søk i register…" }),
+      ).toBeTruthy();
+    }
+    expect(
+      screen.queryByRole("combobox", { name: "Velg register" }),
+    ).toBeNull();
+    fireEvent.change(within(card("Kategorier")).getByRole("textbox"), {
+      target: { value: "Bolig" },
+    });
+    expect(card("Kategorier").querySelectorAll(".list-row")).toHaveLength(1);
+    expect(card("Leverandører").querySelectorAll(".list-row")).toHaveLength(5);
+    fireEvent.click(
+      within(card("Leverandører")).getByRole("button", { name: "Legg til" }),
+    );
+    expect(screen.getByRole("dialog", { name: "Nytt element" })).toBeTruthy();
+  });
+  it("uses the themed registry selector on compact screens", () => {
+    location.hash = "#/settings/registers";
+    render(<App />);
+    const control = screen.getByRole("combobox", { name: "Velg register" });
+    fireEvent.click(control);
+    fireEvent.click(screen.getByRole("option", { name: "Leverandører" }));
+    expect(screen.getByRole("heading", { name: "Leverandører" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Kategorier" })).toBeNull();
+  });
+  it("opens and closes themed dropdowns through keyboard and pointer", () => {
+    render(<App />);
+    const control = screen.getByRole("combobox", { name: "Økonomisk omfang" });
+    fireEvent.keyDown(control, { key: "ArrowDown" });
+    expect(
+      screen
+        .getByRole("option", { name: "Min økonomi" })
+        .getAttribute("aria-selected"),
+    ).toBe("true");
+    fireEvent.keyDown(control, { key: "ArrowDown" });
+    fireEvent.keyDown(control, { key: "Enter" });
+    expect(control.getAttribute("data-value")).toBe("all");
+    expect(screen.queryByRole("listbox")).toBeNull();
+    fireEvent.click(control);
+    fireEvent.keyDown(control, { key: "Escape" });
+    expect(control.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(control);
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+  it("expands a history entry even without stored before/after values", () => {
+    location.hash = "#/reports/history";
+    render(<App />);
+    const details = screen.getByText("Periode åpnet").closest("details")!;
+    expect(details.open).toBe(false);
+    fireEvent.click(details.querySelector("summary")!);
+    expect(details.open).toBe(true);
+    expect(within(details).getByText("Tidspunkt (UTC)")).toBeTruthy();
+    expect(
+      within(details).getByText(/Ingen før- eller etterverdier/),
+    ).toBeTruthy();
+  });
+  it("combines settlements with contributions and preserves the legacy route", () => {
+    location.hash = "#/settlements/settlement";
+    render(<App />);
+    for (const name of [
+      "Innbetalinger",
+      "Oppgjørssaldo",
+      "Registrerte oppgjør",
+    ]) {
+      expect(screen.getByRole("heading", { name })).toBeTruthy();
+    }
+  });
+  it("places the desktop quick action outside the sidebar", () => {
+    render(<App />);
+    const trigger = screen.getByRole("button", { name: "Ny registrering" });
+    expect(trigger.closest(".sidebar")).toBeNull();
+    expect(trigger.classList.contains("desktop-new-fab")).toBe(true);
+    fireEvent.click(trigger);
+    expect(
+      screen
+        .getByRole("dialog", { name: "Ny registrering" })
+        .classList.contains("dialog-quick"),
+    ).toBe(true);
+  });
   it("displays full human dates in subscription and private loan rows", () => {
     location.hash = "#/expenses/subscriptions";
     render(<App />);

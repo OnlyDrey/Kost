@@ -85,3 +85,29 @@ it("saves and reloads fictional data without secure-context UUID support", () =>
     if (previous) Object.defineProperty(globalThis, "crypto", previous);
   }
 });
+
+it("preserves no category through storage and recurring generation", () => {
+  const original = createMockApi().read();
+  const legacy = {
+    ...original,
+    expenses: original.expenses.map((e, index) =>
+      index === 0 ? { ...e, category: "" } : e,
+    ),
+    templates: original.templates.map((t, index) =>
+      index === 0 ? { ...t, category: "" } : t,
+    ),
+  };
+  const api = createMockApi({
+    getItem: () => JSON.stringify(legacy),
+    setItem: () => {},
+  });
+  expect(api.read().expenses[0]?.category).toBeNull();
+  expect(api.read().templates[0]?.category).toBeNull();
+  api.execute({ type: "close", period: "2026-12" });
+  const next = api.execute({ type: "open", period: "2027-01" });
+  expect(
+    next.expenses.find(
+      (e) => e.period === "2027-01" && e.template === original.templates[0]?.id,
+    )?.category,
+  ).toBeNull();
+});

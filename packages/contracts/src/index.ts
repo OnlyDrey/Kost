@@ -55,7 +55,7 @@ export interface Expense {
   id: Id;
   name: string;
   group: Id;
-  category: Id;
+  category: Id | null;
   vendor: Id;
   method: Id;
   rule: Id;
@@ -75,7 +75,7 @@ export interface Template {
   id: Id;
   name: string;
   group: Id;
-  category: Id;
+  category: Id | null;
   vendor: Id;
   method: Id;
   rule: Id;

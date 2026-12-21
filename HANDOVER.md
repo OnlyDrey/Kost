@@ -32,6 +32,14 @@ The local mock transport now generates record IDs on insecure LAN HTTP as well a
 
 Targeted regression coverage includes 17 workflow tests (successful saves and API state assertions), 17 shell tests and four mock-boundary tests. Typecheck, lint and frontend build passed. These are jsdom and mock tests, not real browser/device acceptance. The acceptance checkpoint remains open: production authentication, permissions, automatic payment scheduling, complete loan and settlement logic, historical corrections, and backed-up durable storage are not implemented.
 
+## Mobile registration review batch
+
+Registration dialogs use explicitly paired fields, full-width isolated amount fields, vertically aligned controls, responsive select stacking, a vertical-only form scroll region, bounded native calendar controls, and a shared payment summary. New expenses, recurring templates and subscriptions have an optional category stored as null. The category chart includes uncategorized expenses. Targeted validation: 20 workflow tests and 17 shell tests passed, then five mock-boundary tests passed after the nullable-category normalization was added. Typecheck, lint and production build passed. Device-level Safari verification remains necessary; do not claim geometry acceptance from jsdom. Publication was approved by the product owner together with the desktop layout and dropdown review.
+
+## Desktop layout and themed dropdown review
+
+Local product-owner review: profile grouping and salary emphasis; equal-height settings/dashboard cards; three independent registry panels on wide desktops and a compact registry selector otherwise; paired contribution/settlement, month settlement, report and refinance cards; bounded single-column lists; period actions in the month heading; loan forecast milestone cards; expandable audit rows with chevrons; and a desktop floating registration action. Application choices use a shared themed combobox with keyboard selection, selected-item feedback and viewport-aware placement. Native date and file pickers remain unchanged. Existing financial logic and mock boundaries are retained. `pnpm check` passed (typecheck, ESLint, all 54 tests and production frontend build). Real desktop and mobile browser geometry, touch and assistive-technology acceptance remain pending. The product owner approved publishing this review batch to the v3.0.0 development branch. Host allowlist configuration is untouched.
+
 ## Read next
 
 - [Frontend handoff and acceptance evidence](docs/development/frontend-handoff.md) — exact scope, known gaps and AI instructions

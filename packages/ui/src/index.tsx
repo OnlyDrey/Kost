@@ -1,4 +1,5 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type {
   ReactNode,
   ButtonHTMLAttributes,
@@ -7,7 +8,7 @@ import type {
 import { clsx } from "clsx";
 import { twMerge } from "tailwind-merge";
 import { cva } from "class-variance-authority";
-import { X } from "lucide-react";
+import { Check, ChevronDown, X } from "lucide-react";
 export const cn = (...inputs: Parameters<typeof clsx>) =>
   twMerge(clsx(...inputs));
 const buttonStyles = cva("btn", {
@@ -48,11 +49,20 @@ export function Card({
 }
 export function Field({
   label,
+  group = false,
   children,
 }: {
   label: string;
+  group?: boolean;
   children: ReactNode;
 }) {
+  if (group)
+    return (
+      <div className="field">
+        <span>{label}</span>
+        {children}
+      </div>
+    );
   return (
     <label className="field">
       <span>{label}</span>
@@ -63,6 +73,193 @@ export function Field({
 export function Input(props: InputHTMLAttributes<HTMLInputElement>) {
   return <input {...props} className={cn("input", props.className)} />;
 }
+export function Select({
+  value,
+  options,
+  onChange,
+  label,
+  className,
+}: {
+  value: string;
+  options: { value: string; label: string }[];
+  onChange: (value: string) => void;
+  label: string;
+  className?: string;
+}) {
+  const id = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const selected = options.findIndex((option) => option.value === value);
+  const [active, setActive] = useState(Math.max(0, selected));
+  const [position, setPosition] = useState({
+    left: 0,
+    top: 0,
+    width: 0,
+    maxHeight: 240,
+  });
+  const place = () => {
+    const rect = trigger.current?.getBoundingClientRect();
+    if (!rect) return;
+    const below = window.innerHeight - rect.bottom - 10;
+    const above = rect.top - 10;
+    const desired = Math.min(280, options.length * 40 + 12);
+    const upward = below < desired && above > below;
+    const maxHeight = Math.max(0, Math.min(desired, upward ? above : below));
+    const width = Math.min(window.innerWidth - 16, Math.max(rect.width, 122));
+    setPosition({
+      left: Math.max(8, Math.min(rect.left, window.innerWidth - 8 - width)),
+      top: upward ? rect.top - maxHeight - 5 : rect.bottom + 5,
+      width,
+      maxHeight,
+    });
+  };
+  const show = () => {
+    setActive(Math.max(0, selected));
+    place();
+    setOpen(true);
+  };
+  const choose = (index: number) => {
+    if (options[index]) onChange(options[index].value);
+    setOpen(false);
+    trigger.current?.focus({ preventScroll: true });
+  };
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (
+        !trigger.current?.contains(target) &&
+        !panel.current?.contains(target)
+      )
+        setOpen(false);
+    };
+    // Close rather than leave an orphaned floating menu when its anchor moves.
+    const moved = (event: Event) => {
+      if (!panel.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", outside);
+    window.addEventListener("resize", moved);
+    window.addEventListener("scroll", moved, true);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      window.removeEventListener("resize", moved);
+      window.removeEventListener("scroll", moved, true);
+    };
+  }, [open]);
+  useEffect(() => {
+    if (!open || !panel.current) return;
+    const list = panel.current;
+    const option = list.querySelector<HTMLElement>('[data-active="true"]');
+    if (!option) return;
+    const bounds = list.getBoundingClientRect();
+    const item = option.getBoundingClientRect();
+    if (item.top < bounds.top) list.scrollTop -= bounds.top - item.top;
+    else if (item.bottom > bounds.bottom)
+      list.scrollTop += item.bottom - bounds.bottom;
+  }, [open, active]);
+  return (
+    <>
+      <button
+        type="button"
+        role="combobox"
+        aria-label={label}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-controls={id}
+        aria-activedescendant={
+          open && options[active] ? id + "-" + active : undefined
+        }
+        className={cn("select-control", className)}
+        data-value={value}
+        ref={trigger}
+        onClick={() => (open ? setOpen(false) : show())}
+        onKeyDown={(event) => {
+          const key = event.key;
+          if (key === "Escape" && open) {
+            event.preventDefault();
+            event.stopPropagation();
+            setOpen(false);
+          } else if (key === "Tab") {
+            setOpen(false);
+          } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(key)) {
+            event.preventDefault();
+            if (!open) show();
+            else
+              setActive((index) =>
+                key === "Home"
+                  ? 0
+                  : key === "End"
+                    ? Math.max(0, options.length - 1)
+                    : Math.max(
+                        0,
+                        Math.min(
+                          options.length - 1,
+                          index + (key === "ArrowDown" ? 1 : -1),
+                        ),
+                      ),
+              );
+          } else if ((key === "Enter" || key === " ") && open) {
+            event.preventDefault();
+            choose(active);
+          } else if (
+            key.length === 1 &&
+            key !== " " &&
+            !event.ctrlKey &&
+            !event.metaKey &&
+            !event.altKey
+          ) {
+            const index = options.findIndex((option) =>
+              option.label
+                .toLocaleLowerCase()
+                .startsWith(key.toLocaleLowerCase()),
+            );
+            if (index >= 0) {
+              event.preventDefault();
+              if (!open) show();
+              setActive(index);
+            }
+          }
+        }}
+      >
+        <span>{options[selected]?.label ?? value}</span>
+        <ChevronDown size={17} aria-hidden="true" />
+      </button>
+      {open &&
+        createPortal(
+          <div
+            id={id}
+            ref={panel}
+            role="listbox"
+            aria-label={label}
+            className="select-popover"
+            style={position}
+          >
+            {options.map((option, index) => (
+              <div
+                key={option.value}
+                id={id + "-" + index}
+                role="option"
+                aria-selected={option.value === value}
+                data-value={option.value}
+                data-active={index === active}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => choose(index)}
+                className="select-option"
+              >
+                <span>{option.label}</span>
+                {option.value === value && (
+                  <Check size={16} aria-hidden="true" />
+                )}
+              </div>
+            ))}
+          </div>,
+          trigger.current?.closest('[role="dialog"]') ?? document.body,
+        )}
+    </>
+  );
+}
+
 export function Chip({
   children,
   tone = "neutral",
@@ -82,19 +279,27 @@ export function Dialog({
   title: string;
   children: ReactNode;
   footer?: ReactNode;
-  layout?: "form" | "full";
+  layout?: "form" | "full" | "quick";
   onClose: () => void;
 }) {
   const ref = useRef<HTMLElement>(null);
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     const node = ref.current;
-    node?.querySelector<HTMLElement>("button,input,select,textarea")?.focus();
-    return () => previous?.focus();
+    node
+      ?.querySelector<HTMLElement>("button,input,select,textarea")
+      ?.focus({ preventScroll: true });
+    return () => previous?.focus({ preventScroll: true });
   }, []);
   return (
     <div
-      className={layout ? "overlay overlay-form" : "overlay"}
+      className={
+        layout === "quick"
+          ? "overlay overlay-quick"
+          : layout
+            ? "overlay overlay-form"
+            : "overlay"
+      }
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -102,9 +307,11 @@ export function Dialog({
       <section
         ref={ref}
         className={
-          layout
-            ? "dialog dialog-form" + (layout === "full" ? " dialog-full" : "")
-            : "dialog"
+          layout === "quick"
+            ? "dialog dialog-quick"
+            : layout
+              ? "dialog dialog-form" + (layout === "full" ? " dialog-full" : "")
+              : "dialog"
         }
         role="dialog"
         aria-modal="true"

@@ -5,6 +5,7 @@ import {
   render,
   screen,
   within,
+  waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMockApi } from "@kost/mock-api";
@@ -42,9 +43,17 @@ function click(name: string, area: Pick<typeof screen, "getByRole"> = screen) {
   fireEvent.click(area.getByRole("button", { name }));
 }
 function fill(label: string, value: string) {
-  fireEvent.change(dialog().getByLabelText(label, { exact: true }), {
-    target: { value },
-  });
+  const control = dialog().getByLabelText(label, { exact: true });
+  if (control.getAttribute("role") === "combobox") {
+    fireEvent.click(control);
+    const option = within(screen.getByRole("listbox", { name: label }))
+      .getAllByRole("option")
+      .find((item) => item.getAttribute("data-value") === value);
+    expect(option).toBeTruthy();
+    fireEvent.click(option!);
+  } else {
+    fireEvent.change(control, { target: { value } });
+  }
 }
 function save() {
   click("Lagre", dialog());
@@ -56,10 +65,11 @@ describe("local demo registration workflows on insecure LAN HTTP", () => {
     const api = start("expenses/list");
     click("Ny utgift");
     fill("Navn", "Demo test");
-    fill("Endelig beløp (tomt = ukjent)", "1250,50");
+    fill("Endelig beløp", "1250,50");
     save();
     const read = () => api.read().expenses.find((e) => e.name === "Demo test")!;
     expect(read().amount).toBe(125050);
+    expect(read().category).toBeNull();
     const detail = () =>
       fireEvent.click(screen.getByRole("button", { name: /Demo test/ }));
     detail();
@@ -69,7 +79,7 @@ describe("local demo registration workflows on insecure LAN HTTP", () => {
     expect(read().payments[0]?.amount).toBe(10025);
     detail();
     click("Rediger", dialog());
-    fill("Endelig beløp (tomt = ukjent)", "1500");
+    fill("Endelig beløp", "1500");
     save();
     expect(read().amount).toBe(150000);
     expect(read().payments[0]?.amount).toBe(10025);
@@ -81,7 +91,9 @@ describe("local demo registration workflows on insecure LAN HTTP", () => {
     click("Flere handlinger", dialog());
     click("Lag mal", dialog());
     save();
-    expect(api.read().templates.some((t) => t.name === "Demo test")).toBe(true);
+    expect(
+      api.read().templates.find((t) => t.name === "Demo test")?.category,
+    ).toBeNull();
     detail();
     click("Flere handlinger", dialog());
     click("Dupliser", dialog());
@@ -92,11 +104,75 @@ describe("local demo registration workflows on insecure LAN HTTP", () => {
     expect(api.read().history.length).toBeGreaterThan(6);
   });
 
+  it("allows clearing an existing category and includes it in the category chart", () => {
+    const api = start("expenses/list");
+    fireEvent.click(screen.getByRole("button", { name: /Mobilabonnement/ }));
+    click("Rediger", dialog());
+    expect(dialog().getByLabelText("Kategori").getAttribute("data-value")).toBe(
+      "services",
+    );
+    fill("Kategori", "");
+    save();
+    expect(
+      api.read().expenses.find((e) => e.name === "Mobilabonnement")?.category,
+    ).toBeNull();
+    fireEvent.click(screen.getAllByRole("button", { name: "Kost – Hjem" })[0]!);
+    expect(screen.getByText("Uten kategori")).toBeTruthy();
+  });
+
+  it("uses explicit field pairs for expense and loan forms, with typed dates separate from the calendar", () => {
+    start("expenses/list");
+    click("Ny utgift");
+    const date = dialog().getByRole("textbox", { name: "Forfall" });
+    expect(date.closest(".form-wide")).toBeTruthy();
+    expect(date.closest("label")).toBeNull();
+    expect(
+      dialog().getByLabelText("Kalender – Forfall").closest("label"),
+    ).toBeNull();
+    expect(
+      dialog().getByLabelText("Kategori").closest(".form-select-pair"),
+    ).toBeTruthy();
+    expect(
+      dialog().getByLabelText("Endelig beløp").closest(".form-half"),
+    ).toBeTruthy();
+    expect(
+      dialog().getByLabelText("Forventet beløp").closest(".form-half"),
+    ).toBeTruthy();
+    click("Avbryt", dialog());
+    cleanup();
+    start("loans/loans");
+    click("Nytt lån");
+    for (const label of [
+      "Opprinnelig gjeld",
+      "Restgjeld",
+      "Terminbeløp",
+      "Gebyr",
+      "Nominell rente (%)",
+      "Måneder",
+    ]) {
+      expect(dialog().getByLabelText(label).closest(".form-half")).toBeTruthy();
+    }
+    expect(
+      dialog().getByLabelText("Forfallsdag").closest(".form-wide"),
+    ).toBeTruthy();
+  });
+
+  it("uses the full row for a single contribution amount", () => {
+    start("settlements/contributions");
+    click("Registrer");
+    expect(dialog().getByLabelText("Beløp").closest(".form-wide")).toBeTruthy();
+    expect(dialog().getByLabelText("Dato").closest(".form-wide")).toBeTruthy();
+  });
+
   it("registers a payment from the quick menu", () => {
     const api = start("home");
     click("Ny registrering");
     click("Betaling", dialog());
     fireEvent.click(dialog().getByRole("button", { name: /Internett/ }));
+    expect(dialog().getByLabelText("Beløp").closest(".form-wide")).toBeTruthy();
+    expect(
+      dialog().getByText("Hjem Fiber").closest(".payment-context"),
+    ).toBeTruthy();
     save();
     expect(
       api
@@ -126,6 +202,47 @@ describe("local demo registration workflows on insecure LAN HTTP", () => {
     expect(api.read().people.find((p) => p.id === "emma")?.salary).toBe(
       60000000,
     );
+  });
+
+  it("updates the profile portrait and opens the personal preferences", async () => {
+    const api = start("profile");
+    const card = screen
+      .getByRole("heading", { name: "Personopplysninger" })
+      .closest(".card") as HTMLElement;
+    expect(within(card).getByText("@emma")).toBeTruthy();
+    const input = card.querySelector('input[type="file"]') as HTMLInputElement;
+    const picker = vi.spyOn(input, "click");
+    click("Velg bilde", within(card));
+    expect(picker).toHaveBeenCalledOnce();
+    const image = new File(["fictional test picture"], "demo.png", {
+      type: "image/png",
+    });
+    fireEvent.change(input, { target: { files: [image] } });
+    await waitFor(() =>
+      expect(api.read().preferences.profileAvatar).toMatch(
+        /^data:image\/png;base64,/,
+      ),
+    );
+    expect(
+      within(card).getByRole("button", { name: "Endre bilde" }),
+    ).toBeTruthy();
+    click("Fjern bilde", within(card));
+    expect(api.read().preferences.profileAvatar).toBe("");
+    expect(
+      within(card).getByRole("button", { name: "Velg bilde" }),
+    ).toBeTruthy();
+    expect(screen.getByText("Forventet netto per måned")).toBeTruthy();
+    expect(
+      (
+        screen.getByRole("button", {
+          name: "Aktive økter",
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+    fireEvent.click(
+      screen.getByRole("button", { name: /Utseende, språk og region/ }),
+    );
+    expect(location.hash).toBe("#/settings/profile");
   });
 
   it("opens a separate refinancing loan and preserves the original loans", () => {
@@ -158,7 +275,7 @@ describe("local demo registration workflows on insecure LAN HTTP", () => {
     const count = api.read().expenses.length;
     click("Ny utgift");
     fill("Navn", "Invalid");
-    fill("Endelig beløp (tomt = ukjent)", "12,345");
+    fill("Endelig beløp", "12,345");
     click("Lagre", dialog());
     expect(dialog().getByRole("alert").textContent).toContain("Endelig beløp");
     expect(api.read().expenses).toHaveLength(count);
@@ -189,6 +306,10 @@ describe("local demo registration workflows on insecure LAN HTTP", () => {
       fireEvent.click(dialog().getByLabelText("Emma Solberg"));
     save();
     expect(api.read()[collection].find((e) => e.name === name)).toBeTruthy();
+    if (collection === "templates")
+      expect(
+        api.read().templates.find((t) => t.name === name)?.category,
+      ).toBeNull();
   });
 
   it("creates a borrowed private loan from its own section", () => {

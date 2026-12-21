@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, type ReactNode } from "react";
 import * as Icons from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { Button, Card, Input, Field, Chip, Dialog } from "@kost/ui";
+import { Button, Card, Input, Field, Chip, Dialog, Select } from "@kost/ui";
 import { createMockApi, uid, fixtures } from "@kost/mock-api";
 import {
   allocate,
@@ -148,8 +148,7 @@ const nav = [
     en: "Settlements",
     icon: ArrowLeftRight,
     tabs: [
-      ["contributions", "Innbetalinger", "Contributions", Wallet],
-      ["settlement", "Oppgjør", "Settlements", ArrowLeftRight],
+      ["contributions", "Oversikt", "Overview", LayoutDashboard],
       ["history", "Historikk", "History", History],
     ],
   },
@@ -251,6 +250,8 @@ type FormField = {
   label: string;
   type?: "number" | "amount" | "date" | "select" | "textarea" | "checkbox";
   options?: { value: string; label: string }[];
+  pair?: string;
+  placeholder?: string;
 };
 type Modal = {
   title: string;
@@ -282,6 +283,16 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
   const [reg, setReg] = useState<RegistryType>("categories");
+  const [wideRegistry, setWideRegistry] = useState(
+    () => matchMedia("(min-width: 1280px)").matches,
+  );
+  useEffect(() => {
+    const media = matchMedia("(min-width: 1280px)");
+    const update = () => setWideRegistry(media.matches);
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
   const [collapsed, setCollapsed] = useState(false);
   const [expanded, setExpanded] = useState<string[]>([]);
   const [notice, setNotice] = useState(false);
@@ -425,7 +436,10 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
     list.map((x) => ({ value: x.id, label: x.name }));
   const options = {
     group: opts(data.groups.filter((g) => groups.includes(g.id))),
-    category: opts(data.categories),
+    category: [
+      { value: "", label: t("Ingen kategori", "No category") },
+      ...opts(data.categories),
+    ],
     vendor: opts(data.vendors),
     method: opts(data.methods),
     rule: opts(data.rules),
@@ -471,6 +485,8 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
     type?: FormField["type"],
     options?: FormField["options"],
   ): FormField => ({ key, label, type, options });
+  const pair = (name: string, ...fields: FormField[]): FormField[] =>
+    fields.map((field) => ({ ...field, pair: name }));
   const commonFields = [
     field("name", t("Navn", "Name")),
     field("group", t("Gruppe", "Group"), "select", options.group),
@@ -493,7 +509,7 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
       id: uid(),
       name: "",
       group: options.group[0]?.value ?? "house",
-      category: "home",
+      category: null,
       vendor: "bank",
       method: "invoice",
       rule: "income",
@@ -510,19 +526,20 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
       t(e ? "Rediger utgift" : "Ny utgift", e ? "Edit expense" : "New expense"),
       [
         commonFields[0]!,
-        field("description", t("Beskrivelse", "Description"), "textarea"),
-        commonFields[2]!,
-        commonFields[3]!,
-        field(
-          "amount",
-          t("Endelig beløp (tomt = ukjent)", "Final amount (blank = unknown)"),
-          "amount",
+        ...pair("registers", commonFields[2]!, commonFields[3]!),
+        ...pair(
+          "amounts",
+          {
+            ...field("amount", t("Endelig beløp", "Final amount"), "amount"),
+            placeholder: t("Ukjent", "Unknown"),
+          },
+          field("expected", t("Forventet beløp", "Expected amount"), "amount"),
         ),
-        field("expected", t("Forventet beløp", "Expected amount"), "amount"),
         field("due", t("Forfall", "Due date"), "date"),
         commonFields[1]!,
         commonFields[5]!,
         commonFields[4]!,
+        field("description", t("Beskrivelse", "Description"), "textarea"),
         field(
           "auto",
           t("Automatisk betaling (demo)", "Automatic payment (demo)"),
@@ -552,7 +569,7 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
             ...def,
             name: val(f, "name"),
             group: val(f, "group"),
-            category: val(f, "category"),
+            category: val(f, "category") || null,
             vendor: val(f, "vendor"),
             method: val(f, "method"),
             rule: val(f, "rule"),
@@ -631,10 +648,21 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
           },
         });
       },
-      <p className="muted">
-        {e.name} · {money(Math.max(0, amountOf(e) - paidOf(e)))}{" "}
-        {t("gjenstår", "remaining")}
-      </p>,
+      <div className="payment-context">
+        <ExpenseArtwork
+          vendor={data.vendors.find((v) => v.id === e.vendor)}
+          category={data.categories.find((c) => c.id === e.category)}
+          name={e.name}
+        />
+        <div className="payment-context-name">
+          <strong>{e.name}</strong>
+          <small>{data.vendors.find((v) => v.id === e.vendor)?.name}</small>
+        </div>
+        <div className="payment-context-total">
+          <small>{t("Gjenstår", "Remaining")}</small>
+          <strong>{money(Math.max(0, amountOf(e) - paidOf(e)))}</strong>
+        </div>
+      </div>,
     );
   }
   function detail(e: Expense) {
@@ -827,7 +855,7 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
       id: uid(),
       name: "",
       group: options.group[0]?.value ?? "house",
-      category: "home",
+      category: null,
       vendor: "bank",
       method: "invoice",
       rule: "income",
@@ -844,11 +872,14 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
       [
         ...commonFields,
         field("amount", t("Beløp", "Amount"), "amount"),
-        field("day", t("Forfallsdag", "Due day"), "number"),
-        field(
-          "interval",
-          t("Intervall i måneder", "Interval in months"),
-          "number",
+        ...pair(
+          "recurrence",
+          field("day", t("Forfallsdag", "Due day"), "number"),
+          field(
+            "interval",
+            t("Intervall i måneder", "Interval in months"),
+            "number",
+          ),
         ),
         field("renewal", t("Fornyelse", "Renewal"), "date"),
         field("description", t("Beskrivelse", "Description"), "textarea"),
@@ -880,7 +911,7 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
             ...a,
             name: val(f, "name"),
             group: val(f, "group"),
-            category: val(f, "category"),
+            category: val(f, "category") || null,
             vendor: val(f, "vendor"),
             method: val(f, "method"),
             rule: val(f, "rule"),
@@ -948,8 +979,11 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
     edit(
       t("Registrer oppgjør", "Record settlement"),
       [
-        field("from", t("Fra", "From"), "select", options.person),
-        field("to", t("Til", "To"), "select", options.person),
+        ...pair(
+          "people",
+          field("from", t("Fra", "From"), "select", options.person),
+          field("to", t("Til", "To"), "select", options.person),
+        ),
         field("amount", t("Beløp", "Amount"), "amount"),
         field("date", t("Dato", "Date"), "date"),
         field("description", t("Kommentar", "Comment"), "textarea"),
@@ -1064,8 +1098,8 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
         field("name", t("Navn", "Name")),
         field("lender", t("Långiver", "Lender"), "select", options.vendor),
         field("group", t("Gruppe", "Group"), "select", options.group),
-        ...(["principal", "balance", "term", "fee"] as const).map((k, i) =>
-          field(
+        ...(["principal", "balance", "term", "fee"] as const).map((k, i) => ({
+          ...field(
             k,
             [
               t("Opprinnelig gjeld", "Original principal"),
@@ -1075,9 +1109,13 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
             ][i]!,
             "amount",
           ),
+          pair: i < 2 ? "principal" : "installment",
+        })),
+        ...pair(
+          "terms",
+          field("rate", t("Nominell rente (%)", "Nominal rate (%)"), "number"),
+          field("months", t("Måneder", "Months"), "number"),
         ),
-        field("rate", t("Nominell rente", "Nominal rate"), "number"),
-        field("months", t("Måneder", "Months"), "number"),
         field("day", t("Forfallsdag", "Due day"), "number"),
         field(
           "rule",
@@ -1147,8 +1185,15 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
           { value: "lent", label: t("Lånt bort", "Lent out") },
           { value: "borrowed", label: t("Lånt fra", "Borrowed") },
         ]),
-        field("original", t("Opprinnelig beløp", "Original amount"), "amount"),
-        field("balance", t("Gjenværende", "Remaining"), "amount"),
+        ...pair(
+          "principal",
+          field(
+            "original",
+            t("Opprinnelig beløp", "Original amount"),
+            "amount",
+          ),
+          field("balance", t("Gjenværende", "Remaining"), "amount"),
+        ),
         field("date", t("Dato", "Date"), "date"),
         field("due", t("Forfall", "Due"), "date"),
       ],
@@ -1191,10 +1236,16 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
         field("name", t("Navn", "Name")),
         field("vendor", t("Leverandør", "Vendor"), "select", options.vendor),
         field("person", t("Ansvarlig", "Owner"), "select", options.person),
-        field("limit", t("Kredittgrense", "Credit limit"), "amount"),
-        field("balance", t("Videreført gjeld", "Carried debt"), "amount"),
-        field("rate", t("Rente", "Interest"), "number"),
-        field("day", t("Forfallsdag", "Due day"), "number"),
+        ...pair(
+          "credit",
+          field("limit", t("Kredittgrense", "Credit limit"), "amount"),
+          field("balance", t("Videreført gjeld", "Carried debt"), "amount"),
+        ),
+        ...pair(
+          "terms",
+          field("rate", t("Rente (%)", "Interest (%)"), "number"),
+          field("day", t("Forfallsdag", "Due day"), "number"),
+        ),
       ],
       {
         ...a,
@@ -1469,7 +1520,7 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
       )
       .sort((a, b) => a.due.localeCompare(b.due));
     return (
-      <Card>
+      <Card className="compact-card expense-register-card">
         <div className="toolbar">
           <Input
             aria-label={t("Søk utgifter", "Search expenses")}
@@ -1477,18 +1528,18 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
-          <select
-            aria-label={t("Status", "Status")}
+          <Select
+            label={t("Status", "Status")}
             value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-          >
-            <option value="all">{t("Alle statuser", "All statuses")}</option>
-            {Object.entries(statusLabels).map(([k, v]) => (
-              <option key={k} value={k}>
-                {v[en ? 1 : 0]}
-              </option>
-            ))}
-          </select>
+            onChange={setFilter}
+            options={[
+              { value: "all", label: t("Alle statuser", "All statuses") },
+              ...Object.entries(statusLabels).map(([value, v]) => ({
+                value,
+                label: v[en ? 1 : 0],
+              })),
+            ]}
+          />
           {open &&
             newButton(t("Ny utgift", "New expense"), () => editExpense())}
         </div>
@@ -1501,7 +1552,7 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
     );
   };
   const contributions = () => (
-    <Card>
+    <Card className="compact-card">
       {head(
         t("Innbetalinger", "Contributions"),
         open && newButton(t("Registrer", "Record"), () => addContribution()),
@@ -1527,125 +1578,197 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
         ))}
     </Card>
   );
-  const settlement = () => (
-    <div className="stack">
-      <Card>
-        {head(
-          t("Oppgjørssaldo", "Settlement balance"),
-          open &&
-            newButton(t("Registrer oppgjør", "Record settlement"), () =>
-              addSettlement(),
-            ),
+  const settlementBalance = () => (
+    <Card>
+      {head(
+        t("Oppgjørssaldo", "Settlement balance"),
+        open &&
+          newButton(t("Registrer oppgjør", "Record settlement"), () =>
+            addSettlement(),
+          ),
+      )}
+      <p className="muted">
+        {t(
+          "Illustrativt oppgjør basert på bidrag og ansvar, ikke banktransaksjoner.",
+          "Illustrative settlement based on contributions and responsibility, not bank transactions.",
         )}
-        <p className="muted">
-          {t(
-            "Illustrativt oppgjør basert på bidrag og ansvar, ikke banktransaksjoner.",
-            "Illustrative settlement based on contributions and responsibility, not bank transactions.",
+      </p>
+      {debts.map((d) => (
+        <div className="list-row finance-list-row" key={d.from + d.to}>
+          <div className="tile">
+            <ArrowLeftRight size={18} />
+          </div>
+          <div className="grow">
+            <strong>
+              {person(d.from)} → {person(d.to)}
+            </strong>
+            <small>{t("Skylder", "Owes")}</small>
+          </div>
+          <strong className="negative">{money(d.amount)}</strong>
+          {open && (
+            <Button onClick={() => addSettlement(d.from, d.to, d.amount)}>
+              {t("Gjør opp", "Settle")}
+              <ChevronRight size={15} />
+            </Button>
           )}
-        </p>
-        {debts.map((d) => (
-          <div className="list-row finance-list-row" key={d.from + d.to}>
-            <div className="tile">
-              <ArrowLeftRight size={18} />
-            </div>
+        </div>
+      ))}
+      {!debts.length &&
+        empty(
+          t(
+            "Ingen beregnet gjeld mellom deltakere",
+            "No calculated participant debt",
+          ),
+        )}
+      {Object.entries(shared.balances).map(([p, v]) => (
+        <Line
+          key={p}
+          label={
+            person(p) +
+            " · " +
+            t("Bidrag minus ansvar", "Contribution less share")
+          }
+          value={money(v)}
+        />
+      ))}
+    </Card>
+  );
+  const recordedSettlements = () => (
+    <Card>
+      {head(t("Registrerte oppgjør", "Recorded settlements"))}
+      {!data.settlements.some(
+        (s) => s.period === period && groups.includes(s.group),
+      ) && empty(t("Ingen registrerte oppgjør", "No recorded settlements"))}
+      {data.settlements
+        .filter((s) => s.period === period && groups.includes(s.group))
+        .map((s) => (
+          <div className="list-row" key={s.id}>
             <div className="grow">
               <strong>
-                {person(d.from)} → {person(d.to)}
+                {person(s.from)} → {person(s.to)}
               </strong>
-              <small>{t("Skylder", "Owes")}</small>
+              <small className="date-value">{displayDate(s.date)}</small>
             </div>
-            <strong className="negative">{money(d.amount)}</strong>
-            {open && (
-              <Button onClick={() => addSettlement(d.from, d.to, d.amount)}>
-                {t("Gjør opp", "Settle")}
-                <ChevronRight size={15} />
+            <strong>{money(s.amount)}</strong>
+            <Chip tone={s.approved ? "success" : "warning"}>
+              {s.approved ? t("Godkjent", "Approved") : t("Venter", "Pending")}
+            </Chip>
+            {!s.approved && open && (
+              <Button
+                onClick={() =>
+                  run({
+                    type: "save",
+                    collection: "settlements",
+                    item: { ...s, approved: true },
+                  })
+                }
+              >
+                <Check size={17} />
+                {t("Bekreft (demo)", "Confirm (demo)")}
               </Button>
             )}
           </div>
         ))}
-        {!debts.length &&
-          empty(
-            t(
-              "Ingen beregnet gjeld mellom deltakere",
-              "No calculated participant debt",
-            ),
-          )}
-        {Object.entries(shared.balances).map(([p, v]) => (
-          <Line
-            key={p}
-            label={
-              person(p) +
-              " · " +
-              t("Bidrag minus ansvar", "Contribution less share")
-            }
-            value={money(v)}
-          />
-        ))}
-      </Card>
-      <Card>
-        {head(t("Registrerte oppgjør", "Recorded settlements"))}
-        {data.settlements
-          .filter((s) => s.period === period && groups.includes(s.group))
-          .map((s) => (
-            <div className="list-row" key={s.id}>
-              <div className="grow">
-                <strong>
-                  {person(s.from)} → {person(s.to)}
-                </strong>
-                <small className="date-value">{displayDate(s.date)}</small>
-              </div>
-              <strong>{money(s.amount)}</strong>
-              <Chip tone={s.approved ? "success" : "warning"}>
-                {s.approved
-                  ? t("Godkjent", "Approved")
-                  : t("Venter", "Pending")}
-              </Chip>
-              {!s.approved && open && (
-                <Button
-                  onClick={() =>
-                    run({
-                      type: "save",
-                      collection: "settlements",
-                      item: { ...s, approved: true },
-                    })
-                  }
-                >
-                  <Check size={17} />
-                  {t("Bekreft (demo)", "Confirm (demo)")}
-                </Button>
-              )}
-            </div>
-          ))}
-      </Card>
-    </div>
-  );
-  const historyView = () => (
-    <Card>
-      {head(t("Endringshistorikk", "Change history"))}
-      {data.history
-        .filter(
-          (h) =>
-            !query || h.subject.toLowerCase().includes(query.toLowerCase()),
-        )
-        .map((h) => (
-          <details className="history-row" key={h.id}>
-            <summary>
-              <span>
-                <strong>{h.subject}</strong> · {h.action}
-              </span>
-              <small>
-                <span className="date-value">
-                  {displayDate(h.date.slice(0, 10))}
-                </span>{" "}
-                · {h.actor}
-              </small>
-            </summary>
-            {h.before && <pre>{h.before}</pre>}
-            {h.after && <pre>{h.after}</pre>}
-          </details>
-        ))}
     </Card>
   );
+  const settlement = () => (
+    <div className="two-col settlement-grid">
+      {settlementBalance()}
+      {recordedSettlements()}
+    </div>
+  );
+  const settlementOverview = () => (
+    <div className="two-col settlement-grid">
+      {contributions()}
+      <div className="stack">
+        {settlementBalance()}
+        {recordedSettlements()}
+      </div>
+    </div>
+  );
+  const historyView = () => {
+    const historyAction = (action: string) =>
+      (
+        ({
+          "Period opened": t("Periode åpnet", "Period opened"),
+          open: t("Periode åpnet", "Period opened"),
+          close: t("Periode avsluttet", "Period closed"),
+          save: t("Registrering lagret", "Record saved"),
+        }) as Record<string, string>
+      )[action] ?? action;
+    const formatHistory = (value: string) => {
+      try {
+        return JSON.stringify(JSON.parse(value), null, 2);
+      } catch {
+        return value;
+      }
+    };
+    const history = data.history.filter(
+      (h) => !query || h.subject.toLowerCase().includes(query.toLowerCase()),
+    );
+    return (
+      <Card className="history-card">
+        {head(t("Endringshistorikk", "Change history"))}
+        {history.length === 0 && empty(t("Ingen hendelser", "No events"))}
+        {history.map((h) => (
+          <details className="history-row" key={h.id}>
+            <summary>
+              <span className="tile">
+                <History size={18} />
+              </span>
+              <span className="history-summary-copy">
+                <strong>{historyAction(h.action)}</strong>
+                <small>
+                  {h.subject} · {h.actor}
+                </small>
+              </span>
+              <time dateTime={h.date} className="date-value">
+                {displayDate(h.date.slice(0, 10))}
+              </time>
+              <ChevronDown
+                size={18}
+                className="history-chevron"
+                aria-hidden="true"
+              />
+            </summary>
+            <div className="history-details">
+              <Line label={t("Objekt", "Subject")} value={h.subject} />
+              <Line label={t("Utført av", "Performed by")} value={h.actor} />
+              <Line
+                label={t("Tidspunkt (UTC)", "Timestamp (UTC)")}
+                value={
+                  displayDate(h.date.slice(0, 10)) + " " + h.date.slice(11, 16)
+                }
+              />
+              {h.before || h.after ? (
+                <div className="history-diff">
+                  {h.before && (
+                    <div>
+                      <h3>{t("Før", "Before")}</h3>
+                      <pre>{formatHistory(h.before)}</pre>
+                    </div>
+                  )}
+                  {h.after && (
+                    <div>
+                      <h3>{t("Etter", "After")}</h3>
+                      <pre>{formatHistory(h.after)}</pre>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <p className="muted">
+                  {t(
+                    "Ingen før- eller etterverdier er lagret for denne hendelsen.",
+                    "No before or after values are stored for this event.",
+                  )}
+                </p>
+              )}
+            </div>
+          </details>
+        ))}
+      </Card>
+    );
+  };
   const cards = [
     {
       id: "income",
@@ -1693,7 +1816,7 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
         0,
       ),
       icon: ArrowLeftRight,
-      go: () => navigate("settlements", "settlement"),
+      go: () => navigate("settlements", "contributions"),
     },
     {
       id: "debt",
@@ -1753,9 +1876,25 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
     <Card>
       {head(t("Kategori", "Category"))}
       <div className="stack">
-        {data.categories.map((c) => {
+        {[
+          ...data.categories,
+          {
+            id: "",
+            name: t("Uten kategori", "Uncategorized"),
+            description: "",
+            artwork: { kind: "icon" as const, value: "folder", color: "auto" },
+          },
+        ].map((c) => {
           const v = visibleExpenses
-            .filter((e) => e.category === c.id && !e.cancelled)
+            .filter(
+              (e) =>
+                !e.cancelled &&
+                (c.id
+                  ? e.category === c.id
+                  : !data.categories.some(
+                      (category) => category.id === e.category,
+                    )),
+            )
             .reduce((s, e) => s + amountOf(e), 0);
           return (
             v > 0 && (
@@ -1815,14 +1954,14 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
           );
         })}
       </div>
-      <div className="two-col">
+      <div className="two-col aligned-cards dashboard-summary-grid">
         {categoryChart()}
-        <Card>
+        <Card className="dashboard-activity">
           {head(
             t("Oppgjør", "Settlements"),
             <Button
               tone="ghost"
-              onClick={() => navigate("settlements", "settlement")}
+              onClick={() => navigate("settlements", "contributions")}
             >
               {t("Se detaljer", "Details")}
               <ChevronRight size={15} />
@@ -1846,24 +1985,31 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
           ))}
           {!debts.length &&
             empty(t("Ingen beregnet gjeld", "No calculated debt"))}
-          <h3>{t("Kommende betalinger", "Upcoming payments")}</h3>
-          {visibleExpenses
-            .filter((e) => e.due >= today && statusOf(e) !== "paid")
-            .slice(0, 4)
-            .map((e) => (
-              <button
-                className="plain-row"
-                key={e.id}
-                onClick={() => detail(e)}
-              >
-                <span>
-                  {e.name}
-                  <small className="date-value">{displayDate(e.due)}</small>
-                </span>
-                <strong>{money(amountOf(e))}</strong>
-                <ChevronRight size={15} />
-              </button>
-            ))}
+          <div className="dashboard-upcoming">
+            <h3>{t("Kommende betalinger", "Upcoming payments")}</h3>
+            {visibleExpenses
+              .filter((e) => e.due >= today && statusOf(e) !== "paid")
+              .slice(0, 5)
+              .map((e) => (
+                <button
+                  className="plain-row"
+                  key={e.id}
+                  onClick={() => detail(e)}
+                >
+                  <ExpenseArtwork
+                    vendor={data.vendors.find((v) => v.id === e.vendor)}
+                    category={data.categories.find((c) => c.id === e.category)}
+                    name={e.name}
+                  />
+                  <span className="grow">
+                    <strong>{e.name}</strong>
+                    <small className="date-value">{displayDate(e.due)}</small>
+                  </span>
+                  <strong>{money(amountOf(e))}</strong>
+                  <ChevronRight size={15} />
+                </button>
+              ))}
+          </div>
         </Card>
       </div>
     </>
@@ -1902,40 +2048,18 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
           </Card>
           {categoryChart()}
         </div>
-        <Card>
-          {head(
-            t("Periodekontroll", "Period review"),
-            open ? (
-              <Button tone="warning" onClick={closePeriod}>
-                {t("Avslutt periode", "Close period")}
-                <ChevronRight size={15} />
-              </Button>
-            ) : (
-              newButton(t("Neste måned", "Next month"), () => {
-                const next = nextPeriod(period);
-                if (run({ type: "open", period: next })) setPeriod(next);
-              })
-            ),
-          )}
-          <Line
-            label={t("Status", "Status")}
-            value={
-              <Chip tone={open ? "success" : "neutral"}>
-                {open ? t("Åpen", "Open") : t("Lukket", "Closed")}
-              </Chip>
-            }
-          />
-          {summary.errors.length > 0 && (
+        {summary.errors.length > 0 && (
+          <Card className="compact-card">
             <p className="negative">
               {t("Ugyldig fordeling", "Invalid allocation")}:{" "}
               {summary.errors.join(", ")}
             </p>
-          )}
-        </Card>
+          </Card>
+        )}
       </>
     );
   const templatesView = (sub: boolean) => (
-    <Card>
+    <Card className="compact-card">
       {head(
         sub
           ? t("Abonnementer", "Subscriptions")
@@ -1993,7 +2117,7 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
     </Card>
   );
   const rulesView = () => (
-    <Card>
+    <Card className="compact-card">
       {head(
         t("Fordelingsregler", "Allocation rules"),
         newButton(t("Ny regel", "New rule"), () => editRule()),
@@ -2079,189 +2203,237 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
     !profile ? (
       empty(t("Ingen demoprofil", "No demo profile"))
     ) : (
-      <div className="stack">
-        <div className="two-col">
-          <Card>
-            {head(
-              t("Personopplysninger", "Personal details"),
-              editButton(() => editProfile(profile)),
-            )}
-            <div className="profile-identity">
-              <ProfileAvatar
-                name={profile.name}
-                image={data.preferences.profileAvatar}
-                large
-              />
-              <div className="grow">
-                <h3>{profile.name}</h3>
-                <small>
-                  {profile.username} · {roleLabel(profile.role)}
-                </small>
+      <div className="profile-layout">
+        <Card className="profile-card">
+          {head(
+            t("Personopplysninger", "Personal details"),
+            editButton(() => editProfile(profile)),
+          )}
+          <div className="profile-identity">
+            <ProfileAvatar
+              name={profile.name}
+              image={data.preferences.profileAvatar}
+              large
+            />
+            <div className="profile-identity-info">
+              <h3>{profile.name}</h3>
+              <div className="profile-identity-meta">
+                <small>@{profile.username}</small>
+                <Chip>{roleLabel(profile.role)}</Chip>
+              </div>
+              <div className="profile-avatar-actions">
+                <Button onClick={() => profileFile.current?.click()}>
+                  <Image size={17} />
+                  {data.preferences.profileAvatar
+                    ? t("Endre bilde", "Change image")
+                    : t("Velg bilde", "Choose image")}
+                </Button>
+                {data.preferences.profileAvatar && (
+                  <Button
+                    tone="danger"
+                    className="icon-btn"
+                    aria-label={t("Fjern bilde", "Remove image")}
+                    title={t("Fjern bilde", "Remove image")}
+                    onClick={() => prefs({ profileAvatar: "" })}
+                  >
+                    <Trash2 size={17} />
+                  </Button>
+                )}
+                <input
+                  ref={profileFile}
+                  hidden
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    event.target.value = "";
+                    if (!file) return;
+                    if (
+                      !["image/png", "image/jpeg", "image/webp"].includes(
+                        file.type,
+                      ) ||
+                      file.size > 500000
+                    ) {
+                      setToast(
+                        t(
+                          "Bruk PNG, JPEG eller WebP, maks 500 kB",
+                          "Use PNG, JPEG or WebP, max 500 kB",
+                        ),
+                      );
+                      return;
+                    }
+                    const reader = new FileReader();
+                    reader.onload = () =>
+                      run(
+                        {
+                          type: "preferences",
+                          value: {
+                            ...api.read().preferences,
+                            profileAvatar: String(reader.result),
+                          },
+                        },
+                        false,
+                      );
+                    reader.onerror = () =>
+                      setToast(
+                        t("Kunne ikke lese bildet", "Could not read image"),
+                      );
+                    reader.readAsDataURL(file);
+                  }}
+                />
               </div>
             </div>
-            <div className="profile-avatar-actions">
-              <Button onClick={() => profileFile.current?.click()}>
-                <Image size={17} />
-                {t("Velg bilde", "Choose image")}
-              </Button>
-              {data.preferences.profileAvatar && (
-                <Button
-                  tone="danger"
-                  onClick={() => prefs({ profileAvatar: "" })}
-                >
-                  <Trash2 size={17} />
-                  {t("Fjern bilde", "Remove image")}
-                </Button>
-              )}
-              <input
-                ref={profileFile}
-                hidden
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  event.target.value = "";
-                  if (!file) return;
-                  if (
-                    !["image/png", "image/jpeg", "image/webp"].includes(
-                      file.type,
-                    ) ||
-                    file.size > 500000
-                  ) {
-                    setToast(
-                      t(
-                        "Bruk PNG, JPEG eller WebP, maks 500 kB",
-                        "Use PNG, JPEG or WebP, max 500 kB",
-                      ),
-                    );
-                    return;
-                  }
-                  const reader = new FileReader();
-                  reader.onload = () =>
-                    run(
-                      {
-                        type: "preferences",
-                        value: {
-                          ...api.read().preferences,
-                          profileAvatar: String(reader.result),
-                        },
-                      },
-                      false,
-                    );
-                  reader.onerror = () =>
-                    setToast(
-                      t("Kunne ikke lese bildet", "Could not read image"),
-                    );
-                  reader.readAsDataURL(file);
-                }}
-              />
+          </div>
+          <dl className="profile-facts">
+            <div>
+              <dt>{t("E-post", "Email")}</dt>
+              <dd>{profile.email || t("Ikke registrert", "Not set")}</dd>
             </div>
-            <Line
-              label={t("E-post", "Email")}
-              value={profile.email || t("Ikke registrert", "Not set")}
-            />
-            <p className="muted">
-              {t(
-                "Bruk kun fiktive profilopplysninger i demoen.",
-                "Use fictional profile details only in the demo.",
-              )}
-            </p>
-          </Card>
-          <Card>
-            {head(
-              t("Min lønn", "My salary"),
-              editButton(() => editSalary(profile)),
+          </dl>
+          <small className="profile-note">
+            {t(
+              "Bruk kun fiktive profilopplysninger i demoen.",
+              "Use fictional profile details only in the demo.",
             )}
-            <Line
-              label={t("Brutto årslønn", "Gross annual salary")}
-              value={money(profile.salary)}
-            />
-            <Line
-              label={t("Fast skatt", "Fixed tax")}
-              value={profile.tax + "%"}
-            />
-            <Line
-              label={t("Forventet netto per måned", "Expected monthly net")}
-              value={money(expectedNet(profile))}
-            />
-            <div className="card-actions">
-              <Button onClick={() => navigate("income", "salary")}>
-                {t("Se lønn", "View salary")}
-                <ChevronRight size={16} />
-              </Button>
+          </small>
+        </Card>
+        <Card className="profile-card">
+          {head(
+            t("Min lønn", "My salary"),
+            editButton(() => editSalary(profile)),
+          )}
+          <div className="profile-salary">
+            <span className="muted">
+              {t("Forventet netto per måned", "Expected monthly net")}
+            </span>
+            <strong>{money(expectedNet(profile))}</strong>
+          </div>
+          <dl className="profile-facts profile-salary-facts">
+            <div>
+              <dt>{t("Brutto årslønn", "Gross annual salary")}</dt>
+              <dd>{money(profile.salary)}</dd>
             </div>
-          </Card>
-          <Card>
-            {head(t("Sikkerhet", "Security"))}
-            <div className="stack">
-              <Button disabled>
-                <Icons.KeyRound size={17} />
-                {t("Endre passord", "Change password")}
-              </Button>
-              <Button disabled>
-                <Shield size={17} />
-                {t(
-                  "Tofaktorautentisering (2FA)",
-                  "Two-factor authentication (2FA)",
-                )}
-              </Button>
-              <Button disabled>
-                <Monitor size={17} />
-                {t("Aktive økter", "Active sessions")}
-              </Button>
-              <p className="muted">
-                {t(
-                  "Krever ekte innlogging og backend. Ingen passord eller 2FA-hemmeligheter lagres i demoen.",
-                  "Requires real sign-in and a backend. No passwords or 2FA secrets are stored in the demo.",
-                )}
-              </p>
+            <div>
+              <dt>{t("Fast skatt", "Fixed tax")}</dt>
+              <dd>{profile.tax}%</dd>
             </div>
-          </Card>
-          <Card>
-            {head(t("Personlige innstillinger", "Personal preferences"))}
-            <Button onClick={() => navigate("settings", "profile")}>
-              <Sun size={17} />
+          </dl>
+          <Button
+            tone="ghost"
+            className="profile-link"
+            onClick={() => navigate("income", "salary")}
+          >
+            <Wallet size={18} />
+            <span>{t("Se lønn", "View salary")}</span>
+            <ChevronRight size={17} />
+          </Button>
+        </Card>
+        <Card className="profile-card profile-security">
+          {head(t("Sikkerhet", "Security"))}
+          <div className="profile-settings-list">
+            {(
+              [
+                [Icons.KeyRound, t("Endre passord", "Change password")],
+                [
+                  Shield,
+                  t(
+                    "Tofaktorautentisering (2FA)",
+                    "Two-factor authentication (2FA)",
+                  ),
+                ],
+                [Monitor, t("Aktive økter", "Active sessions")],
+              ] as const
+            ).map(([Icon, label]) => (
+              <Button
+                key={label}
+                disabled
+                tone="ghost"
+                className="profile-link profile-security-row"
+                aria-label={label}
+              >
+                <Icon size={18} />
+                <span>{label}</span>
+                <Icons.LockKeyhole size={16} aria-hidden="true" />
+              </Button>
+            ))}
+          </div>
+          <small className="profile-note">
+            {t(
+              "Passord, 2FA og økter krever ekte innlogging og er ikke tilgjengelig i demoen.",
+              "Passwords, 2FA and sessions require real sign-in and are unavailable in the demo.",
+            )}
+          </small>
+        </Card>
+        <Card className="profile-card">
+          {head(t("Personlige innstillinger", "Personal preferences"))}
+          <Button
+            tone="ghost"
+            className="profile-link profile-preferences-link"
+            onClick={() => navigate("settings", "profile")}
+          >
+            <Sun size={18} />
+            <span>
               {t(
                 "Utseende, språk og region",
                 "Appearance, language and region",
               )}
-              <ChevronRight size={16} />
-            </Button>
-          </Card>
-        </div>
+              <small>
+                {data.preferences.theme === "system"
+                  ? t("System", "System")
+                  : data.preferences.theme === "dark"
+                    ? t("Mørk", "Dark")
+                    : t("Lys", "Light")}
+                {" · "}
+                {en ? "English" : "Norsk bokmål"}
+              </small>
+            </span>
+            <ChevronRight size={17} />
+          </Button>
+        </Card>
       </div>
     );
   const salaryView = () =>
     tab === "history" ? (
       historyView()
     ) : (
-      <Card>
-        {head(t("Min lønn", "My salary"))}
-        {data.people
-          .filter((p) => p.id === "emma")
-          .map((p) => (
-            <div key={p.id} className="stack">
-              <div className="row">
-                <strong>{p.name}</strong>
-                {editButton(() => editSalary(p))}
-              </div>
-              <Line
-                label={t("Brutto årslønn", "Gross annual salary")}
-                value={money(p.salary)}
+      <Card className="compact-card profile-card">
+        {head(
+          t("Min lønn", "My salary"),
+          profile && editButton(() => editSalary(profile)),
+        )}
+        {profile && (
+          <>
+            <div className="profile-identity">
+              <ProfileAvatar
+                name={profile.name}
+                image={data.preferences.profileAvatar}
               />
-              <Line label={t("Fast skatt", "Fixed tax")} value={p.tax + "%"} />
-              <Line
-                label={t("Forventet netto per måned", "Expected monthly net")}
-                value={money(expectedNet(p))}
-              />
-              <p className="muted">
-                {t(
-                  "Forenklet lønnsestimat. Skattebehandling av tillegg og trekk er ikke ferdig avklart.",
-                  "Simplified salary estimate. Tax treatment of components remains unresolved.",
-                )}
-              </p>
+              <strong>{profile.name}</strong>
             </div>
-          ))}
+            <div className="profile-salary">
+              <span className="muted">
+                {t("Forventet netto per måned", "Expected monthly net")}
+              </span>
+              <strong>{money(expectedNet(profile))}</strong>
+            </div>
+            <dl className="profile-facts">
+              <div>
+                <dt>{t("Brutto årslønn", "Gross annual salary")}</dt>
+                <dd>{money(profile.salary)}</dd>
+              </div>
+              <div>
+                <dt>{t("Fast skatt", "Fixed tax")}</dt>
+                <dd>{profile.tax}%</dd>
+              </div>
+            </dl>
+            <small className="profile-note">
+              {t(
+                "Forenklet lønnsestimat. Skattebehandling av tillegg og trekk er ikke ferdig avklart.",
+                "Simplified salary estimate. Tax treatment of components remains unresolved.",
+              )}
+            </small>
+          </>
+        )}
       </Card>
     );
   const loansView = () => (
@@ -2431,7 +2603,7 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
     tab === "private" ? (
       privateView()
     ) : tab === "cards" ? (
-      <Card>
+      <Card className="compact-card">
         {head(
           t("Kredittkort", "Credit cards"),
           newButton(t("Nytt kort", "New card"), () => editCard()),
@@ -2453,98 +2625,147 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
         ))}
       </Card>
     ) : tab === "refinance" ? (
-      <Card>
-        <Refinance
-          t={t}
-          money={money}
-          create={(a, b, c) =>
-            editLoan({
-              id: uid(),
-              name: t("Refinansiering", "Refinancing"),
-              lender: "bank",
-              group: "house",
-              principal: a + b + c,
-              balance: a + b + c,
-              rate: 0,
-              fee: 0,
-              term: 0,
-              months: 60,
-              day: 15,
-              rule: "income",
-              debtRule: "equal",
-              type: "annuity",
-              active: true,
-            })
-          }
-        />
-      </Card>
+      <Refinance
+        t={t}
+        money={money}
+        create={(a, b, c) =>
+          editLoan({
+            id: uid(),
+            name: t("Refinansiering", "Refinancing"),
+            lender: "bank",
+            group: "house",
+            principal: a + b + c,
+            balance: a + b + c,
+            rate: 0,
+            fee: 0,
+            term: 0,
+            months: 60,
+            day: 15,
+            rule: "income",
+            debtRule: "equal",
+            type: "annuity",
+            active: true,
+          })
+        }
+      />
     ) : tab === "forecast" ? (
-      <Card>
-        {head(t("Gjeldsutvikling", "Debt development"))}
-        {data.loans.map((l) => (
-          <div key={l.id} className="stack">
-            <h3>{l.name}</h3>
-            {schedule(l)
-              .filter((r) => r.i === 1 || r.i % 12 === 0 || r.i === l.months)
-              .map((r) => (
-                <Line
-                  key={r.i}
-                  label={t("Måned", "Month") + " " + r.i}
-                  value={money(r.balance, 0)}
-                />
-              ))}
-          </div>
-        ))}
-      </Card>
+      <div className="two-col debt-forecast-grid">
+        {data.loans
+          .filter((l) => groups.includes(l.group))
+          .map((l) => {
+            const milestones = schedule(l).filter(
+              (r) => r.i === 1 || r.i % 12 === 0 || r.i === l.months,
+            );
+            return (
+              <Card key={l.id} className="debt-forecast-card">
+                {head(l.name)}
+                <div className="profile-salary">
+                  <span className="muted">
+                    {t("Nåværende restgjeld", "Current balance")}
+                  </span>
+                  <strong>{money(l.balance)}</strong>
+                </div>
+                <div className="forecast-table-head">
+                  <span>{t("Måned", "Month")}</span>
+                  <span>{t("Forventet restgjeld", "Expected balance")}</span>
+                </div>
+                <div
+                  className="debt-milestones"
+                  tabIndex={0}
+                  aria-label={
+                    t(
+                      "Illustrativ gjeldsutvikling",
+                      "Illustrative debt projection",
+                    ) +
+                    " – " +
+                    l.name
+                  }
+                >
+                  {milestones.map((r) => (
+                    <div key={r.i} className="debt-milestone">
+                      <div className="row">
+                        <span className="muted">{r.i}</span>
+                        <strong>{money(r.balance, 0)}</strong>
+                      </div>
+                      <div className="bar">
+                        <i
+                          style={{
+                            width:
+                              Math.max(
+                                0,
+                                Math.min(
+                                  100,
+                                  (r.balance / Math.max(1, l.balance)) * 100,
+                                ),
+                              ) + "%",
+                          }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <small className="profile-note">
+                  {t(
+                    "Illustrativ terminplan · første, årlige og siste termin",
+                    "Illustrative schedule · first, annual and final term",
+                  )}
+                </small>
+              </Card>
+            );
+          })}
+      </div>
     ) : (
       loansView()
     );
   const registryView = () => (
     <>
-      <Tabs
-        items={(Object.keys(registryLabels) as RegistryType[]).map((k) => ({
-          id: k,
-          label: registryLabels[k][en ? 1 : 0],
-          icon:
-            k === "vendors"
-              ? Landmark
-              : k === "methods"
-                ? CreditCard
-                : FolderOpen,
-        }))}
-        value={reg}
-        change={(v) => setReg(v as RegistryType)}
-      />
-      <Card>
-        {head(
-          registryLabels[reg][en ? 1 : 0],
-          newButton(t("Legg til", "Add"), () => editRegistry(reg)),
-        )}
-        <SearchList
-          items={data[reg]}
-          placeholder={t("Søk i register…", "Search registry…")}
-          render={(item) => (
-            <div className="list-row" key={item.id}>
-              <ArtworkItem
-                item={item}
-                category={reg === "categories" ? item : undefined}
-              />
-              <div className="grow">
-                <strong>{item.name}</strong>
-                {item.description && <small>{item.description}</small>}
-              </div>
-              {editButton(() => editRegistry(reg, item))}
-            </div>
+      {!wideRegistry && (
+        <Select
+          label={t("Velg register", "Choose registry")}
+          value={reg}
+          onChange={(v) => setReg(v as RegistryType)}
+          options={(Object.keys(registryLabels) as RegistryType[]).map(
+            (value) => ({ value, label: registryLabels[value][en ? 1 : 0] }),
           )}
         />
-      </Card>
+      )}
+      <div className="registry-grid">
+        {(wideRegistry
+          ? (Object.keys(registryLabels) as RegistryType[])
+          : [reg]
+        ).map((k) => (
+          <Card key={k} className="registry-card">
+            {head(
+              registryLabels[k][en ? 1 : 0],
+              newButton(t("Legg til", "Add"), () => editRegistry(k)),
+            )}
+            <SearchList
+              items={data[k]}
+              placeholder={t("Søk i register…", "Search registry…")}
+              render={(item) => (
+                <div className="list-row" key={item.id}>
+                  <ArtworkItem
+                    item={item}
+                    category={k === "categories" ? item : undefined}
+                  />
+                  <div className="grow">
+                    <strong>{item.name}</strong>
+                    {item.description && <small>{item.description}</small>}
+                  </div>
+                  {editButton(() => editRegistry(k, item))}
+                </div>
+              )}
+            />
+          </Card>
+        ))}
+      </div>
     </>
   );
   const settingsView = () =>
     tab === "registers" ? (
       registryView()
     ) : tab === "household" ? (
-      <div className="two-col">
+      <div className="two-col aligned-cards">
         <Card>
           {head(
             t("Brukere og deltakere", "Users and participants"),
@@ -2599,16 +2820,16 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
         </Card>
       </div>
     ) : tab === "system" ? (
-      <div className="two-col">
+      <div className="two-col aligned-cards">
         <Card>
           {head(t("Demodata", "Demo data"))}
-          <p>
+          <p className="muted">
             {t(
-              "Ingen produksjonsbackend. Eksport inneholder bare lokale fiktive data.",
-              "No production backend. Exports contain local fictional data only.",
+              "Eksporter eller importer fiktive data fra demoen.",
+              "Export or import fictional demo data.",
             )}
           </p>
-          <div className="stack">
+          <div className="demo-data-actions">
             <Button
               onClick={() =>
                 download(
@@ -2620,17 +2841,18 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
               <Download size={17} />
               {t("Eksporter demo", "Export demo")}
             </Button>
-            <label className="btn btn-secondary">
+            <label className="btn btn-secondary file-action">
               <Upload size={17} />
               {t("Importer demo", "Import demo")}
               <input
-                hidden
+                aria-label={t("Importer demo", "Import demo")}
                 type="file"
                 accept=".json"
                 onChange={async (e) => {
                   try {
                     const f = e.target.files?.[0];
                     if (!f) return;
+                    e.target.value = "";
                     const v = JSON.parse(await f.text());
                     if (v.format !== "kost-demo-v1")
                       throw Error("Invalid format");
@@ -2642,6 +2864,7 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
               />
             </label>
             <Button
+              className="demo-reset"
               tone="danger"
               onClick={() => {
                 if (
@@ -2661,15 +2884,15 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
         <Card>
           {head(t("Systemstatus", "System status"))}
           <Line label={t("Versjon", "Version")} value="3.0.0-alpha.1" />
-          <Line label="API" value="Mock" />
+          <Line label="API" value={<Chip>{t("Demo", "Demo")}</Chip>} />
           <Line
             label={t("Database", "Database")}
-            value={t("Ikke tilkoblet", "Not connected")}
+            value={<Chip>{t("Ikke tilkoblet", "Not connected")}</Chip>}
           />
         </Card>
       </div>
     ) : (
-      <div className="two-col">
+      <div className="two-col aligned-cards">
         <Card>
           {head(t("Utseende", "Appearance"))}
           <Field label={t("Tema", "Theme")}>
@@ -2711,25 +2934,28 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
         <Card>
           {head(t("Språk og region", "Language & region"))}
           <Field label={t("Språk", "Language")}>
-            <select
+            <Select
+              label={t("Språk", "Language")}
               value={data.preferences.language}
-              onChange={(e) =>
-                prefs({ language: e.target.value as Preferences["language"] })
+              onChange={(v) =>
+                prefs({ language: v as Preferences["language"] })
               }
-            >
-              <option value="nb">Norsk bokmål</option>
-              <option value="en">English</option>
-            </select>
+              options={[
+                { value: "nb", label: "Norsk bokmål" },
+                { value: "en", label: "English" },
+              ]}
+            />
           </Field>
           <Field label={t("Valutasymbol", "Currency symbol")}>
-            <select
+            <Select
+              label={t("Valutasymbol", "Currency symbol")}
               value={data.preferences.currency}
-              onChange={(e) => prefs({ currency: e.target.value })}
-            >
-              {["kr", "€", "$", "£"].map((k) => (
-                <option key={k}>{k}</option>
-              ))}
-            </select>
+              onChange={(currency) => prefs({ currency })}
+              options={["kr", "€", "$", "£"].map((value) => ({
+                value,
+                label: value,
+              }))}
+            />
           </Field>
           <p className="muted">
             {t(
@@ -2744,8 +2970,12 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
     tab === "history" ? (
       historyView()
     ) : tab === "forecast" ? (
-      <Card>
+      <Card className="compact-card forecast-card">
         {head(t("Forventede utgifter", "Expected expenses"))}
+        <div className="forecast-table-head" aria-hidden="true">
+          <span>{t("Periode", "Period")}</span>
+          <span>{t("Beløp", "Amount")}</span>
+        </div>
         {Array.from({ length: 12 }, (_, i) => {
           let p = period;
           for (let j = 0; j < i; j++) p = nextPeriod(p);
@@ -2761,7 +2991,7 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
             />
           );
         })}
-        <p className="muted">
+        <p className="muted forecast-note">
           {t(
             "Illustrativ prognose fra aktive maler.",
             "Illustrative forecast from active templates.",
@@ -2769,7 +2999,7 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
         </p>
       </Card>
     ) : (
-      <div className="stack">
+      <div className="two-col report-grid">
         <Card>
           {head(
             t("Månedsrapport", "Monthly report"),
@@ -2827,9 +3057,7 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
                 : route.page === "settlements"
                   ? tab === "history"
                     ? historyView()
-                    : tab === "settlement"
-                      ? settlement()
-                      : contributions()
+                    : settlementOverview()
                   : route.page === "reports"
                     ? reportsView()
                     : settingsView();
@@ -2970,14 +3198,7 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
             )}
           </Button>
         </div>
-        <Button
-          tone="primary"
-          className="new-desktop"
-          onClick={() => setNewOpen(true)}
-        >
-          <Plus size={20} />
-          <span>{t("Ny registrering", "New record")}</span>
-        </Button>
+
         <nav>{nav.filter((n) => n.id !== "profile").map(navItem)}</nav>
         {profileEntry("sidebar-person profile-entry")}
       </aside>
@@ -2996,39 +3217,34 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
           </div>
           <div className="context-controls">
             <div className="scope">
-              <select
-                aria-label={t("Økonomisk omfang", "Financial scope")}
+              <Select
+                label={t("Økonomisk omfang", "Financial scope")}
                 value={scope}
-                onChange={(e) => setScope(e.target.value)}
-              >
-                <option value="mine">{t("Min økonomi", "My finances")}</option>
-                <option value="all">{t("Husholdning", "Household")}</option>
-                {data.groups
-                  .filter(
-                    (g) =>
-                      g.id !== "house" &&
-                      (!g.private || g.members.includes("emma")),
-                  )
-                  .map((g) => (
-                    <option key={g.id} value={g.id}>
-                      {g.name}
-                    </option>
-                  ))}
-                <option value="house">
-                  {t("Felles økonomi", "Shared finances")}
-                </option>
-              </select>
+                onChange={setScope}
+                options={[
+                  { value: "mine", label: t("Min økonomi", "My finances") },
+                  { value: "all", label: t("Husholdning", "Household") },
+                  ...data.groups
+                    .filter(
+                      (g) =>
+                        g.id !== "house" &&
+                        (!g.private || g.members.includes("emma")),
+                    )
+                    .map((g) => ({ value: g.id, label: g.name })),
+                  {
+                    value: "house",
+                    label: t("Felles økonomi", "Shared finances"),
+                  },
+                ]}
+              />
             </div>
-            <select
+            <Select
               className="period-select"
-              aria-label={t("Periode", "Period")}
+              label={t("Periode", "Period")}
               value={period}
-              onChange={(e) => setPeriod(e.target.value)}
-            >
-              {data.periods.map((p) => (
-                <option key={p.id}>{p.id}</option>
-              ))}
-            </select>
+              onChange={setPeriod}
+              options={data.periods.map((p) => ({ value: p.id, label: p.id }))}
+            />
           </div>
           <div className="top-actions">
             <Button
@@ -3116,9 +3332,23 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
           <div className="page-heading">
             <h1>{en ? page.en : page.nb}</h1>
             {route.page === "month" && (
-              <Chip tone={open ? "success" : "neutral"}>
-                {open ? t("Åpen", "Open") : t("Lukket", "Closed")}
-              </Chip>
+              <div className="period-heading-actions">
+                <Chip tone={open ? "success" : "neutral"}>
+                  {open ? t("Åpen", "Open") : t("Lukket", "Closed")}
+                </Chip>
+                {tab === "overview" &&
+                  (open ? (
+                    <Button tone="warning" onClick={closePeriod}>
+                      {t("Avslutt periode", "Close period")}
+                      <ChevronRight size={15} />
+                    </Button>
+                  ) : (
+                    newButton(t("Neste måned", "Next month"), () => {
+                      const next = nextPeriod(period);
+                      if (run({ type: "open", period: next })) setPeriod(next);
+                    })
+                  ))}
+              </div>
             )}
             {route.page === "loans" &&
               tab === "loans" &&
@@ -3141,6 +3371,17 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
           </footer>
         </main>
       </div>
+      <Button
+        tone="primary"
+        className="desktop-new-fab"
+        aria-label={t("Ny registrering", "New record")}
+        title={t("Ny registrering", "New record")}
+        aria-haspopup="dialog"
+        aria-expanded={newOpen}
+        onClick={() => setNewOpen(!newOpen)}
+      >
+        <Plus size={26} />
+      </Button>
       <nav className="bottom-nav">
         {[
           ["home", LayoutDashboard, t("Hjem", "Home")],
@@ -3219,6 +3460,7 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
       {newOpen && (
         <Dialog
           title={t("Ny registrering", "New record")}
+          layout="quick"
           onClose={() => setNewOpen(false)}
         >
           {quickActions}
@@ -3508,7 +3750,7 @@ function Editor({
     >
       <div className="registration-fields">
         {intro && <div className="form-wide">{intro}</div>}
-        {fields.map((f) =>
+        {fields.map((f, i) =>
           f.type === "checkbox" ? (
             <label key={f.key} className="inline-check form-wide form-checkbox">
               <input
@@ -3521,31 +3763,23 @@ function Editor({
           ) : (
             <div
               className={
-                [
-                  "category",
-                  "vendor",
-                  "amount",
-                  "expected",
-                  "from",
-                  "to",
-                ].includes(f.key)
-                  ? "form-half"
+                f.pair &&
+                (fields[i - 1]?.pair === f.pair ||
+                  fields[i + 1]?.pair === f.pair)
+                  ? "form-half" +
+                    (f.type === "select" ? " form-select-pair" : "")
                   : "form-wide"
               }
               key={f.key}
             >
-              <Field label={f.label}>
+              <Field label={f.label} group={f.type === "date"}>
                 {f.type === "select" ? (
-                  <select
+                  <Select
+                    label={f.label}
                     value={String(form[f.key] ?? "")}
-                    onChange={(e) => set(f.key, e.target.value)}
-                  >
-                    {f.options?.map((o) => (
-                      <option key={o.value} value={o.value}>
-                        {o.label}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(v) => set(f.key, v)}
+                    options={f.options ?? []}
+                  />
                 ) : f.type === "date" ? (
                   <DateField
                     value={String(form[f.key] ?? "")}
@@ -3561,6 +3795,7 @@ function Editor({
                 ) : (
                   <Input
                     required={f.key === "name"}
+                    placeholder={f.placeholder}
                     type={f.type === "number" ? "number" : "text"}
                     min={
                       f.type === "number" || f.type === "amount" ? 0 : undefined
@@ -3662,7 +3897,7 @@ function DateField({
           );
         }}
       />
-      <label className="date-picker-button" title={t("Kalender", "Calendar")}>
+      <div className="date-picker-button" title={t("Kalender", "Calendar")}>
         <CalendarDays size={18} />
         <input
           type="date"
@@ -3673,7 +3908,7 @@ function DateField({
             update(e.target.value ? displayDate(e.target.value) : "")
           }
         />
-      </label>
+      </div>
     </div>
   );
 }
@@ -4178,52 +4413,57 @@ function Refinance({
   const valid =
     [shared, emma, jon, total].every(Number.isSafeInteger) && total > 0;
   return (
-    <div className="stack">
-      <h2>{t("Refinansieringsgrunnlag", "Refinancing basis")}</h2>
-      <p className="muted">
-        {t(
-          "Illustrativt grunnlag. Fellesdelen fordeles likt i dette eksempelet.",
-          "Illustrative basis. The shared component is split equally in this example.",
-        )}
-      </p>
-      {[
-        [t("Felles gjeld", "Shared debt"), a, setA],
-        ["Emma", b, setB],
-        ["Jon", c, setC],
-      ].map(([label, v, set]) => (
-        <Field key={String(label)} label={String(label)}>
-          <Input
-            type="text"
-            inputMode="decimal"
-            value={String(v)}
-            onChange={(e) => (set as (x: string) => void)(e.target.value)}
-          />
-        </Field>
-      ))}
-      <Line
-        label={t("Totalt", "Total")}
-        value={Number.isSafeInteger(total) ? money(total) : "—"}
-      />
-      <Line
-        label="Emma"
-        value={
-          valid ? (((shared / 2 + emma) * 100) / total).toFixed(2) + "%" : "—"
-        }
-      />
-      <Line
-        label="Jon"
-        value={
-          valid ? (((shared / 2 + jon) * 100) / total).toFixed(2) + "%" : "—"
-        }
-      />
-      <Button
-        tone="primary"
-        disabled={!valid}
-        onClick={() => create(shared, emma, jon)}
-      >
-        {t("Opprett separat lån", "Create separate loan")}
-        <ChevronRight size={16} />
-      </Button>
+    <div className="two-col refinance-grid">
+      <Card className="profile-card">
+        <h2>{t("Refinansieringsgrunnlag", "Refinancing basis")}</h2>
+        <p className="muted">
+          {t(
+            "Illustrativt grunnlag. Fellesdelen fordeles likt i dette eksempelet.",
+            "Illustrative basis. The shared component is split equally in this example.",
+          )}
+        </p>
+        {[
+          [t("Felles gjeld", "Shared debt"), a, setA],
+          ["Emma", b, setB],
+          ["Jon", c, setC],
+        ].map(([label, v, set]) => (
+          <Field key={String(label)} label={String(label)}>
+            <Input
+              type="text"
+              inputMode="decimal"
+              value={String(v)}
+              onChange={(e) => (set as (x: string) => void)(e.target.value)}
+            />
+          </Field>
+        ))}
+      </Card>
+      <Card className="profile-card">
+        <h2>{t("Beregnet fordeling", "Calculated allocation")}</h2>
+        <div className="profile-salary">
+          <span className="muted">{t("Totalt", "Total")}</span>
+          <strong>{Number.isSafeInteger(total) ? money(total) : "—"}</strong>
+        </div>
+        <Line
+          label="Emma"
+          value={
+            valid ? (((shared / 2 + emma) * 100) / total).toFixed(2) + "%" : "—"
+          }
+        />
+        <Line
+          label="Jon"
+          value={
+            valid ? (((shared / 2 + jon) * 100) / total).toFixed(2) + "%" : "—"
+          }
+        />
+        <Button
+          tone="primary"
+          disabled={!valid}
+          onClick={() => create(shared, emma, jon)}
+        >
+          {t("Opprett separat lån", "Create separate loan")}
+          <ChevronRight size={16} />
+        </Button>
+      </Card>
     </div>
   );
 }

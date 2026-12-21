@@ -348,6 +348,10 @@ function normalizeArtwork(data: Data): Data {
       }
     }
   }
+  // Missing or blank legacy category references represent an uncategorized record.
+  for (const records of [data.expenses, data.templates]) {
+    for (const item of records ?? []) item.category = item.category || null;
+  }
   return data;
 }
 const KEY = "kost-v3-demo-1";
