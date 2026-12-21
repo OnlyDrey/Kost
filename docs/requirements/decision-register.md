@@ -1,6 +1,6 @@
 # Decision register
 
-The conversations are consolidated in the functional/non-functional requirements and business rules. Later answers win over earlier conflicting options. Requirements are frozen subject to explicit UI feedback and new approvals (8G). This document distinguishes decisions from unresolved questions; it is not a license to silently change requirements.
+The conversations are consolidated in the functional/non-functional requirements and business rules. Later answers win over earlier conflicting options. Requirements are frozen subject to explicit UI feedback and new approvals (8G). This document distinguishes approved decisions from unresolved questions; it is not a license to silently change requirements.
 
 ## Resolved conflicts
 
@@ -11,30 +11,44 @@ The conversations are consolidated in the functional/non-functional requirements
 | Multiple currencies / exchange rates | One household display symbol only, editable without conversion | 6G |
 | Salary figures on allocation | Only share/percentage, salary separately protected; explain indirect inference | 8A, 8F |
 | Both deficit means debt | Shortfalls remain missing contributions unless another participant actually covered them | 8A, 8C |
-| Direct bill payments implicitly credited | Payment marked on bill, contribution is separate and explicit | 6G, 8A |
+| Direct bill payments implicitly credited | Payment marked on bill; contribution is separate by default with explicit opt-in linked contribution (`PD-01`) | 6G, 8A, Owner PD-01 |
+| Paid expenses in open month keep old allocation on salary change | **Superseded by `PD-09` (`INFERRED-02` Alt A):** effective salary changes recalculate all eligible open-period income-dependent allocations including paid expenses, while preserving actual payment records | Owner PD-09 |
+| Fixed 10-char password minimum | **Superseded by `PD-14` (`INFERRED-07` Alt C):** 15 chars minimum for password-only accounts, 8 chars when TOTP is actively enforced, configurable global lockout bounds | Owner PD-14 |
 | Several open months | One active month; admin re-opening freezes active month while editing historical period | 5, 6G |
 | End-of-month missing payments/amounts | Allowed after checklist warnings and confirmation | 5, 8C |
 | Recurrence on absent calendar day | Clamp to last valid day; preserve anchor | 8G |
-| Auto paid after late final amount | Manual confirmation required if deadline passed while final amount unknown | 8G |
+| Auto paid after late final amount | Manual confirmation required if deadline passed while final amount unknown; explicit responsible payer mandatory (`PD-08`) | 8G, Owner PD-08 |
 | 0 amount indistinguishable from unknown | Explicit confirmed zero; requires no payment | 8G |
 | History retention uncertain | Unlimited by default; separate configurable technical/security log retention | 6D |
-| Admin universal private access | Default deny, reason, re-auth, expiry (30 minutes default), audit history | 6D, 6G, 8F |
+| Admin universal private access | Default deny, reason, re-auth, expiry (30 minutes default), read-only default + non-self-approved write, strict private audit isolation (`PD-07`, `PD-12`) | 6D, 6G, 8F, Owner PD-07/PD-12 |
 | Logo/rebrand | D4 navbar and favicon, original S5 PWA icon, no admin rebrand, personal accent on inline logo | 9 and subsequent selections |
 | Test automation | Agents run targeted checks, developer full local suites, CI automated, no weakening tests | 6G |
 | Technology/framework | React/TS/Vite, NestJS/Node, SQLite/Prisma, pnpm modular monolith, Docker first | 6A–6B |
 | Repository | Independent clean v3.0.0 branch; start frontend and docs first, backend afterwards | latest project decision |
 
-## Open business decisions / validation gates
+## Approved product decisions (BR-OPEN-01..07 & INFERRED-01..07 — CLOSED)
 
-These are blocking for definitive financial implementation of the affected behaviour, not for illustrative UI. Do not present them as approved. The mock should label unresolved behavior as illustrative and show explicit manual decisions rather than invent rules.
+All 14 backend product decisions were formally reviewed and approved by the product owner on 2026-12-21, implemented in `@kost/api`, and verified by automated regression tests (see [owner-decisions-br-open.md](../backend/owner-decisions-br-open.md)):
 
-- **BR-OPEN-01 Funding reconciliation:** allocation/contribution balances must not identify peer debt unless money was actually covered for another. Specify and approve reconciliation of pooled payments, unidentified funding, unallocated excess, and cases (both underpay, all paid but contributions short, unpaid bills, all participants met expected share yet cash short). Explicit funding coverage per participant and unmatched amount are candidates; no bank ledger.
-- **BR-OPEN-02 Carry-forward priority:** decide exact ordering when negative carried balances, excess contributions, group funding shortfall, peer debt and existing credits coexist. Approved: reduce own carried deficit before treating excess as a new credit; separate group outstanding and peer debt.
-- **BR-OPEN-03 Partial loan terms:** loan payment must specify actual principal; confirm interest/fee allocation policy for incomplete/overpaid installment, actual balance corrections, capitalized interest, lender rounding and schedule conventions per loan. Do not infer an actual principal amount from cash alone.
-- **BR-OPEN-04 Salary tax basis and components:** fixed total percentage, named fixed additions/deductions; clarify which deductions occur before/after tax, treatment of zero salary and active employment dates. Prototype net estimate is illustrative until approved.
-- **BR-OPEN-05 Complex allocation:** approved methods include weighted, fixed + dynamically distributed remainder, combined rules. Define validation and behavior for sums exceeding 100%, fixed amounts exceeding total, zero weights and same-rank ties. Invalid basis must block and provide explicit manual fallback, never silently substitute.
-- **BR-OPEN-06 Post-close corrections:** agree exact accounting entry/snapshot revision process for final amount changes, late payments, payout adjustments, historical re-opening and propagated deltas, particularly multiple closed months following one correction.
-- **BR-OPEN-07 Operational permissions:** finalize detailed effective permissions for managing private sharing, historical former-group access, temporary admin access and user-deletion constraints before implementing backend authorization.
+| Decision ID | Original ID | Approved Alternative | Approved Behavior Summary | Status |
+|---|---|---|---|---|
+| **PD-01** | `BR-OPEN-01` | **B — Explicit linked contribution** | Separate payment/contribution by default; opt-in `creditAsContribution: true` requires explicit payer & auth, atomically links & reverses contribution without double counting. | Closed (Implemented & Verified) |
+| **PD-02** | `BR-OPEN-02` | **B — Group-first reconciliation + settlement suggestion** | Own carried deficit cleared first -> current share -> individual credit; non-mutating informational `settlementSuggestions` surfaced when credit and peer debt coexist. | Closed (Implemented & Verified) |
+| **PD-03** | `BR-OPEN-03` | **A — Explicit principal + separate extra repayment** | Partial loan payments require explicit `loanPrincipalMinor`; validate component sums & scheduled cap; overpayments never auto-reduce principal (use explicit extra repayment). | Closed (Implemented & Verified) |
+| **PD-04** | `BR-OPEN-04` | **D — Flexible tax treatment + employment expiry validation** | Per-component `PRE_TAX`/`POST_TAX` (default `POST_TAX`); expired `activeTo` blocks new income-dependent allocations (`422 SALARY_EMPLOYMENT_EXPIRED`) until resolved via update, new salary version, confirmation (`POST /salaries/:id/confirm-basis`), or alternative rule. | Closed (Implemented & Verified) |
+| **PD-05** | `BR-OPEN-05` | **A — Strict allocation validation + deterministic rounding** | Reject invalid sums/weights/fixed overflow without silent fallback; largest-remainder rounding with ascending `participantId` tie-breaker. | Closed (Implemented & Verified) |
+| **PD-06** | `BR-OPEN-06` | **A — Active-period correction with financial reconciliation** | Closed snapshots remain immutable; corrections attribute historical allocation shares to the active open period's reconciliation once, supporting positive/negative/reversal entries. | Closed (Implemented & Verified) |
+| **PD-07** | `BR-OPEN-07` | **A — Owner sharing, scoped temp admin, former-member history** | Owner-controlled read-only private shares; scoped temp admin (default READ, non-self-approved WRITE); former members keep read-only access to own records `<= validTo`. | Closed (Implemented & Verified) |
+| **PD-08** | `INFERRED-01` | **B — Explicit responsible payer required** | `autoMarkPaid` strictly requires an explicit, active, group-authorized `responsiblePayerId`; job never falls back to owner and emits structured warnings if payer becomes invalid. | Closed (Implemented & Verified) |
+| **PD-09** | `INFERRED-02` | **A — Recalculate all eligible open-period allocations (incl. paid)** | **Supersedes paid-expense allocation lock in open month:** salary changes recalculate eligible open-period income allocations (including paid bills), logging `ExpenseAllocationRevision` while preserving actual payments and closed snapshots. | Closed (Implemented & Verified) |
+| **PD-10** | `INFERRED-03` | **A — Optional atomic old-loan closure + overlap warning** | Default manual old-loan closure with explicit `REFINANCING_POTENTIAL_DOUBLE_COUNT` overlap warnings; opt-in `closeOldLoans: true` atomically marks old loans `REFINANCED` preserving full history. | Closed (Implemented & Verified) |
+| **PD-11** | `INFERRED-04` | **A — Raw payment reconciliation** | Unmatched group funding uses raw uncapped actual payment totals; overpayments reported separately without fabricating peer debt. | Closed (Implemented & Verified) |
+| **PD-12** | `INFERRED-05` | **A — Strict private audit visibility** | Admins without explicit share or active temp-admin access receive zero private audit records, counts, or search hits. | Closed (Implemented & Verified) |
+| **PD-13** | `INFERRED-06` | **C — Configurable renewal & cancellation alerts** | Independent renewal & cancellation deadline reminders with configurable lead days, authorized recipients, user prefs, and automatic rescheduling on date change. | Closed (Implemented & Verified) |
+| **PD-14** | `INFERRED-07` | **C — Conditional password policy & configurable lockout** | Min 15 chars password-only / min 8 chars with active TOTP (upgrade required before disabling TOTP); no arbitrary character-class rules; application-scoped configurable lockout bounds (`3..20` attempts, `5..1440` min). | Closed (Implemented & Verified) |
+
+## Remaining open validation gates
+
 - **BR-OPEN-08 Brand deployment:** verify actual iOS/Android launcher asset caching and mask-safe rendering on device; do not alter accepted D4/S5 geometry without approval. PWA icon is original S5 default colors; favicon is D4. Browser favicon adapts to system dark; user accent applied to in-app SVG.
 
 ## Process

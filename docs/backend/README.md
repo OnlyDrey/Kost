@@ -1,20 +1,20 @@
-# Kost v3.0.0 — Backend Implementation Tracker
+# Kost v3.0.0 — Backend Implementation & QA Tracker
 
-## Baseline record (WP-00)
+## Baseline record (WP-00 & QA-01)
 
 | Item | Recorded value |
 | --- | --- |
-| Branch | `v3.0.0` (tracking `origin/v3.0.0`) |
-| Starting commit | `372f9947610e59ecbe3526bef716626dcc29bfba` (`fix(ui): stabilize sidebar and responsive expense register layout`) |
-| Starting working tree | Clean (no uncommitted changes) |
+| Branch | `v3.0.0` (local only; zero remote pushes or merges performed) |
+| Original frontend baseline | `372f9947610e59ecbe3526bef716626dcc29bfba` (`fix(ui): stabilize sidebar and responsive expense register layout`) |
+| Initial backend completion baseline | `da1d5ad` (51 Prisma models, 122 paths, 40 tests) |
 | Node / pnpm | Node.js `v24.22.3`, pnpm `11.25.0` |
-| Docker CLI on host | Not installed / not on PATH (container build/runtime smoke deferred to Linux AMD64 Docker host) |
-| Existing frontend baseline | `pnpm typecheck` PASS, `pnpm lint` PASS, `pnpm build` PASS, `pnpm test` 70/71 PASS (1 pre-existing 5000ms jsdom timeout flake in `apps/web/src/workflows.test.tsx > creates, edits, pays, reverses, duplicates and creates a template`) |
+| Docker CLI on host | Not installed / not on PATH (static audit complete; container build/runtime smoke deferred to Linux AMD64 Docker host via [docker-validation-procedure.md](docker-validation-procedure.md)) |
+| Existing frontend baseline | `pnpm typecheck` PASS, `pnpm lint` PASS, `pnpm build` PASS, `apps/web` + `packages` 100% unmodified (`workflows.test.tsx:64` confirmed pre-existing 5000ms Windows jsdom timeout; passes 21/21 with `--testTimeout=15000`) |
 
 ## Strict isolation boundary
 
 - All production backend code resides under `apps/api` (`@kost/api`), with isolated Docker/Portainer configs under `deploy/`.
-- Protected frontend & mock directories are **100% unmodified**:
+- Protected frontend & mock directories are **100% unmodified** since `372f994`:
   - `apps/web/**` (0 changes)
   - `packages/ui/**` (0 changes)
   - `packages/contracts/**` (0 changes)
@@ -26,40 +26,45 @@
 
 | File | Change | Reason |
 | --- | --- | --- |
+| `.gitattributes` | Added `*.sh text eol=lf` | Prevents CRLF failure on Linux `/bin/sh` container entrypoint (`DEF-013`) |
 | `tsconfig.json` | Added `"exclude": ["apps/api/**"]` | Keeps root frontend `pnpm typecheck` isolated from NestJS decorator/Node compiler settings |
 | `vitest.config.ts` | Added minimal root config excluding `apps/api/**` | Keeps root `pnpm test` running only frontend/package tests without backend DB setup |
 | `eslint.config.js` | Added `'**/generated/**'` to ignores | Prevents linting generated Prisma/OpenAPI files while still linting all `apps/api/src/**` |
 | `package.json` | Added `api:*` convenience scripts | Runs backend tasks from root while preserving existing frontend scripts verbatim |
 | `pnpm-workspace.yaml` | Added Prisma/SWC/NestJS `allowBuilds` policies | Reproducible deterministic `pnpm install` (telemetry script `@scarf/scarf` explicitly disabled) |
-| `pnpm-lock.yaml` | Updated lockfile with `@kost/api` dependencies | Reproducible dependency installation |
+| `pnpm-lock.yaml` | Updated lockfile with `@kost/api` dependencies + `@vitest/coverage-v8@3.2.4` | Reproducible dependency installation & V8 coverage instrumentation |
 
-## Work package status
+## Implementation & QA Work Package Status
 
-| WP | Scope | Status | Notes |
+| Phase | Scope | Status | Notes |
 | --- | --- | --- | --- |
-| WP-00 | Discovery, baseline, traceability, compatibility matrix, ADRs | Completed | Committed at `8f055b0` |
-| WP-01 | NestJS foundation, Prisma schema (51 models), initial SQLite migration, logging, OpenAPI, health | Completed | Committed at `3c491a1` |
-| WP-02 | Setup wizard, auth, sessions, CSRF, TOTP, recovery codes, invitations, CLI admin recovery | Completed | Committed at `3c491a1` |
-| WP-03 | RBAC, explicit DENY precedence, private isolation, temp admin access, households, groups, settings | Completed | Committed at `3c491a1` |
-| WP-04 | Pure financial engines (dates/recurrence, salary, allocation, loans, reconciliation) + Registers + artwork upload | Completed | 12 domain invariant tests + registers |
-| WP-05 | Salaries/versions/actuals, expenses/lines, recurring templates, subscriptions | Completed | E2E validated |
-| WP-06 | Loans, schedules, rate/deferral/extra-repayment/reconciliation, refinancing, credit cards, private loans | Completed | Unit + E2E validated |
-| WP-07 | Allocation rule precedence (explicit > category > group), 8 methods, largest-remainder tie-break, privacy | Completed | Unit + E2E validated |
-| WP-08 | Idempotent payments, reversals, loan principal posting, contributions, coverage attributions, settlements, adjustments, repayment plans | Completed | E2E validated |
-| WP-09 | Periods open/idempotent generation, close checklist, immutable revisions, admin reopen + freeze, post-close corrections | Completed | E2E validated |
-| WP-10 | Scoped dashboard, reports, comparisons, CSV export, saved configs, 12–60m expense & debt forecasts, scoped search | Completed | E2E + perf validated |
-| WP-11 | Central audit history, security events, notifications (no amounts), push subscriptions, idempotent background scheduler | Completed | E2E validated |
-| WP-12 | Own-format export/import preview+apply, WAL-safe `VACUUM INTO` encrypted backup/restore, CLI tools, Docker & Portainer configs | Completed (Docker runtime verification deferred — no Docker CLI on host) | Backup/restore/restart validated |
-| WP-13 | Full automated regression, OpenAPI generation (122 paths / 149 ops), security & perf baseline, frontend compatibility verification | Completed | All API suites passing |
-| WP-14 | Final compatibility matrix, integration readiness, cutover & rollback plan, final report | Completed | Frontend cutover explicitly deferred |
+| **WP-00 – WP-14** | Full NestJS modular monolith, Prisma SQLite schema, auth/RBAC, financial domain engines, REST API, OpenAPI, CLI, Docker/Portainer configs | Completed | Committed through `da1d5ad` |
+| **QA-01** | Independent requirements & code review; identified `DEF-001`..`DEF-015` | Completed | All 15 defects resolved & regression-tested (`defect-register.md`) |
+| **PD-01 – PD-14** | Owner-approved product decisions (`BR-OPEN-01`..`07`, `INFERRED-01`..`07`), additive migration `20261221150000_pd_owner_decisions` (53 models), 129 OpenAPI paths | Completed | Committed in `868cea1`, `c5b3f5a`, plus full regression suites |
+| **QA-02** | V8 coverage instrumentation & gap analysis | Completed | **85.26% overall Stmts**, **90.70% `src/domain` Branch**, **92.74% `src/modules/authorization` Branch** |
+| **QA-03** | Complete API contract & endpoint verification (129 paths) | Completed | `api-verification-matrix.md` + `api-and-lifecycle-integrity.spec.ts` |
+| **QA-04** | Independent financial calculation verification & invariants | Completed | `financial-verification.spec.ts` + `pd-financial-regression.spec.ts` |
+| **QA-05** | Financial lifecycle, concurrency, rollback & migration upgrade integrity | Completed | Atomic period open, loan payment, `DEF-015` CAS lock, init → PD migration test |
+| **QA-06** | Authorization, privacy, audit & auth security hardening | Completed | `security-and-auth-hardening.spec.ts` + `authorization.service.spec.ts` |
+| **QA-07** | Dependency vulnerability assessment (`effect`, `deepmerge-ts`) | Completed | `dependency-advisory-assessment.md` (all 3 build-time only, unreachable in runtime) |
+| **QA-08** | 36-month multi-year performance, concurrency & stability benchmarks | Completed | `performance.spec.ts` (0 errors on 30 mixed concurrent WAL requests, p50 26.7ms) |
+| **QA-09** | Docker & Portainer static readiness + runtime smoke procedure | Completed (Runtime deferred) | `docker-validation-procedure.md` (`DEF-013`, `DEF-014` fixed; no Docker CLI on host) |
+| **QA-10** | Open business rule owner decision record & formal requirement amendments | Completed | All 14 approved & closed in `decision-register.md` and `owner-decisions-br-open.md` |
+| **QA-11** | Full regression, frontend isolation check & integration readiness report | Completed | `verification-report.md` & `integration-readiness.md` |
 
-## Companion documentation
+## Companion Documentation
 
-- [Requirements traceability matrix](requirements-traceability.md)
-- [API compatibility matrix](api-compatibility-matrix.md)
-- [OpenAPI 3.0 specification (generated)](openapi.json)
-- [Financial calculations & precision](financial-calculations.md)
-- [Security & threat model](security-and-threat-model.md)
-- [Operations, deployment, backup & restore](operations-and-deployment.md)
-- [Frontend integration readiness & cutover plan](integration-readiness.md)
-- [ADR 0002 — Backend isolation, persistence and security](../architecture/decisions/0002-backend-isolation-and-persistence.md)
+- [Consolidated Backend Verification Report (QA-01..QA-11 & PD-01..PD-14)](verification-report.md)
+- [Defect & Remediation Register (`DEF-001`..`DEF-015`)](defect-register.md)
+- [Approved Product Decisions Resolution Record (`PD-01`..`PD-14`)](owner-decisions-br-open.md)
+- [Requirements Traceability Matrix](requirements-traceability.md)
+- [API Verification Matrix (129 paths)](api-verification-matrix.md)
+- [API Compatibility Matrix](api-compatibility-matrix.md)
+- [OpenAPI 3.0 Specification (generated)](openapi.json)
+- [Financial Calculations & Precision](financial-calculations.md)
+- [Security & Threat Model](security-and-threat-model.md)
+- [Dependency Advisory Assessment](dependency-advisory-assessment.md)
+- [Docker & Operational Validation Procedure](docker-validation-procedure.md)
+- [Operations, Deployment, Backup & Restore](operations-and-deployment.md)
+- [Frontend Integration Readiness & Cutover Plan](integration-readiness.md)
+- [ADR 0002 — Backend Isolation, Persistence & Security](../architecture/decisions/0002-backend-isolation-and-persistence.md)
