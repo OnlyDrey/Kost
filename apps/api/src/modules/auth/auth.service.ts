@@ -529,15 +529,34 @@ export class AuthService {
       }
 
       if (!secondFactorVerified) {
+        const nextCount = user.failedLoginCount + 1;
+        const shouldLock = nextCount >= MAX_FAILED_LOGINS;
+        await this.prisma.user.update({
+          where: { id: user.id },
+          data: {
+            failedLoginCount: nextCount,
+            lockedUntil: shouldLock
+              ? new Date(now.getTime() + LOCKOUT_MINUTES * 60 * 1000)
+              : null,
+          },
+        });
         await this.securityEvents.record({
           householdId,
           actorUserId: user.id,
           actorName: user.participant.displayName,
-          eventType: "TOTP_VERIFICATION_FAILED",
-          severity: "WARN",
+          eventType: shouldLock ? "ACCOUNT_LOCKED" : "TOTP_VERIFICATION_FAILED",
+          severity: shouldLock ? "HIGH" : "WARN",
           ipAddress: meta.ipAddress,
           userAgent: meta.userAgent,
+          metadata: { failedAttempts: nextCount },
         });
+        if (shouldLock) {
+          throw new DomainException(
+            HttpStatus.TOO_MANY_REQUESTS,
+            "ACCOUNT_LOCKED",
+            "Account is temporarily locked due to repeated failed verification attempts.",
+          );
+        }
         throw new DomainException(
           HttpStatus.UNAUTHORIZED,
           "INVALID_TOTP_CODE",

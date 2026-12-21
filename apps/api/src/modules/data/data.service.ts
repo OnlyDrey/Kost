@@ -138,7 +138,10 @@ export class DataManagementService {
     };
   }
 
-  previewImport(payload: Record<string, unknown>) {
+  previewImport(auth: AuthContext, payload: Record<string, unknown>) {
+    if (!auth.isAdmin) {
+      throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Administrator role required.");
+    }
     const parsed = ownExportSchema.safeParse(payload);
     if (!parsed.success) {
       return {

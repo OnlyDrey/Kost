@@ -4,6 +4,7 @@ import { DomainException, throwVersionConflict } from "../../common/errors";
 import { parseMinorUnits, parseOptionalMinorUnits } from "../../common/money";
 import { buildPaginatedResult, normalizePagination } from "../../common/pagination";
 import {
+  anchoredDateForPeriod,
   assertValidIsoDate,
   periodKeyFromDate,
   todayInTimeZone,
@@ -123,6 +124,8 @@ export class ExpensesService {
       status?: string;
       dueFrom?: string;
       dueTo?: string;
+      minAmountMinor?: string;
+      maxAmountMinor?: string;
       sortBy?: string;
       sortDir?: string;
     },
@@ -192,6 +195,25 @@ export class ExpensesService {
     if (query.status) {
       const target = query.status.toUpperCase();
       decorated = decorated.filter((e) => e.derivedStatus === target);
+    }
+    if (query.minAmountMinor) {
+      const minAmt = parseMinorUnits(query.minAmountMinor, "minAmountMinor");
+      decorated = decorated.filter(
+        (e) => e.effectiveAmountMinor !== null && e.effectiveAmountMinor >= minAmt,
+      );
+    }
+    if (query.maxAmountMinor) {
+      const maxAmt = parseMinorUnits(query.maxAmountMinor, "maxAmountMinor");
+      decorated = decorated.filter(
+        (e) => e.effectiveAmountMinor !== null && e.effectiveAmountMinor <= maxAmt,
+      );
+    }
+    if (query.sortBy === "status") {
+      decorated.sort((a, b) =>
+        dir === "desc"
+          ? b.derivedStatus.localeCompare(a.derivedStatus)
+          : a.derivedStatus.localeCompare(b.derivedStatus),
+      );
     }
 
     const total = decorated.length;
@@ -332,6 +354,7 @@ export class ExpensesService {
         finalAmountMinor: created.finalAmountMinor,
         expectedAmountMinor: created.expectedAmountMinor,
       },
+      metadata: { groupId: created.groupId },
     });
 
     const todayDate = await this.getHouseholdToday(auth.householdId);
@@ -502,6 +525,7 @@ export class ExpensesService {
         dueDate: updated.dueDate,
         categoryId: updated.categoryId,
       },
+      metadata: { groupId: existing.groupId },
     });
 
     return this.decorateExpense(updated, todayDate, true);
@@ -542,6 +566,7 @@ export class ExpensesService {
       action: "CANCEL",
       subject: updated.name,
       reason: dto.reason ?? null,
+      metadata: { groupId: existing.groupId },
     });
 
     const todayDate = await this.getHouseholdToday(auth.householdId);
@@ -565,7 +590,9 @@ export class ExpensesService {
       throw new DomainException(HttpStatus.CONFLICT, "NO_OPEN_PERIOD", "No active open period.");
     }
 
-    const dueDate = dto.dueDate ?? `${activePeriod.periodKey}-${source.dueDate.slice(8, 10)}`;
+    const dueDate =
+      dto.dueDate ??
+      anchoredDateForPeriod(activePeriod.periodKey, Number(source.dueDate.slice(8, 10)));
     return this.createExpense(auth, {
       name: source.name,
       description: source.description,
@@ -728,6 +755,7 @@ export class ExpensesService {
       entityId: template.id,
       action: "CREATE",
       subject: template.name,
+      metadata: { groupId: template.groupId },
     });
     return template;
   }
@@ -807,6 +835,7 @@ export class ExpensesService {
       subject: updated.name,
       before: existing,
       after: updated,
+      metadata: { groupId: existing.groupId },
     });
     return updated;
   }
@@ -835,6 +864,7 @@ export class ExpensesService {
       entityId: id,
       action: status,
       subject: updated.name,
+      metadata: { groupId: existing.groupId },
     });
     return updated;
   }
@@ -929,6 +959,7 @@ export class ExpensesService {
       entityId: sub.id,
       action: "CREATE",
       subject: sub.name,
+      metadata: { groupId: dto.groupId },
     });
     return sub;
   }
@@ -1002,6 +1033,7 @@ export class ExpensesService {
       entityId: subscriptionId,
       action: "CANCEL",
       subject: updated.name,
+      metadata: { groupId: sub.expenseTemplate.groupId },
     });
     return updated;
   }

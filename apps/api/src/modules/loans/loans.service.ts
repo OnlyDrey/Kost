@@ -1,7 +1,8 @@
 import { HttpStatus, Injectable } from "@nestjs/common";
+import type { Prisma } from "@prisma/client";
 import type { AuthContext } from "../../common/decorators";
 import { DomainException } from "../../common/errors";
-import { parseMinorUnits } from "../../common/money";
+import { parseMinorUnits, parseOptionalMinorUnits } from "../../common/money";
 import { assertValidIsoDate, periodKeyFromDate } from "../../domain/dates";
 import {
   calculateAnnuityPaymentMinor,
@@ -15,6 +16,7 @@ import { AuditService } from "../audit/audit.service";
 import { AuthorizationService } from "../authorization/authorization.service";
 import type {
   CreateCreditCardDto,
+  CreateCreditCardInvoiceDto,
   CreateLoanDto,
   CreatePrivateLoanDto,
   CreditCardDebtRepaymentDto,
@@ -121,6 +123,33 @@ export class LoansService {
     await this.authz.assertGroupAccess(auth, dto.groupId, "loans", "write");
     assertValidIsoDate(dto.startDate, "startDate");
 
+    const created = await this.createLoanInClient(this.prisma, auth, dto);
+
+    await this.audit.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      module: "loans",
+      entityType: "loan",
+      entityId: created.id,
+      action: "CREATE",
+      subject: created.name,
+      after: {
+        id: created.id,
+        originalPrincipalMinor: created.originalPrincipalMinor,
+        nominalRateBps: created.nominalRateBps,
+        remainingMonths: created.remainingMonths,
+      },
+      metadata: { groupId: created.groupId },
+    });
+    return created;
+  }
+
+  private async createLoanInClient(
+    db: Prisma.TransactionClient | PrismaService,
+    auth: AuthContext,
+    dto: CreateLoanDto,
+  ) {
     const originalPrincipalMinor = parseMinorUnits(
       dto.originalPrincipalMinor,
       "originalPrincipalMinor",
@@ -162,7 +191,7 @@ export class LoansService {
       ? dto.borrowerParticipantIds
       : [auth.participantId];
 
-    const created = await this.prisma.loan.create({
+    return db.loan.create({
       data: {
         householdId: auth.householdId,
         name: dto.name.trim(),
@@ -230,27 +259,10 @@ export class LoansService {
         scheduleVersions: { include: { installments: { orderBy: { installmentNumber: "asc" } } } },
       },
     });
-
-    await this.audit.record({
-      householdId: auth.householdId,
-      actorUserId: auth.userId,
-      actorName: auth.displayName,
-      module: "loans",
-      entityType: "loan",
-      entityId: created.id,
-      action: "CREATE",
-      subject: created.name,
-      after: {
-        id: created.id,
-        originalPrincipalMinor: created.originalPrincipalMinor,
-        nominalRateBps: created.nominalRateBps,
-        remainingMonths: created.remainingMonths,
-      },
-    });
-    return created;
   }
 
   private async regenerateScheduleTx(
+    tx: Prisma.TransactionClient,
     loanId: string,
     firstPeriodKey: string,
     reason: string,
@@ -266,7 +278,7 @@ export class LoansService {
       }>;
     },
   ) {
-    const loan = await this.prisma.loan.findUniqueOrThrow({
+    const loan = await tx.loan.findUniqueOrThrow({
       where: { id: loanId },
       include: {
         scheduleVersions: { orderBy: { versionNumber: "desc" }, take: 1 },
@@ -293,7 +305,7 @@ export class LoansService {
     const newTermMinor = rows[0]?.totalMinor ?? loan.scheduledTermMinor;
     const endDate = rows[rows.length - 1]?.dueDate ?? loan.endDate;
 
-    const scheduleVer = await this.prisma.loanScheduleVersion.create({
+    const scheduleVer = await tx.loanScheduleVersion.create({
       data: {
         loanId,
         versionNumber: nextVer,
@@ -316,7 +328,7 @@ export class LoansService {
       include: { installments: { orderBy: { installmentNumber: "asc" } } },
     });
 
-    await this.prisma.loan.update({
+    await tx.loan.update({
       where: { id: loanId },
       data: {
         nominalRateBps: rateBps,
@@ -344,30 +356,33 @@ export class LoansService {
       : loan.termFeeMinor;
     const mode = dto.adjustmentMode ?? "ADJUST_PAYMENT";
 
-    const scheduleVer = await this.regenerateScheduleTx(
-      loanId,
-      periodKeyFromDate(dto.effectiveFrom),
-      dto.reason?.trim() || "Interest rate / terms update",
-      {
-        nominalRateBps: dto.nominalRateBps,
-        termFeeMinor: feeMinor,
-        explicitTermMinor: mode === "SHORTEN_TERM" ? loan.scheduledTermMinor : null,
-      },
-    );
-
-    await this.prisma.loanTermHistory.create({
-      data: {
+    await this.prisma.$transaction(async (tx) => {
+      const scheduleVer = await this.regenerateScheduleTx(
+        tx,
         loanId,
-        effectiveFrom: dto.effectiveFrom,
-        nominalRateBps: dto.nominalRateBps,
-        effectiveRateBps: dto.effectiveRateBps ?? null,
-        termFeeMinor: feeMinor,
-        scheduledTermMinor: scheduleVer.installments[0]?.totalMinor ?? loan.scheduledTermMinor,
-        adjustmentMode: mode,
-        reason: dto.reason?.trim() ?? "",
-        createdByUserId: auth.userId,
-        createdByName: auth.displayName,
-      },
+        periodKeyFromDate(dto.effectiveFrom),
+        dto.reason?.trim() || "Interest rate / terms update",
+        {
+          nominalRateBps: dto.nominalRateBps,
+          termFeeMinor: feeMinor,
+          explicitTermMinor: mode === "SHORTEN_TERM" ? loan.scheduledTermMinor : null,
+        },
+      );
+
+      await tx.loanTermHistory.create({
+        data: {
+          loanId,
+          effectiveFrom: dto.effectiveFrom,
+          nominalRateBps: dto.nominalRateBps,
+          effectiveRateBps: dto.effectiveRateBps ?? null,
+          termFeeMinor: feeMinor,
+          scheduledTermMinor: scheduleVer.installments[0]?.totalMinor ?? loan.scheduledTermMinor,
+          adjustmentMode: mode,
+          reason: dto.reason?.trim() ?? "",
+          createdByUserId: auth.userId,
+          createdByName: auth.displayName,
+        },
+      });
     });
 
     await this.audit.record({
@@ -382,6 +397,7 @@ export class LoansService {
       reason: dto.reason ?? null,
       before: { nominalRateBps: loan.nominalRateBps, termFeeMinor: loan.termFeeMinor },
       after: { nominalRateBps: dto.nominalRateBps, termFeeMinor: feeMinor },
+      metadata: { groupId: loan.groupId },
     });
 
     return this.getLoan(auth, loanId);
@@ -395,26 +411,29 @@ export class LoansService {
     }
     await this.authz.assertGroupAccess(auth, loan.groupId, "loans", "write");
 
-    await this.prisma.loanDeferral.create({
-      data: {
-        loanId,
-        startDate: dto.startDate,
-        months: dto.months,
-        mode: dto.mode,
-        reason: dto.reason?.trim() ?? "",
-        createdByUserId: auth.userId,
-      },
-    });
+    await this.prisma.$transaction(async (tx) => {
+      await tx.loanDeferral.create({
+        data: {
+          loanId,
+          startDate: dto.startDate,
+          months: dto.months,
+          mode: dto.mode,
+          reason: dto.reason?.trim() ?? "",
+          createdByUserId: auth.userId,
+        },
+      });
 
-    await this.regenerateScheduleTx(
-      loanId,
-      periodKeyFromDate(dto.startDate),
-      `Deferral (${dto.mode}, ${dto.months}m)`,
-      {
-        remainingMonths: loan.remainingMonths + dto.months,
-        deferrals: [{ startMonthIndex: 1, months: dto.months, mode: dto.mode }],
-      },
-    );
+      await this.regenerateScheduleTx(
+        tx,
+        loanId,
+        periodKeyFromDate(dto.startDate),
+        `Deferral (${dto.mode}, ${dto.months}m)`,
+        {
+          remainingMonths: loan.remainingMonths + dto.months,
+          deferrals: [{ startMonthIndex: 1, months: dto.months, mode: dto.mode }],
+        },
+      );
+    });
 
     await this.audit.record({
       householdId: auth.householdId,
@@ -426,6 +445,7 @@ export class LoansService {
       action: "CREATE",
       subject: `${loan.name} deferral`,
       reason: dto.reason ?? null,
+      metadata: { groupId: loan.groupId },
     });
 
     return this.getLoan(auth, loanId);
@@ -455,48 +475,48 @@ export class LoansService {
     const newBalance = loan.currentActualBalanceMinor - amountMinor;
     const periodKey = periodKeyFromDate(dto.effectiveDate);
 
-    let linkedExpenseId: string | null = null;
-    if (dto.createLinkedExpense !== false) {
-      const openPeriod = await this.prisma.period.findUnique({
-        where: { householdId_periodKey: { householdId: auth.householdId, periodKey } },
-      });
-      if (openPeriod && openPeriod.status === "OPEN") {
-        const exp = await this.prisma.expense.create({
-          data: {
-            householdId: auth.householdId,
-            periodId: openPeriod.id,
-            periodKey,
-            name: `${loan.name} – extra repayment`,
-            description: dto.reason?.trim() ?? "",
-            groupId: loan.groupId,
-            ownerParticipantId: auth.participantId,
-            vendorId: loan.lenderVendorId,
-            allocationRuleId: loan.debtAllocationRuleId ?? loan.termAllocationRuleId,
-            dueDate: dto.effectiveDate,
-            amountState: "CONFIRMED",
-            finalAmountMinor: amountMinor,
-            expectedAmountMinor: amountMinor,
-          },
+    const linkedExpenseId = await this.prisma.$transaction(async (tx) => {
+      let expId: string | null = null;
+      if (dto.createLinkedExpense !== false) {
+        const openPeriod = await tx.period.findUnique({
+          where: { householdId_periodKey: { householdId: auth.householdId, periodKey } },
         });
-        linkedExpenseId = exp.id;
+        if (openPeriod && openPeriod.status === "OPEN") {
+          const exp = await tx.expense.create({
+            data: {
+              householdId: auth.householdId,
+              periodId: openPeriod.id,
+              periodKey,
+              name: `${loan.name} – extra repayment`,
+              description: dto.reason?.trim() ?? "",
+              groupId: loan.groupId,
+              ownerParticipantId: auth.participantId,
+              vendorId: loan.lenderVendorId,
+              allocationRuleId: loan.debtAllocationRuleId ?? loan.termAllocationRuleId,
+              dueDate: dto.effectiveDate,
+              amountState: "CONFIRMED",
+              finalAmountMinor: amountMinor,
+              expectedAmountMinor: amountMinor,
+            },
+          });
+          expId = exp.id;
+        }
       }
-    }
 
-    await this.prisma.$transaction([
-      this.prisma.loanPrincipalEvent.create({
+      await tx.loanPrincipalEvent.create({
         data: {
           loanId,
           eventType: "EXTRA_REPAYMENT",
           amountMinor,
           balanceAfterMinor: newBalance,
           effectiveDate: dto.effectiveDate,
-          linkedExpenseId,
+          linkedExpenseId: expId,
           reason: dto.reason?.trim() ?? "Extra principal repayment",
           createdByUserId: auth.userId,
           createdByName: auth.displayName,
         },
-      }),
-      this.prisma.loan.update({
+      });
+      await tx.loan.update({
         where: { id: loanId },
         data: {
           currentActualBalanceMinor: newBalance,
@@ -504,20 +524,23 @@ export class LoansService {
           closedAt: newBalance === 0n ? new Date() : loan.closedAt,
           version: { increment: 1 },
         },
-      }),
-    ]);
+      });
 
-    if (newBalance > 0n) {
-      const mode = dto.adjustmentMode ?? "SHORTEN_TERM";
-      await this.regenerateScheduleTx(
-        loanId,
-        periodKey,
-        "Extra principal repayment schedule update",
-        {
-          explicitTermMinor: mode === "SHORTEN_TERM" ? loan.scheduledTermMinor : null,
-        },
-      );
-    }
+      if (newBalance > 0n) {
+        const mode = dto.adjustmentMode ?? "SHORTEN_TERM";
+        await this.regenerateScheduleTx(
+          tx,
+          loanId,
+          periodKey,
+          "Extra principal repayment schedule update",
+          {
+            explicitTermMinor: mode === "SHORTEN_TERM" ? loan.scheduledTermMinor : null,
+          },
+        );
+      }
+
+      return expId;
+    });
 
     await this.audit.record({
       householdId: auth.householdId,
@@ -530,6 +553,7 @@ export class LoansService {
       subject: loan.name,
       reason: dto.reason ?? null,
       after: { amountMinor, balanceAfterMinor: newBalance, linkedExpenseId },
+      metadata: { groupId: loan.groupId },
     });
 
     return this.getLoan(auth, loanId);
@@ -546,8 +570,8 @@ export class LoansService {
     const actualBalanceMinor = parseMinorUnits(dto.actualBalanceMinor, "actualBalanceMinor");
     const deltaReduction = loan.currentActualBalanceMinor - actualBalanceMinor;
 
-    await this.prisma.$transaction([
-      this.prisma.loanPrincipalEvent.create({
+    await this.prisma.$transaction(async (tx) => {
+      await tx.loanPrincipalEvent.create({
         data: {
           loanId,
           eventType: "RECONCILIATION",
@@ -558,23 +582,24 @@ export class LoansService {
           createdByUserId: auth.userId,
           createdByName: auth.displayName,
         },
-      }),
-      this.prisma.loan.update({
+      });
+      await tx.loan.update({
         where: { id: loanId },
         data: {
           currentActualBalanceMinor: actualBalanceMinor,
           version: { increment: 1 },
         },
-      }),
-    ]);
+      });
 
-    if (actualBalanceMinor > 0n) {
-      await this.regenerateScheduleTx(
-        loanId,
-        periodKeyFromDate(dto.effectiveDate),
-        `Manual reconciliation: ${dto.reason.trim()}`,
-      );
-    }
+      if (actualBalanceMinor > 0n) {
+        await this.regenerateScheduleTx(
+          tx,
+          loanId,
+          periodKeyFromDate(dto.effectiveDate),
+          `Manual reconciliation: ${dto.reason.trim()}`,
+        );
+      }
+    });
 
     await this.audit.record({
       householdId: auth.householdId,
@@ -588,6 +613,7 @@ export class LoansService {
       reason: dto.reason,
       before: { currentActualBalanceMinor: loan.currentActualBalanceMinor },
       after: { currentActualBalanceMinor: actualBalanceMinor },
+      metadata: { groupId: loan.groupId },
     });
 
     return this.getLoan(auth, loanId);
@@ -619,11 +645,17 @@ export class LoansService {
       action: "CLOSE",
       subject: loan.name,
       reason: reason ?? null,
+      metadata: { groupId: loan.groupId },
     });
     return updated;
   }
 
   // ---- REFINANCING (FR-053) ----
+
+  async previewRefinanceAuthorized(auth: AuthContext, dto: RefinancePreviewDto) {
+    await this.authz.assertPermission(auth, { module: "loans", action: "read" });
+    return this.previewRefinance(dto);
+  }
 
   previewRefinance(dto: RefinancePreviewDto) {
     return calculateRefinancingSplit({
@@ -640,72 +672,94 @@ export class LoansService {
 
   async executeRefinance(auth: AuthContext, dto: ExecuteRefinanceDto) {
     await this.authz.assertGroupAccess(auth, dto.groupId, "loans", "write");
+    assertValidIsoDate(dto.startDate, "startDate");
     const split = this.previewRefinance(dto);
-
-    // Create dedicated debt allocation rule reflecting exact refinancing ownership split
-    const debtRule = await this.prisma.allocationRule.create({
-      data: {
-        householdId: auth.householdId,
-        name: `${dto.newLoanName.trim()} – refinanced debt split`,
-        scopeType: "LOAN_DEBT",
-        groupId: dto.groupId,
-        versions: {
-          create: {
-            versionNumber: 1,
-            effectiveFrom: dto.startDate,
-            method: "PERCENT",
-            createdByUserId: auth.userId,
-            createdByName: auth.displayName,
-            members: {
-              create: split.participantTotals.map((p) => ({
-                participantId: p.participantId,
-                percentBps: p.resultingPercentBps,
-              })),
-            },
-          },
-        },
-      },
-    });
-
-    const newLoan = await this.createLoan(auth, {
-      name: dto.newLoanName,
-      loanType: "REFINANCED",
-      repaymentModel: dto.repaymentModel,
-      lenderName: dto.lenderName,
-      groupId: dto.groupId,
-      originalPrincipalMinor: split.newLoanPrincipalMinor.toString(),
-      nominalRateBps: dto.nominalRateBps,
-      termFeeMinor: dto.termFeeMinor ?? "0",
-      dueDay: dto.dueDay ?? 15,
-      startDate: dto.startDate,
-      remainingMonths: dto.remainingMonths,
-      debtAllocationRuleId: debtRule.id,
-      termAllocationRuleId: debtRule.id,
-    });
 
     const oldLoanIds = dto.oldDebts
       .map((d) => d.oldLoanId)
       .filter((id): id is string => Boolean(id));
 
-    const record = await this.prisma.refinancingRecord.create({
-      data: {
-        householdId: auth.householdId,
+    const { debtRule, newLoan, record } = await this.prisma.$transaction(async (tx) => {
+      // Create dedicated debt allocation rule reflecting exact refinancing ownership split
+      const createdDebtRule = await tx.allocationRule.create({
+        data: {
+          householdId: auth.householdId,
+          name: `${dto.newLoanName.trim()} – refinanced debt split`,
+          scopeType: "LOAN_DEBT",
+          groupId: dto.groupId,
+          versions: {
+            create: {
+              versionNumber: 1,
+              effectiveFrom: dto.startDate,
+              method: "PERCENT",
+              createdByUserId: auth.userId,
+              createdByName: auth.displayName,
+              members: {
+                create: split.participantTotals.map((p) => ({
+                  participantId: p.participantId,
+                  percentBps: p.resultingPercentBps,
+                })),
+              },
+            },
+          },
+        },
+      });
+
+      const createdLoan = await this.createLoanInClient(tx, auth, {
+        name: dto.newLoanName,
+        loanType: "REFINANCED",
+        repaymentModel: dto.repaymentModel,
+        lenderName: dto.lenderName,
+        groupId: dto.groupId,
+        originalPrincipalMinor: split.newLoanPrincipalMinor.toString(),
+        nominalRateBps: dto.nominalRateBps,
+        termFeeMinor: dto.termFeeMinor ?? "0",
+        dueDay: dto.dueDay ?? 15,
+        startDate: dto.startDate,
+        remainingMonths: dto.remainingMonths,
+        debtAllocationRuleId: createdDebtRule.id,
+        termAllocationRuleId: createdDebtRule.id,
+      });
+
+      const createdRecord = await tx.refinancingRecord.create({
+        data: {
+          householdId: auth.householdId,
+          newLoanId: createdLoan.id,
+          oldLoanIdsJson: JSON.stringify(oldLoanIds),
+          inputsJson: JSON.stringify(dto.oldDebts),
+          feeMinor: split.feeMinor,
+          feeAllocationMode: dto.feeAllocationMode ?? "RESULTING_SPLIT",
+          resultingSplitJson: JSON.stringify(
+            split.participantTotals.map((p) => ({
+              participantId: p.participantId,
+              oldDebtMinor: p.oldDebtMinor.toString(),
+              feeShareMinor: p.feeShareMinor.toString(),
+              totalNewDebtMinor: p.totalNewDebtMinor.toString(),
+              resultingPercentBps: p.resultingPercentBps,
+            })),
+          ),
+          createdByUserId: auth.userId,
+        },
+      });
+
+      return { debtRule: createdDebtRule, newLoan: createdLoan, record: createdRecord };
+    });
+
+    await this.audit.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      module: "loans",
+      entityType: "loan",
+      entityId: newLoan.id,
+      action: "REFINANCE",
+      subject: newLoan.name,
+      after: {
         newLoanId: newLoan.id,
-        oldLoanIdsJson: JSON.stringify(oldLoanIds),
-        inputsJson: JSON.stringify(dto.oldDebts),
-        feeMinor: split.feeMinor,
-        feeAllocationMode: dto.feeAllocationMode ?? "RESULTING_SPLIT",
-        resultingSplitJson: JSON.stringify(
-          split.participantTotals.map((p) => ({
-            participantId: p.participantId,
-            oldDebtMinor: p.oldDebtMinor.toString(),
-            feeShareMinor: p.feeShareMinor.toString(),
-            totalNewDebtMinor: p.totalNewDebtMinor.toString(),
-            resultingPercentBps: p.resultingPercentBps,
-          })),
-        ),
-        createdByUserId: auth.userId,
+        originalPrincipalMinor: newLoan.originalPrincipalMinor,
+        oldLoanIds,
       },
+      metadata: { groupId: dto.groupId },
     });
 
     // Per FR-053: old loans remain intact until explicitly closed via POST /loans/:id/close
@@ -771,8 +825,145 @@ export class LoansService {
       entityId: card.id,
       action: "CREATE",
       subject: card.name,
+      metadata: { ownerParticipantId: card.ownerParticipantId, groupId: card.groupId },
     });
     return card;
+  }
+
+  async createCreditCardInvoice(
+    auth: AuthContext,
+    cardId: string,
+    dto: CreateCreditCardInvoiceDto,
+  ) {
+    assertValidIsoDate(dto.dueDate, "dueDate");
+    const card = await this.prisma.creditCard.findUnique({ where: { id: cardId } });
+    if (!card || card.householdId !== auth.householdId) {
+      throw new DomainException(HttpStatus.NOT_FOUND, "CARD_NOT_FOUND", "Credit card not found.");
+    }
+    if (card.groupId) {
+      await this.authz.assertGroupAccess(auth, card.groupId, "credit_cards", "write");
+    } else {
+      await this.authz.assertParticipantPrivateAccess(
+        auth,
+        card.ownerParticipantId,
+        "credit_cards",
+        "write",
+      );
+    }
+
+    const periodKey = periodKeyFromDate(dto.dueDate);
+    const period = await this.prisma.period.findUnique({
+      where: { householdId_periodKey: { householdId: auth.householdId, periodKey } },
+    });
+    if (!period || period.status !== "OPEN") {
+      throw new DomainException(
+        HttpStatus.CONFLICT,
+        "PERIOD_NOT_OPEN",
+        `Period ${periodKey} is not open.`,
+      );
+    }
+
+    let targetGroupId = card.groupId;
+    if (!targetGroupId) {
+      const privateGroup = await this.prisma.financialGroup.findFirst({
+        where: {
+          householdId: auth.householdId,
+          type: "PRIVATE",
+          ownerParticipantId: card.ownerParticipantId,
+        },
+      });
+      if (!privateGroup) {
+        throw new DomainException(
+          HttpStatus.BAD_REQUEST,
+          "PRIVATE_GROUP_NOT_FOUND",
+          "No private financial group exists for the card owner.",
+        );
+      }
+      targetGroupId = privateGroup.id;
+    }
+
+    let amountState = dto.amountState ?? "ESTIMATED";
+    let finalAmountMinor = parseOptionalMinorUnits(dto.finalAmountMinor, "finalAmountMinor");
+    let expectedAmountMinor = parseOptionalMinorUnits(
+      dto.expectedAmountMinor,
+      "expectedAmountMinor",
+    );
+
+    if (amountState === "CONFIRMED" && finalAmountMinor === null) {
+      throw new DomainException(
+        HttpStatus.BAD_REQUEST,
+        "AMOUNT_REQUIRED",
+        "Confirmed credit card invoice requires finalAmountMinor.",
+      );
+    }
+    if (amountState !== "CONFIRMED") {
+      finalAmountMinor = null;
+      if (expectedAmountMinor === null && amountState === "ESTIMATED") {
+        amountState = "UNKNOWN";
+      }
+    } else if (expectedAmountMinor === null) {
+      expectedAmountMinor = finalAmountMinor;
+    }
+
+    const allocTotal = finalAmountMinor ?? expectedAmountMinor ?? 0n;
+    const resolvedAlloc = await this.allocation.computeForResource({
+      householdId: auth.householdId,
+      groupId: targetGroupId,
+      explicitRuleId: card.allocationRuleId,
+      totalMinor: allocTotal,
+      asOfDate: dto.dueDate,
+    });
+
+    // FR-054: Monthly credit card invoice is a regular variable expense and does NOT mutate carriedDebtMinor.
+    const expense = await this.prisma.expense.create({
+      data: {
+        householdId: auth.householdId,
+        periodId: period.id,
+        periodKey,
+        name: `${card.name} – invoice (${periodKey})`,
+        description: dto.description?.trim() ?? "",
+        groupId: targetGroupId,
+        ownerParticipantId: card.ownerParticipantId,
+        vendorId: card.vendorId,
+        creditCardId: card.id,
+        allocationRuleId: resolvedAlloc.ruleId === "private-owner" ? null : resolvedAlloc.ruleId,
+        allocationRuleVersionId: resolvedAlloc.ruleVersionId || null,
+        dueDate: dto.dueDate,
+        amountState,
+        finalAmountMinor,
+        expectedAmountMinor,
+        allocations: {
+          create: resolvedAlloc.shares.map((s) => ({
+            participantId: s.participantId,
+            participantNameSnapshot: s.participantNameSnapshot,
+            shareMinor: s.shareMinor,
+            sharePercentBps: s.sharePercentBps,
+            allocationRuleVersionId: resolvedAlloc.ruleVersionId || null,
+            isFrozen: false,
+          })),
+        },
+      },
+      include: { allocations: true, payments: true },
+    });
+
+    await this.audit.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      module: "credit_cards",
+      entityType: "credit_card_invoice",
+      entityId: expense.id,
+      action: "CREATE",
+      subject: expense.name,
+      after: {
+        creditCardId: card.id,
+        finalAmountMinor: expense.finalAmountMinor,
+        expectedAmountMinor: expense.expectedAmountMinor,
+      },
+      metadata: { ownerParticipantId: card.ownerParticipantId, groupId: targetGroupId },
+    });
+
+    return expense;
   }
 
   async repayCreditCardCarriedDebt(
@@ -819,7 +1010,12 @@ export class LoansService {
       subject: card.name,
       before: { carriedDebtMinor: card.carriedDebtMinor },
       after: { carriedDebtMinor: updated.carriedDebtMinor },
-      metadata: { paymentDate: dto.paymentDate, notes: dto.notes ?? "" },
+      metadata: {
+        ownerParticipantId: card.ownerParticipantId,
+        groupId: card.groupId,
+        paymentDate: dto.paymentDate,
+        notes: dto.notes ?? "",
+      },
     });
     return updated;
   }
@@ -881,6 +1077,7 @@ export class LoansService {
       entityId: loan.id,
       action: "CREATE",
       subject: `${loan.direction}: ${loan.name}`,
+      metadata: { ownerParticipantId: loan.ownerParticipantId },
     });
     return loan;
   }
@@ -943,6 +1140,7 @@ export class LoansService {
       action: "REPAYMENT",
       subject: loan.name,
       after: { amountMinor, remainingPrincipalMinor: nextRemaining },
+      metadata: { ownerParticipantId: loan.ownerParticipantId },
     });
 
     return { payment, privateLoan: updated };

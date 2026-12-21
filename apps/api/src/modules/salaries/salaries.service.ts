@@ -133,6 +133,7 @@ export class SalariesService {
       action: "UPSERT",
       subject: `Employment profile`,
       after: profile,
+      metadata: { participantId },
     });
     return profile;
   }

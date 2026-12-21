@@ -45,6 +45,8 @@ export class ExpensesController {
       status?: string;
       dueFrom?: string;
       dueTo?: string;
+      minAmountMinor?: string;
+      maxAmountMinor?: string;
       sortBy?: string;
       sortDir?: string;
     },

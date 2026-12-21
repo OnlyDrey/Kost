@@ -95,43 +95,53 @@ export class PeriodsService {
     await this.authz.assertPermission(auth, { module: "periods", action: "write" });
     assertValidPeriodKey(dto.periodKey, "periodKey");
 
-    const existingTarget = await this.prisma.period.findUnique({
-      where: { householdId_periodKey: { householdId: auth.householdId, periodKey: dto.periodKey } },
-    });
+    const { period, createdNew } = await this.prisma.$transaction(async (tx) => {
+      const existingTarget = await tx.period.findUnique({
+        where: {
+          householdId_periodKey: {
+            householdId: auth.householdId,
+            periodKey: dto.periodKey,
+          },
+        },
+      });
 
-    if (existingTarget && existingTarget.status === "CLOSED") {
-      throw new DomainException(
-        HttpStatus.CONFLICT,
-        "PERIOD_ALREADY_CLOSED",
-        `Period ${dto.periodKey} is already closed. Use admin reopen if historical edits are required.`,
-      );
-    }
+      if (existingTarget && existingTarget.status === "CLOSED") {
+        throw new DomainException(
+          HttpStatus.CONFLICT,
+          "PERIOD_ALREADY_CLOSED",
+          `Period ${dto.periodKey} is already closed. Use admin reopen if historical edits are required.`,
+        );
+      }
 
-    const otherOpen = await this.prisma.period.findFirst({
-      where: {
-        householdId: auth.householdId,
-        status: { in: ["OPEN", "FROZEN"] },
-        periodKey: { not: dto.periodKey },
-      },
-    });
-    if (otherOpen) {
-      throw new DomainException(
-        HttpStatus.CONFLICT,
-        "ACTIVE_PERIOD_EXISTS",
-        `Close existing active period ${otherOpen.periodKey} before opening ${dto.periodKey}.`,
-      );
-    }
+      const otherOpen = await tx.period.findFirst({
+        where: {
+          householdId: auth.householdId,
+          status: { in: ["OPEN", "FROZEN"] },
+          periodKey: { not: dto.periodKey },
+        },
+      });
+      if (otherOpen) {
+        throw new DomainException(
+          HttpStatus.CONFLICT,
+          "ACTIVE_PERIOD_EXISTS",
+          `Close existing active period ${otherOpen.periodKey} before opening ${dto.periodKey}.`,
+        );
+      }
 
-    const period =
-      existingTarget ??
-      (await this.prisma.period.create({
+      if (existingTarget) {
+        return { period: existingTarget, createdNew: false };
+      }
+
+      const created = await tx.period.create({
         data: {
           householdId: auth.householdId,
           periodKey: dto.periodKey,
           status: "OPEN",
           openedByUserId: auth.userId,
         },
-      }));
+      });
+      return { period: created, createdNew: true };
+    });
 
     // Idempotent generation of recurring template occurrences
     const generated = await this.generateRecurringRecordsForPeriod(
@@ -140,7 +150,7 @@ export class PeriodsService {
       period.periodKey,
     );
 
-    if (!existingTarget) {
+    if (createdNew) {
       await this.audit.record({
         householdId: auth.householdId,
         actorUserId: auth.userId,

@@ -97,12 +97,6 @@ export class PaymentsService {
       throw new DomainException(HttpStatus.BAD_REQUEST, "PAYER_NOT_FOUND", "Payer participant not found.");
     }
 
-    const previousPaid = expense.payments
-      .filter((p) => !p.isReversed)
-      .reduce((s, p) => s + p.amountMinor, 0n);
-    const nextPaidTotal = previousPaid + amountMinor;
-
-    // Loan-linked installment principal posting check (FR-051, BR-OPEN-03)
     const explicitPrincipal = dto.loanPrincipalMinor
       ? parseMinorUnits(dto.loanPrincipalMinor, "loanPrincipalMinor")
       : null;
@@ -113,26 +107,55 @@ export class PaymentsService {
       ? parseMinorUnits(dto.loanFeeMinor, "loanFeeMinor")
       : null;
 
-    const installment = expense.loanInstallment;
-    let principalToPost: bigint | null = null;
-    if (installment) {
-      const isFullPayment = nextPaidTotal >= expense.finalAmountMinor;
-      if (!isFullPayment && explicitPrincipal === null) {
-        throw new DomainException(
-          HttpStatus.BAD_REQUEST,
-          "PARTIAL_LOAN_PRINCIPAL_REQUIRED",
-          "Partial payment on a loan installment requires explicit loanPrincipalMinor breakdown (BR-OPEN-03).",
-        );
-      }
-      if (explicitPrincipal !== null) {
-        principalToPost = explicitPrincipal;
-      } else if (isFullPayment && installment.status !== "PAID") {
-        // Post scheduled principal ONCE on full payment
-        principalToPost = installment.principalMinor;
-      }
+    if (
+      explicitPrincipal !== null &&
+      explicitInterest !== null &&
+      explicitFee !== null &&
+      explicitPrincipal + explicitInterest + explicitFee !== amountMinor
+    ) {
+      throw new DomainException(
+        HttpStatus.BAD_REQUEST,
+        "LOAN_BREAKDOWN_SUM_MISMATCH",
+        "Sum of loanPrincipalMinor, loanInterestMinor, and loanFeeMinor must equal amountMinor.",
+      );
     }
 
+    const installment = expense.loanInstallment;
+
     const created = await this.prisma.$transaction(async (tx) => {
+      // Re-compute paid total & installment principal state atomically inside transaction (DEF-009b)
+      const currentPayments = await tx.expensePayment.findMany({
+        where: { expenseId, isReversed: false },
+      });
+      const currentPaid = currentPayments.reduce((s, p) => s + p.amountMinor, 0n);
+      const nextPaidTotal = currentPaid + amountMinor;
+
+      let principalToPost: bigint | null = null;
+      if (installment) {
+        const freshInstallment = await tx.loanInstallment.findUniqueOrThrow({
+          where: { id: installment.id },
+          include: { scheduleVersion: { include: { loan: true } } },
+        });
+        const isFullPayment = nextPaidTotal >= expense.finalAmountMinor!;
+        if (!isFullPayment && explicitPrincipal === null) {
+          throw new DomainException(
+            HttpStatus.BAD_REQUEST,
+            "PARTIAL_LOAN_PRINCIPAL_REQUIRED",
+            "Partial payment on a loan installment requires explicit loanPrincipalMinor breakdown (BR-OPEN-03).",
+          );
+        }
+        if (explicitPrincipal !== null) {
+          principalToPost = explicitPrincipal;
+        } else if (isFullPayment && freshInstallment.status !== "PAID") {
+          const alreadyPosted = await tx.loanPrincipalEvent.findFirst({
+            where: { linkedExpenseId: expenseId, eventType: "SCHEDULED_PAYMENT" },
+          });
+          if (!alreadyPosted) {
+            principalToPost = freshInstallment.principalMinor;
+          }
+        }
+      }
+
       const payment = await tx.expensePayment.create({
         data: {
           householdId: auth.householdId,
@@ -152,15 +175,17 @@ export class PaymentsService {
       });
 
       if (installment && principalToPost !== null && principalToPost > 0n) {
-        const loan = installment.scheduleVersion.loan;
+        const freshLoan = await tx.loan.findUniqueOrThrow({
+          where: { id: installment.scheduleVersion.loan.id },
+        });
         const nextBalance =
-          loan.currentActualBalanceMinor > principalToPost
-            ? loan.currentActualBalanceMinor - principalToPost
+          freshLoan.currentActualBalanceMinor > principalToPost
+            ? freshLoan.currentActualBalanceMinor - principalToPost
             : 0n;
 
         await tx.loanPrincipalEvent.create({
           data: {
-            loanId: loan.id,
+            loanId: freshLoan.id,
             eventType:
               nextPaidTotal >= expense.finalAmountMinor!
                 ? "SCHEDULED_PAYMENT"
@@ -177,7 +202,7 @@ export class PaymentsService {
         });
 
         await tx.loan.update({
-          where: { id: loan.id },
+          where: { id: freshLoan.id },
           data: { currentActualBalanceMinor: nextBalance, version: { increment: 1 } },
         });
 
@@ -213,6 +238,7 @@ export class PaymentsService {
         payer: payer.displayName,
         paymentDate: dto.paymentDate,
       },
+      metadata: { groupId: expense.groupId },
     });
 
     return created;
@@ -314,7 +340,7 @@ export class PaymentsService {
       action: "REVERSE",
       subject: `${payment.expense.name} payment reversal`,
       reason: dto.reason.trim(),
-      metadata: { paymentId, amountMinor: payment.amountMinor },
+      metadata: { groupId: payment.expense.groupId, paymentId, amountMinor: payment.amountMinor },
     });
 
     return result;
@@ -405,6 +431,7 @@ export class PaymentsService {
       action: "CREATE",
       subject: `Contribution by ${participant.displayName} (${dto.periodKey})`,
       after: { amountMinor: created.amountMinor, groupId: dto.groupId },
+      metadata: { groupId: dto.groupId },
     });
     return created;
   }
@@ -454,6 +481,7 @@ export class PaymentsService {
       subject: `Funding coverage attribution (${dto.periodKey})`,
       reason: dto.reason ?? null,
       after: created,
+      metadata: { groupId: dto.groupId },
     });
     return created;
   }
@@ -565,6 +593,7 @@ export class PaymentsService {
       action: isReceiverInitiated ? "CREATE_AUTO_CONFIRMED" : "CREATE_PENDING",
       subject: `${fromP.displayName} → ${toP.displayName}`,
       after: { amountMinor: created.amountMinor, status: created.status },
+      metadata: { groupId: dto.groupId },
     });
     return created;
   }
@@ -657,7 +686,7 @@ export class PaymentsService {
       action: decision === "CONFIRMED" ? "APPROVE" : "REJECT",
       subject: `${settlement.fromNameSnapshot} → ${settlement.toNameSnapshot}`,
       reason: updated.approvalReason,
-      metadata: { proxyApproval: !isRecipient },
+      metadata: { groupId: settlement.groupId, proxyApproval: !isRecipient },
     });
     return updated;
   }
@@ -716,6 +745,7 @@ export class PaymentsService {
       reason: dto.reason.trim(),
       before: { balanceMinor: prev },
       after: { balanceMinor: next, adjustmentMinor: delta },
+      metadata: { groupId: dto.groupId },
     });
     return adj;
   }

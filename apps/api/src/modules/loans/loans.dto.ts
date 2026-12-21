@@ -438,3 +438,37 @@ export class PrivateLoanRepaymentDto {
   @IsString()
   notes?: string;
 }
+
+export class CloseLoanDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  reason?: string;
+}
+
+export class CreateCreditCardInvoiceDto {
+  @ApiProperty({ example: "2026-12-24" })
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  dueDate!: string;
+
+  @ApiPropertyOptional({ enum: ["CONFIRMED", "ESTIMATED", "UNKNOWN"], default: "ESTIMATED" })
+  @IsOptional()
+  @IsIn(["CONFIRMED", "ESTIMATED", "UNKNOWN"])
+  amountState?: "CONFIRMED" | "ESTIMATED" | "UNKNOWN";
+
+  @ApiPropertyOptional({ nullable: true })
+  @IsOptional()
+  @Matches(/^\d+$/)
+  finalAmountMinor?: string | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  @IsOptional()
+  @Matches(/^\d+$/)
+  expectedAmountMinor?: string | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  description?: string;
+}

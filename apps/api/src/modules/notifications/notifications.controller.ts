@@ -12,6 +12,7 @@ import {
 import { ApiOperation, ApiTags } from "@nestjs/swagger";
 import { CurrentAuth, type AuthContext } from "../../common/decorators";
 import { DomainException } from "../../common/errors";
+import { RegisterPushSubscriptionDto, RunJobsDto } from "./notifications.dto";
 import { NotificationsAndJobsService } from "./notifications.service";
 
 @ApiTags("notifications-and-jobs")
@@ -43,14 +44,7 @@ export class NotificationsController {
   @ApiOperation({ summary: "Register an opt-in PWA Web Push subscription for current device" })
   registerPush(
     @CurrentAuth() auth: AuthContext,
-    @Body()
-    dto: {
-      endpoint: string;
-      p256dh: string;
-      authKey: string;
-      deviceLabel?: string;
-      enabledTypes?: string[];
-    },
+    @Body() dto: RegisterPushSubscriptionDto,
   ) {
     return this.service.registerPushSubscription(auth, dto);
   }
@@ -70,7 +64,7 @@ export class NotificationsController {
   @Post("jobs/run")
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: "Trigger idempotent background job cycle (admin)" })
-  runJobs(@CurrentAuth() auth: AuthContext, @Body() body: { referenceDate?: string }) {
+  runJobs(@CurrentAuth() auth: AuthContext, @Body() body: RunJobsDto) {
     if (!auth.isAdmin) {
       throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Administrator role required.");
     }

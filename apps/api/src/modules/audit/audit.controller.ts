@@ -5,6 +5,18 @@ import { buildPaginatedResult, normalizePagination } from "../../common/paginati
 import { PrismaService } from "../../prisma/prisma.service";
 import { AuthorizationService } from "../authorization/authorization.service";
 
+const PRIVATE_MODULES = new Set(["salaries", "private_loans", "credit_cards"]);
+const GROUP_SCOPED_MODULES = new Set([
+  "expenses",
+  "payments",
+  "templates",
+  "subscriptions",
+  "contributions",
+  "settlements",
+  "loans",
+  "groups",
+]);
+
 @ApiTags("audit-and-security-history")
 @Controller()
 export class AuditController {
@@ -14,7 +26,7 @@ export class AuditController {
   ) {}
 
   @Get("audit")
-  @ApiOperation({ summary: "Central immutable audit history with text, module, entityType, and actor filters" })
+  @ApiOperation({ summary: "Central immutable audit history with text, module, entityType, and actor filters (strictly privacy-scoped)" })
   async listAudit(
     @CurrentAuth() auth: AuthContext,
     @Query()
@@ -30,21 +42,23 @@ export class AuditController {
     await this.authz.assertPermission(auth, { module: "audit", action: "read" });
     const params = normalizePagination(query, 25, 200);
 
-    // Non-admins only see their own events or shared module events (never other users' private salary/private_loan audit)
-    const privateModules = ["salaries", "private_loans", "credit_cards"];
+    const [accessibleGroups, activeTempAdminTargets] = await Promise.all([
+      this.authz.getAccessibleGroupIds(auth, "audit", "read"),
+      auth.isAdmin
+        ? this.authz.getActiveTempAdminTargetIds(auth.userId)
+        : Promise.resolve([] as string[]),
+    ]);
+    const accessibleGroupSet = new Set(accessibleGroups);
+    const allowedPrivateParticipants = new Set([
+      auth.participantId,
+      ...activeTempAdminTargets,
+    ]);
+
     const where = {
       householdId: auth.householdId,
       ...(query.module ? { module: query.module } : {}),
       ...(query.entityType ? { entityType: query.entityType } : {}),
       ...(query.actorUserId ? { actorUserId: query.actorUserId } : {}),
-      ...(!auth.isAdmin
-        ? {
-            OR: [
-              { actorUserId: auth.userId },
-              { module: { notIn: privateModules } },
-            ],
-          }
-        : {}),
       ...(params.search
         ? {
             OR: [
@@ -57,17 +71,51 @@ export class AuditController {
         : {}),
     };
 
-    const [items, total] = await Promise.all([
-      this.prisma.auditEvent.findMany({
-        where,
-        orderBy: { createdAt: "desc" },
-        skip: (params.page - 1) * params.pageSize,
-        take: params.pageSize,
-      }),
-      this.prisma.auditEvent.count({ where }),
-    ]);
+    const candidates = await this.prisma.auditEvent.findMany({
+      where,
+      orderBy: { createdAt: "desc" },
+    });
 
-    return buildPaginatedResult(items, total, params);
+    // Enforce strict privacy & group boundaries on audit history (FR-006, FR-007, FR-063)
+    const filtered = candidates.filter((evt) => {
+      let meta: Record<string, unknown> = {};
+      try {
+        meta = JSON.parse(evt.metadataJson) as Record<string, unknown>;
+      } catch {
+        meta = {};
+      }
+
+      if (PRIVATE_MODULES.has(evt.module)) {
+        if (evt.actorUserId === auth.userId) return true;
+        const ownerPid =
+          typeof meta["participantId"] === "string"
+            ? meta["participantId"]
+            : typeof meta["ownerParticipantId"] === "string"
+              ? meta["ownerParticipantId"]
+              : null;
+        return Boolean(ownerPid && allowedPrivateParticipants.has(ownerPid));
+      }
+
+      if (GROUP_SCOPED_MODULES.has(evt.module)) {
+        const gid =
+          typeof meta["groupId"] === "string"
+            ? meta["groupId"]
+            : evt.entityType === "financial_group"
+              ? evt.entityId
+              : null;
+        if (gid) {
+          return accessibleGroupSet.has(gid);
+        }
+        return auth.isAdmin || evt.actorUserId === auth.userId;
+      }
+
+      return true;
+    });
+
+    const total = filtered.length;
+    const start = (params.page - 1) * params.pageSize;
+    const paged = filtered.slice(start, start + params.pageSize);
+    return buildPaginatedResult(paged, total, params);
   }
 
   @Get("security-events")

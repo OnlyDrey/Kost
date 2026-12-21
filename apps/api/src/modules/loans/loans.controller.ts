@@ -2,7 +2,9 @@ import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Query } from 
 import { ApiOperation, ApiTags } from "@nestjs/swagger";
 import { CurrentAuth, type AuthContext } from "../../common/decorators";
 import {
+  CloseLoanDto,
   CreateCreditCardDto,
+  CreateCreditCardInvoiceDto,
   CreateLoanDto,
   CreatePrivateLoanDto,
   CreditCardDebtRepaymentDto,
@@ -88,7 +90,7 @@ export class LoansController {
   closeLoan(
     @CurrentAuth() auth: AuthContext,
     @Param("id") id: string,
-    @Body() body: { reason?: string },
+    @Body() body: CloseLoanDto,
   ) {
     return this.service.closeLoan(auth, id, body?.reason);
   }
@@ -96,8 +98,8 @@ export class LoansController {
   @Post("loans/refinance/preview")
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: "Preview weighted refinancing debt ownership split without persisting" })
-  previewRefinance(@Body() dto: RefinancePreviewDto) {
-    return this.service.previewRefinance(dto);
+  previewRefinance(@CurrentAuth() auth: AuthContext, @Body() dto: RefinancePreviewDto) {
+    return this.service.previewRefinanceAuthorized(auth, dto);
   }
 
   @Post("loans/refinance")
@@ -118,6 +120,16 @@ export class LoansController {
   @ApiOperation({ summary: "Create a credit card record" })
   createCreditCard(@CurrentAuth() auth: AuthContext, @Body() dto: CreateCreditCardDto) {
     return this.service.createCreditCard(auth, dto);
+  }
+
+  @Post("credit-cards/:id/invoices")
+  @ApiOperation({ summary: "Create monthly variable credit card invoice expense separate from carried debt" })
+  createCardInvoice(
+    @CurrentAuth() auth: AuthContext,
+    @Param("id") id: string,
+    @Body() dto: CreateCreditCardInvoiceDto,
+  ) {
+    return this.service.createCreditCardInvoice(auth, id, dto);
   }
 
   @Post("credit-cards/:id/debt-repayments")

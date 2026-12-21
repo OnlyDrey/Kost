@@ -115,8 +115,24 @@ export function generateLoanSchedule(input: ScheduleInput): ScheduleRow[] {
 
   const computedAnnuityPI =
     input.repaymentModel === "ANNUITY"
-      ? input.explicitTermMinor && input.explicitTermMinor > input.termFeeMinor
-        ? input.explicitTermMinor - input.termFeeMinor
+      ? input.explicitTermMinor !== undefined && input.explicitTermMinor !== null
+        ? (() => {
+            const firstMonthInterest = BigInt(
+              new Decimal(balance.toString())
+                .times(monthlyRate)
+                .toDecimalPlaces(0, Decimal.ROUND_HALF_UP)
+                .toFixed(0),
+            );
+            const pi = input.explicitTermMinor - input.termFeeMinor;
+            if (pi <= firstMonthInterest && balance > 0n && input.nominalRateBps > 0) {
+              throw new DomainException(
+                HttpStatus.BAD_REQUEST,
+                "TERM_PAYMENT_BELOW_INTEREST",
+                "Scheduled annuity term payment must exceed monthly interest plus fee to amortize principal.",
+              );
+            }
+            return pi;
+          })()
         : calculateAnnuityPaymentMinor(balance, input.nominalRateBps, amortizingMonths)
       : 0n;
 

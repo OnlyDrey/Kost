@@ -1,6 +1,7 @@
 import { Body, Controller, Delete, Get, Header, Param, Post, Query } from "@nestjs/common";
 import { ApiOperation, ApiTags } from "@nestjs/swagger";
 import { CurrentAuth, type AuthContext } from "../../common/decorators";
+import { CreateSavedReportDto } from "./reports.dto";
 import { ReportsService } from "./reports.service";
 
 @ApiTags("dashboard-reports-forecast-search")
@@ -54,8 +55,7 @@ export class ReportsController {
   @ApiOperation({ summary: "Save a report filter configuration (sharing config never grants underlying data access)" })
   createSaved(
     @CurrentAuth() auth: AuthContext,
-    @Body()
-    dto: { name: string; reportType: string; config: Record<string, unknown>; isShared?: boolean },
+    @Body() dto: CreateSavedReportDto,
   ) {
     return this.service.createSavedReport(auth, dto);
   }

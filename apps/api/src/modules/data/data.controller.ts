@@ -31,9 +31,9 @@ export class DataController {
 
   @Post("data/import/preview")
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: "Validate and preview a Kost v3.0.0 export file without modifying data" })
-  previewImport(@Body() dto: ImportDataDto) {
-    return this.service.previewImport(dto.payload);
+  @ApiOperation({ summary: "Validate and preview a Kost v3.0.0 export file without modifying data (admin)" })
+  previewImport(@CurrentAuth() auth: AuthContext, @Body() dto: ImportDataDto) {
+    return this.service.previewImport(auth, dto.payload);
   }
 
   @Post("data/import/apply")

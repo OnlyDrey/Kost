@@ -741,6 +741,9 @@ export class HouseholdService {
   async createGroup(auth: AuthContext, dto: CreateGroupDto) {
     if (dto.type === "SHARED") {
       await this.authz.assertPermission(auth, { module: "groups", action: "write" });
+    } else {
+      // Read-only roles (e.g. viewer) cannot create private groups either
+      await this.authz.assertPermission(auth, { module: "expenses", action: "write" });
     }
     const todayIso = new Date().toISOString().slice(0, 10);
     const memberIds =
@@ -783,6 +786,7 @@ export class HouseholdService {
       entityId: group.id,
       action: "CREATE",
       subject: group.name,
+      metadata: { groupId: group.id },
     });
     return group;
   }
@@ -824,6 +828,7 @@ export class HouseholdService {
       subject: updated.name,
       before: existing,
       after: updated,
+      metadata: { groupId: updated.id },
     });
     return updated;
   }
@@ -874,6 +879,7 @@ export class HouseholdService {
       action: "UPSERT",
       subject: `${participant.displayName} in group`,
       after: membership,
+      metadata: { groupId },
     });
     return membership;
   }

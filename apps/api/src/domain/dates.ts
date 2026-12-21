@@ -143,12 +143,16 @@ export function generateOccurrencesForPeriod(
     const stepMonths = rule.unit === "YEAR" ? rule.interval * 12 : rule.interval;
     const monthsDiff = (targetY - startY) * 12 + (targetM - startM);
     if (monthsDiff < 0 || monthsDiff % stepMonths !== 0) return [];
-    const occurrenceIndex = Math.floor(monthsDiff / stepMonths) + 1;
-    if (rule.maxOccurrences && occurrenceIndex > rule.maxOccurrences) return [];
 
+    const startPeriod = rule.startDate.slice(0, 7);
+    const startMonthSkipped = anchoredDateForPeriod(startPeriod, rule.anchorDay) < rule.startDate;
     const dueDate = anchoredDateForPeriod(targetPeriodKey, rule.anchorDay);
     if (dueDate < rule.startDate) return [];
     if (rule.endDate && dueDate > rule.endDate) return [];
+
+    const rawIndex = Math.floor(monthsDiff / stepMonths) + 1;
+    const occurrenceIndex = startMonthSkipped ? rawIndex - 1 : rawIndex;
+    if (rule.maxOccurrences && occurrenceIndex > rule.maxOccurrences) return [];
 
     results.push({
       occurrenceKey: `${rule.templateId}:${dueDate}`,

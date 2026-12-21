@@ -47,6 +47,7 @@ COPY --from=builder /workspace/apps/api/prisma ./apps/api/prisma
 COPY apps/api/docker-entrypoint.sh ./docker-entrypoint.sh
 
 RUN mkdir -p /data /data/uploads /backups && \
+    sed -i 's/\r$//' /app/docker-entrypoint.sh && \
     chmod +x /app/docker-entrypoint.sh && \
     chown -R kost:kost /app /data /backups
 
