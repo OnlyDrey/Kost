@@ -42,16 +42,31 @@ export class AuditController {
     await this.authz.assertPermission(auth, { module: "audit", action: "read" });
     const params = normalizePagination(query, 25, 200);
 
-    const [accessibleGroups, activeTempAdminTargets] = await Promise.all([
+    const now = new Date();
+    const [accessibleGroups, activeTempAdminTargets, sharedAuditGrants] = await Promise.all([
       this.authz.getAccessibleGroupIds(auth, "audit", "read"),
       auth.isAdmin
-        ? this.authz.getActiveTempAdminTargetIds(auth.userId)
+        ? this.authz.getActiveTempAdminTargetIds(auth.userId, "audit", "read")
         : Promise.resolve([] as string[]),
+      this.prisma.accessGrant.findMany({
+        where: {
+          householdId: auth.householdId,
+          userId: auth.userId,
+          effect: "ALLOW",
+          revokedAt: null,
+          OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+          objectType: "PARTICIPANT_AUDIT",
+          action: { in: ["read", "*"] },
+          module: { in: ["audit", "*"] },
+        },
+        select: { objectId: true },
+      }),
     ]);
     const accessibleGroupSet = new Set(accessibleGroups);
     const allowedPrivateParticipants = new Set([
       auth.participantId,
       ...activeTempAdminTargets,
+      ...sharedAuditGrants.map((g) => g.objectId).filter((id): id is string => Boolean(id)),
     ]);
 
     const where = {

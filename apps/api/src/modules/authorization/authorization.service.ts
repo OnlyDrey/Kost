@@ -160,9 +160,11 @@ export class AuthorizationService {
   async hasActiveTempAdminAccess(
     adminUserId: string,
     targetParticipantId: string,
+    module?: string,
+    action: string = "read",
   ): Promise<boolean> {
     const now = new Date();
-    const record = await this.prisma.temporaryAdminAccess.findFirst({
+    const records = await this.prisma.temporaryAdminAccess.findMany({
       where: {
         adminUserId,
         targetParticipantId,
@@ -170,10 +172,34 @@ export class AuthorizationService {
         expiresAt: { gt: now },
       },
     });
-    return Boolean(record);
+    for (const rec of records) {
+      if (action !== "read") {
+        // PD-07: Temporary admin access defaults to READ-only; WRITE requires explicit non-self approval.
+        if (rec.accessLevel !== "WRITE" || rec.writeApprovalStatus !== "APPROVED") {
+          continue;
+        }
+      }
+      if (module) {
+        let scopes: string[] = [];
+        try {
+          scopes = JSON.parse(rec.scopeModulesJson) as string[];
+        } catch {
+          scopes = [];
+        }
+        if (scopes.length > 0 && !scopes.includes("*") && !scopes.includes(module)) {
+          continue;
+        }
+      }
+      return true;
+    }
+    return false;
   }
 
-  async getActiveTempAdminTargetIds(adminUserId: string): Promise<string[]> {
+  async getActiveTempAdminTargetIds(
+    adminUserId: string,
+    module?: string,
+    action: string = "read",
+  ): Promise<string[]> {
     const now = new Date();
     const rows = await this.prisma.temporaryAdminAccess.findMany({
       where: {
@@ -181,9 +207,52 @@ export class AuthorizationService {
         revokedAt: null,
         expiresAt: { gt: now },
       },
-      select: { targetParticipantId: true },
     });
-    return [...new Set(rows.map((r) => r.targetParticipantId))];
+    const matched: string[] = [];
+    for (const rec of rows) {
+      if (action !== "read") {
+        if (rec.accessLevel !== "WRITE" || rec.writeApprovalStatus !== "APPROVED") {
+          continue;
+        }
+      }
+      if (module) {
+        let scopes: string[] = [];
+        try {
+          scopes = JSON.parse(rec.scopeModulesJson) as string[];
+        } catch {
+          scopes = [];
+        }
+        if (scopes.length > 0 && !scopes.includes("*") && !scopes.includes(module)) {
+          continue;
+        }
+      }
+      matched.push(rec.targetParticipantId);
+    }
+    return [...new Set(matched)];
+  }
+
+  /**
+   * PD-07: Returns former (INACTIVE) group memberships with their departure dates so former
+   * members retain read-only access to their own historical financial records up to validTo.
+   */
+  async getFormerGroupMemberships(
+    participantId: string,
+  ): Promise<Map<string, { validFrom: string; validTo: string }>> {
+    const inactive = await this.prisma.groupMembership.findMany({
+      where: {
+        participantId,
+        status: "INACTIVE",
+        validTo: { not: null },
+      },
+      select: { groupId: true, validFrom: true, validTo: true },
+    });
+    const map = new Map<string, { validFrom: string; validTo: string }>();
+    for (const m of inactive) {
+      if (m.validTo) {
+        map.set(m.groupId, { validFrom: m.validFrom, validTo: m.validTo });
+      }
+    }
+    return map;
   }
 
   /**
@@ -245,13 +314,18 @@ export class AuthorizationService {
           this.matchesPattern(g.module, ctx.module) &&
           this.matchesPattern(g.action, ctx.action) &&
           ((g.groupId && g.groupId === ctx.groupId) ||
-            (g.objectId && g.objectId === ctx.objectId) ||
+            (g.objectId && (g.objectId === ctx.objectId || g.objectId === ctx.ownerParticipantId)) ||
             (!g.groupId && !g.objectId)),
       );
       if (hasExplicitShare) return true;
 
       if (auth.isAdmin) {
-        return this.hasActiveTempAdminAccess(auth.userId, ctx.ownerParticipantId);
+        return this.hasActiveTempAdminAccess(
+          auth.userId,
+          ctx.ownerParticipantId,
+          ctx.module,
+          ctx.action,
+        );
       }
       return false;
     }
@@ -332,7 +406,7 @@ export class AuthorizationService {
         },
       }),
       auth.isAdmin
-        ? this.getActiveTempAdminTargetIds(auth.userId)
+        ? this.getActiveTempAdminTargetIds(auth.userId, module, action)
         : Promise.resolve([] as string[]),
     ]);
 

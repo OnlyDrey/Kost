@@ -311,6 +311,22 @@ export class ExecuteRefinanceDto extends RefinancePreviewDto {
   @IsOptional()
   @IsString()
   lenderName?: string;
+
+  @ApiPropertyOptional({
+    default: false,
+    description:
+      "PD-10 explicit opt-in: atomically close the referenced old loans as REFINANCED while preserving full history.",
+  })
+  @IsOptional()
+  @IsBoolean()
+  closeOldLoans?: boolean;
+
+  @ApiPropertyOptional({
+    description: "Optional idempotency key to prevent duplicate refinancing execution.",
+  })
+  @IsOptional()
+  @IsString()
+  idempotencyKey?: string;
 }
 
 export class CreateCreditCardDto {

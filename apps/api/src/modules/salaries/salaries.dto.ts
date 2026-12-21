@@ -104,3 +104,14 @@ export class UpsertSalaryActualDto {
   @IsString()
   notes?: string;
 }
+
+export class ConfirmExpiredSalaryBasisDto {
+  @ApiProperty({ example: "2027-06-30", description: "Date through which the current salary basis is explicitly confirmed valid (PD-04)" })
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  confirmUntil!: string;
+
+  @ApiProperty({ example: "Contract extended while awaiting new formal offer" })
+  @IsString()
+  reason!: string;
+}

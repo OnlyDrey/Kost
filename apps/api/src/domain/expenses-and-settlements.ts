@@ -113,11 +113,12 @@ export interface ParticipantPeriodBalance {
   participantId: string;
   openingBalanceMinor: bigint; // negative = carried deficit, positive = carried credit
   periodShareMinor: bigint;
+  correctionsMinor: bigint; // signed net post-close corrections applied to this period (PD-06)
   contributionsMinor: bigint;
   adjustmentsMinor: bigint;
   settlementsNetMinor: bigint; // positive = paid out to settle deficit / negative = received
   groupShortfallMinor: bigint; // positive amount still missing to fund own share + carried deficit
-  carryForwardCreditMinor: bigint; // positive surplus after own deficit is extinguished (BR-OPEN-02)
+  carryForwardCreditMinor: bigint; // positive surplus after own deficit is extinguished (PD-02)
   closingBalanceMinor: bigint; // signed net group funding position
   recommendedContributionMinor: bigint;
 }
@@ -129,37 +130,58 @@ export interface DirectionalPeerDebt {
   source: "EXPLICIT_COVERAGE";
 }
 
+export interface SettlementSuggestion {
+  fromParticipantId: string;
+  toParticipantId: string;
+  suggestedAmountMinor: bigint;
+  availableGroupCreditMinor: bigint;
+  outstandingPeerDebtMinor: bigint;
+  isInformationalOnly: true;
+  requiresRecipientConfirmation: true;
+  note: string;
+}
+
 export interface GroupReconciliationResult {
   totalAllocatedExpensesMinor: bigint;
+  totalCorrectionsMinor: bigint;
   totalExpensesPaidMinor: bigint;
+  totalOverpaymentsMinor: bigint;
   totalContributionsMinor: bigint;
   /**
-   * Positive when expenses were paid without matching group contributions (BR-OPEN-01).
+   * Positive when raw actual payments exceed group contributions (PD-01, PD-11).
    * Explicitly surfaced so users record funding attribution rather than fabricating peer debt.
    */
   unmatchedFundingMinor: bigint;
   participantBalances: ParticipantPeriodBalance[];
   peerDebts: DirectionalPeerDebt[];
+  /**
+   * Non-mutating settlement suggestions when a participant has both individual group credit
+   * and outstanding directional peer debt (PD-02). Never auto-creates settlements or reduces credit.
+   */
+  settlementSuggestions: SettlementSuggestion[];
 }
 
 /**
- * Computes authoritative group balances and genuine peer debts (FR-040, FR-041, FR-042, FR-043,
- * BR-OPEN-01, BR-OPEN-02).
+ * Computes authoritative group balances and genuine peer debts (FR-040..043, PD-01, PD-02, PD-06, PD-11).
  *
  * Critical invariants:
  * 1. Contributions and bill payments are strictly separate (never double counted).
  * 2. Simultaneous underfunding by two participants NEVER creates peer debt — only shortfalls.
  * 3. Genuine peer debt arises ONLY from explicit confirmed coverage attributions (someone
  *    actually covered another participant's share), netted against confirmed direct settlements.
- * 4. Surplus contributions extinguish own carried deficit before creating forward credit.
+ * 4. Group-first priority (PD-02): contribution extinguishes own carried deficit first, then
+ *    covers current period share (+ active corrections), preserving surplus as individual credit.
+ * 5. Informational settlement suggestions are surfaced when group credit and peer debt coexist.
  */
 export function computeGroupPeriodReconciliation(input: {
   participantIds: string[];
   openingBalancesByParticipant: Record<string, bigint>;
   sharesByParticipant: Record<string, bigint>;
+  correctionsByParticipant?: Record<string, bigint>;
   contributionsByParticipant: Record<string, bigint>;
   adjustmentsByParticipant: Record<string, bigint>;
   totalExpensesPaidMinor: bigint;
+  totalOverpaymentsMinor?: bigint;
   coverageAttributions: Array<{
     coveredByParticipantId: string;
     coveredForParticipantId: string;
@@ -176,6 +198,7 @@ export function computeGroupPeriodReconciliation(input: {
   );
 
   let totalAllocatedExpensesMinor = 0n;
+  let totalCorrectionsMinor = 0n;
   let totalContributionsMinor = 0n;
 
   // Net directional peer obligations ONLY from explicit coverage minus confirmed settlements
@@ -233,27 +256,31 @@ export function computeGroupPeriodReconciliation(input: {
   const participantBalances: ParticipantPeriodBalance[] = uniqueIds.map((pid) => {
     const opening = input.openingBalancesByParticipant[pid] ?? 0n;
     const share = input.sharesByParticipant[pid] ?? 0n;
+    const corr = input.correctionsByParticipant?.[pid] ?? 0n;
     const contrib = input.contributionsByParticipant[pid] ?? 0n;
     const adj = input.adjustmentsByParticipant[pid] ?? 0n;
     const settledNet = settlementsNetByParticipant.get(pid) ?? 0n;
 
     totalAllocatedExpensesMinor += share;
+    totalCorrectionsMinor += corr;
     totalContributionsMinor += contrib;
 
-    // BR-OPEN-02: Positive contribution extinguishes carried deficit (negative opening) first,
-    // then covers current period share; any positive remainder is individual credit.
-    const closing = opening + contrib + adj - share;
+    // PD-02 & PD-06: Positive contribution extinguishes carried deficit (negative opening) first,
+    // then covers current period share + attributed closed-period corrections; surplus is credit.
+    const effectiveResponsibility = share + corr;
+    const closing = opening + contrib + adj - effectiveResponsibility;
     const groupShortfallMinor = closing < 0n ? -closing : 0n;
     const carryForwardCreditMinor = closing > 0n ? closing : 0n;
 
-    // Recommended contribution = max(0, current share - opening balance - adjustments - already contributed)
-    const recommended = share - opening - adj - contrib;
+    // Recommended contribution = max(0, effective responsibility - opening - adjustments - contributed)
+    const recommended = effectiveResponsibility - opening - adj - contrib;
     const recommendedContributionMinor = recommended > 0n ? recommended : 0n;
 
     return {
       participantId: pid,
       openingBalanceMinor: opening,
       periodShareMinor: share,
+      correctionsMinor: corr,
       contributionsMinor: contrib,
       adjustmentsMinor: adj,
       settlementsNetMinor: settledNet,
@@ -264,6 +291,34 @@ export function computeGroupPeriodReconciliation(input: {
     };
   });
 
+  // PD-02: Non-mutating settlement suggestions when individual group credit and peer debt coexist.
+  const creditByParticipant = new Map<string, bigint>();
+  for (const b of participantBalances) {
+    if (b.carryForwardCreditMinor > 0n) {
+      creditByParticipant.set(b.participantId, b.carryForwardCreditMinor);
+    }
+  }
+  const settlementSuggestions: SettlementSuggestion[] = [];
+  for (const debt of peerDebts) {
+    const availCredit = creditByParticipant.get(debt.fromParticipantId) ?? 0n;
+    if (availCredit > 0n && debt.amountMinor > 0n) {
+      const suggested = availCredit < debt.amountMinor ? availCredit : debt.amountMinor;
+      settlementSuggestions.push({
+        fromParticipantId: debt.fromParticipantId,
+        toParticipantId: debt.toParticipantId,
+        suggestedAmountMinor: suggested,
+        availableGroupCreditMinor: availCredit,
+        outstandingPeerDebtMinor: debt.amountMinor,
+        isInformationalOnly: true,
+        requiresRecipientConfirmation: true,
+        note: "Informational suggestion only. Kost does not hold bank funds; record an explicit settlement with recipient confirmation to settle peer debt.",
+      });
+      // Do not suggest more total settlement across multiple peers than the participant's available credit
+      creditByParticipant.set(debt.fromParticipantId, availCredit - suggested);
+    }
+  }
+
+  // PD-11: Use raw actual payment totals (uncapped at expense obligation) for unmatched funding.
   const unmatchedFundingMinor =
     input.totalExpensesPaidMinor > totalContributionsMinor
       ? input.totalExpensesPaidMinor - totalContributionsMinor
@@ -271,10 +326,13 @@ export function computeGroupPeriodReconciliation(input: {
 
   return {
     totalAllocatedExpensesMinor,
+    totalCorrectionsMinor,
     totalExpensesPaidMinor: input.totalExpensesPaidMinor,
+    totalOverpaymentsMinor: input.totalOverpaymentsMinor ?? 0n,
     totalContributionsMinor,
     unmatchedFundingMinor,
     participantBalances,
     peerDebts,
+    settlementSuggestions,
   };
 }

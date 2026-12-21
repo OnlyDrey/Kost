@@ -25,9 +25,11 @@ import {
   CreateAccessRequestDto,
   CreateGroupDto,
   CreateParticipantDto,
+  CreatePrivateShareDto,
   CreateRoleDto,
   GrantTemporaryAdminAccessDto,
   ReviewAccessRequestDto,
+  ReviewTempAdminWriteDto,
   UpdateGroupDto,
   UpdateHouseholdDto,
   UpdateHouseholdSettingsDto,
@@ -308,5 +310,37 @@ export class HouseholdController {
   @ApiOperation({ summary: "Revoke an active temporary admin access grant immediately" })
   revokeTempAdmin(@CurrentAuth() auth: AuthContext, @Param("id") id: string) {
     return this.service.revokeTemporaryAdminAccess(auth, id);
+  }
+
+  @Post("access/temporary-admin/:id/review-write")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "Approve or reject a pending temporary admin WRITE access request (non-self approval required, PD-07)" })
+  reviewTempAdminWrite(
+    @CurrentAuth() auth: AuthContext,
+    @Param("id") id: string,
+    @Body() dto: ReviewTempAdminWriteDto,
+  ) {
+    return this.service.reviewTemporaryAdminWriteAccess(auth, id, dto);
+  }
+
+  @Get("access/private-shares")
+  @ApiOperation({ summary: "List owner-controlled read-only private shares granted by the current user (PD-07)" })
+  listPrivateShares(@CurrentAuth() auth: AuthContext) {
+    return this.service.listPrivateShares(auth);
+  }
+
+  @Post("access/private-shares")
+  @ApiOperation({ summary: "Grant owner-controlled read-only access to a private financial resource (PD-07)" })
+  createPrivateShare(
+    @CurrentAuth() auth: AuthContext,
+    @Body() dto: CreatePrivateShareDto,
+  ) {
+    return this.service.createPrivateShare(auth, dto);
+  }
+
+  @Delete("access/private-shares/:id")
+  @ApiOperation({ summary: "Immediately revoke an owner-controlled private share (PD-07)" })
+  revokePrivateShare(@CurrentAuth() auth: AuthContext, @Param("id") id: string) {
+    return this.service.revokePrivateShare(auth, id);
   }
 }

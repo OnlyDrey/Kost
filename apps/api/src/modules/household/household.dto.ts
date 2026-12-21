@@ -85,6 +85,13 @@ export class UpdateHouseholdSettingsDto {
   @Max(90)
   subscriptionLeadDays?: number;
 
+  @ApiPropertyOptional({ description: "Default lead days before subscription cancellation deadline (PD-13)" })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(90)
+  subscriptionCancellationLeadDays?: number;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsBoolean()
@@ -220,9 +227,9 @@ export class AdminCreateUserDto {
   @IsEmail()
   email?: string;
 
-  @ApiProperty({ minLength: 10 })
+  @ApiProperty({ minLength: 15, description: "Minimum 15 characters for password-only accounts (PD-14)" })
   @IsString()
-  @MinLength(10)
+  @MinLength(1)
   password!: string;
 
   @ApiProperty()
@@ -477,4 +484,62 @@ export class GrantTemporaryAdminAccessDto {
   @Min(5)
   @Max(240)
   durationMinutes?: number;
+
+  @ApiPropertyOptional({
+    enum: ["READ", "WRITE"],
+    default: "READ",
+    description: "PD-07: Defaults to READ-only. WRITE starts PENDING and requires separate non-self approval.",
+  })
+  @IsOptional()
+  @IsIn(["READ", "WRITE"])
+  accessLevel?: "READ" | "WRITE";
+
+  @ApiPropertyOptional({
+    type: [String],
+    description: "Scoped modules permitted under this grant (e.g. ['salaries', 'audit'])",
+  })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  scopeModules?: string[];
+}
+
+export class ReviewTempAdminWriteDto {
+  @ApiProperty({ enum: ["APPROVED", "REJECTED"] })
+  @IsIn(["APPROVED", "REJECTED"])
+  decision!: "APPROVED" | "REJECTED";
+
+  @ApiProperty({ minLength: 3 })
+  @IsString()
+  @MinLength(3)
+  reason!: string;
+}
+
+export class CreatePrivateShareDto {
+  @ApiProperty({ description: "Target household user ID receiving read-only access" })
+  @IsString()
+  targetUserId!: string;
+
+  @ApiProperty({
+    enum: ["PRIVATE_GROUP", "SALARY", "CREDIT_CARD", "PRIVATE_LOAN", "PRIVATE_AUDIT"],
+  })
+  @IsIn(["PRIVATE_GROUP", "SALARY", "CREDIT_CARD", "PRIVATE_LOAN", "PRIVATE_AUDIT"])
+  resourceType!: "PRIVATE_GROUP" | "SALARY" | "CREDIT_CARD" | "PRIVATE_LOAN" | "PRIVATE_AUDIT";
+
+  @ApiPropertyOptional({
+    description: "Required for PRIVATE_GROUP, CREDIT_CARD, or PRIVATE_LOAN",
+  })
+  @IsOptional()
+  @IsString()
+  resourceId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  reason?: string;
+
+  @ApiPropertyOptional({ description: "Optional ISO timestamp expiry" })
+  @IsOptional()
+  @IsString()
+  expiresAt?: string;
 }

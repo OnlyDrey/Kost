@@ -10,7 +10,7 @@
             "description": ""
           }
         },
-        "summary": "Central immutable audit history with text, module, entityType, and actor filters",
+        "summary": "Central immutable audit history with text, module, entityType, and actor filters (strictly privacy-scoped)",
         "tags": [
           "audit-and-security-history"
         ]
@@ -250,7 +250,35 @@
             "description": ""
           }
         },
-        "summary": "Disable TOTP 2FA (requires recent re-authentication)",
+        "summary": "Disable TOTP 2FA (requires recent re-authentication; enforces password upgrade if <15 chars, PD-14)",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/security-policy": {
+      "get": {
+        "operationId": "AuthController_getSecurityPolicy",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Get application-scoped authentication security policy (password lengths & lockout settings, PD-14)",
+        "tags": [
+          "auth"
+        ]
+      },
+      "patch": {
+        "operationId": "AuthController_updateSecurityPolicy",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Update application-scoped authentication security policy (admin + re-auth required, PD-14)",
         "tags": [
           "auth"
         ]
@@ -830,6 +858,64 @@
         ]
       }
     },
+    "/api/v1/access/temporary-admin/{id}/review-write": {
+      "post": {
+        "operationId": "HouseholdController_reviewTempAdminWrite",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Approve or reject a pending temporary admin WRITE access request (non-self approval required, PD-07)",
+        "tags": [
+          "household-and-access"
+        ]
+      }
+    },
+    "/api/v1/access/private-shares": {
+      "get": {
+        "operationId": "HouseholdController_listPrivateShares",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List owner-controlled read-only private shares granted by the current user (PD-07)",
+        "tags": [
+          "household-and-access"
+        ]
+      },
+      "post": {
+        "operationId": "HouseholdController_createPrivateShare",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Grant owner-controlled read-only access to a private financial resource (PD-07)",
+        "tags": [
+          "household-and-access"
+        ]
+      }
+    },
+    "/api/v1/access/private-shares/{id}": {
+      "delete": {
+        "operationId": "HouseholdController_revokePrivateShare",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Immediately revoke an owner-controlled private share (PD-07)",
+        "tags": [
+          "household-and-access"
+        ]
+      }
+    },
     "/api/v1/registers/{type}": {
       "get": {
         "operationId": "RegistersController_list",
@@ -958,6 +1044,21 @@
           }
         },
         "summary": "Record period-specific actual net payout",
+        "tags": [
+          "salaries"
+        ]
+      }
+    },
+    "/api/v1/salaries/{participantId}/confirm-basis": {
+      "post": {
+        "operationId": "SalariesController_confirmExpiredBasis",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Explicitly confirm a valid current income allocation basis after employment activeTo expiry (PD-04)",
         "tags": [
           "salaries"
         ]
@@ -1253,6 +1354,21 @@
         ]
       }
     },
+    "/api/v1/subscriptions/{id}": {
+      "patch": {
+        "operationId": "ExpensesController_updateSubscription",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Update subscription renewal/cancellation dates and notification settings (PD-13)",
+        "tags": [
+          "expenses-templates-subscriptions"
+        ]
+      }
+    },
     "/api/v1/subscriptions/{id}/price-versions": {
       "post": {
         "operationId": "ExpensesController_addSubscriptionPrice",
@@ -1454,6 +1570,21 @@
           }
         },
         "summary": "Create a credit card record",
+        "tags": [
+          "loans-credit-cards-private-loans"
+        ]
+      }
+    },
+    "/api/v1/credit-cards/{id}/invoices": {
+      "post": {
+        "operationId": "LoansController_createCardInvoice",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Create monthly variable credit card invoice expense separate from carried debt",
         "tags": [
           "loans-credit-cards-private-loans"
         ]
@@ -2088,7 +2219,7 @@
             "description": ""
           }
         },
-        "summary": "Validate and preview a Kost v3.0.0 export file without modifying data",
+        "summary": "Validate and preview a Kost v3.0.0 export file without modifying data (admin)",
         "tags": [
           "data-backup-system"
         ]

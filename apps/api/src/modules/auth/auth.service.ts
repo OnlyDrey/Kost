@@ -1,7 +1,7 @@
 import { HttpStatus, Injectable } from "@nestjs/common";
 import * as OTPAuth from "otpauth";
 import type { AuthContext } from "../../common/decorators";
-import { DomainException } from "../../common/errors";
+import { DomainException, throwVersionConflict } from "../../common/errors";
 import { getEnv } from "../../config/env";
 import { PrismaService } from "../../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
@@ -12,10 +12,12 @@ import type {
   ChangePasswordDto,
   ConfirmPasswordResetDto,
   CreateInvitationDto,
+  DisableTotpDto,
   IssuePasswordResetDto,
   LoginDto,
   ReauthenticateDto,
   SetupInitializeDto,
+  UpdateAuthSecurityPolicyDto,
   VerifyTotpDto,
 } from "./auth.dto";
 import {
@@ -24,6 +26,7 @@ import {
   generateRecoveryCodes,
   generateSecureToken,
   hashPassword,
+  meetsPasswordOnlyPolicy,
   normalizeRecoveryCode,
   sha256Hex,
   validatePasswordStrength,
@@ -31,8 +34,12 @@ import {
   verifyPassword,
 } from "./crypto.util";
 
-const MAX_FAILED_LOGINS = 5;
-const LOCKOUT_MINUTES = 15;
+export const AUTH_POLICY_BOUNDS = {
+  minPasswordOnlyLength: { min: 15, max: 64 },
+  minPasswordWithTotpLength: { min: 8, max: 64 },
+  maxFailedLoginAttempts: { min: 3, max: 20 },
+  lockoutDurationMinutes: { min: 5, max: 1440 },
+} as const;
 
 export interface RequestMeta {
   ipAddress?: string | null;
@@ -89,8 +96,177 @@ export class AuthService {
     };
   }
 
+  /**
+   * PD-14: Application/identity-scoped authentication security policy (never per-household).
+   */
+  async getAuthSecurityPolicy() {
+    const existing = await this.prisma.authSecurityPolicy.findUnique({
+      where: { id: "default" },
+    });
+    if (existing) return existing;
+    return this.prisma.authSecurityPolicy.upsert({
+      where: { id: "default" },
+      create: {
+        id: "default",
+        minPasswordOnlyLength: 15,
+        minPasswordWithTotpLength: 8,
+        maxFailedLoginAttempts: 5,
+        lockoutDurationMinutes: 15,
+      },
+      update: {},
+    });
+  }
+
+  async getAuthSecurityPolicyForClient() {
+    const policy = await this.getAuthSecurityPolicy();
+    return {
+      ...policy,
+      bounds: AUTH_POLICY_BOUNDS,
+    };
+  }
+
+  async updateAuthSecurityPolicy(
+    auth: AuthContext,
+    dto: UpdateAuthSecurityPolicyDto,
+    meta: RequestMeta,
+  ) {
+    if (!auth.isAdmin) {
+      throw new DomainException(
+        HttpStatus.FORBIDDEN,
+        "FORBIDDEN",
+        "Only administrators may modify the authentication security policy.",
+      );
+    }
+    const existing = await this.getAuthSecurityPolicy();
+    if (existing.version !== dto.version) {
+      throwVersionConflict(existing.version, "AuthSecurityPolicy");
+    }
+
+    const nextMinPasswordOnly = dto.minPasswordOnlyLength ?? existing.minPasswordOnlyLength;
+    const nextMinWithTotp = dto.minPasswordWithTotpLength ?? existing.minPasswordWithTotpLength;
+    const nextMaxAttempts = dto.maxFailedLoginAttempts ?? existing.maxFailedLoginAttempts;
+    const nextLockoutMins = dto.lockoutDurationMinutes ?? existing.lockoutDurationMinutes;
+
+    if (nextMinWithTotp > nextMinPasswordOnly) {
+      throw new DomainException(
+        HttpStatus.BAD_REQUEST,
+        "INVALID_POLICY_BOUNDS",
+        "minPasswordWithTotpLength cannot exceed minPasswordOnlyLength.",
+      );
+    }
+
+    const updated = await this.prisma.authSecurityPolicy.update({
+      where: { id: "default" },
+      data: {
+        minPasswordOnlyLength: nextMinPasswordOnly,
+        minPasswordWithTotpLength: nextMinWithTotp,
+        maxFailedLoginAttempts: nextMaxAttempts,
+        lockoutDurationMinutes: nextLockoutMins,
+        updatedByUserId: auth.userId,
+        version: { increment: 1 },
+      },
+    });
+
+    await this.securityEvents.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      eventType: "AUTH_SECURITY_POLICY_UPDATED",
+      severity: "HIGH",
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+      metadata: {
+        before: {
+          minPasswordOnlyLength: existing.minPasswordOnlyLength,
+          minPasswordWithTotpLength: existing.minPasswordWithTotpLength,
+          maxFailedLoginAttempts: existing.maxFailedLoginAttempts,
+          lockoutDurationMinutes: existing.lockoutDurationMinutes,
+        },
+        after: {
+          minPasswordOnlyLength: updated.minPasswordOnlyLength,
+          minPasswordWithTotpLength: updated.minPasswordWithTotpLength,
+          maxFailedLoginAttempts: updated.maxFailedLoginAttempts,
+          lockoutDurationMinutes: updated.lockoutDurationMinutes,
+        },
+      },
+    });
+
+    await this.audit.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      module: "settings",
+      entityType: "auth_security_policy",
+      entityId: updated.id,
+      action: "UPDATE",
+      subject: "Authentication security policy",
+      before: existing,
+      after: updated,
+    });
+
+    return {
+      ...updated,
+      bounds: AUTH_POLICY_BOUNDS,
+    };
+  }
+
+  /**
+   * PD-14: Atomically increments failedLoginCount inside a DB transaction so concurrent
+   * authentication requests or stage switches cannot bypass the lockout threshold.
+   */
+  private async recordFailedAuthAttempt(
+    userId: string,
+    householdId: string,
+    displayName: string,
+    stageEventType: "LOGIN_FAILED" | "TOTP_VERIFICATION_FAILED" | "RECOVERY_CODE_FAILED",
+    meta: RequestMeta,
+  ): Promise<{ failedAttempts: number; isLocked: boolean }> {
+    const policy = await this.getAuthSecurityPolicy();
+    const now = new Date();
+
+    const { failedAttempts, isLocked } = await this.prisma.$transaction(async (tx) => {
+      const incremented = await tx.user.update({
+        where: { id: userId },
+        data: { failedLoginCount: { increment: 1 } },
+        select: { failedLoginCount: true },
+      });
+      const shouldLock = incremented.failedLoginCount >= policy.maxFailedLoginAttempts;
+      if (shouldLock) {
+        await tx.user.update({
+          where: { id: userId },
+          data: {
+            lockedUntil: new Date(now.getTime() + policy.lockoutDurationMinutes * 60 * 1000),
+          },
+        });
+      }
+      return { failedAttempts: incremented.failedLoginCount, isLocked: shouldLock };
+    });
+
+    await this.securityEvents.record({
+      householdId,
+      targetUserId: userId,
+      actorName: displayName,
+      eventType: isLocked ? "ACCOUNT_LOCKED" : stageEventType,
+      severity: isLocked ? "HIGH" : "WARN",
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+      metadata: {
+        failedAttempts,
+        threshold: policy.maxFailedLoginAttempts,
+        lockoutDurationMinutes: policy.lockoutDurationMinutes,
+      },
+    });
+
+    return { failedAttempts, isLocked };
+  }
+
   async initializeSetup(dto: SetupInitializeDto, meta: RequestMeta) {
-    validatePasswordStrength(dto.adminPassword);
+    const policy = await this.getAuthSecurityPolicy();
+    validatePasswordStrength(dto.adminPassword, {
+      totpEnabled: false,
+      minPasswordOnlyLength: policy.minPasswordOnlyLength,
+      minPasswordWithTotpLength: policy.minPasswordWithTotpLength,
+    });
     const timeZone = this.validateIanaTimeZone(dto.timeZone ?? "Europe/Oslo");
     const currencySymbol = dto.currencySymbol ?? "kr";
     const language = dto.language ?? "nb";
@@ -462,27 +638,13 @@ export class AuthService {
 
     const validPassword = await verifyPassword(dto.password, user.passwordHash);
     if (!validPassword) {
-      const nextCount = user.failedLoginCount + 1;
-      const shouldLock = nextCount >= MAX_FAILED_LOGINS;
-      await this.prisma.user.update({
-        where: { id: user.id },
-        data: {
-          failedLoginCount: nextCount,
-          lockedUntil: shouldLock
-            ? new Date(now.getTime() + LOCKOUT_MINUTES * 60 * 1000)
-            : null,
-        },
-      });
-      await this.securityEvents.record({
+      await this.recordFailedAuthAttempt(
+        user.id,
         householdId,
-        targetUserId: user.id,
-        actorName: user.participant.displayName,
-        eventType: shouldLock ? "ACCOUNT_LOCKED" : "LOGIN_FAILED",
-        severity: shouldLock ? "HIGH" : "WARN",
-        ipAddress: meta.ipAddress,
-        userAgent: meta.userAgent,
-        metadata: { failedAttempts: nextCount },
-      });
+        user.participant.displayName,
+        "LOGIN_FAILED",
+        meta,
+      );
       throw new DomainException(
         HttpStatus.UNAUTHORIZED,
         "INVALID_CREDENTIALS",
@@ -493,12 +655,14 @@ export class AuthService {
     // Two-factor authentication check
     if (user.totpSecret?.isEnabled) {
       let secondFactorVerified = false;
+      let attemptedRecoveryCode = false;
       if (dto.totpCode) {
         secondFactorVerified = this.verifyTotpCode(
           user.totpSecret.encryptedSecret,
           dto.totpCode,
         );
       } else if (dto.recoveryCode) {
+        attemptedRecoveryCode = true;
         const normalizedCode = normalizeRecoveryCode(dto.recoveryCode);
         const codeHash = sha256Hex(`${user.id}:${normalizedCode}`);
         const matchingCode = await this.prisma.recoveryCode.findFirst({
@@ -529,28 +693,14 @@ export class AuthService {
       }
 
       if (!secondFactorVerified) {
-        const nextCount = user.failedLoginCount + 1;
-        const shouldLock = nextCount >= MAX_FAILED_LOGINS;
-        await this.prisma.user.update({
-          where: { id: user.id },
-          data: {
-            failedLoginCount: nextCount,
-            lockedUntil: shouldLock
-              ? new Date(now.getTime() + LOCKOUT_MINUTES * 60 * 1000)
-              : null,
-          },
-        });
-        await this.securityEvents.record({
+        const { isLocked } = await this.recordFailedAuthAttempt(
+          user.id,
           householdId,
-          actorUserId: user.id,
-          actorName: user.participant.displayName,
-          eventType: shouldLock ? "ACCOUNT_LOCKED" : "TOTP_VERIFICATION_FAILED",
-          severity: shouldLock ? "HIGH" : "WARN",
-          ipAddress: meta.ipAddress,
-          userAgent: meta.userAgent,
-          metadata: { failedAttempts: nextCount },
-        });
-        if (shouldLock) {
+          user.participant.displayName,
+          attemptedRecoveryCode ? "RECOVERY_CODE_FAILED" : "TOTP_VERIFICATION_FAILED",
+          meta,
+        );
+        if (isLocked) {
           throw new DomainException(
             HttpStatus.TOO_MANY_REQUESTS,
             "ACCOUNT_LOCKED",
@@ -743,11 +893,22 @@ export class AuthService {
     dto: ChangePasswordDto,
     meta: RequestMeta,
   ) {
-    validatePasswordStrength(dto.newPassword);
-    const user = await this.prisma.user.findUnique({ where: { id: auth.userId } });
+    const [user, policy] = await Promise.all([
+      this.prisma.user.findUnique({
+        where: { id: auth.userId },
+        include: { totpSecret: true },
+      }),
+      this.getAuthSecurityPolicy(),
+    ]);
     if (!user) {
       throw new DomainException(HttpStatus.NOT_FOUND, "USER_NOT_FOUND", "User not found.");
     }
+    const totpEnabled = Boolean(user.totpSecret?.isEnabled);
+    validatePasswordStrength(dto.newPassword, {
+      totpEnabled,
+      minPasswordOnlyLength: policy.minPasswordOnlyLength,
+      minPasswordWithTotpLength: policy.minPasswordWithTotpLength,
+    });
     const ok = await verifyPassword(dto.currentPassword, user.passwordHash);
     if (!ok) {
       throw new DomainException(
@@ -758,10 +919,15 @@ export class AuthService {
     }
 
     const newHash = await hashPassword(dto.newPassword);
+    const meetsPwOnly = meetsPasswordOnlyPolicy(dto.newPassword, policy.minPasswordOnlyLength);
     await this.prisma.$transaction([
       this.prisma.user.update({
         where: { id: auth.userId },
-        data: { passwordHash: newHash, version: { increment: 1 } },
+        data: {
+          passwordHash: newHash,
+          passwordMeetsPasswordOnlyPolicy: meetsPwOnly,
+          version: { increment: 1 },
+        },
       }),
       // Revoke all other sessions on password change
       this.prisma.session.updateMany({
@@ -834,12 +1000,14 @@ export class AuthService {
   }
 
   async confirmPasswordReset(dto: ConfirmPasswordResetDto, meta: RequestMeta) {
-    validatePasswordStrength(dto.newPassword);
     const tokenHash = sha256Hex(dto.token);
-    const record = await this.prisma.passwordResetToken.findUnique({
-      where: { tokenHash },
-      include: { user: { include: { participant: true } } },
-    });
+    const [record, policy] = await Promise.all([
+      this.prisma.passwordResetToken.findUnique({
+        where: { tokenHash },
+        include: { user: { include: { participant: true, totpSecret: true } } },
+      }),
+      this.getAuthSecurityPolicy(),
+    ]);
 
     const now = new Date();
     if (!record || record.usedAt !== null || record.expiresAt <= now) {
@@ -850,7 +1018,15 @@ export class AuthService {
       );
     }
 
+    const totpEnabled = Boolean(record.user.totpSecret?.isEnabled);
+    validatePasswordStrength(dto.newPassword, {
+      totpEnabled,
+      minPasswordOnlyLength: policy.minPasswordOnlyLength,
+      minPasswordWithTotpLength: policy.minPasswordWithTotpLength,
+    });
+
     const newHash = await hashPassword(dto.newPassword);
+    const meetsPwOnly = meetsPasswordOnlyPolicy(dto.newPassword, policy.minPasswordOnlyLength);
     await this.prisma.$transaction([
       this.prisma.passwordResetToken.update({
         where: { id: record.id },
@@ -860,6 +1036,7 @@ export class AuthService {
         where: { id: record.userId },
         data: {
           passwordHash: newHash,
+          passwordMeetsPasswordOnlyPolicy: meetsPwOnly,
           failedLoginCount: 0,
           lockedUntil: null,
           version: { increment: 1 },
@@ -965,11 +1142,55 @@ export class AuthService {
     return { enabled: true, recoveryCodes };
   }
 
-  async disableTotp(auth: AuthContext, meta: RequestMeta) {
-    await this.prisma.$transaction([
-      this.prisma.totpSecret.deleteMany({ where: { userId: auth.userId } }),
-      this.prisma.recoveryCode.deleteMany({ where: { userId: auth.userId } }),
+  async disableTotp(auth: AuthContext, dto: DisableTotpDto, meta: RequestMeta) {
+    const [user, policy] = await Promise.all([
+      this.prisma.user.findUniqueOrThrow({ where: { id: auth.userId } }),
+      this.getAuthSecurityPolicy(),
     ]);
+
+    // PD-14: Never allow disabling TOTP if doing so leaves a password below the password-only policy!
+    let upgradedHash: string | null = null;
+    if (!user.passwordMeetsPasswordOnlyPolicy) {
+      if (!dto.newPassword) {
+        throw new DomainException(
+          HttpStatus.BAD_REQUEST,
+          "PASSWORD_UPGRADE_REQUIRED",
+          `Disabling TOTP requires updating your password to at least ${policy.minPasswordOnlyLength} characters (PD-14).`,
+        );
+      }
+      validatePasswordStrength(dto.newPassword, {
+        totpEnabled: false,
+        minPasswordOnlyLength: policy.minPasswordOnlyLength,
+        minPasswordWithTotpLength: policy.minPasswordWithTotpLength,
+      });
+      upgradedHash = await hashPassword(dto.newPassword);
+    } else if (dto.newPassword) {
+      validatePasswordStrength(dto.newPassword, {
+        totpEnabled: false,
+        minPasswordOnlyLength: policy.minPasswordOnlyLength,
+        minPasswordWithTotpLength: policy.minPasswordWithTotpLength,
+      });
+      upgradedHash = await hashPassword(dto.newPassword);
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.totpSecret.deleteMany({ where: { userId: auth.userId } });
+      await tx.recoveryCode.deleteMany({ where: { userId: auth.userId } });
+      if (upgradedHash) {
+        await tx.user.update({
+          where: { id: auth.userId },
+          data: {
+            passwordHash: upgradedHash,
+            passwordMeetsPasswordOnlyPolicy: true,
+            version: { increment: 1 },
+          },
+        });
+        await tx.session.updateMany({
+          where: { userId: auth.userId, id: { not: auth.sessionId }, revokedAt: null },
+          data: { revokedAt: new Date() },
+        });
+      }
+    });
 
     await this.securityEvents.record({
       householdId: auth.householdId,
@@ -979,9 +1200,10 @@ export class AuthService {
       severity: "WARN",
       ipAddress: meta.ipAddress,
       userAgent: meta.userAgent,
+      metadata: { passwordUpgraded: Boolean(upgradedHash) },
     });
 
-    return { enabled: false };
+    return { enabled: false, passwordUpgraded: Boolean(upgradedHash) };
   }
 
   async regenerateRecoveryCodes(auth: AuthContext, meta: RequestMeta) {
@@ -1205,7 +1427,12 @@ export class AuthService {
   }
 
   async acceptInvitation(dto: AcceptInvitationDto, meta: RequestMeta) {
-    validatePasswordStrength(dto.password);
+    const policy = await this.getAuthSecurityPolicy();
+    validatePasswordStrength(dto.password, {
+      totpEnabled: false,
+      minPasswordOnlyLength: policy.minPasswordOnlyLength,
+      minPasswordWithTotpLength: policy.minPasswordWithTotpLength,
+    });
     const tokenHash = sha256Hex(dto.token);
     const invitation = await this.prisma.invitation.findUnique({
       where: { tokenHash },

@@ -40,6 +40,7 @@ export class PaymentsService {
     if (idempotencyKey) {
       const existing = await this.prisma.expensePayment.findUnique({
         where: { idempotencyKey },
+        include: { linkedContribution: true },
       });
       if (existing) {
         if (existing.expenseId !== expenseId || existing.householdId !== auth.householdId) {
@@ -57,6 +58,7 @@ export class PaymentsService {
       where: { id: expenseId },
       include: {
         period: true,
+        group: { select: { id: true, type: true } },
         payments: true,
         loanInstallment: {
           include: { scheduleVersion: { include: { loan: true } } },
@@ -67,6 +69,19 @@ export class PaymentsService {
       throw new DomainException(HttpStatus.NOT_FOUND, "EXPENSE_NOT_FOUND", "Expense not found.");
     }
     await this.authz.assertGroupAccess(auth, expense.groupId, "payments", "write");
+
+    const creditAsContribution = Boolean(dto.creditAsContribution);
+    if (creditAsContribution) {
+      // PD-01: Explicit opt-in requires explicit payer identification AND contributions:write authorization.
+      if (!dto.payerParticipantId) {
+        throw new DomainException(
+          HttpStatus.BAD_REQUEST,
+          "EXPLICIT_PAYER_REQUIRED",
+          "creditAsContribution=true requires an explicit payerParticipantId.",
+        );
+      }
+      await this.authz.assertGroupAccess(auth, expense.groupId, "contributions", "write");
+    }
 
     if (expense.period.status !== "OPEN") {
       throw new DomainException(
@@ -107,11 +122,21 @@ export class PaymentsService {
       ? parseMinorUnits(dto.loanFeeMinor, "loanFeeMinor")
       : null;
 
+    // PD-03: Component sum must never exceed payment amount, and when all 3 are supplied must equal amountMinor.
+    const suppliedSum =
+      (explicitPrincipal ?? 0n) + (explicitInterest ?? 0n) + (explicitFee ?? 0n);
+    if (suppliedSum > amountMinor) {
+      throw new DomainException(
+        HttpStatus.BAD_REQUEST,
+        "LOAN_BREAKDOWN_EXCEEDS_PAYMENT",
+        "Sum of supplied loan payment components cannot exceed amountMinor.",
+      );
+    }
     if (
       explicitPrincipal !== null &&
       explicitInterest !== null &&
       explicitFee !== null &&
-      explicitPrincipal + explicitInterest + explicitFee !== amountMinor
+      suppliedSum !== amountMinor
     ) {
       throw new DomainException(
         HttpStatus.BAD_REQUEST,
@@ -122,107 +147,154 @@ export class PaymentsService {
 
     const installment = expense.loanInstallment;
 
-    const created = await this.prisma.$transaction(async (tx) => {
-      // Re-compute paid total & installment principal state atomically inside transaction (DEF-009b)
-      const currentPayments = await tx.expensePayment.findMany({
-        where: { expenseId, isReversed: false },
-      });
-      const currentPaid = currentPayments.reduce((s, p) => s + p.amountMinor, 0n);
-      const nextPaidTotal = currentPaid + amountMinor;
-
-      let principalToPost: bigint | null = null;
-      if (installment) {
-        const freshInstallment = await tx.loanInstallment.findUniqueOrThrow({
-          where: { id: installment.id },
-          include: { scheduleVersion: { include: { loan: true } } },
+    const { payment: created, linkedContribution, overpaymentMinor } =
+      await this.prisma.$transaction(async (tx) => {
+        // Re-compute paid total & installment principal state atomically inside transaction (DEF-009b, PD-03)
+        const currentPayments = await tx.expensePayment.findMany({
+          where: { expenseId, isReversed: false },
         });
-        const isFullPayment = nextPaidTotal >= expense.finalAmountMinor!;
-        if (!isFullPayment && explicitPrincipal === null) {
-          throw new DomainException(
-            HttpStatus.BAD_REQUEST,
-            "PARTIAL_LOAN_PRINCIPAL_REQUIRED",
-            "Partial payment on a loan installment requires explicit loanPrincipalMinor breakdown (BR-OPEN-03).",
-          );
-        }
-        if (explicitPrincipal !== null) {
-          principalToPost = explicitPrincipal;
-        } else if (isFullPayment && freshInstallment.status !== "PAID") {
-          const alreadyPosted = await tx.loanPrincipalEvent.findFirst({
-            where: { linkedExpenseId: expenseId, eventType: "SCHEDULED_PAYMENT" },
+        const currentPaid = currentPayments.reduce((s, p) => s + p.amountMinor, 0n);
+        const nextPaidTotal = currentPaid + amountMinor;
+        const alreadyPostedPrincipal = currentPayments.reduce(
+          (s, p) => s + (p.loanPrincipalMinor ?? 0n),
+          0n,
+        );
+
+        let principalToPost: bigint | null = null;
+        if (installment) {
+          const freshInstallment = await tx.loanInstallment.findUniqueOrThrow({
+            where: { id: installment.id },
+            include: { scheduleVersion: { include: { loan: true } } },
           });
-          if (!alreadyPosted) {
-            principalToPost = freshInstallment.principalMinor;
+          const freshLoan = freshInstallment.scheduleVersion.loan;
+          const isFullPayment = nextPaidTotal >= expense.finalAmountMinor!;
+          if (!isFullPayment && explicitPrincipal === null) {
+            throw new DomainException(
+              HttpStatus.BAD_REQUEST,
+              "PARTIAL_LOAN_PRINCIPAL_REQUIRED",
+              "Partial payment on a loan installment requires explicit loanPrincipalMinor breakdown (PD-03).",
+            );
+          }
+          if (explicitPrincipal !== null) {
+            if (explicitPrincipal > freshLoan.currentActualBalanceMinor) {
+              throw new DomainException(
+                HttpStatus.BAD_REQUEST,
+                "PRINCIPAL_EXCEEDS_LOAN_BALANCE",
+                "Supplied loanPrincipalMinor exceeds current outstanding loan principal.",
+              );
+            }
+            if (alreadyPostedPrincipal + explicitPrincipal > freshInstallment.principalMinor) {
+              throw new DomainException(
+                HttpStatus.BAD_REQUEST,
+                "PRINCIPAL_EXCEEDS_SCHEDULED_INSTALLMENT",
+                "Cumulative principal posted for this installment cannot exceed scheduled installment principal. Use extra-repayments for additional principal reduction (PD-03).",
+              );
+            }
+            principalToPost = explicitPrincipal;
+          } else if (isFullPayment && freshInstallment.status !== "PAID") {
+            // PD-03: Never auto-apply overpayment excess to principal; post only remaining scheduled principal.
+            const remainingScheduledPrincipal =
+              freshInstallment.principalMinor > alreadyPostedPrincipal
+                ? freshInstallment.principalMinor - alreadyPostedPrincipal
+                : 0n;
+            principalToPost =
+              remainingScheduledPrincipal > freshLoan.currentActualBalanceMinor
+                ? freshLoan.currentActualBalanceMinor
+                : remainingScheduledPrincipal;
           }
         }
-      }
 
-      const payment = await tx.expensePayment.create({
-        data: {
-          householdId: auth.householdId,
-          expenseId,
-          payerParticipantId: payer.id,
-          payerNameSnapshot: payer.displayName,
-          amountMinor,
-          paymentDate: dto.paymentDate,
-          paymentMethodId: dto.paymentMethodId ?? expense.paymentMethodId,
-          loanPrincipalMinor: principalToPost,
-          loanInterestMinor: explicitInterest,
-          loanFeeMinor: explicitFee,
-          idempotencyKey,
-          notes: dto.notes?.trim() ?? "",
-          createdByUserId: auth.userId,
-        },
-      });
-
-      if (installment && principalToPost !== null && principalToPost > 0n) {
-        const freshLoan = await tx.loan.findUniqueOrThrow({
-          where: { id: installment.scheduleVersion.loan.id },
-        });
-        const nextBalance =
-          freshLoan.currentActualBalanceMinor > principalToPost
-            ? freshLoan.currentActualBalanceMinor - principalToPost
-            : 0n;
-
-        await tx.loanPrincipalEvent.create({
+        const payment = await tx.expensePayment.create({
           data: {
-            loanId: freshLoan.id,
-            eventType:
-              nextPaidTotal >= expense.finalAmountMinor!
-                ? "SCHEDULED_PAYMENT"
-                : "PARTIAL_PAYMENT",
-            amountMinor: principalToPost,
-            balanceAfterMinor: nextBalance,
-            effectiveDate: dto.paymentDate,
-            sourcePaymentId: payment.id,
-            linkedExpenseId: expenseId,
-            reason: `Installment #${installment.installmentNumber} payment`,
+            householdId: auth.householdId,
+            expenseId,
+            payerParticipantId: payer.id,
+            payerNameSnapshot: payer.displayName,
+            amountMinor,
+            paymentDate: dto.paymentDate,
+            paymentMethodId: dto.paymentMethodId ?? expense.paymentMethodId,
+            loanPrincipalMinor: principalToPost,
+            loanInterestMinor: explicitInterest,
+            loanFeeMinor: explicitFee,
+            idempotencyKey,
+            notes: dto.notes?.trim() ?? "",
             createdByUserId: auth.userId,
-            createdByName: auth.displayName,
           },
         });
 
-        await tx.loan.update({
-          where: { id: freshLoan.id },
-          data: { currentActualBalanceMinor: nextBalance, version: { increment: 1 } },
-        });
+        let createdContribution = null;
+        if (creditAsContribution) {
+          createdContribution = await tx.contribution.create({
+            data: {
+              householdId: auth.householdId,
+              groupId: expense.groupId,
+              participantId: payer.id,
+              participantNameSnapshot: payer.displayName,
+              periodId: expense.periodId,
+              periodKey: expense.periodKey,
+              amountMinor,
+              contributionDate: dto.paymentDate,
+              description: `Linked contribution from payment for ${expense.name}`,
+              sourceExpensePaymentId: payment.id,
+              idempotencyKey: idempotencyKey ? `linked-contrib:${idempotencyKey}` : null,
+              createdByUserId: auth.userId,
+            },
+          });
+        }
 
-        await tx.loanInstallment.update({
-          where: { id: installment.id },
-          data: {
-            status: nextPaidTotal >= expense.finalAmountMinor! ? "PAID" : "PARTIAL",
-          },
-        });
-      }
+        if (installment && principalToPost !== null && principalToPost > 0n) {
+          const freshLoan = await tx.loan.findUniqueOrThrow({
+            where: { id: installment.scheduleVersion.loan.id },
+          });
+          const nextBalance =
+            freshLoan.currentActualBalanceMinor > principalToPost
+              ? freshLoan.currentActualBalanceMinor - principalToPost
+              : 0n;
 
-      if (expense.requiresManualConfirm) {
-        await tx.expense.update({
-          where: { id: expenseId },
-          data: { requiresManualConfirm: false, version: { increment: 1 } },
-        });
-      }
+          await tx.loanPrincipalEvent.create({
+            data: {
+              loanId: freshLoan.id,
+              eventType:
+                nextPaidTotal >= expense.finalAmountMinor!
+                  ? "SCHEDULED_PAYMENT"
+                  : "PARTIAL_PAYMENT",
+              amountMinor: principalToPost,
+              balanceAfterMinor: nextBalance,
+              effectiveDate: dto.paymentDate,
+              sourcePaymentId: payment.id,
+              linkedExpenseId: expenseId,
+              reason: `Installment #${installment.installmentNumber} payment`,
+              createdByUserId: auth.userId,
+              createdByName: auth.displayName,
+            },
+          });
 
-      return payment;
-    });
+          await tx.loan.update({
+            where: { id: freshLoan.id },
+            data: { currentActualBalanceMinor: nextBalance, version: { increment: 1 } },
+          });
+
+          await tx.loanInstallment.update({
+            where: { id: installment.id },
+            data: {
+              status: nextPaidTotal >= expense.finalAmountMinor! ? "PAID" : "PARTIAL",
+            },
+          });
+        }
+
+        if (expense.requiresManualConfirm) {
+          await tx.expense.update({
+            where: { id: expenseId },
+            data: { requiresManualConfirm: false, version: { increment: 1 } },
+          });
+        }
+
+        const overpay =
+          nextPaidTotal > expense.finalAmountMinor!
+            ? nextPaidTotal - expense.finalAmountMinor!
+            : 0n;
+        return { payment, linkedContribution: createdContribution, overpaymentMinor: overpay };
+      });
 
     await this.audit.record({
       householdId: auth.householdId,
@@ -237,11 +309,26 @@ export class PaymentsService {
         amountMinor: created.amountMinor,
         payer: payer.displayName,
         paymentDate: dto.paymentDate,
+        linkedContributionId: linkedContribution?.id ?? null,
+        overpaymentMinor,
       },
-      metadata: { groupId: expense.groupId },
+      metadata: {
+        groupId: expense.groupId,
+        linkedContributionId: linkedContribution?.id ?? null,
+      },
     });
 
-    return created;
+    return {
+      ...created,
+      linkedContribution,
+      overpaymentMinor,
+      ...(overpaymentMinor > 0n && installment
+        ? {
+            overpaymentNotice:
+              "Overpayment was NOT automatically applied to loan principal. Submit POST /api/v1/loans/:id/extra-repayments to reduce principal explicitly (PD-03).",
+          }
+        : {}),
+    };
   }
 
   async reverseExpensePayment(
@@ -260,6 +347,7 @@ export class PaymentsService {
           },
         },
         reversal: true,
+        linkedContribution: true,
       },
     });
     if (
@@ -270,6 +358,9 @@ export class PaymentsService {
       throw new DomainException(HttpStatus.NOT_FOUND, "PAYMENT_NOT_FOUND", "Payment not found.");
     }
     await this.authz.assertGroupAccess(auth, payment.expense.groupId, "payments", "write");
+    if (payment.linkedContribution && !payment.linkedContribution.isReversed) {
+      await this.authz.assertGroupAccess(auth, payment.expense.groupId, "contributions", "write");
+    }
 
     if (payment.expense.period.status !== "OPEN") {
       throw new DomainException(
@@ -286,49 +377,80 @@ export class PaymentsService {
       );
     }
 
-    const result = await this.prisma.$transaction(async (tx) => {
-      await tx.expensePayment.update({
-        where: { id: paymentId },
-        data: { isReversed: true },
-      });
-      const reversal = await tx.paymentReversal.create({
-        data: {
-          paymentId,
-          reason: dto.reason.trim(),
-          reversedByUserId: auth.userId,
-          reversedByName: auth.displayName,
-        },
-      });
-
-      // Restore loan principal if this payment posted principal
-      if (payment.loanPrincipalMinor && payment.loanPrincipalMinor > 0n && payment.expense.loanInstallment) {
-        const loan = payment.expense.loanInstallment.scheduleVersion.loan;
-        const restoredBalance = loan.currentActualBalanceMinor + payment.loanPrincipalMinor;
-        await tx.loanPrincipalEvent.create({
+    const { reversal: result, reversedContributionId } = await this.prisma.$transaction(
+      async (tx) => {
+        await tx.expensePayment.update({
+          where: { id: paymentId },
+          data: { isReversed: true },
+        });
+        const reversal = await tx.paymentReversal.create({
           data: {
-            loanId: loan.id,
-            eventType: "RECONCILIATION",
-            amountMinor: -payment.loanPrincipalMinor,
-            balanceAfterMinor: restoredBalance,
-            effectiveDate: new Date().toISOString().slice(0, 10),
-            linkedExpenseId: expenseId,
-            reason: `Payment reversal: ${dto.reason.trim()}`,
-            createdByUserId: auth.userId,
-            createdByName: auth.displayName,
+            paymentId,
+            reason: dto.reason.trim(),
+            reversedByUserId: auth.userId,
+            reversedByName: auth.displayName,
           },
         });
-        await tx.loan.update({
-          where: { id: loan.id },
-          data: { currentActualBalanceMinor: restoredBalance, version: { increment: 1 } },
-        });
-        await tx.loanInstallment.update({
-          where: { id: payment.expense.loanInstallment.id },
-          data: { status: "SCHEDULED" },
-        });
-      }
 
-      return reversal;
-    });
+        // PD-01: Reversing a payment atomically reverses its linked group contribution.
+        let revContribId: string | null = null;
+        if (payment.linkedContribution && !payment.linkedContribution.isReversed) {
+          await tx.contribution.update({
+            where: { id: payment.linkedContribution.id },
+            data: { isReversed: true, reversedAt: new Date(), version: { increment: 1 } },
+          });
+          revContribId = payment.linkedContribution.id;
+        }
+
+        // Restore loan principal if this payment posted principal
+        if (
+          payment.loanPrincipalMinor &&
+          payment.loanPrincipalMinor > 0n &&
+          payment.expense.loanInstallment
+        ) {
+          const loan = await tx.loan.findUniqueOrThrow({
+            where: { id: payment.expense.loanInstallment.scheduleVersion.loan.id },
+          });
+          const restoredBalance = loan.currentActualBalanceMinor + payment.loanPrincipalMinor;
+          await tx.loanPrincipalEvent.create({
+            data: {
+              loanId: loan.id,
+              eventType: "RECONCILIATION",
+              amountMinor: -payment.loanPrincipalMinor,
+              balanceAfterMinor: restoredBalance,
+              effectiveDate: new Date().toISOString().slice(0, 10),
+              linkedExpenseId: expenseId,
+              reason: `Payment reversal: ${dto.reason.trim()}`,
+              createdByUserId: auth.userId,
+              createdByName: auth.displayName,
+            },
+          });
+          await tx.loan.update({
+            where: { id: loan.id },
+            data: { currentActualBalanceMinor: restoredBalance, version: { increment: 1 } },
+          });
+
+          // Re-derive installment status based on remaining non-reversed payments
+          const remainingPayments = await tx.expensePayment.findMany({
+            where: { expenseId, isReversed: false },
+          });
+          const remainingPaid = remainingPayments.reduce((s, p) => s + p.amountMinor, 0n);
+          const nextInstStatus =
+            remainingPaid === 0n
+              ? "SCHEDULED"
+              : payment.expense.finalAmountMinor !== null &&
+                  remainingPaid >= payment.expense.finalAmountMinor
+                ? "PAID"
+                : "PARTIAL";
+          await tx.loanInstallment.update({
+            where: { id: payment.expense.loanInstallment.id },
+            data: { status: nextInstStatus },
+          });
+        }
+
+        return { reversal, reversedContributionId: revContribId };
+      },
+    );
 
     await this.audit.record({
       householdId: auth.householdId,
@@ -340,10 +462,15 @@ export class PaymentsService {
       action: "REVERSE",
       subject: `${payment.expense.name} payment reversal`,
       reason: dto.reason.trim(),
-      metadata: { groupId: payment.expense.groupId, paymentId, amountMinor: payment.amountMinor },
+      metadata: {
+        groupId: payment.expense.groupId,
+        paymentId,
+        amountMinor: payment.amountMinor,
+        reversedContributionId,
+      },
     });
 
-    return result;
+    return { ...result, reversedContributionId };
   }
 
   // ---- CONTRIBUTIONS & COVERAGE ATTRIBUTIONS ----
@@ -353,21 +480,30 @@ export class PaymentsService {
     query: { groupId?: string; periodKey?: string },
   ) {
     await this.authz.assertPermission(auth, { module: "contributions", action: "read" });
-    const accessibleGroupIds = await this.authz.getAccessibleGroupIds(
-      auth,
-      "contributions",
-      "read",
-    );
-    if (query.groupId && !accessibleGroupIds.includes(query.groupId)) {
+    const [accessibleGroupIds, formerMemberships] = await Promise.all([
+      this.authz.getAccessibleGroupIds(auth, "contributions", "read"),
+      this.authz.getFormerGroupMemberships(auth.participantId),
+    ]);
+    const activeSet = new Set(accessibleGroupIds);
+    const allAllowedGroups = [...new Set([...accessibleGroupIds, ...formerMemberships.keys()])];
+    if (query.groupId && !allAllowedGroups.includes(query.groupId)) {
       throw new DomainException(HttpStatus.FORBIDDEN, "GROUP_ACCESS_DENIED", "Group not accessible.");
     }
-    const items = await this.prisma.contribution.findMany({
+    const raw = await this.prisma.contribution.findMany({
       where: {
         householdId: auth.householdId,
-        groupId: query.groupId ? query.groupId : { in: accessibleGroupIds },
+        groupId: query.groupId ? query.groupId : { in: allAllowedGroups },
+        isReversed: false,
         ...(query.periodKey ? { periodKey: query.periodKey } : {}),
       },
       orderBy: { contributionDate: "desc" },
+    });
+    const items = raw.filter((c) => {
+      if (activeSet.has(c.groupId)) return true;
+      const former = formerMemberships.get(c.groupId);
+      return Boolean(
+        former && c.participantId === auth.participantId && c.contributionDate <= former.validTo,
+      );
     });
     return { items };
   }
@@ -493,18 +629,32 @@ export class PaymentsService {
     query: { groupId?: string; periodKey?: string; status?: string },
   ) {
     await this.authz.assertPermission(auth, { module: "settlements", action: "read" });
-    const accessibleGroupIds = await this.authz.getAccessibleGroupIds(auth, "settlements", "read");
-    if (query.groupId && !accessibleGroupIds.includes(query.groupId)) {
+    const [accessibleGroupIds, formerMemberships] = await Promise.all([
+      this.authz.getAccessibleGroupIds(auth, "settlements", "read"),
+      this.authz.getFormerGroupMemberships(auth.participantId),
+    ]);
+    const activeSet = new Set(accessibleGroupIds);
+    const allAllowedGroups = [...new Set([...accessibleGroupIds, ...formerMemberships.keys()])];
+    if (query.groupId && !allAllowedGroups.includes(query.groupId)) {
       throw new DomainException(HttpStatus.FORBIDDEN, "GROUP_ACCESS_DENIED", "Group not accessible.");
     }
-    const items = await this.prisma.settlement.findMany({
+    const raw = await this.prisma.settlement.findMany({
       where: {
         householdId: auth.householdId,
-        groupId: query.groupId ? query.groupId : { in: accessibleGroupIds },
+        groupId: query.groupId ? query.groupId : { in: allAllowedGroups },
         ...(query.periodKey ? { periodKey: query.periodKey } : {}),
         ...(query.status ? { status: query.status.toUpperCase() } : {}),
       },
       orderBy: { settlementDate: "desc" },
+    });
+    const items = raw.filter((s) => {
+      if (activeSet.has(s.groupId)) return true;
+      const former = formerMemberships.get(s.groupId);
+      return Boolean(
+        former &&
+          s.settlementDate <= former.validTo &&
+          (s.fromParticipantId === auth.participantId || s.toParticipantId === auth.participantId),
+      );
     });
     return { items };
   }
@@ -793,38 +943,60 @@ export class PaymentsService {
     groupId: string,
     periodKey: string,
   ) {
-    const [group, expenses, contributions, coverages, settlements, adjustments, priorPeriods] =
-      await Promise.all([
-        this.prisma.financialGroup.findUniqueOrThrow({
-          where: { id: groupId },
-          include: { memberships: true },
-        }),
-        this.prisma.expense.findMany({
-          where: { householdId, groupId, periodKey, isCancelled: false },
-          include: { allocations: true, payments: true },
-        }),
-        this.prisma.contribution.findMany({
-          where: { householdId, groupId, periodKey },
-        }),
-        this.prisma.coverageAttribution.findMany({
-          where: { householdId, groupId, periodKey },
-        }),
-        this.prisma.settlement.findMany({
-          where: { householdId, groupId, periodKey, status: "CONFIRMED" },
-        }),
-        this.prisma.balanceAdjustment.findMany({
-          where: { householdId, groupId, periodKey },
-        }),
-        // Derive opening carry-forward balances from latest closed revision of prior period
-        this.prisma.period.findMany({
-          where: { householdId, periodKey: { lt: periodKey }, status: "CLOSED" },
-          orderBy: { periodKey: "desc" },
-          take: 1,
-          include: {
-            revisions: { orderBy: { revisionNumber: "desc" }, take: 1 },
+    const [
+      group,
+      expenses,
+      contributions,
+      coverages,
+      settlements,
+      adjustments,
+      priorPeriods,
+      currentPeriod,
+    ] = await Promise.all([
+      this.prisma.financialGroup.findUniqueOrThrow({
+        where: { id: groupId },
+        include: { memberships: true },
+      }),
+      this.prisma.expense.findMany({
+        where: { householdId, groupId, periodKey, isCancelled: false },
+        include: { allocations: true, payments: true },
+      }),
+      this.prisma.contribution.findMany({
+        where: { householdId, groupId, periodKey, isReversed: false },
+      }),
+      this.prisma.coverageAttribution.findMany({
+        where: { householdId, groupId, periodKey },
+      }),
+      this.prisma.settlement.findMany({
+        where: { householdId, groupId, periodKey, status: "CONFIRMED" },
+      }),
+      this.prisma.balanceAdjustment.findMany({
+        where: { householdId, groupId, periodKey },
+      }),
+      // Derive opening carry-forward balances from latest closed revision of prior period
+      this.prisma.period.findMany({
+        where: { householdId, periodKey: { lt: periodKey }, status: "CLOSED" },
+        orderBy: { periodKey: "desc" },
+        take: 1,
+        include: {
+          revisions: { orderBy: { revisionNumber: "desc" }, take: 1 },
+        },
+      }),
+      this.prisma.period.findUnique({
+        where: { householdId_periodKey: { householdId, periodKey } },
+        select: { id: true },
+      }),
+    ]);
+
+    const appliedCorrections = currentPeriod
+      ? await this.prisma.periodCorrection.findMany({
+          where: {
+            targetActivePeriodId: currentPeriod.id,
+            groupId,
+            isAppliedToReconciliation: true,
           },
-        }),
-      ]);
+        })
+      : [];
 
     const openingBalancesByParticipant: Record<string, bigint> = {};
     const prevSnapshotRaw = priorPeriods[0]?.revisions[0]?.snapshotJson;
@@ -847,6 +1019,7 @@ export class PaymentsService {
     const participantSet = new Set<string>(group.memberships.map((m) => m.participantId));
     const sharesByParticipant: Record<string, bigint> = {};
     let totalExpensesPaidMinor = 0n;
+    let totalOverpaymentsMinor = 0n;
 
     for (const exp of expenses) {
       for (const alloc of exp.allocations) {
@@ -854,8 +1027,39 @@ export class PaymentsService {
         sharesByParticipant[alloc.participantId] =
           (sharesByParticipant[alloc.participantId] ?? 0n) + alloc.shareMinor;
       }
+      let expPaid = 0n;
       for (const p of exp.payments) {
-        if (!p.isReversed) totalExpensesPaidMinor += p.amountMinor;
+        if (!p.isReversed) {
+          totalExpensesPaidMinor += p.amountMinor;
+          expPaid += p.amountMinor;
+        }
+      }
+      if (exp.finalAmountMinor !== null && expPaid > exp.finalAmountMinor) {
+        totalOverpaymentsMinor += expPaid - exp.finalAmountMinor;
+      }
+    }
+
+    // PD-06: Apply persisted post-close correction participant deltas once to this period's reconciliation.
+    const correctionsByParticipant: Record<string, bigint> = {};
+    for (const corr of appliedCorrections) {
+      if (corr.allocationSharesJson) {
+        try {
+          const shares = JSON.parse(corr.allocationSharesJson) as Array<{
+            participantId: string;
+            deltaMinor: string;
+          }>;
+          for (const s of shares) {
+            participantSet.add(s.participantId);
+            correctionsByParticipant[s.participantId] =
+              (correctionsByParticipant[s.participantId] ?? 0n) + BigInt(s.deltaMinor);
+          }
+        } catch {
+          // Ignore malformed JSON safely
+        }
+      } else if (corr.participantId) {
+        participantSet.add(corr.participantId);
+        correctionsByParticipant[corr.participantId] =
+          (correctionsByParticipant[corr.participantId] ?? 0n) + corr.deltaMinor;
       }
     }
 
@@ -877,9 +1081,11 @@ export class PaymentsService {
       participantIds: [...participantSet],
       openingBalancesByParticipant,
       sharesByParticipant,
+      correctionsByParticipant,
       contributionsByParticipant,
       adjustmentsByParticipant,
       totalExpensesPaidMinor,
+      totalOverpaymentsMinor,
       coverageAttributions: coverages.map((c) => ({
         coveredByParticipantId: c.coveredByParticipantId,
         coveredForParticipantId: c.coveredForParticipantId,

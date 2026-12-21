@@ -12,6 +12,7 @@ import { deriveExpenseStatus } from "../../domain/expenses-and-settlements";
 import { calculateExpectedMonthlyNet, resolveEffectiveSalaryVersion } from "../../domain/salary";
 import { PrismaService } from "../../prisma/prisma.service";
 import { AuthorizationService } from "../authorization/authorization.service";
+import { LoansService } from "../loans/loans.service";
 import { PaymentsService } from "../payments/payments.service";
 
 function escapeCsvCell(value: string): string {
@@ -29,6 +30,7 @@ export class ReportsService {
     private readonly prisma: PrismaService,
     private readonly authz: AuthorizationService,
     private readonly payments: PaymentsService,
+    private readonly loans: LoansService,
   ) {}
 
   private async resolveScopedGroupIds(
@@ -252,6 +254,7 @@ export class ReportsService {
     }
 
     const totalDebtMinor = loans.reduce((s, l) => s + l.currentActualBalanceMinor, 0n);
+    const refinancingOverlap = await this.loans.detectRefinancingOverlaps(auth.householdId, loans);
     const effectiveNet = actualNetIncomeMinor ?? expectedNetIncomeMinor;
     const remainingDisposableIncomeMinor = effectiveNet - personalShareMinor;
 
@@ -278,8 +281,10 @@ export class ReportsService {
         remainingContributionMinor: ownRemainingContributionMinor,
         remainingDisposableIncomeMinor,
         totalDebtMinor,
+        overlappingRefinancedDebtMinor: refinancingOverlap.overlappingDebtMinor,
         estimatedExpenseCount: estimatedCount,
       },
+      refinancingOverlapWarnings: refinancingOverlap.warnings,
       upcomingPayments: upcomingPayments.slice(0, 10),
       categoryBreakdown: [...categoryTotals.values()].sort((a, b) =>
         a.totalMinor > b.totalMinor ? -1 : 1,
@@ -655,9 +660,13 @@ export class ReportsService {
       a.periodKey.localeCompare(b.periodKey),
     );
 
+    const refinancingOverlap = await this.loans.detectRefinancingOverlaps(auth.householdId, loans);
+
     return {
       loanCount: loans.length,
       currentTotalDebtMinor: loans.reduce((s, l) => s + l.currentActualBalanceMinor, 0n),
+      overlappingRefinancedDebtMinor: refinancingOverlap.overlappingDebtMinor,
+      refinancingOverlapWarnings: refinancingOverlap.warnings,
       projectedDebtFreeDate,
       monthly,
     };

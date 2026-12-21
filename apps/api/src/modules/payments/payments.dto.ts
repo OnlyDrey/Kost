@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import {
+  IsBoolean,
   IsOptional,
   IsString,
   Matches,
@@ -46,6 +47,15 @@ export class CreateExpensePaymentDto {
   @IsOptional()
   @IsString()
   notes?: string;
+
+  @ApiPropertyOptional({
+    default: false,
+    description:
+      "PD-01 explicit opt-in: atomically record a linked group contribution for the specified payer.",
+  })
+  @IsOptional()
+  @IsBoolean()
+  creditAsContribution?: boolean;
 
   @ApiPropertyOptional()
   @IsOptional()

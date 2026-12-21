@@ -2,6 +2,7 @@ import { Body, Controller, Get, Param, Patch, Post, Query } from "@nestjs/common
 import { ApiOperation, ApiTags } from "@nestjs/swagger";
 import { CurrentAuth, type AuthContext } from "../../common/decorators";
 import {
+  ConfirmExpiredSalaryBasisDto,
   CreateSalaryVersionDto,
   UpsertSalaryActualDto,
   UpsertSalaryProfileDto,
@@ -57,5 +58,15 @@ export class SalariesController {
     @Body() dto: UpsertSalaryActualDto,
   ) {
     return this.service.upsertPeriodActual(auth, participantId, dto);
+  }
+
+  @Post(":participantId/confirm-basis")
+  @ApiOperation({ summary: "Explicitly confirm a valid current income allocation basis after employment activeTo expiry (PD-04)" })
+  confirmExpiredBasis(
+    @CurrentAuth() auth: AuthContext,
+    @Param("participantId") participantId: string,
+    @Body() dto: ConfirmExpiredSalaryBasisDto,
+  ) {
+    return this.service.confirmExpiredBasis(auth, participantId, dto);
   }
 }

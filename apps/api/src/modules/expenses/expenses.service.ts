@@ -23,6 +23,7 @@ import type {
   CreateTemplateDto,
   DuplicateExpenseDto,
   UpdateExpenseDto,
+  UpdateSubscriptionDto,
   UpdateTemplateDto,
 } from "./expenses.dto";
 
@@ -41,6 +42,57 @@ export class ExpensesService {
       select: { timeZone: true },
     });
     return todayInTimeZone(settings?.timeZone ?? "Europe/Oslo");
+  }
+
+  /**
+   * PD-08: Enabling autoMarkPaid strictly requires an explicit, active, group-authorized responsiblePayerId.
+   * Never infer or fall back to owner, creator, or group admin.
+   */
+  private async assertValidAutoPayPayer(
+    householdId: string,
+    groupId: string,
+    autoMarkPaid: boolean,
+    responsiblePayerId: string | null | undefined,
+  ): Promise<void> {
+    if (!autoMarkPaid) return;
+    if (!responsiblePayerId) {
+      throw new DomainException(
+        HttpStatus.BAD_REQUEST,
+        "AUTO_PAY_PAYER_REQUIRED",
+        "Enabling automatic payment requires an explicit responsiblePayerId (PD-08).",
+      );
+    }
+    const payer = await this.prisma.participant.findUnique({
+      where: { id: responsiblePayerId },
+    });
+    if (!payer || payer.householdId !== householdId) {
+      throw new DomainException(
+        HttpStatus.BAD_REQUEST,
+        "AUTO_PAY_PAYER_INVALID",
+        "Configured responsiblePayerId does not belong to this household.",
+      );
+    }
+    if (payer.isArchived) {
+      throw new DomainException(
+        HttpStatus.BAD_REQUEST,
+        "AUTO_PAY_PAYER_INACTIVE",
+        "Configured responsiblePayerId is archived/inactive and cannot be used for automatic payments.",
+      );
+    }
+    const group = await this.prisma.financialGroup.findUnique({
+      where: { id: groupId },
+      include: { memberships: { where: { participantId: responsiblePayerId, status: "ACTIVE" } } },
+    });
+    const isAuthorizedPayer =
+      Boolean(group) &&
+      (group!.ownerParticipantId === responsiblePayerId || group!.memberships.length > 0);
+    if (!isAuthorizedPayer) {
+      throw new DomainException(
+        HttpStatus.BAD_REQUEST,
+        "AUTO_PAY_PAYER_NOT_IN_GROUP",
+        "Configured responsiblePayerId must be an active member of the expense's financial group.",
+      );
+    }
   }
 
   private async assertOpenPeriod(householdId: string, periodKey: string) {
@@ -131,18 +183,25 @@ export class ExpensesService {
     },
   ) {
     await this.authz.assertPermission(auth, { module: "expenses", action: "read" });
-    const accessibleGroupIds = await this.authz.getAccessibleGroupIds(auth, "expenses", "read");
-    const mayWrite = await this.authz.hasPermission(auth, { module: "expenses", action: "write" });
-    const todayDate = await this.getHouseholdToday(auth.householdId);
+    const [accessibleGroupIds, formerMemberships, mayWrite, todayDate] = await Promise.all([
+      this.authz.getAccessibleGroupIds(auth, "expenses", "read"),
+      this.authz.getFormerGroupMemberships(auth.participantId),
+      this.authz.hasPermission(auth, { module: "expenses", action: "write" }),
+      this.getHouseholdToday(auth.householdId),
+    ]);
 
-    if (query.groupId && !accessibleGroupIds.includes(query.groupId)) {
+    const activeGroupSet = new Set(accessibleGroupIds);
+    const formerGroupIds = [...formerMemberships.keys()].filter((gid) => !activeGroupSet.has(gid));
+    const allQueryableGroupIds = [...activeGroupSet, ...formerGroupIds];
+
+    if (query.groupId && !allQueryableGroupIds.includes(query.groupId)) {
       throw new DomainException(HttpStatus.FORBIDDEN, "GROUP_ACCESS_DENIED", "Group not accessible.");
     }
 
     const params = normalizePagination(query, 25, 200);
     const where = {
       householdId: auth.householdId,
-      groupId: query.groupId ? query.groupId : { in: accessibleGroupIds },
+      groupId: query.groupId ? query.groupId : { in: allQueryableGroupIds },
       ...(query.periodKey ? { periodKey: query.periodKey } : {}),
       ...(query.categoryId === "uncategorized"
         ? { categoryId: null }
@@ -191,7 +250,22 @@ export class ExpensesService {
       },
     });
 
-    let decorated = raw.map((e) => this.decorateExpense(e, todayDate, mayWrite));
+    // PD-07: Former group members retain read-only access ONLY to their own historical records up to validTo.
+    const authorizedRaw = raw.filter((e) => {
+      if (activeGroupSet.has(e.groupId)) return true;
+      const former = formerMemberships.get(e.groupId);
+      if (!former) return false;
+      if (e.dueDate > former.validTo) return false;
+      return (
+        e.ownerParticipantId === auth.participantId ||
+        e.allocations.some((a) => a.participantId === auth.participantId) ||
+        e.payments.some((p) => p.payerParticipantId === auth.participantId)
+      );
+    });
+
+    let decorated = authorizedRaw.map((e) =>
+      this.decorateExpense(e, todayDate, mayWrite && activeGroupSet.has(e.groupId)),
+    );
     if (query.status) {
       const target = query.status.toUpperCase();
       decorated = decorated.filter((e) => e.derivedStatus === target);
@@ -233,14 +307,42 @@ export class ExpensesService {
         group: { select: { id: true, name: true, type: true } },
         lines: { orderBy: { sortOrder: "asc" } },
         allocations: true,
+        allocationRevisions: { orderBy: { createdAt: "desc" } },
         payments: { orderBy: { createdAt: "asc" }, include: { reversal: true } },
       },
     });
     if (!expense || expense.householdId !== auth.householdId) {
       throw new DomainException(HttpStatus.NOT_FOUND, "EXPENSE_NOT_FOUND", "Expense not found.");
     }
-    await this.authz.assertGroupAccess(auth, expense.groupId, "expenses", "read");
-    const mayWrite = await this.authz.hasPermission(auth, { module: "expenses", action: "write" });
+
+    const accessible = await this.authz.getAccessibleGroupIds(auth, "expenses", "read");
+    let isFormerHistoricalRead = false;
+    if (accessible.includes(expense.groupId)) {
+      await this.authz.assertGroupAccess(auth, expense.groupId, "expenses", "read");
+    } else {
+      // PD-07: Check former-member historical read boundary
+      await this.authz.assertPermission(auth, { module: "expenses", action: "read" });
+      const former = (await this.authz.getFormerGroupMemberships(auth.participantId)).get(
+        expense.groupId,
+      );
+      const isOwnHistorical =
+        Boolean(former) &&
+        expense.dueDate <= former!.validTo &&
+        (expense.ownerParticipantId === auth.participantId ||
+          expense.allocations.some((a) => a.participantId === auth.participantId) ||
+          expense.payments.some((p) => p.payerParticipantId === auth.participantId));
+      if (!isOwnHistorical) {
+        throw new DomainException(
+          HttpStatus.FORBIDDEN,
+          "GROUP_ACCESS_DENIED",
+          "You do not have access to this financial group.",
+        );
+      }
+      isFormerHistoricalRead = true;
+    }
+    const mayWrite =
+      !isFormerHistoricalRead &&
+      (await this.authz.hasPermission(auth, { module: "expenses", action: "write" }));
     const todayDate = await this.getHouseholdToday(auth.householdId);
     return this.decorateExpense(expense, todayDate, mayWrite);
   }
@@ -248,6 +350,12 @@ export class ExpensesService {
   async createExpense(auth: AuthContext, dto: CreateExpenseDto) {
     await this.authz.assertGroupAccess(auth, dto.groupId, "expenses", "write");
     assertValidIsoDate(dto.dueDate, "dueDate");
+    await this.assertValidAutoPayPayer(
+      auth.householdId,
+      dto.groupId,
+      Boolean(dto.autoMarkPaid),
+      dto.responsiblePayerId,
+    );
 
     const periodKey = periodKeyFromDate(dto.dueDate);
     const period = await this.assertOpenPeriod(auth.householdId, periodKey);
@@ -430,6 +538,16 @@ export class ExpensesService {
     const wasUnknown = existing.finalAmountMinor === null;
     const isNowConfirmed = nextFinalMinor !== null;
     const autoMark = dto.autoMarkPaid ?? existing.autoMarkPaid;
+    const nextResponsiblePayerId =
+      dto.responsiblePayerId !== undefined
+        ? dto.responsiblePayerId
+        : existing.responsiblePayerId;
+    await this.assertValidAutoPayPayer(
+      auth.householdId,
+      existing.groupId,
+      autoMark,
+      nextResponsiblePayerId,
+    );
     const requiresManualConfirm =
       existing.requiresManualConfirm ||
       (wasUnknown && isNowConfirmed && autoMark && nextDueDate < todayDate);
@@ -705,6 +823,12 @@ export class ExpensesService {
     await this.authz.assertGroupAccess(auth, dto.groupId, "templates", "write");
     assertValidIsoDate(dto.startDate, "startDate");
     if (dto.endDate) assertValidIsoDate(dto.endDate, "endDate");
+    await this.assertValidAutoPayPayer(
+      auth.householdId,
+      dto.groupId,
+      Boolean(dto.autoMarkPaid),
+      dto.responsiblePayerId,
+    );
 
     const lines = (dto.lines ?? []).map((l, idx) => ({
       name: l.name.trim(),
@@ -768,6 +892,18 @@ export class ExpensesService {
     await this.authz.assertGroupAccess(auth, existing.groupId, "templates", "write");
     if (existing.version !== dto.version) throwVersionConflict(existing.version, "ExpenseTemplate");
 
+    const nextAutoMarkPaid = dto.autoMarkPaid ?? existing.autoMarkPaid;
+    const nextTemplatePayerId =
+      dto.responsiblePayerId !== undefined
+        ? dto.responsiblePayerId
+        : existing.responsiblePayerId;
+    await this.assertValidAutoPayPayer(
+      auth.householdId,
+      existing.groupId,
+      nextAutoMarkPaid,
+      nextTemplatePayerId,
+    );
+
     const nextAmountMinor =
       dto.amountMinor !== undefined
         ? parseOptionalMinorUnits(dto.amountMinor, "amountMinor")
@@ -786,6 +922,9 @@ export class ExpensesService {
         ...(dto.vendorId !== undefined ? { vendorId: dto.vendorId } : {}),
         ...(dto.paymentMethodId !== undefined ? { paymentMethodId: dto.paymentMethodId } : {}),
         ...(dto.allocationRuleId !== undefined ? { allocationRuleId: dto.allocationRuleId } : {}),
+        ...(dto.responsiblePayerId !== undefined
+          ? { responsiblePayerId: dto.responsiblePayerId }
+          : {}),
         ...(dto.amountState !== undefined ? { amountState: dto.amountState } : {}),
         amountMinor: nextAmountMinor,
         expectedMinor: nextExpectedMinor,
@@ -893,6 +1032,47 @@ export class ExpensesService {
     return { items };
   }
 
+  /**
+   * PD-13: Validates that every explicitly configured subscription reminder recipient belongs to
+   * this household, is active, and has legitimate access to the subscription's group.
+   */
+  private async validateSubscriptionRecipients(
+    householdId: string,
+    groupId: string,
+    recipientUserIds: string[] | null | undefined,
+  ): Promise<string | null> {
+    if (!recipientUserIds || recipientUserIds.length === 0) return null;
+    const uniqueIds = [...new Set(recipientUserIds)];
+    const group = await this.prisma.financialGroup.findUniqueOrThrow({
+      where: { id: groupId },
+      include: {
+        memberships: {
+          where: { status: "ACTIVE" },
+          include: { participant: { include: { user: true } } },
+        },
+      },
+    });
+    if (group.householdId !== householdId) {
+      throw new DomainException(HttpStatus.NOT_FOUND, "GROUP_NOT_FOUND", "Financial group not found.");
+    }
+    const allowedUserIds = new Set(
+      group.memberships
+        .map((m) => m.participant.user)
+        .filter((u): u is NonNullable<typeof u> => Boolean(u && u.isActive))
+        .map((u) => u.id),
+    );
+    for (const uid of uniqueIds) {
+      if (!allowedUserIds.has(uid)) {
+        throw new DomainException(
+          HttpStatus.FORBIDDEN,
+          "RECIPIENT_NOT_AUTHORIZED",
+          "Subscription reminder recipient must be an active authorized member of the subscription's group (PD-13).",
+        );
+      }
+    }
+    return JSON.stringify(uniqueIds);
+  }
+
   async createSubscription(auth: AuthContext, dto: CreateSubscriptionDto) {
     await this.authz.assertGroupAccess(auth, dto.groupId, "subscriptions", "write");
     assertValidIsoDate(dto.startDate, "startDate");
@@ -900,6 +1080,11 @@ export class ExpensesService {
     if (dto.bindingEndDate) assertValidIsoDate(dto.bindingEndDate, "bindingEndDate");
     if (dto.cancellationDeadline) assertValidIsoDate(dto.cancellationDeadline, "cancellationDeadline");
 
+    const validatedRecipientsJson = await this.validateSubscriptionRecipients(
+      auth.householdId,
+      dto.groupId,
+      dto.reminderRecipientUserIds,
+    );
     const amountMinor = parseMinorUnits(dto.amountMinor, "amountMinor");
 
     const sub = await this.prisma.$transaction(async (tx) => {
@@ -935,6 +1120,11 @@ export class ExpensesService {
           nextRenewalDate: dto.nextRenewalDate ?? dto.startDate,
           bindingEndDate: dto.bindingEndDate ?? null,
           cancellationDeadline: dto.cancellationDeadline ?? null,
+          renewalReminderEnabled: dto.renewalReminderEnabled ?? true,
+          renewalLeadDays: dto.renewalLeadDays ?? null,
+          cancellationReminderEnabled: dto.cancellationReminderEnabled ?? true,
+          cancellationLeadDays: dto.cancellationLeadDays ?? null,
+          reminderRecipientUserIdsJson: validatedRecipientsJson,
           startDate: dto.startDate,
           priceVersions: {
             create: {
@@ -962,6 +1152,115 @@ export class ExpensesService {
       metadata: { groupId: dto.groupId },
     });
     return sub;
+  }
+
+  async updateSubscription(
+    auth: AuthContext,
+    subscriptionId: string,
+    dto: UpdateSubscriptionDto,
+  ) {
+    const existing = await this.prisma.subscription.findUnique({
+      where: { id: subscriptionId },
+      include: { expenseTemplate: true },
+    });
+    if (!existing || existing.householdId !== auth.householdId) {
+      throw new DomainException(HttpStatus.NOT_FOUND, "SUBSCRIPTION_NOT_FOUND", "Subscription not found.");
+    }
+    await this.authz.assertGroupAccess(auth, existing.expenseTemplate.groupId, "subscriptions", "write");
+    if (existing.version !== dto.version) throwVersionConflict(existing.version, "Subscription");
+
+    if (dto.nextRenewalDate) assertValidIsoDate(dto.nextRenewalDate, "nextRenewalDate");
+    if (dto.bindingEndDate) assertValidIsoDate(dto.bindingEndDate, "bindingEndDate");
+    if (dto.cancellationDeadline) assertValidIsoDate(dto.cancellationDeadline, "cancellationDeadline");
+
+    const recipientsJson =
+      dto.reminderRecipientUserIds !== undefined
+        ? await this.validateSubscriptionRecipients(
+            auth.householdId,
+            existing.expenseTemplate.groupId,
+            dto.reminderRecipientUserIds,
+          )
+        : existing.reminderRecipientUserIdsJson;
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const nextSub = await tx.subscription.update({
+        where: { id: subscriptionId },
+        data: {
+          ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
+          ...(dto.nextRenewalDate !== undefined ? { nextRenewalDate: dto.nextRenewalDate } : {}),
+          ...(dto.bindingEndDate !== undefined ? { bindingEndDate: dto.bindingEndDate } : {}),
+          ...(dto.cancellationDeadline !== undefined
+            ? { cancellationDeadline: dto.cancellationDeadline }
+            : {}),
+          ...(dto.renewalReminderEnabled !== undefined
+            ? { renewalReminderEnabled: dto.renewalReminderEnabled }
+            : {}),
+          ...(dto.renewalLeadDays !== undefined ? { renewalLeadDays: dto.renewalLeadDays } : {}),
+          ...(dto.cancellationReminderEnabled !== undefined
+            ? { cancellationReminderEnabled: dto.cancellationReminderEnabled }
+            : {}),
+          ...(dto.cancellationLeadDays !== undefined
+            ? { cancellationLeadDays: dto.cancellationLeadDays }
+            : {}),
+          reminderRecipientUserIdsJson: recipientsJson,
+          version: { increment: 1 },
+        },
+        include: { expenseTemplate: true, priceVersions: true },
+      });
+
+      // PD-13: Invalidate obsolete unread reminders when renewal or cancellation dates change.
+      if (
+        dto.nextRenewalDate !== undefined &&
+        dto.nextRenewalDate !== existing.nextRenewalDate &&
+        existing.nextRenewalDate
+      ) {
+        await tx.notification.deleteMany({
+          where: {
+            householdId: auth.householdId,
+            type: "SUBSCRIPTION_RENEWAL",
+            readAt: null,
+            dedupeKey: { startsWith: `SUB_RENEWAL:${subscriptionId}:` },
+          },
+        });
+      }
+      if (
+        dto.cancellationDeadline !== undefined &&
+        dto.cancellationDeadline !== existing.cancellationDeadline &&
+        existing.cancellationDeadline
+      ) {
+        await tx.notification.deleteMany({
+          where: {
+            householdId: auth.householdId,
+            type: "SUBSCRIPTION_CANCELLATION_DEADLINE",
+            readAt: null,
+            dedupeKey: { startsWith: `SUB_CANCEL_DEADLINE:${subscriptionId}:` },
+          },
+        });
+      }
+
+      return nextSub;
+    });
+
+    await this.audit.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      module: "subscriptions",
+      entityType: "subscription",
+      entityId: subscriptionId,
+      action: "UPDATE",
+      subject: updated.name,
+      before: {
+        nextRenewalDate: existing.nextRenewalDate,
+        cancellationDeadline: existing.cancellationDeadline,
+      },
+      after: {
+        nextRenewalDate: updated.nextRenewalDate,
+        cancellationDeadline: updated.cancellationDeadline,
+      },
+      metadata: { groupId: existing.expenseTemplate.groupId },
+    });
+    return updated;
   }
 
   async addSubscriptionPriceVersion(

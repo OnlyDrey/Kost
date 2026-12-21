@@ -2,6 +2,7 @@ import { HttpStatus, Injectable } from "@nestjs/common";
 import type { AuthContext } from "../../common/decorators";
 import { DomainException } from "../../common/errors";
 import { parseMinorUnits } from "../../common/money";
+import { computeAllocation } from "../../domain/allocation";
 import {
   assertValidPeriodKey,
   generateOccurrencesForPeriod,
@@ -709,7 +710,8 @@ export class PeriodsService {
 
   /**
    * Records a traceable post-close correction against a CLOSED period without mutating
-   * its immutable snapshot revisions, propagating the delta to the active open period (FR-045, BR-OPEN-06).
+   * its immutable snapshot revisions, applying the attributed participant delta to the
+   * active open period's financial reconciliation exactly once (FR-045, PD-06).
    */
   async createCorrection(
     auth: AuthContext,
@@ -718,6 +720,27 @@ export class PeriodsService {
   ) {
     await this.authz.assertPermission(auth, { module: "periods", action: "write" });
     assertValidPeriodKey(periodKey, "periodKey");
+
+    if (dto.idempotencyKey) {
+      const existing = await this.prisma.periodCorrection.findUnique({
+        where: { idempotencyKey: dto.idempotencyKey },
+        include: { targetPeriod: { select: { periodKey: true } } },
+      });
+      if (existing) {
+        return {
+          correction: existing,
+          propagatedToPeriodKey: existing.targetPeriod?.periodKey ?? null,
+          allocatedShares: existing.allocationSharesJson
+            ? (JSON.parse(existing.allocationSharesJson) as Array<{
+                participantId: string;
+                deltaMinor: string;
+                sharePercentBps?: number;
+              }>)
+            : [],
+          idempotentReplay: true,
+        };
+      }
+    }
 
     const sourcePeriod = await this.prisma.period.findUnique({
       where: { householdId_periodKey: { householdId: auth.householdId, periodKey } },
@@ -733,21 +756,176 @@ export class PeriodsService {
     const activePeriod = await this.prisma.period.findFirst({
       where: { householdId: auth.householdId, status: "OPEN" },
     });
+    if (!activePeriod) {
+      throw new DomainException(
+        HttpStatus.CONFLICT,
+        "NO_ACTIVE_PERIOD_FOR_CORRECTION",
+        "An active OPEN period is required to apply a post-close financial correction (PD-06).",
+      );
+    }
 
-    const deltaMinor = parseMinorUnits(dto.deltaMinor, "deltaMinor", {
+    let deltaMinor = parseMinorUnits(dto.deltaMinor, "deltaMinor", {
       allowNegative: true,
       allowZero: false,
     });
+    let resolvedGroupId: string | null = dto.groupId ?? null;
+    let resolvedParticipantId: string | null = dto.participantId ?? null;
+    let allocatedShares: Array<{
+      participantId: string;
+      deltaMinor: string;
+      sharePercentBps?: number;
+    }> = [];
+
+    if (dto.reversesCorrectionId) {
+      // Auditable compensating reversal of an existing correction
+      const orig = await this.prisma.periodCorrection.findUnique({
+        where: { id: dto.reversesCorrectionId },
+      });
+      if (!orig || orig.periodId !== sourcePeriod.id) {
+        throw new DomainException(
+          HttpStatus.NOT_FOUND,
+          "CORRECTION_NOT_FOUND",
+          "Original period correction not found in this closed period.",
+        );
+      }
+      const alreadyReversed = await this.prisma.periodCorrection.findUnique({
+        where: { reversesCorrectionId: orig.id },
+      });
+      if (alreadyReversed) {
+        throw new DomainException(
+          HttpStatus.CONFLICT,
+          "CORRECTION_ALREADY_REVERSED",
+          "This correction has already been reversed.",
+        );
+      }
+      deltaMinor = -orig.deltaMinor;
+      resolvedGroupId = orig.groupId;
+      resolvedParticipantId = orig.participantId;
+      if (orig.allocationSharesJson) {
+        const origShares = JSON.parse(orig.allocationSharesJson) as Array<{
+          participantId: string;
+          deltaMinor: string;
+          sharePercentBps?: number;
+        }>;
+        allocatedShares = origShares.map((s) => ({
+          participantId: s.participantId,
+          deltaMinor: (-BigInt(s.deltaMinor)).toString(),
+          sharePercentBps: s.sharePercentBps,
+        }));
+      }
+    } else if (dto.explicitShares && dto.explicitShares.length > 0) {
+      let sum = 0n;
+      for (const s of dto.explicitShares) {
+        const pDelta = parseMinorUnits(s.deltaMinor, "explicitShares.deltaMinor", {
+          allowNegative: true,
+        });
+        sum += pDelta;
+        allocatedShares.push({ participantId: s.participantId, deltaMinor: pDelta.toString() });
+      }
+      if (sum !== deltaMinor) {
+        throw new DomainException(
+          HttpStatus.BAD_REQUEST,
+          "CORRECTION_SHARES_SUM_MISMATCH",
+          "Sum of explicitShares must equal deltaMinor.",
+        );
+      }
+      if (!resolvedGroupId && dto.referenceType === "EXPENSE") {
+        const origExp = await this.prisma.expense.findUnique({
+          where: { id: dto.referenceId },
+          select: { groupId: true, householdId: true },
+        });
+        if (origExp && origExp.householdId === auth.householdId) {
+          resolvedGroupId = origExp.groupId;
+        }
+      }
+    } else if (resolvedParticipantId) {
+      const p = await this.prisma.participant.findUnique({ where: { id: resolvedParticipantId } });
+      if (!p || p.householdId !== auth.householdId) {
+        throw new DomainException(
+          HttpStatus.BAD_REQUEST,
+          "PARTICIPANT_NOT_FOUND",
+          "Correction participant not found.",
+        );
+      }
+      allocatedShares = [
+        { participantId: resolvedParticipantId, deltaMinor: deltaMinor.toString(), sharePercentBps: 10000 },
+      ];
+    } else if (dto.referenceType === "EXPENSE") {
+      // PD-06: Use the original expense's historical frozen allocation context — NEVER silently
+      // substitute a newer/unrelated allocation rule or invent participant responsibility.
+      const origExp = await this.prisma.expense.findUnique({
+        where: { id: dto.referenceId },
+        include: { allocations: true },
+      });
+      if (!origExp || origExp.householdId !== auth.householdId || origExp.periodId !== sourcePeriod.id) {
+        throw new DomainException(
+          HttpStatus.UNPROCESSABLE_ENTITY,
+          "HISTORICAL_ALLOCATION_UNAVAILABLE",
+          "Original expense was not found in the specified closed period. Supply explicitShares or participantId to attribute this correction (PD-06).",
+        );
+      }
+      resolvedGroupId = resolvedGroupId ?? origExp.groupId;
+      if (origExp.allocations.length === 0) {
+        throw new DomainException(
+          HttpStatus.UNPROCESSABLE_ENTITY,
+          "HISTORICAL_ALLOCATION_UNAVAILABLE",
+          "Original expense has no historical allocation context. Supply explicitShares or participantId explicitly (PD-06).",
+        );
+      }
+
+      const histPctSum = origExp.allocations.reduce((s, a) => s + a.sharePercentBps, 0);
+      if (histPctSum !== 10000) {
+        throw new DomainException(
+          HttpStatus.UNPROCESSABLE_ENTITY,
+          "HISTORICAL_ALLOCATION_UNAVAILABLE",
+          "Historical allocation percentages do not reconcile to 100%. Supply explicitShares explicitly (PD-06).",
+        );
+      }
+
+      const computed = computeAllocation({
+        totalMinor: deltaMinor,
+        participantIds: origExp.allocations.map((a) => a.participantId),
+        rule: {
+          method: "PERCENT",
+          members: origExp.allocations.map((a) => ({
+            participantId: a.participantId,
+            percentBps: a.sharePercentBps,
+          })),
+        },
+        salariesByParticipant: {},
+      });
+      allocatedShares = computed.map((c) => ({
+        participantId: c.participantId,
+        deltaMinor: c.shareMinor.toString(),
+        sharePercentBps: c.sharePercentBps,
+      }));
+    } else if (resolvedGroupId) {
+      throw new DomainException(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        "HISTORICAL_ALLOCATION_UNAVAILABLE",
+        "Group correction without an original EXPENSE reference requires explicitShares or participantId (PD-06).",
+      );
+    }
+
+    if (resolvedGroupId) {
+      await this.authz.assertGroupAccess(auth, resolvedGroupId, "periods", "write");
+    }
 
     const correction = await this.prisma.periodCorrection.create({
       data: {
         periodId: sourcePeriod.id,
-        targetActivePeriodId: activePeriod?.id ?? null,
-        referenceType: dto.referenceType,
+        targetActivePeriodId: activePeriod.id,
+        groupId: resolvedGroupId,
+        participantId: resolvedParticipantId,
+        referenceType: dto.reversesCorrectionId ? "CORRECTION_REVERSAL" : dto.referenceType,
         referenceId: dto.referenceId,
         deltaMinor,
         description: dto.description.trim(),
         reason: dto.reason.trim(),
+        allocationSharesJson: allocatedShares.length ? JSON.stringify(allocatedShares) : null,
+        reversesCorrectionId: dto.reversesCorrectionId ?? null,
+        isAppliedToReconciliation: Boolean(resolvedGroupId && allocatedShares.length > 0),
+        idempotencyKey: dto.idempotencyKey ?? null,
         createdByUserId: auth.userId,
         createdByName: auth.displayName,
       },
@@ -760,18 +938,25 @@ export class PeriodsService {
       module: "periods",
       entityType: "period_correction",
       entityId: correction.id,
-      action: "CREATE",
+      action: dto.reversesCorrectionId ? "REVERSE" : "CREATE",
       subject: `Correction for ${periodKey}: ${dto.description.trim()}`,
       reason: dto.reason.trim(),
       after: {
         deltaMinor,
-        propagatedToPeriod: activePeriod?.periodKey ?? null,
+        propagatedToPeriod: activePeriod.periodKey,
+        groupId: resolvedGroupId,
+        allocatedShares,
+      },
+      metadata: {
+        ...(resolvedGroupId ? { groupId: resolvedGroupId } : {}),
+        reversesCorrectionId: dto.reversesCorrectionId ?? null,
       },
     });
 
     return {
       correction,
-      propagatedToPeriodKey: activePeriod?.periodKey ?? null,
+      propagatedToPeriodKey: activePeriod.periodKey,
+      allocatedShares,
     };
   }
 }

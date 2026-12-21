@@ -33,9 +33,9 @@ export class SetupInitializeDto {
   @IsEmail()
   adminEmail?: string;
 
-  @ApiProperty({ minLength: 10 })
+  @ApiProperty({ minLength: 15, description: "Minimum 15 characters for password-only authentication (PD-14)" })
   @IsString()
-  @MinLength(10)
+  @MinLength(1)
   adminPassword!: string;
 
   @ApiPropertyOptional({ enum: ["kr", "€", "$", "£"], default: "kr" })
@@ -109,9 +109,9 @@ export class ChangePasswordDto {
   @MinLength(1)
   currentPassword!: string;
 
-  @ApiProperty({ minLength: 10 })
+  @ApiProperty({ minLength: 8, description: "Minimum 15 chars without TOTP, or 8 chars when TOTP is enabled (PD-14)" })
   @IsString()
-  @MinLength(10)
+  @MinLength(1)
   newPassword!: string;
 }
 
@@ -133,9 +133,9 @@ export class ConfirmPasswordResetDto {
   @IsString()
   token!: string;
 
-  @ApiProperty({ minLength: 10 })
+  @ApiProperty({ minLength: 8, description: "Minimum 15 chars without TOTP, or 8 chars when TOTP is enabled (PD-14)" })
   @IsString()
-  @MinLength(10)
+  @MinLength(1)
   newPassword!: string;
 }
 
@@ -144,6 +144,53 @@ export class VerifyTotpDto {
   @IsString()
   @Matches(/^\d{6}$/)
   code!: string;
+}
+
+export class DisableTotpDto {
+  @ApiPropertyOptional({
+    minLength: 15,
+    description:
+      "Required when disabling TOTP on an account whose current password does not satisfy the 15-char password-only policy (PD-14).",
+  })
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  newPassword?: string;
+}
+
+export class UpdateAuthSecurityPolicyDto {
+  @ApiPropertyOptional({ description: "Minimum length for password-only accounts (15..64)" })
+  @IsOptional()
+  @IsInt()
+  @Min(15)
+  @Max(64)
+  minPasswordOnlyLength?: number;
+
+  @ApiPropertyOptional({ description: "Minimum length for TOTP-protected accounts (8..64)" })
+  @IsOptional()
+  @IsInt()
+  @Min(8)
+  @Max(64)
+  minPasswordWithTotpLength?: number;
+
+  @ApiPropertyOptional({ description: "Failed authentication attempts before temporary lockout (3..20)" })
+  @IsOptional()
+  @IsInt()
+  @Min(3)
+  @Max(20)
+  maxFailedLoginAttempts?: number;
+
+  @ApiPropertyOptional({ description: "Temporary lockout duration in minutes (5..1440)" })
+  @IsOptional()
+  @IsInt()
+  @Min(5)
+  @Max(1440)
+  lockoutDurationMinutes?: number;
+
+  @ApiProperty()
+  @IsInt()
+  @Min(1)
+  version!: number;
 }
 
 export class CreateInvitationDto {
@@ -189,8 +236,8 @@ export class AcceptInvitationDto {
   @IsEmail()
   email?: string;
 
-  @ApiProperty({ minLength: 10 })
+  @ApiProperty({ minLength: 15, description: "Minimum 15 characters for password-only authentication (PD-14)" })
   @IsString()
-  @MinLength(10)
+  @MinLength(1)
   password!: string;
 }

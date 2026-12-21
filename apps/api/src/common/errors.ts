@@ -20,6 +20,7 @@ export interface ApiErrorBody {
   message: string;
   fieldErrors?: FieldError[];
   currentVersion?: number;
+  details?: Record<string, unknown>;
   requestId: string;
 }
 
@@ -27,17 +28,23 @@ export class DomainException extends HttpException {
   public readonly code: string;
   public readonly fieldErrors?: FieldError[];
   public readonly currentVersion?: number;
+  public readonly details?: Record<string, unknown>;
 
   constructor(
     status: HttpStatus,
     code: string,
     message: string,
-    opts?: { fieldErrors?: FieldError[]; currentVersion?: number },
+    opts?: {
+      fieldErrors?: FieldError[];
+      currentVersion?: number;
+      details?: Record<string, unknown>;
+    },
   ) {
     super({ code, message, ...opts }, status);
     this.code = code;
     this.fieldErrors = opts?.fieldErrors;
     this.currentVersion = opts?.currentVersion;
+    this.details = opts?.details;
   }
 }
 
@@ -79,6 +86,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
         ...(exception.currentVersion !== undefined
           ? { currentVersion: exception.currentVersion }
           : {}),
+        ...(exception.details ? { details: exception.details } : {}),
         requestId,
       };
     } else if (exception instanceof HttpException) {

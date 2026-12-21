@@ -6,6 +6,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  Patch,
   Post,
   Req,
   Res,
@@ -25,9 +26,11 @@ import {
   ChangePasswordDto,
   ConfirmPasswordResetDto,
   CreateInvitationDto,
+  DisableTotpDto,
   IssuePasswordResetDto,
   LoginDto,
   ReauthenticateDto,
+  UpdateAuthSecurityPolicyDto,
   VerifyTotpDto,
 } from "./auth.dto";
 import { AuthService, type RequestMeta, type SessionTokensResult } from "./auth.service";
@@ -189,9 +192,30 @@ export class AuthController {
   @RequireReauth()
   @Post("auth/totp/disable")
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: "Disable TOTP 2FA (requires recent re-authentication)" })
-  async disableTotp(@CurrentAuth() auth: AuthContext, @Req() req: Request) {
-    return this.authService.disableTotp(auth, extractMeta(req));
+  @ApiOperation({ summary: "Disable TOTP 2FA (requires recent re-authentication; enforces password upgrade if <15 chars, PD-14)" })
+  async disableTotp(
+    @CurrentAuth() auth: AuthContext,
+    @Body() dto: DisableTotpDto,
+    @Req() req: Request,
+  ) {
+    return this.authService.disableTotp(auth, dto ?? {}, extractMeta(req));
+  }
+
+  @Get("auth/security-policy")
+  @ApiOperation({ summary: "Get application-scoped authentication security policy (password lengths & lockout settings, PD-14)" })
+  async getSecurityPolicy() {
+    return this.authService.getAuthSecurityPolicyForClient();
+  }
+
+  @RequireReauth()
+  @Patch("auth/security-policy")
+  @ApiOperation({ summary: "Update application-scoped authentication security policy (admin + re-auth required, PD-14)" })
+  async updateSecurityPolicy(
+    @CurrentAuth() auth: AuthContext,
+    @Body() dto: UpdateAuthSecurityPolicyDto,
+    @Req() req: Request,
+  ) {
+    return this.authService.updateAuthSecurityPolicy(auth, dto, extractMeta(req));
   }
 
   @RequireReauth()

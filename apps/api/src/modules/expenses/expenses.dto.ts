@@ -341,6 +341,11 @@ export class UpdateTemplateDto {
   @IsString()
   allocationRuleId?: string | null;
 
+  @ApiPropertyOptional({ nullable: true })
+  @IsOptional()
+  @IsString()
+  responsiblePayerId?: string | null;
+
   @ApiPropertyOptional({ enum: ["CONFIRMED", "ESTIMATED", "UNKNOWN"] })
   @IsOptional()
   @IsIn(["CONFIRMED", "ESTIMATED", "UNKNOWN"])
@@ -467,6 +472,98 @@ export class CreateSubscriptionDto {
   @IsOptional()
   @IsString()
   billingIntervalLabel?: string;
+
+  @ApiPropertyOptional({ default: true })
+  @IsOptional()
+  @IsBoolean()
+  renewalReminderEnabled?: boolean;
+
+  @ApiPropertyOptional({ nullable: true, description: "Per-subscription lead days before renewal (null = household default)" })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(180)
+  renewalLeadDays?: number | null;
+
+  @ApiPropertyOptional({ default: true })
+  @IsOptional()
+  @IsBoolean()
+  cancellationReminderEnabled?: boolean;
+
+  @ApiPropertyOptional({ nullable: true, description: "Per-subscription lead days before cancellation deadline (null = household default)" })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(180)
+  cancellationLeadDays?: number | null;
+
+  @ApiPropertyOptional({
+    type: [String],
+    nullable: true,
+    description: "Optional explicit list of authorized user IDs to receive reminders (PD-13)",
+  })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  reminderRecipientUserIds?: string[] | null;
+}
+
+export class UpdateSubscriptionDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  name?: string;
+
+  @ApiPropertyOptional({ nullable: true })
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  nextRenewalDate?: string | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  bindingEndDate?: string | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  cancellationDeadline?: string | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  renewalReminderEnabled?: boolean;
+
+  @ApiPropertyOptional({ nullable: true })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(180)
+  renewalLeadDays?: number | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  cancellationReminderEnabled?: boolean;
+
+  @ApiPropertyOptional({ nullable: true })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(180)
+  cancellationLeadDays?: number | null;
+
+  @ApiPropertyOptional({ type: [String], nullable: true })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  reminderRecipientUserIds?: string[] | null;
+
+  @ApiProperty()
+  @IsInt()
+  @Min(1)
+  version!: number;
 }
 
 export class AddSubscriptionPriceVersionDto {

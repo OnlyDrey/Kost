@@ -54,7 +54,99 @@ export class LoansService {
         debtAllocationRule: { select: { id: true, name: true } },
       },
     });
-    return { items };
+    const overlap = await this.detectRefinancingOverlaps(auth.householdId, items);
+    return {
+      items,
+      totalActiveDebtMinor: items
+        .filter((l) => l.status === "ACTIVE")
+        .reduce((s, l) => s + l.currentActualBalanceMinor, 0n),
+      overlappingDebtMinor: overlap.overlappingDebtMinor,
+      refinancingOverlapWarnings: overlap.warnings,
+    };
+  }
+
+  /**
+   * PD-10: Detect active old loans that are simultaneously referenced by an active refinancing loan,
+   * exposing potential debt double-counting without silently hiding valid active balances.
+   */
+  async detectRefinancingOverlaps(
+    householdId: string,
+    scopedLoans: Array<{
+      id: string;
+      name: string;
+      status: string;
+      currentActualBalanceMinor: bigint;
+    }>,
+  ): Promise<{
+    overlappingDebtMinor: bigint;
+    warnings: Array<{
+      code: "REFINANCING_POTENTIAL_DOUBLE_COUNT";
+      newLoanId: string;
+      newLoanName: string;
+      activeOldLoanIds: string[];
+      activeOldLoansBalanceMinor: bigint;
+      message: string;
+    }>;
+  }> {
+    const activeById = new Map(
+      scopedLoans.filter((l) => l.status === "ACTIVE").map((l) => [l.id, l]),
+    );
+    if (activeById.size < 2) {
+      return { overlappingDebtMinor: 0n, warnings: [] };
+    }
+
+    const records = await this.prisma.refinancingRecord.findMany({
+      where: {
+        householdId,
+        newLoanId: { in: [...activeById.keys()] },
+      },
+    });
+
+    const warnings: Array<{
+      code: "REFINANCING_POTENTIAL_DOUBLE_COUNT";
+      newLoanId: string;
+      newLoanName: string;
+      activeOldLoanIds: string[];
+      activeOldLoansBalanceMinor: bigint;
+      message: string;
+    }> = [];
+    const countedOldIds = new Set<string>();
+    let overlappingDebtMinor = 0n;
+
+    for (const rec of records) {
+      const newLoan = activeById.get(rec.newLoanId);
+      if (!newLoan) continue;
+      let oldIds: string[] = [];
+      try {
+        oldIds = JSON.parse(rec.oldLoanIdsJson) as string[];
+      } catch {
+        oldIds = [];
+      }
+      const stillActiveOld = oldIds
+        .map((id) => activeById.get(id))
+        .filter((l): l is NonNullable<typeof l> => Boolean(l));
+
+      if (stillActiveOld.length > 0) {
+        let sum = 0n;
+        for (const oldLoan of stillActiveOld) {
+          sum += oldLoan.currentActualBalanceMinor;
+          if (!countedOldIds.has(oldLoan.id)) {
+            countedOldIds.add(oldLoan.id);
+            overlappingDebtMinor += oldLoan.currentActualBalanceMinor;
+          }
+        }
+        warnings.push({
+          code: "REFINANCING_POTENTIAL_DOUBLE_COUNT",
+          newLoanId: newLoan.id,
+          newLoanName: newLoan.name,
+          activeOldLoanIds: stillActiveOld.map((l) => l.id),
+          activeOldLoansBalanceMinor: sum,
+          message: `Refinancing loan '${newLoan.name}' is active alongside ${stillActiveOld.length} replaced old loan(s). Close replaced loans if paid off to avoid debt double-counting.`,
+        });
+      }
+    }
+
+    return { overlappingDebtMinor, warnings };
   }
 
   async getLoan(auth: AuthContext, loanId: string) {
@@ -673,77 +765,173 @@ export class LoansService {
   async executeRefinance(auth: AuthContext, dto: ExecuteRefinanceDto) {
     await this.authz.assertGroupAccess(auth, dto.groupId, "loans", "write");
     assertValidIsoDate(dto.startDate, "startDate");
+
+    if (dto.idempotencyKey) {
+      const existingRec = await this.prisma.refinancingRecord.findUnique({
+        where: { idempotencyKey: dto.idempotencyKey },
+        include: { newLoan: true },
+      });
+      if (existingRec) {
+        if (existingRec.householdId !== auth.householdId) {
+          throw new DomainException(
+            HttpStatus.CONFLICT,
+            "IDEMPOTENCY_KEY_REUSED",
+            "Idempotency key already used.",
+          );
+        }
+        return {
+          newLoan: existingRec.newLoan,
+          refinancingRecord: existingRec,
+          closedOldLoanIds: existingRec.oldLoansClosedAtomically
+            ? (JSON.parse(existingRec.oldLoanIdsJson) as string[])
+            : [],
+          idempotentReplay: true,
+        };
+      }
+    }
+
     const split = this.previewRefinance(dto);
+    const oldLoanIds = [
+      ...new Set(dto.oldDebts.map((d) => d.oldLoanId).filter((id): id is string => Boolean(id))),
+    ];
+    const closeOldLoans = Boolean(dto.closeOldLoans);
 
-    const oldLoanIds = dto.oldDebts
-      .map((d) => d.oldLoanId)
-      .filter((id): id is string => Boolean(id));
+    if (closeOldLoans) {
+      if (oldLoanIds.length === 0) {
+        throw new DomainException(
+          HttpStatus.BAD_REQUEST,
+          "NO_OLD_LOANS_SPECIFIED",
+          "closeOldLoans=true requires at least one oldLoanId in oldDebts (PD-10).",
+        );
+      }
+      const oldLoans = await this.prisma.loan.findMany({
+        where: { id: { in: oldLoanIds }, householdId: auth.householdId },
+      });
+      if (oldLoans.length !== oldLoanIds.length) {
+        throw new DomainException(
+          HttpStatus.NOT_FOUND,
+          "OLD_LOAN_NOT_FOUND",
+          "One or more referenced oldLoanIds were not found in this household.",
+        );
+      }
+      for (const oldLoan of oldLoans) {
+        await this.authz.assertGroupAccess(auth, oldLoan.groupId, "loans", "write");
+        if (oldLoan.status !== "ACTIVE") {
+          throw new DomainException(
+            HttpStatus.CONFLICT,
+            "OLD_LOAN_NOT_ACTIVE",
+            `Old loan '${oldLoan.name}' is already ${oldLoan.status} and cannot be refinanced/closed again.`,
+          );
+        }
+      }
+    }
 
-    const { debtRule, newLoan, record } = await this.prisma.$transaction(async (tx) => {
-      // Create dedicated debt allocation rule reflecting exact refinancing ownership split
-      const createdDebtRule = await tx.allocationRule.create({
-        data: {
-          householdId: auth.householdId,
-          name: `${dto.newLoanName.trim()} – refinanced debt split`,
-          scopeType: "LOAN_DEBT",
-          groupId: dto.groupId,
-          versions: {
-            create: {
-              versionNumber: 1,
-              effectiveFrom: dto.startDate,
-              method: "PERCENT",
-              createdByUserId: auth.userId,
-              createdByName: auth.displayName,
-              members: {
-                create: split.participantTotals.map((p) => ({
-                  participantId: p.participantId,
-                  percentBps: p.resultingPercentBps,
-                })),
+    const now = new Date();
+    const { debtRule, newLoan, record, closedOldLoanIds } = await this.prisma.$transaction(
+      async (tx) => {
+        // Create dedicated debt allocation rule reflecting exact refinancing ownership split
+        const createdDebtRule = await tx.allocationRule.create({
+          data: {
+            householdId: auth.householdId,
+            name: `${dto.newLoanName.trim()} – refinanced debt split`,
+            scopeType: "LOAN_DEBT",
+            groupId: dto.groupId,
+            versions: {
+              create: {
+                versionNumber: 1,
+                effectiveFrom: dto.startDate,
+                method: "PERCENT",
+                createdByUserId: auth.userId,
+                createdByName: auth.displayName,
+                members: {
+                  create: split.participantTotals.map((p) => ({
+                    participantId: p.participantId,
+                    percentBps: p.resultingPercentBps,
+                  })),
+                },
               },
             },
           },
-        },
-      });
+        });
 
-      const createdLoan = await this.createLoanInClient(tx, auth, {
-        name: dto.newLoanName,
-        loanType: "REFINANCED",
-        repaymentModel: dto.repaymentModel,
-        lenderName: dto.lenderName,
-        groupId: dto.groupId,
-        originalPrincipalMinor: split.newLoanPrincipalMinor.toString(),
-        nominalRateBps: dto.nominalRateBps,
-        termFeeMinor: dto.termFeeMinor ?? "0",
-        dueDay: dto.dueDay ?? 15,
-        startDate: dto.startDate,
-        remainingMonths: dto.remainingMonths,
-        debtAllocationRuleId: createdDebtRule.id,
-        termAllocationRuleId: createdDebtRule.id,
-      });
+        const createdLoan = await this.createLoanInClient(tx, auth, {
+          name: dto.newLoanName,
+          loanType: "REFINANCED",
+          repaymentModel: dto.repaymentModel,
+          lenderName: dto.lenderName,
+          groupId: dto.groupId,
+          originalPrincipalMinor: split.newLoanPrincipalMinor.toString(),
+          nominalRateBps: dto.nominalRateBps,
+          termFeeMinor: dto.termFeeMinor ?? "0",
+          dueDay: dto.dueDay ?? 15,
+          startDate: dto.startDate,
+          remainingMonths: dto.remainingMonths,
+          debtAllocationRuleId: createdDebtRule.id,
+          termAllocationRuleId: createdDebtRule.id,
+        });
 
-      const createdRecord = await tx.refinancingRecord.create({
-        data: {
-          householdId: auth.householdId,
-          newLoanId: createdLoan.id,
-          oldLoanIdsJson: JSON.stringify(oldLoanIds),
-          inputsJson: JSON.stringify(dto.oldDebts),
-          feeMinor: split.feeMinor,
-          feeAllocationMode: dto.feeAllocationMode ?? "RESULTING_SPLIT",
-          resultingSplitJson: JSON.stringify(
-            split.participantTotals.map((p) => ({
-              participantId: p.participantId,
-              oldDebtMinor: p.oldDebtMinor.toString(),
-              feeShareMinor: p.feeShareMinor.toString(),
-              totalNewDebtMinor: p.totalNewDebtMinor.toString(),
-              resultingPercentBps: p.resultingPercentBps,
-            })),
-          ),
-          createdByUserId: auth.userId,
-        },
-      });
+        const closedIds: string[] = [];
+        if (closeOldLoans) {
+          // PD-10: Atomically mark user-confirmed old loans as REFINANCED while preserving complete history.
+          for (const oldId of oldLoanIds) {
+            const oldLoan = await tx.loan.findUniqueOrThrow({ where: { id: oldId } });
+            await tx.loanPrincipalEvent.create({
+              data: {
+                loanId: oldId,
+                eventType: "REFINANCE_CLOSE",
+                amountMinor: oldLoan.currentActualBalanceMinor,
+                balanceAfterMinor: 0n,
+                effectiveDate: dto.startDate,
+                reason: `Refinanced into ${createdLoan.name} (${createdLoan.id})`,
+                createdByUserId: auth.userId,
+                createdByName: auth.displayName,
+              },
+            });
+            await tx.loan.update({
+              where: { id: oldId },
+              data: {
+                status: "REFINANCED",
+                currentActualBalanceMinor: 0n,
+                closedAt: now,
+                closeReason: `Refinanced into ${createdLoan.name}`,
+                version: { increment: 1 },
+              },
+            });
+            closedIds.push(oldId);
+          }
+        }
 
-      return { debtRule: createdDebtRule, newLoan: createdLoan, record: createdRecord };
-    });
+        const createdRecord = await tx.refinancingRecord.create({
+          data: {
+            householdId: auth.householdId,
+            newLoanId: createdLoan.id,
+            oldLoanIdsJson: JSON.stringify(oldLoanIds),
+            inputsJson: JSON.stringify(dto.oldDebts),
+            feeMinor: split.feeMinor,
+            feeAllocationMode: dto.feeAllocationMode ?? "RESULTING_SPLIT",
+            resultingSplitJson: JSON.stringify(
+              split.participantTotals.map((p) => ({
+                participantId: p.participantId,
+                oldDebtMinor: p.oldDebtMinor.toString(),
+                feeShareMinor: p.feeShareMinor.toString(),
+                totalNewDebtMinor: p.totalNewDebtMinor.toString(),
+                resultingPercentBps: p.resultingPercentBps,
+              })),
+            ),
+            oldLoansClosedAtomically: closeOldLoans,
+            idempotencyKey: dto.idempotencyKey ?? null,
+            createdByUserId: auth.userId,
+          },
+        });
+
+        return {
+          debtRule: createdDebtRule,
+          newLoan: createdLoan,
+          record: createdRecord,
+          closedOldLoanIds: closedIds,
+        };
+      },
+    );
 
     await this.audit.record({
       householdId: auth.householdId,
@@ -758,18 +946,20 @@ export class LoansService {
         newLoanId: newLoan.id,
         originalPrincipalMinor: newLoan.originalPrincipalMinor,
         oldLoanIds,
+        closedOldLoanIds,
       },
       metadata: { groupId: dto.groupId },
     });
 
-    // Per FR-053: old loans remain intact until explicitly closed via POST /loans/:id/close
-    // so history is never overwritten silently.
     return {
       newLoan,
       debtAllocationRule: debtRule,
       refinancingRecord: record,
       split,
-      reminder: "Close replaced old loans manually via POST /api/v1/loans/:id/close to prevent double counting in active debt.",
+      closedOldLoanIds,
+      reminder: closeOldLoans
+        ? "Referenced old loans were atomically marked REFINANCED with full history preserved."
+        : "Old loans remain ACTIVE until explicitly closed via POST /api/v1/loans/:id/close. Active debt totals will surface a refinancing overlap warning until closed.",
     };
   }
 
@@ -777,10 +967,29 @@ export class LoansService {
 
   async listCreditCards(auth: AuthContext) {
     await this.authz.assertPermission(auth, { module: "credit_cards", action: "read" });
-    const accessibleGroupIds = await this.authz.getAccessibleGroupIds(auth, "credit_cards", "read");
-    const tempTargets = auth.isAdmin
-      ? await this.authz.getActiveTempAdminTargetIds(auth.userId)
-      : [];
+    const now = new Date();
+    const [accessibleGroupIds, tempTargets, sharedCardGrants] = await Promise.all([
+      this.authz.getAccessibleGroupIds(auth, "credit_cards", "read"),
+      auth.isAdmin
+        ? this.authz.getActiveTempAdminTargetIds(auth.userId, "credit_cards", "read")
+        : Promise.resolve([] as string[]),
+      this.prisma.accessGrant.findMany({
+        where: {
+          householdId: auth.householdId,
+          userId: auth.userId,
+          effect: "ALLOW",
+          revokedAt: null,
+          OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+          objectType: "CREDIT_CARD",
+          module: { in: ["credit_cards", "*"] },
+          action: { in: ["read", "*"] },
+        },
+        select: { objectId: true },
+      }),
+    ]);
+    const sharedCardIds = sharedCardGrants
+      .map((g) => g.objectId)
+      .filter((id): id is string => Boolean(id));
 
     const items = await this.prisma.creditCard.findMany({
       where: {
@@ -788,6 +997,7 @@ export class LoansService {
         OR: [
           { ownerParticipantId: auth.participantId },
           ...(tempTargets.length ? [{ ownerParticipantId: { in: tempTargets } }] : []),
+          ...(sharedCardIds.length ? [{ id: { in: sharedCardIds } }] : []),
           { groupId: { in: accessibleGroupIds } },
         ],
       },
@@ -1024,14 +1234,36 @@ export class LoansService {
 
   async listPrivateLoans(auth: AuthContext, direction?: string) {
     await this.authz.assertPermission(auth, { module: "private_loans", action: "read" });
-    const tempTargets = auth.isAdmin
-      ? await this.authz.getActiveTempAdminTargetIds(auth.userId)
-      : [];
+    const now = new Date();
+    const [tempTargets, sharedLoanGrants] = await Promise.all([
+      auth.isAdmin
+        ? this.authz.getActiveTempAdminTargetIds(auth.userId, "private_loans", "read")
+        : Promise.resolve([] as string[]),
+      this.prisma.accessGrant.findMany({
+        where: {
+          householdId: auth.householdId,
+          userId: auth.userId,
+          effect: "ALLOW",
+          revokedAt: null,
+          OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+          objectType: "PRIVATE_LOAN",
+          module: { in: ["private_loans", "*"] },
+          action: { in: ["read", "*"] },
+        },
+        select: { objectId: true },
+      }),
+    ]);
+    const sharedLoanIds = sharedLoanGrants
+      .map((g) => g.objectId)
+      .filter((id): id is string => Boolean(id));
 
     const items = await this.prisma.privateLoan.findMany({
       where: {
         householdId: auth.householdId,
-        ownerParticipantId: { in: [auth.participantId, ...tempTargets] },
+        OR: [
+          { ownerParticipantId: { in: [auth.participantId, ...tempTargets] } },
+          ...(sharedLoanIds.length ? [{ id: { in: sharedLoanIds } }] : []),
+        ],
         ...(direction === "LENT" || direction === "BORROWED" ? { direction } : {}),
       },
       include: { payments: { orderBy: { paymentDate: "desc" } } },

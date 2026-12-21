@@ -288,13 +288,23 @@ export class AllocationRulesService {
       ((version.method === "FIXED_PLUS_REMAINDER" || version.method === "COMBINED") &&
         version.remainderMethod === "INCOME");
 
-    const salariesByParticipant = needsIncome
-      ? await this.salaries.getGrossAnnualSalariesAsOf(
-          input.householdId,
-          participantIds,
-          input.asOfDate,
-        )
-      : {};
+    let salariesByParticipant: Record<string, bigint | undefined> = {};
+    if (needsIncome) {
+      const lookup = await this.salaries.getGrossAnnualSalariesWithValidationAsOf(
+        input.householdId,
+        participantIds,
+        input.asOfDate,
+      );
+      if (lookup.expiredParticipants.length > 0) {
+        throw new DomainException(
+          HttpStatus.UNPROCESSABLE_ENTITY,
+          "SALARY_EMPLOYMENT_EXPIRED",
+          "One or more participants have an expired employment record and require an updated or explicitly confirmed income allocation basis (PD-04).",
+          { details: { expiredParticipants: lookup.expiredParticipants } },
+        );
+      }
+      salariesByParticipant = lookup.salaries;
+    }
 
     const computed = computeAllocation({
       totalMinor: input.totalMinor,

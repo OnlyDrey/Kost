@@ -19,18 +19,54 @@ const SCRYPT_KEYLEN = 64;
 
 const RECOVERY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
-export function validatePasswordStrength(password: string): void {
-  if (typeof password !== "string" || password.length < 10) {
+export const DEFAULT_MIN_PASSWORD_ONLY_LENGTH = 15;
+export const DEFAULT_MIN_PASSWORD_WITH_TOTP_LENGTH = 8;
+
+export interface PasswordPolicyOptions {
+  totpEnabled?: boolean;
+  minPasswordOnlyLength?: number;
+  minPasswordWithTotpLength?: number;
+}
+
+export function meetsPasswordOnlyPolicy(
+  password: string,
+  minPasswordOnlyLength = DEFAULT_MIN_PASSWORD_ONLY_LENGTH,
+): boolean {
+  return (
+    typeof password === "string" &&
+    password.length >= minPasswordOnlyLength &&
+    password.length <= 128 &&
+    password.trim().length >= minPasswordOnlyLength
+  );
+}
+
+/**
+ * PD-14 Conditional password length policy:
+ * - Minimum 15 characters for password-only accounts (default, configurable >= 15).
+ * - Minimum 8 characters when TOTP two-factor authentication is genuinely active (default, configurable >= 8).
+ * - No mandatory character-class composition rules; supports long passphrases up to 128 chars.
+ */
+export function validatePasswordStrength(
+  password: string,
+  options?: PasswordPolicyOptions,
+): void {
+  const minPasswordOnly = options?.minPasswordOnlyLength ?? DEFAULT_MIN_PASSWORD_ONLY_LENGTH;
+  const minWithTotp = options?.minPasswordWithTotpLength ?? DEFAULT_MIN_PASSWORD_WITH_TOTP_LENGTH;
+  const requiredMin = options?.totpEnabled ? minWithTotp : minPasswordOnly;
+
+  if (typeof password !== "string" || password.length < requiredMin) {
     throw new DomainException(
       HttpStatus.BAD_REQUEST,
       "WEAK_PASSWORD",
-      "Password must be at least 10 characters long.",
+      options?.totpEnabled
+        ? `Password must be at least ${requiredMin} characters long (TOTP-protected account).`
+        : `Password must be at least ${requiredMin} characters long for password-only authentication (PD-14).`,
       {
         fieldErrors: [
           {
             field: "password",
             code: "MIN_LENGTH",
-            message: "Password must be at least 10 characters",
+            message: `Password must be at least ${requiredMin} characters`,
           },
         ],
       },
@@ -43,7 +79,7 @@ export function validatePasswordStrength(password: string): void {
       "Password must not exceed 128 characters.",
     );
   }
-  if (password.trim().length < 10) {
+  if (password.trim().length < requiredMin) {
     throw new DomainException(
       HttpStatus.BAD_REQUEST,
       "WEAK_PASSWORD",

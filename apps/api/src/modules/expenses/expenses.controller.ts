@@ -20,6 +20,7 @@ import {
   CreateTemplateDto,
   DuplicateExpenseDto,
   UpdateExpenseDto,
+  UpdateSubscriptionDto,
   UpdateTemplateDto,
 } from "./expenses.dto";
 import { ExpensesService } from "./expenses.service";
@@ -167,6 +168,16 @@ export class ExpensesController {
   @ApiOperation({ summary: "Create a subscription with linked recurring template and price history" })
   createSubscription(@CurrentAuth() auth: AuthContext, @Body() dto: CreateSubscriptionDto) {
     return this.service.createSubscription(auth, dto);
+  }
+
+  @Patch("subscriptions/:id")
+  @ApiOperation({ summary: "Update subscription renewal/cancellation dates and notification settings (PD-13)" })
+  updateSubscription(
+    @CurrentAuth() auth: AuthContext,
+    @Param("id") id: string,
+    @Body() dto: UpdateSubscriptionDto,
+  ) {
+    return this.service.updateSubscription(auth, id, dto);
   }
 
   @Post("subscriptions/:id/price-versions")

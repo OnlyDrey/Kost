@@ -1,12 +1,26 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { Type } from "class-transformer";
 import {
+  IsArray,
   IsBoolean,
   IsIn,
   IsOptional,
   IsString,
   Matches,
   MinLength,
+  ValidateNested,
 } from "class-validator";
+
+export class ExplicitCorrectionShareDto {
+  @ApiProperty()
+  @IsString()
+  participantId!: string;
+
+  @ApiProperty({ description: "Signed minor-unit delta for this participant" })
+  @IsString()
+  @Matches(/^-?\d+$/)
+  deltaMinor!: string;
+}
 
 export class OpenPeriodDto {
   @ApiProperty({ example: "2027-01" })
@@ -35,8 +49,10 @@ export class ReopenPeriodDto {
 }
 
 export class CreatePeriodCorrectionDto {
-  @ApiProperty({ enum: ["EXPENSE", "PAYMENT", "CONTRIBUTION", "SETTLEMENT", "SALARY"] })
-  @IsIn(["EXPENSE", "PAYMENT", "CONTRIBUTION", "SETTLEMENT", "SALARY"])
+  @ApiProperty({
+    enum: ["EXPENSE", "PAYMENT", "CONTRIBUTION", "SETTLEMENT", "SALARY", "CORRECTION_REVERSAL"],
+  })
+  @IsIn(["EXPENSE", "PAYMENT", "CONTRIBUTION", "SETTLEMENT", "SALARY", "CORRECTION_REVERSAL"])
   referenceType!: string;
 
   @ApiProperty()
@@ -57,4 +73,36 @@ export class CreatePeriodCorrectionDto {
   @IsString()
   @MinLength(5)
   reason!: string;
+
+  @ApiPropertyOptional({ description: "Target financial group ID (inferred automatically for EXPENSE references)" })
+  @IsOptional()
+  @IsString()
+  groupId?: string;
+
+  @ApiPropertyOptional({ description: "Optional explicit single participant ID for participant-specific corrections" })
+  @IsOptional()
+  @IsString()
+  participantId?: string;
+
+  @ApiPropertyOptional({
+    type: [ExplicitCorrectionShareDto],
+    description: "Optional explicit authorized participant allocation shares summing exactly to deltaMinor",
+  })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => ExplicitCorrectionShareDto)
+  explicitShares?: ExplicitCorrectionShareDto[];
+
+  @ApiPropertyOptional({
+    description: "Optional ID of an existing PeriodCorrection to reverse via an auditable compensating record (PD-06)",
+  })
+  @IsOptional()
+  @IsString()
+  reversesCorrectionId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  idempotencyKey?: string;
 }

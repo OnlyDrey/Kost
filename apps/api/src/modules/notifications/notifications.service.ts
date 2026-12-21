@@ -133,6 +133,7 @@ export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestro
       const alertResult = await this.runAlertsJob(h.id, today, {
         upcomingDueLeadDays: h.settings?.upcomingDueLeadDays ?? 5,
         subscriptionLeadDays: h.settings?.subscriptionLeadDays ?? 14,
+        subscriptionCancellationLeadDays: h.settings?.subscriptionCancellationLeadDays ?? 14,
       });
       const autoPayResult = await this.runAutoPaymentJob(
         h.id,
@@ -152,7 +153,11 @@ export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestro
   private async runAlertsJob(
     householdId: string,
     today: string,
-    opts: { upcomingDueLeadDays: number; subscriptionLeadDays: number },
+    opts: {
+      upcomingDueLeadDays: number;
+      subscriptionLeadDays: number;
+      subscriptionCancellationLeadDays: number;
+    },
   ) {
     const runKey = `alerts:${householdId}:${today}`;
     const existingRun = await this.prisma.backgroundJobRun.findUnique({ where: { runKey } });
@@ -168,7 +173,6 @@ export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestro
 
     try {
       const upcomingCutoff = addDaysIso(today, opts.upcomingDueLeadDays);
-      const subCutoff = addDaysIso(today, opts.subscriptionLeadDays);
       let createdCount = 0;
 
       const openExpenses = await this.prisma.expense.findMany({
@@ -227,12 +231,12 @@ export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestro
         }
       }
 
-      // Subscription renewal reminders
+      // PD-13: Independent configurable subscription renewal AND cancellation deadline reminders.
+      // Respects per-subscription lead days, household defaults, authorized recipients, and user prefs.
       const subs = await this.prisma.subscription.findMany({
         where: {
           householdId,
           status: "ACTIVE",
-          nextRenewalDate: { lte: subCutoff, gte: today },
         },
         include: {
           expenseTemplate: {
@@ -241,7 +245,13 @@ export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestro
                 include: {
                   memberships: {
                     where: { status: "ACTIVE" },
-                    include: { participant: { include: { user: true } } },
+                    include: {
+                      participant: {
+                        include: {
+                          user: { include: { preferences: true } },
+                        },
+                      },
+                    },
                   },
                 },
               },
@@ -251,31 +261,102 @@ export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestro
       });
 
       for (const sub of subs) {
-        for (const m of sub.expenseTemplate.group.memberships) {
-          const user = m.participant.user;
-          if (!user || !user.isActive) continue;
-          const dedupeKey = `SUB_RENEWAL:${sub.id}:${user.id}:${sub.nextRenewalDate}`;
-          await this.prisma.notification
-            .create({
-              data: {
-                householdId,
-                userId: user.id,
-                type: "SUBSCRIPTION_RENEWAL",
-                titleKey: "notifications.subscriptionRenewal",
-                paramsJson: JSON.stringify({
-                  subscriptionName: sub.name,
-                  renewalDate: sub.nextRenewalDate,
-                }),
-                deepLink: `/expenses/subscriptions`,
-                dedupeKey,
-              },
-            })
-            .then(() => {
-              createdCount++;
-            })
-            .catch(() => {
-              // Idempotent dedupe
-            });
+        let explicitRecipients: Set<string> | null = null;
+        if (sub.reminderRecipientUserIdsJson) {
+          try {
+            const parsed = JSON.parse(sub.reminderRecipientUserIdsJson) as string[];
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              explicitRecipients = new Set(parsed);
+            }
+          } catch {
+            explicitRecipients = null;
+          }
+        }
+
+        // Only ACTIVE, authorized members of the subscription's group can EVER receive reminders
+        const authorizedUsers = sub.expenseTemplate.group.memberships
+          .map((m) => m.participant.user)
+          .filter((u): u is NonNullable<typeof u> => Boolean(u && u.isActive))
+          .filter((u) => !explicitRecipients || explicitRecipients.has(u.id));
+
+        const renewalLead = sub.renewalLeadDays ?? opts.subscriptionLeadDays;
+        const renewalCutoff = addDaysIso(today, renewalLead);
+        const shouldAlertRenewal =
+          sub.renewalReminderEnabled &&
+          Boolean(sub.nextRenewalDate) &&
+          sub.nextRenewalDate! >= today &&
+          sub.nextRenewalDate! <= renewalCutoff;
+
+        const cancelLead = sub.cancellationLeadDays ?? opts.subscriptionCancellationLeadDays;
+        const cancelCutoff = addDaysIso(today, cancelLead);
+        const shouldAlertCancellation =
+          sub.cancellationReminderEnabled &&
+          Boolean(sub.cancellationDeadline) &&
+          sub.cancellationDeadline! >= today &&
+          sub.cancellationDeadline! <= cancelCutoff;
+
+        for (const user of authorizedUsers) {
+          let userPrefs: Record<string, unknown> = {};
+          if (user.preferences?.notificationPrefsJson) {
+            try {
+              userPrefs = JSON.parse(user.preferences.notificationPrefsJson) as Record<
+                string,
+                unknown
+              >;
+            } catch {
+              userPrefs = {};
+            }
+          }
+
+          if (shouldAlertRenewal && userPrefs["subscriptionRenewal"] !== false) {
+            const dedupeKey = `SUB_RENEWAL:${sub.id}:${user.id}:${sub.nextRenewalDate}`;
+            await this.prisma.notification
+              .create({
+                data: {
+                  householdId,
+                  userId: user.id,
+                  type: "SUBSCRIPTION_RENEWAL",
+                  titleKey: "notifications.subscriptionRenewal",
+                  paramsJson: JSON.stringify({
+                    subscriptionName: sub.name,
+                    renewalDate: sub.nextRenewalDate,
+                  }),
+                  deepLink: `/expenses/subscriptions`,
+                  dedupeKey,
+                },
+              })
+              .then(() => {
+                createdCount++;
+              })
+              .catch(() => {
+                // Idempotent dedupe
+              });
+          }
+
+          if (shouldAlertCancellation && userPrefs["subscriptionCancellation"] !== false) {
+            const dedupeKey = `SUB_CANCEL_DEADLINE:${sub.id}:${user.id}:${sub.cancellationDeadline}`;
+            await this.prisma.notification
+              .create({
+                data: {
+                  householdId,
+                  userId: user.id,
+                  type: "SUBSCRIPTION_CANCELLATION_DEADLINE",
+                  titleKey: "notifications.subscriptionCancellationDeadline",
+                  paramsJson: JSON.stringify({
+                    subscriptionName: sub.name,
+                    cancellationDeadline: sub.cancellationDeadline,
+                  }),
+                  deepLink: `/expenses/subscriptions`,
+                  dedupeKey,
+                },
+              })
+              .then(() => {
+                createdCount++;
+              })
+              .catch(() => {
+                // Idempotent dedupe
+              });
+          }
         }
       }
 
@@ -303,14 +384,15 @@ export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestro
 
   /**
    * Auto-marks eligible bills as paid on/after due date ONLY when household autoPaymentEnabled
-   * AND expense autoMarkPaid AND confirmed amount exists AND requiresManualConfirm is false (FR-024).
+   * AND expense autoMarkPaid AND confirmed amount exists AND requiresManualConfirm is false (FR-024)
+   * AND an explicit, active, group-authorized responsiblePayer is configured (PD-08).
    */
   private async runAutoPaymentJob(
     householdId: string,
     today: string,
     autoPaymentEnabled: boolean,
   ) {
-    if (!autoPaymentEnabled) return { skipped: true, reason: "disabled" };
+    if (!autoPaymentEnabled) return { skipped: true, reason: "disabled", markedCount: 0, warnings: [] };
 
     const eligible = await this.prisma.expense.findMany({
       where: {
@@ -325,11 +407,20 @@ export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestro
       include: {
         payments: true,
         responsiblePayer: true,
-        ownerParticipant: true,
+        group: {
+          include: {
+            memberships: {
+              where: { status: "ACTIVE" },
+              include: { participant: { include: { user: true } } },
+            },
+          },
+        },
       },
     });
 
     let markedCount = 0;
+    const warnings: Array<{ code: string; expenseId: string; expenseName: string; reason: string }> = [];
+
     for (const exp of eligible) {
       if (exp.finalAmountMinor === null || exp.finalAmountMinor <= 0n) continue;
       const validPaid = exp.payments
@@ -337,8 +428,47 @@ export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestro
         .reduce((s, p) => s + p.amountMinor, 0n);
       if (validPaid >= exp.finalAmountMinor) continue;
 
-      const payer = exp.responsiblePayer ?? exp.ownerParticipant;
-      if (!payer) continue;
+      // PD-08: NEVER fall back to owner/creator/admin; require explicit active group-authorized payer.
+      const payer = exp.responsiblePayer;
+      const isPayerActiveInGroup =
+        Boolean(payer) &&
+        !payer!.isArchived &&
+        (exp.group.ownerParticipantId === payer!.id ||
+          exp.group.memberships.some((m) => m.participantId === payer!.id));
+
+      if (!payer || !isPayerActiveInGroup) {
+        const reason = !payer
+          ? "Missing explicit responsiblePayerId"
+          : payer.isArchived
+            ? "Configured responsible payer is archived/inactive"
+            : "Configured responsible payer is no longer an active member of the group";
+        warnings.push({
+          code: "AUTO_PAY_PAYER_INVALID",
+          expenseId: exp.id,
+          expenseName: exp.name,
+          reason,
+        });
+        // Surface privacy-safe configuration warning to active group managers/owner
+        for (const m of exp.group.memberships) {
+          const user = m.participant.user;
+          if (!user || !user.isActive) continue;
+          if (m.role !== "MANAGER" && exp.ownerParticipantId !== m.participantId) continue;
+          await this.prisma.notification
+            .create({
+              data: {
+                householdId,
+                userId: user.id,
+                type: "AUTO_PAY_CONFIG_INVALID",
+                titleKey: "notifications.autoPayPayerInvalid",
+                paramsJson: JSON.stringify({ expenseName: exp.name, dueDate: exp.dueDate }),
+                deepLink: `/expenses/${exp.id}`,
+                dedupeKey: `AUTOPAY_INVALID:${exp.id}:${user.id}:${today}`,
+              },
+            })
+            .catch(() => {});
+        }
+        continue;
+      }
 
       const idempotencyKey = `autopay:${exp.id}`;
       const remaining = exp.finalAmountMinor - validPaid;
@@ -354,7 +484,7 @@ export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestro
             paymentMethodId: exp.paymentMethodId,
             isAutoMarked: true,
             idempotencyKey,
-            notes: "User-configured automatic payment assumption (not bank-verified)",
+            notes: "User-configured automatic bookkeeping mark-as-paid (not bank-verified)",
           },
         })
         .then(() => {
@@ -365,7 +495,7 @@ export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestro
         });
     }
 
-    return { markedCount };
+    return { markedCount, warnings };
   }
 
   private async runRetentionCleanupJob(

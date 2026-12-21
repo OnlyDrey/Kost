@@ -6,7 +6,11 @@
  *   pnpm --filter @kost/api cli:recover-admin --username <admin> --password <newPassword> [--disable-totp]
  */
 import { PrismaClient } from "@prisma/client";
-import { hashPassword, validatePasswordStrength } from "../modules/auth/crypto.util";
+import {
+  hashPassword,
+  meetsPasswordOnlyPolicy,
+  validatePasswordStrength,
+} from "../modules/auth/crypto.util";
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
@@ -26,15 +30,18 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  validatePasswordStrength(password);
-
   const prisma = new PrismaClient();
   try {
     await prisma.$connect();
+    const policy = await prisma.authSecurityPolicy.findUnique({ where: { id: "default" } });
+    const minPasswordOnlyLength = policy?.minPasswordOnlyLength ?? 15;
+    const minPasswordWithTotpLength = policy?.minPasswordWithTotpLength ?? 8;
+
     const user = await prisma.user.findUnique({
       where: { usernameNorm: username.trim().toLowerCase() },
       include: {
         participant: true,
+        totpSecret: true,
         userRoles: { include: { role: true } },
       },
     });
@@ -46,7 +53,15 @@ async function main(): Promise<void> {
       throw new Error(`User ${username} does not hold the administrator role.`);
     }
 
+    const willHaveTotp = Boolean(user.totpSecret?.isEnabled) && !disableTotp;
+    validatePasswordStrength(password, {
+      totpEnabled: willHaveTotp,
+      minPasswordOnlyLength,
+      minPasswordWithTotpLength,
+    });
+
     const passwordHash = await hashPassword(password);
+    const meetsPwOnly = meetsPasswordOnlyPolicy(password, minPasswordOnlyLength);
     const now = new Date();
 
     await prisma.$transaction(async (tx) => {
@@ -54,6 +69,7 @@ async function main(): Promise<void> {
         where: { id: user.id },
         data: {
           passwordHash,
+          passwordMeetsPasswordOnlyPolicy: meetsPwOnly,
           isActive: true,
           deactivatedAt: null,
           failedLoginCount: 0,

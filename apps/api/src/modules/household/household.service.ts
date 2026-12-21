@@ -14,9 +14,11 @@ import type {
   CreateAccessRequestDto,
   CreateGroupDto,
   CreateParticipantDto,
+  CreatePrivateShareDto,
   CreateRoleDto,
   GrantTemporaryAdminAccessDto,
   ReviewAccessRequestDto,
+  ReviewTempAdminWriteDto,
   UpdateGroupDto,
   UpdateHouseholdDto,
   UpdateHouseholdSettingsDto,
@@ -127,6 +129,9 @@ export class HouseholdService {
           : {}),
         ...(dto.subscriptionLeadDays !== undefined
           ? { subscriptionLeadDays: dto.subscriptionLeadDays }
+          : {}),
+        ...(dto.subscriptionCancellationLeadDays !== undefined
+          ? { subscriptionCancellationLeadDays: dto.subscriptionCancellationLeadDays }
           : {}),
         ...(dto.autoPaymentEnabled !== undefined
           ? { autoPaymentEnabled: dto.autoPaymentEnabled }
@@ -523,7 +528,12 @@ export class HouseholdService {
     if (!auth.isAdmin) {
       throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Administrator role required.");
     }
-    validatePasswordStrength(dto.password);
+    const policy = await this.prisma.authSecurityPolicy.findUnique({ where: { id: "default" } });
+    validatePasswordStrength(dto.password, {
+      totpEnabled: false,
+      minPasswordOnlyLength: policy?.minPasswordOnlyLength ?? 15,
+      minPasswordWithTotpLength: policy?.minPasswordWithTotpLength ?? 8,
+    });
 
     const role = await this.prisma.role.findFirst({
       where: {
@@ -1113,12 +1123,21 @@ export class HouseholdService {
     });
     const minutes = dto.durationMinutes ?? settings?.tempAdminDefaultMinutes ?? 30;
     const expiresAt = new Date(Date.now() + minutes * 60 * 1000);
+    const accessLevel = dto.accessLevel ?? "READ";
+    const scopeModules = dto.scopeModules?.length
+      ? dto.scopeModules
+      : ["salaries", "expenses", "loans", "credit_cards", "private_loans", "audit", "groups"];
+    // PD-07: READ is active immediately; WRITE requires separate non-self approval before authorizing mutations.
+    const writeApprovalStatus = accessLevel === "WRITE" ? "PENDING" : "NONE";
 
     const record = await this.prisma.temporaryAdminAccess.create({
       data: {
         householdId: auth.householdId,
         adminUserId: auth.userId,
         targetParticipantId: target.id,
+        accessLevel,
+        scopeModulesJson: JSON.stringify(scopeModules),
+        writeApprovalStatus,
         reason: dto.reason.trim(),
         expiresAt,
       },
@@ -1136,6 +1155,9 @@ export class HouseholdService {
         accessId: record.id,
         targetParticipantId: target.id,
         targetDisplayName: target.displayName,
+        accessLevel,
+        writeApprovalStatus,
+        scopeModules,
         reason: record.reason,
         expiresAt: expiresAt.toISOString(),
       },
@@ -1149,12 +1171,261 @@ export class HouseholdService {
       entityType: "temporary_admin_access",
       entityId: record.id,
       action: "GRANT",
-      subject: `Temporary private access to ${target.displayName}`,
+      subject: `Temporary private ${accessLevel} access to ${target.displayName}`,
       reason: record.reason,
-      metadata: { expiresAt: expiresAt.toISOString(), targetParticipantId: target.id },
+      metadata: {
+        expiresAt: expiresAt.toISOString(),
+        targetParticipantId: target.id,
+        accessLevel,
+        writeApprovalStatus,
+        scopeModules,
+      },
     });
 
-    return record;
+    return {
+      ...record,
+      scopeModules,
+    };
+  }
+
+  async reviewTemporaryAdminWriteAccess(
+    auth: AuthContext,
+    id: string,
+    dto: ReviewTempAdminWriteDto,
+  ) {
+    const existing = await this.prisma.temporaryAdminAccess.findUnique({
+      where: { id },
+      include: { targetParticipant: { include: { user: true } } },
+    });
+    if (!existing || existing.householdId !== auth.householdId) {
+      throw new DomainException(HttpStatus.NOT_FOUND, "NOT_FOUND", "Temporary access record not found.");
+    }
+    if (existing.accessLevel !== "WRITE" || existing.writeApprovalStatus !== "PENDING") {
+      throw new DomainException(
+        HttpStatus.CONFLICT,
+        "WRITE_APPROVAL_NOT_PENDING",
+        "This temporary admin access record does not have a pending write-access request.",
+      );
+    }
+    // PD-07: Prevent self-approval of temporary write access.
+    if (existing.adminUserId === auth.userId) {
+      throw new DomainException(
+        HttpStatus.FORBIDDEN,
+        "SELF_APPROVAL_FORBIDDEN",
+        "Administrators cannot self-approve their own temporary write access request (PD-07).",
+      );
+    }
+    const isTargetOwner = existing.targetParticipantId === auth.participantId;
+    const isDistinctAdmin = auth.isAdmin && existing.adminUserId !== auth.userId;
+    if (!isTargetOwner && !isDistinctAdmin) {
+      throw new DomainException(
+        HttpStatus.FORBIDDEN,
+        "FORBIDDEN",
+        "Only the target resource owner or a second administrator may review temporary write access.",
+      );
+    }
+
+    const updated = await this.prisma.temporaryAdminAccess.update({
+      where: { id },
+      data: {
+        writeApprovalStatus: dto.decision,
+        writeApprovedByUserId: auth.userId,
+        writeApprovedAt: new Date(),
+        writeApprovalReason: dto.reason.trim(),
+      },
+    });
+
+    await this.securityEvents.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      targetUserId: existing.adminUserId,
+      eventType:
+        dto.decision === "APPROVED"
+          ? "TEMPORARY_ADMIN_WRITE_APPROVED"
+          : "TEMPORARY_ADMIN_WRITE_REJECTED",
+      severity: "HIGH",
+      metadata: { accessId: id, reason: dto.reason.trim() },
+    });
+
+    await this.audit.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      module: "access",
+      entityType: "temporary_admin_access",
+      entityId: id,
+      action: dto.decision === "APPROVED" ? "APPROVE_WRITE" : "REJECT_WRITE",
+      subject: `Temporary admin write access review`,
+      reason: dto.reason.trim(),
+      metadata: { targetParticipantId: existing.targetParticipantId },
+    });
+
+    return updated;
+  }
+
+  // ---- OWNER-CONTROLLED PRIVATE RESOURCE SHARING (PD-07) ----
+
+  async createPrivateShare(auth: AuthContext, dto: CreatePrivateShareDto) {
+    const recipient = await this.prisma.user.findUnique({
+      where: { id: dto.targetUserId },
+      include: { participant: true },
+    });
+    if (!recipient || recipient.participant.householdId !== auth.householdId) {
+      throw new DomainException(HttpStatus.NOT_FOUND, "USER_NOT_FOUND", "Target user not found in household.");
+    }
+    if (recipient.id === auth.userId) {
+      throw new DomainException(HttpStatus.BAD_REQUEST, "SELF_SHARE_INVALID", "Cannot share with yourself.");
+    }
+
+    let moduleName = "";
+    let groupId: string | null = null;
+    let objectType: string = dto.resourceType;
+    let objectId: string | null = null;
+
+    if (dto.resourceType === "PRIVATE_GROUP") {
+      if (!dto.resourceId) {
+        throw new DomainException(HttpStatus.BAD_REQUEST, "RESOURCE_ID_REQUIRED", "resourceId (private group ID) is required.");
+      }
+      const grp = await this.prisma.financialGroup.findUnique({ where: { id: dto.resourceId } });
+      if (
+        !grp ||
+        grp.householdId !== auth.householdId ||
+        grp.type !== "PRIVATE" ||
+        grp.ownerParticipantId !== auth.participantId
+      ) {
+        throw new DomainException(
+          HttpStatus.FORBIDDEN,
+          "NOT_RESOURCE_OWNER",
+          "You may only share your own private financial group.",
+        );
+      }
+      moduleName = "*";
+      groupId = grp.id;
+      objectId = grp.id;
+    } else if (dto.resourceType === "SALARY") {
+      moduleName = "salaries";
+      objectType = "PARTICIPANT_SALARY";
+      objectId = auth.participantId;
+    } else if (dto.resourceType === "PRIVATE_AUDIT") {
+      moduleName = "audit";
+      objectType = "PARTICIPANT_AUDIT";
+      objectId = auth.participantId;
+    } else if (dto.resourceType === "CREDIT_CARD") {
+      if (!dto.resourceId) {
+        throw new DomainException(HttpStatus.BAD_REQUEST, "RESOURCE_ID_REQUIRED", "resourceId (credit card ID) is required.");
+      }
+      const card = await this.prisma.creditCard.findUnique({ where: { id: dto.resourceId } });
+      if (!card || card.householdId !== auth.householdId || card.ownerParticipantId !== auth.participantId) {
+        throw new DomainException(HttpStatus.FORBIDDEN, "NOT_RESOURCE_OWNER", "You may only share your own credit card.");
+      }
+      moduleName = "credit_cards";
+      objectId = card.id;
+    } else if (dto.resourceType === "PRIVATE_LOAN") {
+      if (!dto.resourceId) {
+        throw new DomainException(HttpStatus.BAD_REQUEST, "RESOURCE_ID_REQUIRED", "resourceId (private loan ID) is required.");
+      }
+      const pl = await this.prisma.privateLoan.findUnique({ where: { id: dto.resourceId } });
+      if (!pl || pl.householdId !== auth.householdId || pl.ownerParticipantId !== auth.participantId) {
+        throw new DomainException(HttpStatus.FORBIDDEN, "NOT_RESOURCE_OWNER", "You may only share your own private loan.");
+      }
+      moduleName = "private_loans";
+      objectId = pl.id;
+    }
+
+    // PD-07: Owner-controlled private sharing is strictly READ-only.
+    const grant = await this.prisma.accessGrant.create({
+      data: {
+        householdId: auth.householdId,
+        userId: recipient.id,
+        groupId,
+        objectType,
+        objectId,
+        module: moduleName,
+        action: "read",
+        effect: "ALLOW",
+        reason: dto.reason?.trim() || `Owner-controlled read-only share (${dto.resourceType})`,
+        expiresAt: dto.expiresAt ? new Date(dto.expiresAt) : null,
+        grantedByUserId: auth.userId,
+      },
+    });
+
+    await this.securityEvents.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      targetUserId: recipient.id,
+      eventType: "PRIVATE_RESOURCE_SHARED",
+      metadata: { grantId: grant.id, resourceType: dto.resourceType, resourceId: objectId },
+    });
+
+    await this.audit.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      module: "access",
+      entityType: "private_share",
+      entityId: grant.id,
+      action: "SHARE",
+      subject: `Shared ${dto.resourceType} (read-only) with ${recipient.participant.displayName}`,
+      metadata: { ownerParticipantId: auth.participantId, targetUserId: recipient.id },
+    });
+
+    return grant;
+  }
+
+  async listPrivateShares(auth: AuthContext) {
+    const items = await this.prisma.accessGrant.findMany({
+      where: {
+        householdId: auth.householdId,
+        grantedByUserId: auth.userId,
+        action: "read",
+        effect: "ALLOW",
+        objectType: {
+          in: ["PRIVATE_GROUP", "PARTICIPANT_SALARY", "CREDIT_CARD", "PRIVATE_LOAN", "PARTICIPANT_AUDIT"],
+        },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+    return { items };
+  }
+
+  async revokePrivateShare(auth: AuthContext, grantId: string) {
+    const grant = await this.prisma.accessGrant.findUnique({ where: { id: grantId } });
+    if (!grant || grant.householdId !== auth.householdId) {
+      throw new DomainException(HttpStatus.NOT_FOUND, "GRANT_NOT_FOUND", "Private share not found.");
+    }
+    if (grant.grantedByUserId !== auth.userId) {
+      throw new DomainException(
+        HttpStatus.FORBIDDEN,
+        "NOT_RESOURCE_OWNER",
+        "Only the resource owner who created this share may revoke it.",
+      );
+    }
+    await this.prisma.accessGrant.update({
+      where: { id: grantId },
+      data: { revokedAt: new Date() },
+    });
+    await this.securityEvents.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      targetUserId: grant.userId,
+      eventType: "PRIVATE_RESOURCE_SHARE_REVOKED",
+      metadata: { grantId },
+    });
+    await this.audit.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      module: "access",
+      entityType: "private_share",
+      entityId: grantId,
+      action: "REVOKE",
+      subject: `Revoked private share ${grant.objectType ?? grant.module}`,
+      metadata: { ownerParticipantId: auth.participantId, targetUserId: grant.userId },
+    });
+    return { revoked: true };
   }
 
   async listTemporaryAdminAccess(auth: AuthContext) {
