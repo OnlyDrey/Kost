@@ -257,7 +257,8 @@ type Modal = {
   title: string;
   body: ReactNode;
   footer?: ReactNode;
-  layout?: "form" | "full";
+  layout?: "form" | "full" | "wide";
+  fromQuick?: boolean;
 };
 const getRoute = () => {
   const [page = "home", tab = ""] = location.hash
@@ -275,7 +276,14 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
       "2026-12",
   );
   const [scope, setScope] = useState("mine");
-  const [modal, setModal] = useState<Modal | null>(null);
+  const [modal, setModalState] = useState<Modal | null>(null);
+  const openingQuick = useRef(false);
+  function setModal(next: Modal | null) {
+    const fromQuick = openingQuick.current;
+    setModalState((previous) =>
+      next ? { ...next, fromQuick: fromQuick || previous?.fromQuick } : null,
+    );
+  }
   const [toast, setToast] = useState("");
   const [more, setMore] = useState(false);
   const [newOpen, setNewOpen] = useState(false);
@@ -295,6 +303,15 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
   }, []);
   const [collapsed, setCollapsed] = useState(false);
   const [expanded, setExpanded] = useState<string[]>([]);
+  const [sidebarExpanded, setSidebarExpanded] = useState<string[]>(() => [
+    route.page,
+  ]);
+  useEffect(() => {
+    // A newly active destination is visible, but an explicit toggle may close it.
+    setSidebarExpanded((previous) =>
+      previous.includes(route.page) ? previous : [...previous, route.page],
+    );
+  }, [route.page]);
   const [notice, setNotice] = useState(false);
   const profile = data.people.find((p) => p.id === "emma");
   const profileFile = useRef<HTMLInputElement>(null);
@@ -1707,7 +1724,7 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
       (h) => !query || h.subject.toLowerCase().includes(query.toLowerCase()),
     );
     return (
-      <Card className="history-card">
+      <Card className="compact-card">
         {head(t("Endringshistorikk", "Change history"))}
         {history.length === 0 && empty(t("Ingen hendelser", "No events"))}
         {history.map((h) => (
@@ -2481,44 +2498,8 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
                 onClick={() =>
                   setModal({
                     title: l.name,
-                    body: (
-                      <>
-                        <p className="muted">
-                          {t(
-                            "Illustrativ terminplan",
-                            "Illustrative amortization schedule",
-                          )}
-                        </p>
-                        <div className="table-scroll">
-                          <table>
-                            <thead>
-                              <tr>
-                                {[
-                                  t("Termin", "Term"),
-                                  t("Rente", "Interest"),
-                                  t("Avdrag", "Principal"),
-                                  t("Gebyr", "Fee"),
-                                  t("Saldo", "Balance"),
-                                ].map((x) => (
-                                  <th key={x}>{x}</th>
-                                ))}
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {schedule(l).map((r) => (
-                                <tr key={r.i}>
-                                  <td>{r.i}</td>
-                                  <td>{money(r.interest)}</td>
-                                  <td>{money(r.principal)}</td>
-                                  <td>{money(r.fee)}</td>
-                                  <td>{money(r.balance)}</td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                      </>
-                    ),
+                    layout: "wide",
+                    body: <LoanSchedule loan={l} money={money} t={t} />,
                     footer: (
                       <Button onClick={() => editLoan(l)}>
                         <Pencil size={16} />
@@ -3061,34 +3042,80 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
                   : route.page === "reports"
                     ? reportsView()
                     : settingsView();
-  const navItem = (n: (typeof nav)[number]) => (
-    <div key={n.id}>
-      <button
-        className={"nav-item " + (route.page === n.id ? "active" : "")}
-        onClick={() => navigate(n.id)}
-      >
-        <n.icon size={20} />
-        <span>{en ? n.en : n.nb}</span>
-        {n.tabs.length > 0 && (
-          <ChevronRight className="nav-chevron" size={15} />
-        )}
-      </button>
-      {route.page === n.id && !collapsed && n.tabs.length > 0 && (
-        <div className="subnav">
-          {n.tabs.map(([id, nb, eng, Icon]) => (
+  const navItem = (n: (typeof nav)[number]) => {
+    const active = route.page === n.id;
+    const label = t(n.nb, n.en);
+    const hasTabs = n.tabs.length > 0;
+    const submenuOpen = hasTabs && !collapsed && sidebarExpanded.includes(n.id);
+    const submenuId = `sidebar-subnav-${n.id}`;
+    return (
+      <div key={n.id}>
+        <div className={"nav-row" + (active ? " active" : "")}>
+          <button
+            type="button"
+            className={"nav-item " + (active ? "active" : "")}
+            aria-label={label}
+            title={collapsed ? label : undefined}
+            onClick={() => {
+              if (hasTabs) {
+                setSidebarExpanded((previous) =>
+                  previous.includes(n.id) ? previous : [...previous, n.id],
+                );
+              }
+              navigate(n.id);
+            }}
+          >
+            <n.icon size={20} />
+            <span>{label}</span>
+          </button>
+          {hasTabs && !collapsed && (
             <button
-              key={id}
-              className={tab === id ? "active" : ""}
-              onClick={() => navigate(n.id, id)}
+              type="button"
+              className="nav-chevron"
+              aria-label={
+                submenuOpen
+                  ? t(
+                      `Lukk undermeny for ${label}`,
+                      `Collapse submenu for ${label}`,
+                    )
+                  : t(
+                      `Åpne undermeny for ${label}`,
+                      `Expand submenu for ${label}`,
+                    )
+              }
+              aria-expanded={submenuOpen}
+              aria-controls={submenuOpen ? submenuId : undefined}
+              onClick={() =>
+                setSidebarExpanded((previous) =>
+                  previous.includes(n.id)
+                    ? previous.filter((id) => id !== n.id)
+                    : [...previous, n.id],
+                )
+              }
             >
-              <Icon size={15} />
-              {t(nb, eng)}
+              <ChevronRight size={16} aria-hidden="true" />
             </button>
-          ))}
+          )}
         </div>
-      )}
-    </div>
-  );
+        {submenuOpen && (
+          <div className="subnav" id={submenuId}>
+            {n.tabs.map(([id, nb, eng, Icon]) => (
+              <button
+                type="button"
+                key={id}
+                className={active && tab === id ? "active" : ""}
+                aria-current={active && tab === id ? "page" : undefined}
+                onClick={() => navigate(n.id, id)}
+              >
+                <Icon size={15} />
+                {t(nb, eng)}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  };
   const quickAction = (
     label: string,
     Icon: LucideIcon,
@@ -3101,7 +3128,12 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
       disabled={disabled}
       onClick={() => {
         setNewOpen(false);
-        action();
+        openingQuick.current = true;
+        try {
+          action();
+        } finally {
+          openingQuick.current = false;
+        }
       }}
     >
       <Icon size={19} />
@@ -3188,7 +3220,11 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
           <Button
             tone="ghost"
             className="icon-btn collapse"
-            aria-label={t("Minimer meny", "Collapse menu")}
+            aria-label={
+              collapsed
+                ? t("Utvid meny", "Expand menu")
+                : t("Minimer meny", "Collapse menu")
+            }
             onClick={() => setCollapsed(!collapsed)}
           >
             {collapsed ? (
@@ -3493,6 +3529,7 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
           key={modal.title}
           title={modal.title}
           layout={modal.layout}
+          anchorQuick={modal.fromQuick}
           footer={modal.footer}
           onClose={() => setModal(null)}
         >
@@ -3511,6 +3548,164 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
   );
 }
 type Translate = (a: string, b: string) => string;
+// The demo has no dated balance snapshot or explicit next installment date.
+// Project calendar months from the next due day on or after the demo's reference date.
+export function groupLoanSchedule(loan: Loan, referenceDate: string) {
+  const [year, month, day] = referenceDate.split("-").map(Number);
+  const lastDay = new Date(Date.UTC(year!, month!, 0)).getUTCDate();
+  let period = referenceDate.slice(0, 7);
+  if (Math.min(loan.day, lastDay) < day!) period = nextPeriod(period);
+  const years = new Map<
+    string,
+    (ReturnType<typeof schedule>[number] & { month: string })[]
+  >();
+  for (const row of schedule(loan)) {
+    const year = period.slice(0, 4);
+    const rows = years.get(year) ?? [];
+    rows.push({ ...row, month: period.slice(5) });
+    years.set(year, rows);
+    period = nextPeriod(period);
+  }
+  return Array.from(years, ([year, rows]) => ({ year, rows }));
+}
+
+function LoanSchedule({
+  loan,
+  money,
+  t,
+}: {
+  loan: Loan;
+  money: (amount: number) => string;
+  t: Translate;
+}) {
+  const years = groupLoanSchedule(loan, today);
+  const columns = [
+    t("Måned", "Month"),
+    t("Rente", "Interest"),
+    t("Avdrag", "Principal"),
+    t("Gebyr", "Fee"),
+    t("Restgjeld", "Balance"),
+  ];
+  return (
+    <div className="loan-schedule">
+      <div className="loan-schedule-intro">
+        <span className="muted">
+          {t("Nåværende restgjeld", "Current balance")}
+        </span>
+        <h2>{money(loan.balance)}</h2>
+        <p className="muted">
+          {t(
+            "Illustrativ terminplan fra neste beregnede forfall.",
+            "Illustrative schedule from the next estimated due date.",
+          )}
+        </p>
+      </div>
+      {years.length === 0 && (
+        <p className="muted">
+          {t("Ingen gjenstående terminer", "No remaining installments")}
+        </p>
+      )}
+      {years.map(({ year, rows }, index) => {
+        const balance = rows.at(-1)!.balance;
+        const totals = rows.reduce(
+          (sum, row) => ({
+            interest: sum.interest + row.interest,
+            principal: sum.principal + row.principal,
+            fee: sum.fee + row.fee,
+          }),
+          { interest: 0, principal: 0, fee: 0 },
+        );
+        return (
+          <details className="loan-schedule-year" key={year} open={index === 0}>
+            <summary>
+              <CalendarDays size={19} aria-hidden="true" />
+              <span className="grow">
+                <strong>{year}</strong>
+                <small>
+                  {rows.length}{" "}
+                  {rows.length === 1
+                    ? t("måned", "month")
+                    : t("måneder", "months")}{" "}
+                  · {rows[0]!.month}
+                  {rows.length > 1 ? `–${rows.at(-1)!.month}` : ""}
+                </small>
+              </span>
+              <span className="schedule-year-balance">
+                <small>
+                  {t("Restgjeld etter perioden", "Closing balance")}
+                </small>
+                <strong>{money(balance)}</strong>
+              </span>
+              <ChevronDown
+                size={18}
+                className="history-chevron"
+                aria-hidden="true"
+              />
+            </summary>
+            <table
+              className="schedule-table"
+              aria-label={t("Terminplan", "Installment schedule") + " " + year}
+            >
+              <thead>
+                <tr>
+                  {columns.map((column) => (
+                    <th key={column} scope="col">
+                      {column}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row) => (
+                  <tr key={row.i}>
+                    <td>
+                      <strong>{row.month}</strong>
+                      <small>
+                        {t("Termin", "Term")} {row.i}
+                      </small>
+                    </td>
+                    {[row.interest, row.principal, row.fee, row.balance].map(
+                      (value, i) => (
+                        <td key={i}>
+                          <span
+                            className="schedule-mobile-label"
+                            aria-hidden="true"
+                          >
+                            {columns[i + 1]}
+                          </span>
+                          <span>{money(value)}</span>
+                        </td>
+                      ),
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <th scope="row">{t("Årssum", "Year total")}</th>
+                  {[totals.interest, totals.principal, totals.fee, balance].map(
+                    (value, i) => (
+                      <td key={i}>
+                        <span
+                          className="schedule-mobile-label"
+                          aria-hidden="true"
+                        >
+                          {columns[i + 1]}
+                        </span>
+                        <strong>{money(value)}</strong>
+                      </td>
+                    ),
+                  )}
+                </tr>
+              </tfoot>
+            </table>
+          </details>
+        );
+      })}
+    </div>
+  );
+}
+
 function displayDate(value: string) {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   return match ? match[3] + "." + match[2] + "." + match[1] : value || "—";

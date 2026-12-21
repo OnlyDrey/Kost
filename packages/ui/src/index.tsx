@@ -274,12 +274,14 @@ export function Dialog({
   children,
   footer,
   layout,
+  anchorQuick = false,
   onClose,
 }: {
   title: string;
   children: ReactNode;
   footer?: ReactNode;
-  layout?: "form" | "full" | "quick";
+  layout?: "form" | "full" | "quick" | "wide";
+  anchorQuick?: boolean;
   onClose: () => void;
 }) {
   const ref = useRef<HTMLElement>(null);
@@ -294,11 +296,11 @@ export function Dialog({
   return (
     <div
       className={
-        layout === "quick"
+        (layout === "quick"
           ? "overlay overlay-quick"
-          : layout
+          : layout && layout !== "wide"
             ? "overlay overlay-form"
-            : "overlay"
+            : "overlay") + (anchorQuick ? " overlay-quick-flow" : "")
       }
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -307,11 +309,14 @@ export function Dialog({
       <section
         ref={ref}
         className={
-          layout === "quick"
+          (layout === "quick"
             ? "dialog dialog-quick"
-            : layout
-              ? "dialog dialog-form" + (layout === "full" ? " dialog-full" : "")
-              : "dialog"
+            : layout === "wide"
+              ? "dialog dialog-wide"
+              : layout
+                ? "dialog dialog-form" +
+                  (layout === "full" ? " dialog-full" : "")
+                : "dialog") + (anchorQuick ? " dialog-quick-flow" : "")
         }
         role="dialog"
         aria-modal="true"
@@ -324,7 +329,7 @@ export function Dialog({
           if (e.key === "Tab") {
             const nodes = Array.from(
               ref.current?.querySelectorAll<HTMLElement>(
-                'button:not(:disabled),input:not([hidden]),select,textarea,[tabindex="0"]',
+                'button:not(:disabled),input:not([hidden]),select,textarea,summary,[tabindex="0"]',
               ) ?? [],
             ).filter((n) => n.getClientRects().length > 0);
             const first = nodes[0],

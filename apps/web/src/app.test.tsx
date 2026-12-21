@@ -8,8 +8,12 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { beforeEach, afterEach, describe, it, expect, vi } from "vitest";
-import { App, ExpenseArtwork } from "./App";
+import { App, ExpenseArtwork, groupLoanSchedule } from "./App";
+import { schedule } from "@kost/domain";
 import { fixtures } from "@kost/mock-api";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
 beforeEach(() => {
   Object.defineProperty(window, "matchMedia", {
     writable: true,
@@ -30,6 +34,28 @@ describe("frontend shell", () => {
       screen.getByRole("heading", { name: "Oversikt, Emma" }),
     ).toBeTruthy();
     expect(screen.getByText("Jon Solberg → Emma Solberg")).toBeTruthy();
+  });
+  it("keeps upcoming payment artwork fixed while the description grows", () => {
+    const style = document.createElement("style");
+    style.textContent = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), "styles.css"),
+      "utf8",
+    );
+    document.head.append(style);
+    try {
+      render(<App />);
+      const row = screen.getByRole("button", { name: /Internett.*27.12.2026/ });
+      const wrapper = row.querySelector<HTMLElement>(".artwork-item")!;
+      const artwork = wrapper.querySelector<HTMLElement>(".artwork")!;
+      const description = row.querySelector<HTMLElement>(".grow")!;
+      expect(getComputedStyle(wrapper).flexGrow).toBe("0");
+      expect(getComputedStyle(artwork).flexGrow).toBe("0");
+      expect(getComputedStyle(artwork).width).toBe("36px");
+      expect(getComputedStyle(artwork).height).toBe("36px");
+      expect(getComputedStyle(description).flexGrow).toBe("1");
+    } finally {
+      style.remove();
+    }
   });
   it("opens a dedicated personal profile from More and the desktop sidebar", () => {
     render(<App />);
@@ -138,6 +164,17 @@ describe("frontend shell", () => {
     fireEvent.pointerDown(document.body);
     expect(screen.queryByRole("listbox")).toBeNull();
   });
+  it.each(["income", "settlements", "reports"])(
+    "uses the shared compact card for %s history",
+    (page) => {
+      location.hash = `#/${page}/history`;
+      render(<App />);
+      const card = screen
+        .getByRole("heading", { name: "Endringshistorikk" })
+        .closest(".page-content > .compact-card");
+      expect(card).not.toBeNull();
+    },
+  );
   it("expands a history entry even without stored before/after values", () => {
     location.hash = "#/reports/history";
     render(<App />);
@@ -161,6 +198,56 @@ describe("frontend shell", () => {
       expect(screen.getByRole("heading", { name })).toBeTruthy();
     }
   });
+  it("toggles desktop submenus independently of navigation and preserves the active tab", () => {
+    location.hash = "#/month/contributions";
+    render(<App />);
+    const sidebar = within(document.querySelector(".sidebar") as HTMLElement);
+    const closeMonth = sidebar.getByRole("button", {
+      name: "Lukk undermeny for Måned",
+    });
+    expect(closeMonth.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(closeMonth);
+    expect(location.hash).toBe("#/month/contributions");
+    expect(document.getElementById("sidebar-subnav-month")).toBeNull();
+    const openMonth = sidebar.getByRole("button", {
+      name: "Åpne undermeny for Måned",
+    });
+    expect(openMonth.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(openMonth);
+    const month = within(document.getElementById("sidebar-subnav-month")!);
+    expect(
+      month
+        .getByRole("button", { name: "Innbetalinger" })
+        .getAttribute("aria-current"),
+    ).toBe("page");
+    fireEvent.click(
+      sidebar.getByRole("button", { name: "Åpne undermeny for Utgifter" }),
+    );
+    expect(location.hash).toBe("#/month/contributions");
+    const expenseMenu = within(
+      document.getElementById("sidebar-subnav-expenses")!,
+    );
+    const recurring = expenseMenu.getByRole("button", {
+      name: "Faste utgifter",
+    });
+    expect(recurring.getAttribute("aria-current")).toBeNull();
+    fireEvent.click(recurring);
+    expect(location.hash).toBe("#/expenses/templates");
+    expect(recurring.getAttribute("aria-current")).toBe("page");
+    expect(
+      month
+        .getByRole("button", { name: "Innbetalinger" })
+        .getAttribute("aria-current"),
+    ).toBeNull();
+    fireEvent.click(sidebar.getByRole("button", { name: "Minimer meny" }));
+    expect(sidebar.queryByRole("button", { name: /undermeny for/ })).toBeNull();
+    fireEvent.click(sidebar.getByRole("button", { name: "Utvid meny" }));
+    expect(
+      sidebar.getByRole("button", { name: "Lukk undermeny for Utgifter" }),
+    ).toBeTruthy();
+    fireEvent.click(sidebar.getByRole("button", { name: "Måned" }));
+    expect(location.hash).toBe("#/month");
+  });
   it("places the desktop quick action outside the sidebar", () => {
     render(<App />);
     const trigger = screen.getByRole("button", { name: "Ny registrering" });
@@ -172,6 +259,75 @@ describe("frontend shell", () => {
         .getByRole("dialog", { name: "Ny registrering" })
         .classList.contains("dialog-quick"),
     ).toBe(true);
+  });
+  it("groups every illustrative loan installment into calendar years without changing amounts", () => {
+    const loan = { ...fixtures().loans[0]!, day: 25, months: 14 };
+    const groups = groupLoanSchedule(loan, "2026-12-20");
+    expect(groups.map(({ year, rows }) => [year, rows.length])).toEqual([
+      ["2026", 1],
+      ["2027", 12],
+      ["2028", 1],
+    ]);
+    expect(groups[0]!.rows[0]!.month).toBe("12");
+    expect(groups[1]!.rows.map((row) => row.month)).toEqual([
+      "01",
+      "02",
+      "03",
+      "04",
+      "05",
+      "06",
+      "07",
+      "08",
+      "09",
+      "10",
+      "11",
+      "12",
+    ]);
+    expect(
+      groups.flatMap(({ rows }) =>
+        rows.map(({ month, ...row }) => {
+          expect(month).toMatch(/^\d{2}$/);
+          return row;
+        }),
+      ),
+    ).toEqual(schedule(loan));
+    expect(groupLoanSchedule({ ...loan, day: 15 }, "2026-12-20")[0]!.year).toBe(
+      "2027",
+    );
+    expect(
+      groupLoanSchedule({ ...loan, day: 31 }, "2027-02-28")[0]!.rows[0]!.month,
+    ).toBe("02");
+    expect(groupLoanSchedule({ ...loan, balance: 0 }, "2026-12-20")).toEqual(
+      [],
+    );
+  });
+  it("shows a wide loan detail panel with expandable annual schedules", () => {
+    location.hash = "#/loans/loans";
+    render(<App />);
+    const loan = screen
+      .getByRole("heading", { name: "Boliglån" })
+      .closest(".card")! as HTMLElement;
+    fireEvent.click(within(loan).getByRole("button", { name: "Se detaljer" }));
+    const dialog = screen.getByRole("dialog", { name: "Boliglån" });
+    expect(dialog.classList.contains("dialog-wide")).toBe(true);
+    const years = dialog.querySelectorAll<HTMLDetailsElement>(
+      ".loan-schedule-year",
+    );
+    expect(years[0]!.open).toBe(true);
+    expect(years[1]!.open).toBe(false);
+    const first = within(years[0]!);
+    expect(first.getByText("12 måneder · 01–12")).toBeTruthy();
+    expect(first.getByRole("table", { name: "Terminplan 2027" })).toBeTruthy();
+    expect(first.getAllByRole("row")).toHaveLength(14);
+    expect(first.getByText("Termin 1")).toBeTruthy();
+    expect(first.getByText("Årssum")).toBeTruthy();
+    fireEvent.click(years[1]!.querySelector("summary")!);
+    expect(years[1]!.open).toBe(true);
+    expect(within(years[1]!).getByText("Termin 13")).toBeTruthy();
+    expect(dialog.querySelector(".table-scroll")).toBeNull();
+    expect(
+      within(dialog).getByRole("button", { name: "Rediger" }),
+    ).toBeTruthy();
   });
   it("displays full human dates in subscription and private loan rows", () => {
     location.hash = "#/expenses/subscriptions";
@@ -227,6 +383,7 @@ describe("frontend shell", () => {
     fireEvent.click(screen.getByRole("button", { name: "Ny utgift" }));
     const local = screen.getByRole("dialog", { name: "Ny utgift" });
     expect(local.classList.contains("dialog-full")).toBe(true);
+    expect(local.classList.contains("dialog-quick-flow")).toBe(false);
     const labels = within(local)
       .getAllByRole("textbox")
       .map((e) => e.getAttribute("type"));
@@ -244,6 +401,7 @@ describe("frontend shell", () => {
     );
     const global = screen.getByRole("dialog", { name: "Ny utgift" });
     expect(global.classList.contains("dialog-full")).toBe(true);
+    expect(global.classList.contains("dialog-quick-flow")).toBe(true);
     expect(
       within(global)
         .getAllByRole("textbox")
@@ -301,6 +459,10 @@ describe("frontend shell", () => {
       }),
     );
     const dialog = screen.getByRole("dialog", { name: "Velg utgift" });
+    expect(dialog.classList.contains("dialog-quick-flow")).toBe(true);
+    expect(dialog.parentElement?.classList.contains("overlay-quick-flow")).toBe(
+      true,
+    );
     const row = within(dialog).getByRole("button", { name: /Internett/ });
     expect(row.classList.contains("expense-preview")).toBe(true);
     expect(row.querySelectorAll(".artwork")).toHaveLength(1);
@@ -318,6 +480,7 @@ describe("frontend shell", () => {
     ).toBeNull();
     fireEvent.click(row);
     const form = screen.getByRole("dialog", { name: "Registrer betaling" });
+    expect(form.classList.contains("dialog-quick-flow")).toBe(true);
     expect(
       (
         within(form).getByRole("textbox", {
@@ -326,6 +489,10 @@ describe("frontend shell", () => {
       ).value,
     ).toBe("749");
     fireEvent.click(within(form).getByRole("button", { name: "Avbryt" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Varsler" }));
+    const notifications = screen.getByRole("dialog", { name: "Varsler" });
+    expect(notifications.classList.contains("dialog-quick-flow")).toBe(false);
   });
   it("uses the same compact expense row in notifications, including estimated amounts", () => {
     render(<App />);

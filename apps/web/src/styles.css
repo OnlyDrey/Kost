@@ -317,6 +317,44 @@ textarea {
   flex-direction: column;
   gap: 3px;
 }
+.nav-row {
+  display: flex;
+  align-items: stretch;
+  border-radius: 8px;
+  min-width: 0;
+}
+.nav-row.active {
+  background: var(--surface-muted);
+}
+.nav-row > .nav-item {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+  min-height: 42px;
+}
+.nav-row > .nav-item > svg {
+  flex: none;
+}
+.nav-chevron {
+  display: grid;
+  place-items: center;
+  flex: 0 0 40px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  border-radius: 8px;
+  padding: 0;
+}
+.nav-chevron:hover {
+  color: var(--text);
+  background: var(--line);
+}
+.nav-chevron[aria-expanded="true"] > svg {
+  transform: rotate(90deg);
+}
+.nav-chevron:focus-visible {
+  outline-offset: -3px;
+}
 .nav-item,
 .subnav button {
   display: flex;
@@ -333,6 +371,8 @@ textarea {
 }
 .nav-item span {
   flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .nav-item.active,
 .subnav button.active {
@@ -658,8 +698,12 @@ button.metric:hover {
   border: 0;
   border-bottom: 1px solid var(--line);
 }
-.plain-row span:first-child {
+.plain-row > .grow {
   flex: 1;
+  min-width: 0;
+}
+.plain-row > .artwork-item {
+  flex: none;
 }
 .plain-row:hover {
   color: var(--accent-ink);
@@ -2195,10 +2239,6 @@ th {
   margin-top: 14px;
   font-size: 12px;
 }
-.history-card {
-  max-width: 900px;
-  width: 100%;
-}
 .history-row {
   padding: 0;
 }
@@ -2607,5 +2647,226 @@ th {
   .settlement-grid .finance-list-row > .btn {
     grid-area: action;
     justify-self: end;
+  }
+}
+
+/* Shared theme scrollbar tokens, including internal scroll regions. */
+:root {
+  --scrollbar-thumb: color-mix(in srgb, var(--muted) 65%, var(--accent));
+  --scrollbar-track: var(--surface-muted);
+}
+* {
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  scrollbar-width: thin;
+}
+@supports not (scrollbar-color: auto) {
+  ::-webkit-scrollbar {
+    width: 9px;
+    height: 9px;
+  }
+  ::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border: 2px solid var(--scrollbar-track);
+    border-radius: 8px;
+  }
+}
+@media (forced-colors: active) {
+  * {
+    scrollbar-color: auto;
+  }
+}
+
+/* A full-height detail panel with only its body scrolling. */
+.dialog-wide {
+  width: min(100%, 780px);
+}
+.loan-schedule {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.loan-schedule-intro {
+  display: grid;
+  gap: 5px;
+  margin-bottom: 4px;
+}
+.loan-schedule-intro h2 {
+  font-size: 26px;
+}
+.loan-schedule-year {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.loan-schedule-year > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px;
+  min-height: 58px;
+  cursor: pointer;
+  list-style: none;
+}
+.loan-schedule-year > summary::-webkit-details-marker {
+  display: none;
+}
+.loan-schedule-year > summary > svg {
+  flex: none;
+  color: var(--muted);
+}
+.loan-schedule-year[open] > summary {
+  border-bottom: 1px solid var(--line);
+}
+.loan-schedule-year[open] .history-chevron {
+  transform: rotate(180deg);
+}
+.schedule-year-balance {
+  text-align: right;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.schedule-year-balance strong {
+  font-variant-numeric: tabular-nums;
+}
+.schedule-table {
+  table-layout: fixed;
+  white-space: normal;
+}
+.schedule-table th,
+.schedule-table td {
+  padding: 10px 8px;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.schedule-table th {
+  position: static;
+}
+.schedule-table th:first-child,
+.schedule-table td:first-child {
+  text-align: left;
+  width: 15%;
+}
+.schedule-table th:last-child,
+.schedule-table td:last-child {
+  width: 23%;
+}
+.schedule-table tfoot {
+  background: var(--surface-muted);
+}
+.schedule-table tfoot th,
+.schedule-table tfoot td {
+  border-bottom: 0;
+}
+.schedule-mobile-label {
+  display: none;
+}
+@media (max-width: 760px) {
+  .dialog-wide {
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+  }
+  .dialog-wide > header {
+    padding-top: calc(12px + env(safe-area-inset-top));
+  }
+  .dialog-wide > .dialog-body {
+    flex: 1;
+  }
+  .schedule-table,
+  .schedule-table tbody,
+  .schedule-table tfoot {
+    display: block;
+  }
+  .schedule-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .schedule-table tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 12px;
+    border-bottom: 1px solid var(--line);
+    padding: 10px 12px;
+  }
+  .schedule-table th,
+  .schedule-table td {
+    border: 0;
+    padding: 0;
+    text-align: left;
+  }
+  .schedule-table th:first-child,
+  .schedule-table td:first-child,
+  .schedule-table th:last-child,
+  .schedule-table td:last-child {
+    width: auto;
+  }
+  .schedule-table td:last-child {
+    grid-column: 2;
+    grid-row: 1;
+    text-align: right;
+  }
+  .schedule-table tfoot tr {
+    border: 0;
+  }
+  .schedule-mobile-label {
+    display: block;
+    color: var(--muted);
+    font-size: 11px;
+  }
+  .schedule-year-balance small {
+    font-size: 11px;
+  }
+}
+@media (max-width: 400px) {
+  .loan-schedule-year > summary {
+    display: grid;
+    grid-template-columns: 20px minmax(0, 1fr) 18px;
+    gap: 8px;
+  }
+  .loan-schedule-year > summary > .history-chevron {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .schedule-year-balance {
+    grid-column: 2 / -1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    text-align: left;
+  }
+}
+
+/* Keep every step of desktop quick registration anchored above the FAB. */
+@media (min-width: 761px) {
+  .overlay-quick-flow {
+    align-items: flex-end;
+    justify-content: flex-end;
+    padding: 24px 24px 86px;
+    background: transparent;
+    backdrop-filter: none;
+  }
+  .dialog-quick-flow {
+    width: min(100%, 480px);
+    max-height: calc(100dvh - 110px);
+    height: auto;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+  }
+  .dialog-quick-flow.dialog-form {
+    width: min(100%, 560px);
+  }
+  .dialog-quick-flow > header {
+    padding: 12px 16px;
+  }
+  .dialog-quick-flow:not(.dialog-form) > .dialog-body {
+    padding: 12px 16px;
   }
 }
