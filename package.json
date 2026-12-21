@@ -27,7 +27,8 @@
     "api:db:migrate": "pnpm --filter @kost/api db:migrate",
     "api:db:seed": "pnpm --filter @kost/api db:seed",
     "api:backup": "pnpm --filter @kost/api cli:backup",
-    "api:restore": "pnpm --filter @kost/api cli:restore"
+    "api:restore": "pnpm --filter @kost/api cli:restore",
+    "kost:setup-code": "pnpm --filter @kost/api cli:setup-code"
   },
   "devDependencies": {
     "@eslint/js": "9.39.1",

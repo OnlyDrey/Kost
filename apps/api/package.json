@@ -17,6 +17,8 @@
     "db:migrate": "prisma migrate deploy",
     "db:migrate:dev": "prisma migrate dev",
     "db:seed": "tsx prisma/seed.ts",
+    "cli:kost": "node dist/cli/kost.js",
+    "cli:setup-code": "node dist/cli/kost.js setup-code",
     "cli:recover-admin": "tsx src/cli/recover-admin.ts",
     "cli:backup": "tsx src/cli/backup.ts",
     "cli:restore": "tsx src/cli/restore.ts",

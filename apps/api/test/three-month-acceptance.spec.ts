@@ -32,6 +32,7 @@ describe("3-Month Financial Acceptance, Bootstrap Security & Restart Persistence
 
   it("enforces bootstrap token, executes a 3-month reconciled household scenario, persists across restart, and isolates private data", async () => {
     ctx = await createTestApp({
+      setupMode: "bootstrap",
       setupBootstrapToken: "integration-bootstrap-secret-42",
     });
     const { tempDir, dbPath } = ctx;

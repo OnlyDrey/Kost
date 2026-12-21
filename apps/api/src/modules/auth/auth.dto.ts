@@ -8,9 +8,18 @@ import {
   IsString,
   Matches,
   Max,
+  MaxLength,
   Min,
   MinLength,
 } from "class-validator";
+
+export class ActivateSetupDto {
+  @ApiProperty({ example: "482 916", description: "Six-digit one-time activation code" })
+  @IsString()
+  @MinLength(6)
+  @MaxLength(16)
+  code!: string;
+}
 
 export class SetupInitializeDto {
   @ApiProperty({ example: "Solberg Household" })

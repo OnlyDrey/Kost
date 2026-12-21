@@ -62,11 +62,22 @@ async function main(): Promise<void> {
     if (res[0]?.integrity_check !== "ok") {
       throw new Error("Restored DB failed PRAGMA integrity_check");
     }
+    const restoreNow = new Date();
     await prisma.session.updateMany({
       where: { revokedAt: null },
-      data: { revokedAt: new Date() },
+      data: { revokedAt: restoreNow },
     });
-    process.stdout.write(`Restore succeeded and verified (integrity=ok). All existing sessions revoked.\n`);
+    await prisma.setupActivationCode.updateMany({
+      where: { consumedAt: null, invalidatedAt: null },
+      data: { invalidatedAt: restoreNow },
+    });
+    await prisma.setupSession.updateMany({
+      where: { revokedAt: null },
+      data: { revokedAt: restoreNow },
+    });
+    process.stdout.write(
+      `Restore succeeded and verified (integrity=ok). All existing sessions and setup credentials revoked.\n`,
+    );
   } catch (err) {
     if (existsSync(safetyPath)) {
       copyFileSync(safetyPath, dbPath);

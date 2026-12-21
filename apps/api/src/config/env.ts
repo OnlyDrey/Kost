@@ -21,6 +21,7 @@ const envSchema = z.object({
     .string()
     .regex(/^[0-9a-fA-F]{64}$/, "APP_ENCRYPTION_KEY must be a 64-char hex string (32 bytes)")
     .default("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"),
+  KOST_SETUP_MODE: z.enum(["interactive", "bootstrap"]).default("interactive"),
   SETUP_BOOTSTRAP_TOKEN: z.string().optional().default(""),
   STATIC_WEB_DIR: z.string().optional().default(""),
   CORS_ORIGINS: z.string().default("http://localhost:5173,https://kost.akio.no"),
@@ -87,6 +88,14 @@ export function loadEnv(raw?: Record<string, string | undefined>): AppEnv {
   if (parsed.NODE_ENV === "production" && parsed.APP_ENCRYPTION_KEY === DEV_DEFAULT_KEY) {
     throw new Error(
       "Refusing to start in production with the default development APP_ENCRYPTION_KEY.",
+    );
+  }
+  if (
+    parsed.KOST_SETUP_MODE === "bootstrap" &&
+    parsed.SETUP_BOOTSTRAP_TOKEN.trim().length < 16
+  ) {
+    throw new Error(
+      "KOST_SETUP_MODE=bootstrap requires SETUP_BOOTSTRAP_TOKEN to be explicitly set (minimum 16 characters).",
     );
   }
   return parsed;

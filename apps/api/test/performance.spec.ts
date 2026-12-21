@@ -3,7 +3,7 @@ import request from "supertest";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { computeAllocation } from "../src/domain/allocation";
 import { addMonthsToPeriod } from "../src/domain/dates";
-import { createTestApp, type TestContext } from "./test-app";
+import { createTestApp, issueTestSetupHeaders, type TestContext } from "./test-app";
 
 function percentile(values: number[], p: number): number {
   const sorted = [...values].sort((a, b) => a - b);
@@ -24,8 +24,10 @@ describe("QA-08 Performance, 36-Month Multi-Year History, Concurrency & Stabilit
     ctx = await createTestApp();
     bootMs = Math.round(performance.now() - startBoot);
 
+    const setupHeaders = await issueTestSetupHeaders(ctx);
     const init = await request(ctx.app.getHttpServer())
       .post("/api/v1/setup/initialize")
+      .set(setupHeaders)
       .send({
         householdName: "Perf Benchmark Household",
         adminDisplayName: "Emma Perf",

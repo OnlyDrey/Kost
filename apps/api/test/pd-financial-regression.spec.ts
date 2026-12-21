@@ -1,6 +1,6 @@
 import request from "supertest";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { createTestApp, type TestContext } from "./test-app";
+import { createTestApp, issueTestSetupHeaders, type TestContext } from "./test-app";
 
 describe("Approved Product Decisions Financial Regression (PD-01..PD-04, PD-06, PD-08..PD-11, PD-13)", () => {
   let ctx: TestContext;
@@ -16,8 +16,10 @@ describe("Approved Product Decisions Financial Regression (PD-01..PD-04, PD-06, 
   beforeAll(async () => {
     ctx = await createTestApp();
 
+    const setupHeaders = await issueTestSetupHeaders(ctx);
     const init = await request(ctx.app.getHttpServer())
       .post("/api/v1/setup/initialize")
+      .set(setupHeaders)
       .send({
         householdName: "PD Verification Household",
         adminDisplayName: "Emma Owner",

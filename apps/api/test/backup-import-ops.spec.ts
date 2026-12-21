@@ -4,7 +4,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { AppModule } from "../src/app.module";
 import { configureApp } from "../src/app.factory";
 import { loadEnv, resetEnvCache } from "../src/config/env";
-import { createTestApp, type TestContext } from "./test-app";
+import { createTestApp, issueTestSetupHeaders, type TestContext } from "./test-app";
 
 describe("WP-12 Data Import/Export, Consistent Encrypted Backup/Restore & Restart Persistence", () => {
   let ctx: TestContext;
@@ -12,8 +12,10 @@ describe("WP-12 Data Import/Export, Consistent Encrypted Backup/Restore & Restar
 
   beforeAll(async () => {
     ctx = await createTestApp();
+    const setupHeaders = await issueTestSetupHeaders(ctx);
     const init = await request(ctx.app.getHttpServer())
       .post("/api/v1/setup/initialize")
+      .set(setupHeaders)
       .send({
         householdName: "Backup Test Household",
         adminDisplayName: "Admin User",

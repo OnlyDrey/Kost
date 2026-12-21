@@ -21,6 +21,9 @@ services:
       UPLOAD_DIR: "/data/uploads"
       STATIC_WEB_DIR: "/app/public"
       APP_ENCRYPTION_KEY: "${APP_ENCRYPTION_KEY:?Set 64-hex-char APP_ENCRYPTION_KEY before starting}"
+      # Setup mode: "interactive" (default: run `docker compose exec kost kost setup-code`)
+      # or "bootstrap" (advanced unattended automation; requires SETUP_BOOTSTRAP_TOKEN).
+      KOST_SETUP_MODE: "${KOST_SETUP_MODE:-interactive}"
       SETUP_BOOTSTRAP_TOKEN: "${SETUP_BOOTSTRAP_TOKEN:-}"
       CORS_ORIGINS: "${CORS_ORIGINS:-https://kost.akio.no}"
       COOKIE_SECURE: "${COOKIE_SECURE:-true}"

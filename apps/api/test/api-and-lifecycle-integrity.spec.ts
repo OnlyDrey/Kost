@@ -5,7 +5,7 @@ import { join, resolve } from "path";
 import { PrismaClient } from "@prisma/client";
 import request from "supertest";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { createTestApp, type TestContext } from "./test-app";
+import { createTestApp, issueTestSetupHeaders, type TestContext } from "./test-app";
 
 describe("QA-03 & QA-05 Complete API Matrix, Concurrency, Rollback & Migration Integrity", () => {
   let ctx: TestContext;
@@ -20,8 +20,10 @@ describe("QA-03 & QA-05 Complete API Matrix, Concurrency, Rollback & Migration I
   beforeAll(async () => {
     ctx = await createTestApp();
 
+    const setupHeaders = await issueTestSetupHeaders(ctx);
     const init = await request(ctx.app.getHttpServer())
       .post("/api/v1/setup/initialize")
+      .set(setupHeaders)
       .send({
         householdName: "Matrix & Lifecycle Household",
         adminDisplayName: "Emma Matrix",

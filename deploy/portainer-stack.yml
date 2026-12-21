@@ -22,8 +22,10 @@ services:
       STATIC_WEB_DIR: "/app/public"
       # REQUIRED: 64-char hex key (generate via `openssl rand -hex 32`)
       APP_ENCRYPTION_KEY: "${APP_ENCRYPTION_KEY}"
-      # RECOMMENDED until first-run setup is completed:
-      SETUP_BOOTSTRAP_TOKEN: "${SETUP_BOOTSTRAP_TOKEN}"
+      # Default interactive activation: open the container console and run `kost setup-code`.
+      # Set KOST_SETUP_MODE=bootstrap + SETUP_BOOTSTRAP_TOKEN only for automated unattended setup.
+      KOST_SETUP_MODE: "${KOST_SETUP_MODE:-interactive}"
+      SETUP_BOOTSTRAP_TOKEN: "${SETUP_BOOTSTRAP_TOKEN:-}"
       CORS_ORIGINS: "${CORS_ORIGINS:-https://kost.akio.no}"
       COOKIE_SECURE: "true"
       COOKIE_SAME_SITE: "lax"

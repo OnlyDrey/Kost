@@ -4,9 +4,11 @@ import { tmpdir } from "os";
 import { join, resolve } from "path";
 import { INestApplication } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
+import request from "supertest";
 import { AppModule } from "../src/app.module";
 import { configureApp } from "../src/app.factory";
 import { loadEnv, resetEnvCache } from "../src/config/env";
+import { ActivationService } from "../src/modules/auth/activation.service";
 import { PrismaService } from "../src/prisma/prisma.service";
 
 export interface TestContext {
@@ -43,7 +45,9 @@ export function createTestDatabase(): { tempDir: string; dbPath: string; dbUrl: 
 }
 
 export async function createTestApp(opts?: {
+  setupMode?: "interactive" | "bootstrap";
   setupBootstrapToken?: string;
+  trustProxy?: boolean;
 }): Promise<TestContext> {
   const { tempDir, dbPath, dbUrl } = createTestDatabase();
 
@@ -55,7 +59,8 @@ export async function createTestApp(opts?: {
   process.env["UPLOAD_DIR"] = join(tempDir, "uploads");
   process.env["SCHEDULER_ENABLED"] = "false";
   process.env["COOKIE_SECURE"] = "false";
-  process.env["TRUST_PROXY"] = "false";
+  process.env["TRUST_PROXY"] = opts?.trustProxy ? "true" : "false";
+  process.env["KOST_SETUP_MODE"] = opts?.setupMode ?? "interactive";
   process.env["SETUP_BOOTSTRAP_TOKEN"] = opts?.setupBootstrapToken ?? "";
   process.env["APP_ENCRYPTION_KEY"] =
     "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2";
@@ -91,7 +96,7 @@ export async function createTestApp(opts?: {
 export async function createTestAppOnExistingDb(
   tempDir: string,
   dbPath: string,
-  opts?: { setupBootstrapToken?: string },
+  opts?: { setupMode?: "interactive" | "bootstrap"; setupBootstrapToken?: string },
 ): Promise<TestContext> {
   const dbUrl = `file:${dbPath.replace(/\\/g, "/")}`;
   process.env["NODE_ENV"] = "test";
@@ -102,6 +107,7 @@ export async function createTestAppOnExistingDb(
   process.env["SCHEDULER_ENABLED"] = "false";
   process.env["COOKIE_SECURE"] = "false";
   process.env["TRUST_PROXY"] = "false";
+  process.env["KOST_SETUP_MODE"] = opts?.setupMode ?? "interactive";
   process.env["SETUP_BOOTSTRAP_TOKEN"] = opts?.setupBootstrapToken ?? "";
   process.env["APP_ENCRYPTION_KEY"] =
     "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2";
@@ -130,5 +136,31 @@ export async function createTestAppOnExistingDb(
         // Ignore transient Windows file handle release timing in tmpdir
       }
     },
+  };
+}
+
+/**
+ * Generates a real 6-digit activation code via ActivationService and exchanges it through
+ * POST /api/v1/setup/activate, returning the Cookie + X-CSRF-Token headers required for
+ * POST /api/v1/setup/initialize in default interactive mode.
+ */
+export async function issueTestSetupHeaders(
+  ctx: TestContext,
+): Promise<Record<string, string>> {
+  const activation = ctx.app.get(ActivationService);
+  const generated = await activation.generateCode();
+  const res = await request(ctx.app.getHttpServer())
+    .post("/api/v1/setup/activate")
+    .send({ code: generated.rawCode })
+    .expect(200);
+  const rawCookies = res.headers["set-cookie"];
+  const cookies = Array.isArray(rawCookies)
+    ? rawCookies.map((c: string) => c.split(";")[0]!).join("; ")
+    : typeof rawCookies === "string"
+      ? rawCookies.split(";")[0]!
+      : "";
+  return {
+    Cookie: cookies,
+    "X-CSRF-Token": String(res.body.csrfToken ?? ""),
   };
 }

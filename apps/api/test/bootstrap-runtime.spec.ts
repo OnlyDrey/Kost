@@ -98,7 +98,8 @@ describe("Real compiled application bootstrap regression (dist/main.js)", () => 
         `BACKUP_DIR="${join(tempDir, "backups").replace(/\\/g, "/")}"`,
         `UPLOAD_DIR="${join(tempDir, "uploads").replace(/\\/g, "/")}"`,
         'APP_ENCRYPTION_KEY="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"',
-        'SETUP_BOOTSTRAP_TOKEN="bootstrap-regression-secret-99"',
+        // Legacy token present WITHOUT KOST_SETUP_MODE=bootstrap -> MUST stay interactive!
+        'SETUP_BOOTSTRAP_TOKEN="legacy-ignored-bootstrap-token-99"',
         "TRUST_PROXY=true",
         "SCHEDULER_ENABLED=false",
       ].join("\r\n") +
@@ -155,16 +156,23 @@ describe("Real compiled application bootstrap regression (dist/main.js)", () => 
     const setupStatusRes = await fetch(`${base}/setup/status`);
     const setupStatusJson = (await setupStatusRes.json()) as {
       initialized: boolean;
+      setupMode: string;
+      state: string;
       bootstrapTokenRequired: boolean;
     };
     expect(setupStatusRes.status).toBe(200);
     expect(setupStatusJson.initialized).toBe(false);
-    expect(setupStatusJson.bootstrapTokenRequired).toBe(true);
+    expect(setupStatusJson.setupMode).toBe("interactive");
+    expect(setupStatusJson.state).toBe("ACTIVATION_REQUIRED");
+    expect(setupStatusJson.bootstrapTokenRequired).toBe(false);
 
-    // Bootstrap token enforcement works on real compiled server
+    // Interactive mode rejects anonymous / legacy bootstrap-token setup initialization
     const badInitRes = await fetch(`${base}/setup/initialize`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "X-Setup-Token": "legacy-ignored-bootstrap-token-99",
+      },
       body: JSON.stringify({
         householdName: "Test",
         adminDisplayName: "Admin",
@@ -174,7 +182,32 @@ describe("Real compiled application bootstrap regression (dist/main.js)", () => 
     });
     expect(badInitRes.status).toBe(403);
     const badInitJson = (await badInitRes.json()) as { code: string };
-    expect(badInitJson.code).toBe("SETUP_TOKEN_INVALID");
+    expect(badInitJson.code).toBe("SETUP_ACTIVATION_REQUIRED");
+
+    // Generate a real activation code via the compiled shared `kost setup-code` CLI
+    const cliOut = execFileSync(
+      process.execPath,
+      [join(API_DIR, "dist/cli/kost.js"), "setup-code"],
+      {
+        cwd: tempDir,
+        env: cleanEnv,
+        encoding: "utf8",
+      },
+    );
+    const codeMatch = cliOut.match(/Activation code:\s*(\d{3}\s\d{3})/);
+    expect(codeMatch).toBeTruthy();
+    const formattedCode = codeMatch![1]!;
+
+    // Verify activation code against running compiled backend -> issues restricted setup session
+    const actRes = await fetch(`${base}/setup/activate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: formattedCode }),
+    });
+    expect(actRes.status).toBe(200);
+    const actJson = (await actRes.json()) as { activated: boolean; state: string };
+    expect(actJson.activated).toBe(true);
+    expect(actJson.state).toBe("ACTIVATION_VERIFIED");
 
     // Protected route returns 401 UNAUTHENTICATED (not 500 from broken DI metadata)
     const meRes = await fetch(`${base}/auth/me`);
@@ -182,7 +215,8 @@ describe("Real compiled application bootstrap regression (dist/main.js)", () => 
     const meJson = (await meRes.json()) as { code: string };
     expect(meJson.code).toBe("UNAUTHENTICATED");
 
-    // Verify no unhandled 500 exceptions were logged during healthy requests
+    // Verify startup logs NEVER contain the plaintext activation code
+    expect(stdoutChunks.join("")).not.toContain(formattedCode.replace(/\s+/g, ""));
     expect(stderrChunks.join("")).not.toContain("Cannot read properties of undefined");
   }, 60000);
 

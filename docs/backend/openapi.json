@@ -70,7 +70,32 @@
             "description": ""
           }
         },
-        "summary": "Check whether first-time application setup has been completed",
+        "summary": "Check installation setup status, active setup mode, and activation state",
+        "tags": [
+          "setup"
+        ]
+      }
+    },
+    "/api/v1/setup/activate": {
+      "post": {
+        "operationId": "SetupController_activate",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ActivateSetupDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Verify a one-time six-digit activation code and issue a restricted setup session",
         "tags": [
           "setup"
         ]
@@ -80,6 +105,16 @@
       "post": {
         "operationId": "SetupController_initialize",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetupInitializeDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -95,6 +130,16 @@
       "post": {
         "operationId": "AuthController_login",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": ""
@@ -155,6 +200,16 @@
       "post": {
         "operationId": "AuthController_reauthenticate",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReauthenticateDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": ""
@@ -170,6 +225,16 @@
       "post": {
         "operationId": "AuthController_changePassword",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangePasswordDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": ""
@@ -185,6 +250,16 @@
       "post": {
         "operationId": "AuthController_issuePasswordReset",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssuePasswordResetDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -200,6 +275,16 @@
       "post": {
         "operationId": "AuthController_confirmPasswordReset",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmPasswordResetDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": ""
@@ -230,6 +315,16 @@
       "post": {
         "operationId": "AuthController_enableTotp",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyTotpDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": ""
@@ -245,6 +340,16 @@
       "post": {
         "operationId": "AuthController_disableTotp",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DisableTotpDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": ""
@@ -273,6 +378,16 @@
       "patch": {
         "operationId": "AuthController_updateSecurityPolicy",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAuthSecurityPolicyDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": ""
@@ -317,7 +432,16 @@
     "/api/v1/sessions/{id}": {
       "delete": {
         "operationId": "AuthController_revokeSession",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -346,6 +470,16 @@
       "post": {
         "operationId": "AuthController_createInvitation",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateInvitationDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -360,7 +494,16 @@
     "/api/v1/invitations/{id}/revoke": {
       "post": {
         "operationId": "AuthController_revokeInvitation",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -376,6 +519,16 @@
       "post": {
         "operationId": "AuthController_acceptInvitation",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcceptInvitationDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -404,6 +557,16 @@
       "patch": {
         "operationId": "HouseholdController_updateHousehold",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateHouseholdDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": ""
@@ -432,6 +595,16 @@
       "patch": {
         "operationId": "HouseholdController_updateSettings",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateHouseholdSettingsDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": ""
@@ -460,6 +633,16 @@
       "patch": {
         "operationId": "HouseholdController_updatePreferences",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePreferencesDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": ""
@@ -475,6 +658,16 @@
       "patch": {
         "operationId": "HouseholdController_updateProfile",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateProfileDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": ""
@@ -503,6 +696,16 @@
       "post": {
         "operationId": "HouseholdController_createParticipant",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateParticipantDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -517,7 +720,26 @@
     "/api/v1/participants/{id}": {
       "patch": {
         "operationId": "HouseholdController_updateParticipant",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateParticipantDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": ""
@@ -530,7 +752,16 @@
       },
       "delete": {
         "operationId": "HouseholdController_deleteParticipant",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -545,7 +776,16 @@
     "/api/v1/participants/{id}/archive": {
       "post": {
         "operationId": "HouseholdController_archiveParticipant",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -574,6 +814,16 @@
       "post": {
         "operationId": "HouseholdController_createUser",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminCreateUserDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -588,7 +838,26 @@
     "/api/v1/users/{id}/status": {
       "patch": {
         "operationId": "HouseholdController_updateUserStatus",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateUserStatusDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": ""
@@ -603,7 +872,26 @@
     "/api/v1/users/{id}/roles": {
       "put": {
         "operationId": "HouseholdController_assignRoles",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssignUserRolesDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": ""
@@ -632,6 +920,16 @@
       "post": {
         "operationId": "HouseholdController_createGroup",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateGroupDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -646,7 +944,16 @@
     "/api/v1/groups/{id}": {
       "get": {
         "operationId": "HouseholdController_getGroup",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -659,7 +966,26 @@
       },
       "patch": {
         "operationId": "HouseholdController_updateGroup",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateGroupDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": ""
@@ -674,7 +1000,26 @@
     "/api/v1/groups/{id}/members": {
       "post": {
         "operationId": "HouseholdController_upsertGroupMember",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertGroupMemberDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -703,6 +1048,16 @@
       "post": {
         "operationId": "HouseholdController_createRole",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRoleDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -717,7 +1072,16 @@
     "/api/v1/access/grants": {
       "get": {
         "operationId": "HouseholdController_listAccessGrants",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "userId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -731,6 +1095,16 @@
       "post": {
         "operationId": "HouseholdController_createAccessGrant",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAccessGrantDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -745,7 +1119,16 @@
     "/api/v1/access/grants/{id}": {
       "delete": {
         "operationId": "HouseholdController_revokeAccessGrant",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -774,6 +1157,16 @@
       "post": {
         "operationId": "HouseholdController_createAccessRequest",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAccessRequestDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -788,7 +1181,26 @@
     "/api/v1/access/requests/{id}/review": {
       "post": {
         "operationId": "HouseholdController_reviewAccessRequest",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewAccessRequestDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": ""
@@ -803,7 +1215,16 @@
     "/api/v1/access/effective": {
       "get": {
         "operationId": "HouseholdController_getEffectivePermissions",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "userId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -832,6 +1253,16 @@
       "post": {
         "operationId": "HouseholdController_grantTempAdmin",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrantTemporaryAdminAccessDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -846,7 +1277,16 @@
     "/api/v1/access/temporary-admin/{id}": {
       "delete": {
         "operationId": "HouseholdController_revokeTempAdmin",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -861,7 +1301,26 @@
     "/api/v1/access/temporary-admin/{id}/review-write": {
       "post": {
         "operationId": "HouseholdController_reviewTempAdminWrite",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewTempAdminWriteDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": ""
@@ -890,6 +1349,16 @@
       "post": {
         "operationId": "HouseholdController_createPrivateShare",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePrivateShareDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -904,7 +1373,16 @@
     "/api/v1/access/private-shares/{id}": {
       "delete": {
         "operationId": "HouseholdController_revokePrivateShare",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -919,7 +1397,16 @@
     "/api/v1/registers/{type}": {
       "get": {
         "operationId": "RegistersController_list",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "type",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -932,7 +1419,26 @@
       },
       "post": {
         "operationId": "RegistersController_create",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "type",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRegisterItemDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -947,7 +1453,34 @@
     "/api/v1/registers/{type}/{id}": {
       "patch": {
         "operationId": "RegistersController_update",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "type",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateRegisterItemDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": ""
@@ -962,7 +1495,34 @@
     "/api/v1/registers/{type}/{id}/artwork": {
       "post": {
         "operationId": "RegistersController_uploadArtwork",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "type",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadRegisterArtworkDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -977,7 +1537,16 @@
     "/api/v1/salaries/me": {
       "get": {
         "operationId": "SalariesController_getOwn",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "asOf",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -992,7 +1561,24 @@
     "/api/v1/salaries/{participantId}": {
       "get": {
         "operationId": "SalariesController_getByParticipant",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "participantId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "asOf",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -1007,7 +1593,26 @@
     "/api/v1/salaries/{participantId}/profile": {
       "patch": {
         "operationId": "SalariesController_upsertProfile",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "participantId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertSalaryProfileDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": ""
@@ -1022,7 +1627,26 @@
     "/api/v1/salaries/{participantId}/versions": {
       "post": {
         "operationId": "SalariesController_addVersion",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "participantId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSalaryVersionDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -1037,7 +1661,26 @@
     "/api/v1/salaries/{participantId}/actuals": {
       "post": {
         "operationId": "SalariesController_upsertActual",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "participantId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertSalaryActualDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -1052,7 +1695,26 @@
     "/api/v1/salaries/{participantId}/confirm-basis": {
       "post": {
         "operationId": "SalariesController_confirmExpiredBasis",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "participantId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmExpiredSalaryBasisDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -1081,6 +1743,16 @@
       "post": {
         "operationId": "AllocationRulesController_create",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAllocationRuleDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -1095,7 +1767,26 @@
     "/api/v1/allocation-rules/{id}/versions": {
       "post": {
         "operationId": "AllocationRulesController_addVersion",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAllocationRuleVersionDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -1111,6 +1802,16 @@
       "post": {
         "operationId": "AllocationRulesController_preview",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewAllocationDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": ""
@@ -1139,6 +1840,16 @@
       "post": {
         "operationId": "ExpensesController_createExpense",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateExpenseDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -1153,7 +1864,16 @@
     "/api/v1/expenses/{id}": {
       "get": {
         "operationId": "ExpensesController_getExpense",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -1166,7 +1886,26 @@
       },
       "patch": {
         "operationId": "ExpensesController_updateExpense",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateExpenseDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": ""
@@ -1181,7 +1920,26 @@
     "/api/v1/expenses/{id}/cancel": {
       "post": {
         "operationId": "ExpensesController_cancelExpense",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CancelExpenseDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": ""
@@ -1196,7 +1954,26 @@
     "/api/v1/expenses/{id}/duplicate": {
       "post": {
         "operationId": "ExpensesController_duplicateExpense",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DuplicateExpenseDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -1211,7 +1988,16 @@
     "/api/v1/expenses/{id}/create-template": {
       "post": {
         "operationId": "ExpensesController_createTemplateFromExpense",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "201": {
             "description": ""
@@ -1227,6 +2013,16 @@
       "post": {
         "operationId": "ExpensesController_bulkAction",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkExpenseActionDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": ""
@@ -1255,6 +2051,16 @@
       "post": {
         "operationId": "ExpensesController_createTemplate",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTemplateDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -1269,7 +2075,26 @@
     "/api/v1/recurring-templates/{id}": {
       "patch": {
         "operationId": "ExpensesController_updateTemplate",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateTemplateDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": ""
@@ -1284,7 +2109,16 @@
     "/api/v1/recurring-templates/{id}/pause": {
       "post": {
         "operationId": "ExpensesController_pauseTemplate",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -1299,7 +2133,16 @@
     "/api/v1/recurring-templates/{id}/resume": {
       "post": {
         "operationId": "ExpensesController_resumeTemplate",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -1314,7 +2157,16 @@
     "/api/v1/recurring-templates/{id}/stop": {
       "post": {
         "operationId": "ExpensesController_stopTemplate",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -1343,6 +2195,16 @@
       "post": {
         "operationId": "ExpensesController_createSubscription",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSubscriptionDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -1357,7 +2219,26 @@
     "/api/v1/subscriptions/{id}": {
       "patch": {
         "operationId": "ExpensesController_updateSubscription",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSubscriptionDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": ""
@@ -1372,7 +2253,26 @@
     "/api/v1/subscriptions/{id}/price-versions": {
       "post": {
         "operationId": "ExpensesController_addSubscriptionPrice",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddSubscriptionPriceVersionDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -1387,7 +2287,16 @@
     "/api/v1/subscriptions/{id}/cancel": {
       "post": {
         "operationId": "ExpensesController_cancelSubscription",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -1416,6 +2325,16 @@
       "post": {
         "operationId": "LoansController_createLoan",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateLoanDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -1430,7 +2349,16 @@
     "/api/v1/loans/{id}": {
       "get": {
         "operationId": "LoansController_getLoan",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -1445,7 +2373,26 @@
     "/api/v1/loans/{id}/rate-change": {
       "post": {
         "operationId": "LoansController_rateChange",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoanRateChangeDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": ""
@@ -1460,7 +2407,26 @@
     "/api/v1/loans/{id}/deferral": {
       "post": {
         "operationId": "LoansController_deferral",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoanDeferralDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": ""
@@ -1475,7 +2441,26 @@
     "/api/v1/loans/{id}/extra-repayment": {
       "post": {
         "operationId": "LoansController_extraRepayment",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoanExtraRepaymentDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -1490,7 +2475,26 @@
     "/api/v1/loans/{id}/reconcile": {
       "post": {
         "operationId": "LoansController_reconcile",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoanReconcileDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": ""
@@ -1505,7 +2509,26 @@
     "/api/v1/loans/{id}/close": {
       "post": {
         "operationId": "LoansController_closeLoan",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CloseLoanDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": ""
@@ -1521,6 +2544,16 @@
       "post": {
         "operationId": "LoansController_previewRefinance",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefinancePreviewDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": ""
@@ -1536,6 +2569,16 @@
       "post": {
         "operationId": "LoansController_executeRefinance",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExecuteRefinanceDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -1564,6 +2607,16 @@
       "post": {
         "operationId": "LoansController_createCreditCard",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCreditCardDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -1578,7 +2631,26 @@
     "/api/v1/credit-cards/{id}/invoices": {
       "post": {
         "operationId": "LoansController_createCardInvoice",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCreditCardInvoiceDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -1593,7 +2665,26 @@
     "/api/v1/credit-cards/{id}/debt-repayments": {
       "post": {
         "operationId": "LoansController_repayCardDebt",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreditCardDebtRepaymentDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": ""
@@ -1608,7 +2699,16 @@
     "/api/v1/private-loans": {
       "get": {
         "operationId": "LoansController_listPrivateLoans",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "direction",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -1622,6 +2722,16 @@
       "post": {
         "operationId": "LoansController_createPrivateLoan",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePrivateLoanDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -1636,7 +2746,26 @@
     "/api/v1/private-loans/{id}/repayments": {
       "post": {
         "operationId": "LoansController_repayPrivateLoan",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrivateLoanRepaymentDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -1651,7 +2780,34 @@
     "/api/v1/expenses/{id}/payments": {
       "post": {
         "operationId": "PaymentsController_recordPayment",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateExpensePaymentDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -1666,7 +2822,34 @@
     "/api/v1/expenses/{id}/payments/{paymentId}/reverse": {
       "post": {
         "operationId": "PaymentsController_reversePayment",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "paymentId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReversePaymentDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": ""
@@ -1694,7 +2877,26 @@
       },
       "post": {
         "operationId": "PaymentsController_createContribution",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateContributionDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -1710,6 +2912,16 @@
       "post": {
         "operationId": "PaymentsController_createCoverage",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCoverageAttributionDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -1737,7 +2949,26 @@
       },
       "post": {
         "operationId": "PaymentsController_createSettlement",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSettlementDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -1752,7 +2983,26 @@
     "/api/v1/settlements/{id}/approve": {
       "post": {
         "operationId": "PaymentsController_approveSettlement",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveSettlementDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": ""
@@ -1767,7 +3017,26 @@
     "/api/v1/settlements/{id}/reject": {
       "post": {
         "operationId": "PaymentsController_rejectSettlement",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveSettlementDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": ""
@@ -1783,6 +3052,16 @@
       "post": {
         "operationId": "PaymentsController_createAdjustment",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateBalanceAdjustmentDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -1797,7 +3076,16 @@
     "/api/v1/repayment-plans": {
       "get": {
         "operationId": "PaymentsController_listPlans",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "groupId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -1811,6 +3099,16 @@
       "post": {
         "operationId": "PaymentsController_createPlan",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRepaymentPlanDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -1825,7 +3123,24 @@
     "/api/v1/groups/{groupId}/reconciliation": {
       "get": {
         "operationId": "PaymentsController_getReconciliation",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "groupId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "periodKey",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -1870,7 +3185,16 @@
     "/api/v1/periods/{periodKey}": {
       "get": {
         "operationId": "PeriodsController_getDetail",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "periodKey",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -1886,6 +3210,16 @@
       "post": {
         "operationId": "PeriodsController_open",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenPeriodDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -1900,7 +3234,16 @@
     "/api/v1/periods/{periodKey}/close-checklist": {
       "get": {
         "operationId": "PeriodsController_closeChecklist",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "periodKey",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -1915,7 +3258,26 @@
     "/api/v1/periods/{periodKey}/close": {
       "post": {
         "operationId": "PeriodsController_close",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "periodKey",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClosePeriodDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": ""
@@ -1930,7 +3292,26 @@
     "/api/v1/periods/{periodKey}/reopen": {
       "post": {
         "operationId": "PeriodsController_reopen",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "periodKey",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReopenPeriodDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": ""
@@ -1945,7 +3326,26 @@
     "/api/v1/periods/{periodKey}/corrections": {
       "post": {
         "operationId": "PeriodsController_correction",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "periodKey",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePeriodCorrectionDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -2019,6 +3419,16 @@
       "post": {
         "operationId": "ReportsController_createSaved",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSavedReportDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -2033,7 +3443,16 @@
     "/api/v1/reports/saved/{id}": {
       "delete": {
         "operationId": "ReportsController_deleteSaved",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -2048,7 +3467,24 @@
     "/api/v1/forecast/expenses": {
       "get": {
         "operationId": "ReportsController_expenseForecast",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "months",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "startPeriod",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -2093,7 +3529,16 @@
     "/api/v1/notifications": {
       "get": {
         "operationId": "NotificationsController_list",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "unreadOnly",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -2108,7 +3553,16 @@
     "/api/v1/notifications/{id}/read": {
       "post": {
         "operationId": "NotificationsController_markRead",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -2139,6 +3593,16 @@
       "post": {
         "operationId": "NotificationsController_registerPush",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterPushSubscriptionDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -2153,7 +3617,16 @@
     "/api/v1/notifications/push-subscriptions/{id}": {
       "delete": {
         "operationId": "NotificationsController_removePush",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -2184,6 +3657,16 @@
       "post": {
         "operationId": "NotificationsController_runJobs",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunJobsDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": ""
@@ -2214,6 +3697,16 @@
       "post": {
         "operationId": "DataController_previewImport",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportDataDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": ""
@@ -2229,6 +3722,16 @@
       "post": {
         "operationId": "DataController_applyImport",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportDataDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": ""
@@ -2257,6 +3760,16 @@
       "post": {
         "operationId": "DataController_createBackup",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateBackupDto"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": ""
@@ -2271,7 +3784,16 @@
     "/api/v1/backups/{id}/download": {
       "get": {
         "operationId": "DataController_downloadBackup",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -2287,6 +3809,16 @@
       "post": {
         "operationId": "DataController_restoreBackup",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreBackupDto"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": ""
@@ -2335,6 +3867,2730 @@
         "type": "http"
       }
     },
-    "schemas": {}
+    "schemas": {
+      "ActivateSetupDto": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "example": "482 916",
+            "description": "Six-digit one-time activation code"
+          }
+        },
+        "required": [
+          "code"
+        ]
+      },
+      "SetupInitializeDto": {
+        "type": "object",
+        "properties": {
+          "householdName": {
+            "type": "string",
+            "example": "Solberg Household"
+          },
+          "adminDisplayName": {
+            "type": "string",
+            "example": "Emma Solberg"
+          },
+          "adminUsername": {
+            "type": "string",
+            "example": "emma"
+          },
+          "adminEmail": {
+            "type": "string",
+            "example": "emma@example.test"
+          },
+          "adminPassword": {
+            "type": "string",
+            "minLength": 15,
+            "description": "Minimum 15 characters for password-only authentication (PD-14)"
+          },
+          "currencySymbol": {
+            "type": "string",
+            "enum": [
+              "kr",
+              "€",
+              "$",
+              "£"
+            ],
+            "default": "kr"
+          },
+          "timeZone": {
+            "type": "string",
+            "example": "Europe/Oslo",
+            "default": "Europe/Oslo"
+          },
+          "language": {
+            "type": "string",
+            "enum": [
+              "nb",
+              "en"
+            ],
+            "default": "nb"
+          },
+          "initialPeriodKey": {
+            "type": "string",
+            "example": "2026-12"
+          }
+        },
+        "required": [
+          "householdName",
+          "adminDisplayName",
+          "adminUsername",
+          "adminPassword"
+        ]
+      },
+      "LoginDto": {
+        "type": "object",
+        "properties": {
+          "identifier": {
+            "type": "string",
+            "description": "Username or email"
+          },
+          "password": {
+            "type": "string"
+          },
+          "totpCode": {
+            "type": "string",
+            "description": "6-digit TOTP code when 2FA is enabled"
+          },
+          "recoveryCode": {
+            "type": "string",
+            "description": "Single-use recovery code when 2FA is enabled"
+          },
+          "rememberMe": {
+            "type": "boolean",
+            "default": false
+          },
+          "deviceLabel": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "identifier",
+          "password"
+        ]
+      },
+      "ReauthenticateDto": {
+        "type": "object",
+        "properties": {
+          "password": {
+            "type": "string"
+          },
+          "totpCode": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "password"
+        ]
+      },
+      "ChangePasswordDto": {
+        "type": "object",
+        "properties": {
+          "currentPassword": {
+            "type": "string"
+          },
+          "newPassword": {
+            "type": "string",
+            "minLength": 8,
+            "description": "Minimum 15 chars without TOTP, or 8 chars when TOTP is enabled (PD-14)"
+          }
+        },
+        "required": [
+          "currentPassword",
+          "newPassword"
+        ]
+      },
+      "IssuePasswordResetDto": {
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "string"
+          },
+          "expiresInMinutes": {
+            "type": "number",
+            "default": 30
+          }
+        },
+        "required": [
+          "userId"
+        ]
+      },
+      "ConfirmPasswordResetDto": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string"
+          },
+          "newPassword": {
+            "type": "string",
+            "minLength": 8,
+            "description": "Minimum 15 chars without TOTP, or 8 chars when TOTP is enabled (PD-14)"
+          }
+        },
+        "required": [
+          "token",
+          "newPassword"
+        ]
+      },
+      "VerifyTotpDto": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "example": "123456"
+          }
+        },
+        "required": [
+          "code"
+        ]
+      },
+      "DisableTotpDto": {
+        "type": "object",
+        "properties": {
+          "newPassword": {
+            "type": "string",
+            "minLength": 15,
+            "description": "Required when disabling TOTP on an account whose current password does not satisfy the 15-char password-only policy (PD-14)."
+          }
+        }
+      },
+      "UpdateAuthSecurityPolicyDto": {
+        "type": "object",
+        "properties": {
+          "minPasswordOnlyLength": {
+            "type": "number",
+            "description": "Minimum length for password-only accounts (15..64)"
+          },
+          "minPasswordWithTotpLength": {
+            "type": "number",
+            "description": "Minimum length for TOTP-protected accounts (8..64)"
+          },
+          "maxFailedLoginAttempts": {
+            "type": "number",
+            "description": "Failed authentication attempts before temporary lockout (3..20)"
+          },
+          "lockoutDurationMinutes": {
+            "type": "number",
+            "description": "Temporary lockout duration in minutes (5..1440)"
+          },
+          "version": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "version"
+        ]
+      },
+      "CreateInvitationDto": {
+        "type": "object",
+        "properties": {
+          "displayName": {
+            "type": "string",
+            "example": "Jon Solberg"
+          },
+          "email": {
+            "type": "string"
+          },
+          "participantId": {
+            "type": "string",
+            "description": "Existing non-login participant ID to attach account to"
+          },
+          "roleKeyOrId": {
+            "type": "string",
+            "description": "Role ID or built-in role key (member, viewer, group_manager, admin)"
+          },
+          "expiresInHours": {
+            "type": "number",
+            "default": 72
+          }
+        },
+        "required": [
+          "displayName",
+          "roleKeyOrId"
+        ]
+      },
+      "AcceptInvitationDto": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string",
+            "minLength": 15,
+            "description": "Minimum 15 characters for password-only authentication (PD-14)"
+          }
+        },
+        "required": [
+          "token",
+          "username",
+          "password"
+        ]
+      },
+      "UpdateHouseholdDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "name",
+          "version"
+        ]
+      },
+      "UpdateHouseholdSettingsDto": {
+        "type": "object",
+        "properties": {
+          "currencySymbol": {
+            "type": "string",
+            "enum": [
+              "kr",
+              "€",
+              "$",
+              "£"
+            ]
+          },
+          "timeZone": {
+            "type": "string",
+            "example": "Europe/Oslo"
+          },
+          "defaultLanguage": {
+            "type": "string",
+            "enum": [
+              "nb",
+              "en"
+            ]
+          },
+          "sessionDurationMinutes": {
+            "type": "number"
+          },
+          "rememberMeDays": {
+            "type": "number"
+          },
+          "reauthWindowMinutes": {
+            "type": "number"
+          },
+          "tempAdminDefaultMinutes": {
+            "type": "number"
+          },
+          "upcomingDueLeadDays": {
+            "type": "number"
+          },
+          "subscriptionLeadDays": {
+            "type": "number"
+          },
+          "subscriptionCancellationLeadDays": {
+            "type": "number",
+            "description": "Default lead days before subscription cancellation deadline (PD-13)"
+          },
+          "autoPaymentEnabled": {
+            "type": "boolean"
+          },
+          "backupScheduleCron": {
+            "type": "string"
+          },
+          "backupRetentionDays": {
+            "type": "number"
+          },
+          "logLevel": {
+            "type": "string",
+            "enum": [
+              "debug",
+              "info",
+              "warn",
+              "error"
+            ]
+          },
+          "securityLogRetentionDays": {
+            "type": "number"
+          },
+          "technicalLogRetentionDays": {
+            "type": "number"
+          },
+          "maintenanceMode": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "version"
+        ]
+      },
+      "UpdatePreferencesDto": {
+        "type": "object",
+        "properties": {
+          "language": {
+            "type": "string",
+            "enum": [
+              "nb",
+              "en"
+            ]
+          },
+          "locale": {
+            "type": "string"
+          },
+          "theme": {
+            "type": "string",
+            "enum": [
+              "system",
+              "light",
+              "dark"
+            ]
+          },
+          "accentColor": {
+            "type": "string",
+            "example": "#356953"
+          },
+          "dashboardLayout": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "savedFilters": {
+            "type": "object"
+          },
+          "savedTableLayouts": {
+            "type": "object"
+          },
+          "notificationPrefs": {
+            "type": "object"
+          }
+        }
+      },
+      "UpdateProfileDto": {
+        "type": "object",
+        "properties": {
+          "displayName": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          }
+        }
+      },
+      "CreateParticipantDto": {
+        "type": "object",
+        "properties": {
+          "displayName": {
+            "type": "string",
+            "example": "Nora Solberg"
+          }
+        },
+        "required": [
+          "displayName"
+        ]
+      },
+      "UpdateParticipantDto": {
+        "type": "object",
+        "properties": {
+          "displayName": {
+            "type": "string"
+          },
+          "version": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "displayName",
+          "version"
+        ]
+      },
+      "AdminCreateUserDto": {
+        "type": "object",
+        "properties": {
+          "displayName": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string",
+            "minLength": 15,
+            "description": "Minimum 15 characters for password-only accounts (PD-14)"
+          },
+          "roleKeyOrId": {
+            "type": "string"
+          },
+          "participantId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "displayName",
+          "username",
+          "password",
+          "roleKeyOrId"
+        ]
+      },
+      "UpdateUserStatusDto": {
+        "type": "object",
+        "properties": {
+          "isActive": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "isActive"
+        ]
+      },
+      "AssignUserRolesDto": {
+        "type": "object",
+        "properties": {
+          "roleIdsOrKeys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "roleIdsOrKeys"
+        ]
+      },
+      "CreateGroupDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "SHARED",
+              "PRIVATE"
+            ],
+            "default": "SHARED"
+          },
+          "defaultAllocationRuleId": {
+            "type": "string"
+          },
+          "memberParticipantIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "requireActionApproval": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "type"
+        ]
+      },
+      "UpdateGroupDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "defaultAllocationRuleId": {
+            "type": "object"
+          },
+          "requireActionApproval": {
+            "type": "boolean"
+          },
+          "isArchived": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "version"
+        ]
+      },
+      "UpsertGroupMemberDto": {
+        "type": "object",
+        "properties": {
+          "participantId": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "MEMBER",
+              "MANAGER"
+            ],
+            "default": "MEMBER"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "INACTIVE"
+            ],
+            "default": "ACTIVE"
+          }
+        },
+        "required": [
+          "participantId"
+        ]
+      },
+      "RoleGrantInputDto": {
+        "type": "object",
+        "properties": {
+          "module": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "scopeType": {
+            "type": "string",
+            "enum": [
+              "OWN",
+              "ASSIGNED",
+              "HOUSEHOLD"
+            ],
+            "default": "ASSIGNED"
+          },
+          "fieldName": {
+            "type": "string"
+          },
+          "effect": {
+            "type": "string",
+            "enum": [
+              "ALLOW",
+              "DENY"
+            ],
+            "default": "ALLOW"
+          }
+        },
+        "required": [
+          "module",
+          "action"
+        ]
+      },
+      "CreateRoleDto": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "grants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoleGrantInputDto"
+            }
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "grants"
+        ]
+      },
+      "CreateAccessGrantDto": {
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "string"
+          },
+          "groupId": {
+            "type": "string"
+          },
+          "objectType": {
+            "type": "string"
+          },
+          "objectId": {
+            "type": "string"
+          },
+          "module": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "fieldName": {
+            "type": "string"
+          },
+          "effect": {
+            "type": "string",
+            "enum": [
+              "ALLOW",
+              "DENY"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "userId",
+          "module",
+          "action",
+          "effect"
+        ]
+      },
+      "CreateAccessRequestDto": {
+        "type": "object",
+        "properties": {
+          "groupId": {
+            "type": "string"
+          },
+          "module": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "requestedExpiry": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "module",
+          "action",
+          "reason"
+        ]
+      },
+      "ReviewAccessRequestDto": {
+        "type": "object",
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": [
+              "APPROVED",
+              "REJECTED"
+            ]
+          },
+          "reviewNote": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision"
+        ]
+      },
+      "GrantTemporaryAdminAccessDto": {
+        "type": "object",
+        "properties": {
+          "targetParticipantId": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 5
+          },
+          "durationMinutes": {
+            "type": "number",
+            "description": "Duration in minutes (defaults to household setting, 30 min)"
+          },
+          "accessLevel": {
+            "type": "string",
+            "enum": [
+              "READ",
+              "WRITE"
+            ],
+            "default": "READ",
+            "description": "PD-07: Defaults to READ-only. WRITE starts PENDING and requires separate non-self approval."
+          },
+          "scopeModules": {
+            "description": "Scoped modules permitted under this grant (e.g. ['salaries', 'audit'])",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "targetParticipantId",
+          "reason"
+        ]
+      },
+      "ReviewTempAdminWriteDto": {
+        "type": "object",
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": [
+              "APPROVED",
+              "REJECTED"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 3
+          }
+        },
+        "required": [
+          "decision",
+          "reason"
+        ]
+      },
+      "CreatePrivateShareDto": {
+        "type": "object",
+        "properties": {
+          "targetUserId": {
+            "type": "string",
+            "description": "Target household user ID receiving read-only access"
+          },
+          "resourceType": {
+            "type": "string",
+            "enum": [
+              "PRIVATE_GROUP",
+              "SALARY",
+              "CREDIT_CARD",
+              "PRIVATE_LOAN",
+              "PRIVATE_AUDIT"
+            ]
+          },
+          "resourceId": {
+            "type": "string",
+            "description": "Required for PRIVATE_GROUP, CREDIT_CARD, or PRIVATE_LOAN"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string",
+            "description": "Optional ISO timestamp expiry"
+          }
+        },
+        "required": [
+          "targetUserId",
+          "resourceType"
+        ]
+      },
+      "CreateRegisterItemDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "defaultAllocationRuleId": {
+            "type": "object",
+            "description": "Category default allocation rule ID (categories only)"
+          },
+          "artworkKind": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "icon",
+              "text",
+              "image"
+            ],
+            "default": "auto"
+          },
+          "artworkValue": {
+            "type": "string"
+          },
+          "artworkColor": {
+            "type": "string",
+            "description": "'auto', 'transparent', or '#RRGGBB'",
+            "default": "auto"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "UpdateRegisterItemDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "defaultAllocationRuleId": {
+            "type": "object"
+          },
+          "artworkKind": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "icon",
+              "text",
+              "image"
+            ]
+          },
+          "artworkValue": {
+            "type": "string"
+          },
+          "artworkColor": {
+            "type": "string"
+          },
+          "isArchived": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "version"
+        ]
+      },
+      "UploadRegisterArtworkDto": {
+        "type": "object",
+        "properties": {
+          "imageBase64": {
+            "type": "string",
+            "description": "Base64-encoded PNG, JPEG, or WebP image (max 1MB)"
+          },
+          "artworkColor": {
+            "type": "string",
+            "description": "'auto', 'transparent', or '#RRGGBB'"
+          }
+        },
+        "required": [
+          "imageBase64"
+        ]
+      },
+      "UpsertSalaryProfileDto": {
+        "type": "object",
+        "properties": {
+          "employerName": {
+            "type": "string"
+          },
+          "jobTitle": {
+            "type": "string"
+          },
+          "activeFrom": {
+            "type": "string"
+          },
+          "activeTo": {
+            "type": "object"
+          }
+        }
+      },
+      "SalaryComponentDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "amountMinor": {
+            "type": "string",
+            "description": "Monthly minor-unit integer string (non-negative)"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "ADDITION",
+              "DEDUCTION"
+            ]
+          },
+          "taxTreatment": {
+            "type": "string",
+            "enum": [
+              "PRE_TAX",
+              "POST_TAX"
+            ],
+            "default": "POST_TAX"
+          }
+        },
+        "required": [
+          "name",
+          "amountMinor",
+          "kind"
+        ]
+      },
+      "CreateSalaryVersionDto": {
+        "type": "object",
+        "properties": {
+          "validFrom": {
+            "type": "string",
+            "example": "2026-12-01"
+          },
+          "inputBasis": {
+            "type": "string",
+            "enum": [
+              "ANNUAL",
+              "MONTHLY"
+            ],
+            "default": "ANNUAL"
+          },
+          "inputAmountMinor": {
+            "type": "string",
+            "description": "Signed integer minor-unit string (e.g. '72000000' for 720,000.00)"
+          },
+          "taxPercentBps": {
+            "type": "number",
+            "description": "Flat tax rate in basis points (e.g. 3100 = 31.00%)"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "components": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SalaryComponentDto"
+            }
+          }
+        },
+        "required": [
+          "validFrom",
+          "inputBasis",
+          "inputAmountMinor",
+          "taxPercentBps"
+        ]
+      },
+      "UpsertSalaryActualDto": {
+        "type": "object",
+        "properties": {
+          "periodKey": {
+            "type": "string",
+            "example": "2026-12"
+          },
+          "actualNetMinor": {
+            "type": "string",
+            "description": "Actual monthly net payout in minor units"
+          },
+          "notes": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "periodKey",
+          "actualNetMinor"
+        ]
+      },
+      "ConfirmExpiredSalaryBasisDto": {
+        "type": "object",
+        "properties": {
+          "confirmUntil": {
+            "type": "string",
+            "example": "2027-06-30",
+            "description": "Date through which the current salary basis is explicitly confirmed valid (PD-04)"
+          },
+          "reason": {
+            "type": "string",
+            "example": "Contract extended while awaiting new formal offer"
+          }
+        },
+        "required": [
+          "confirmUntil",
+          "reason"
+        ]
+      },
+      "AllocationMemberDto": {
+        "type": "object",
+        "properties": {
+          "participantId": {
+            "type": "string"
+          },
+          "percentBps": {
+            "type": "number",
+            "description": "Percentage in basis points (10000 = 100.00%)"
+          },
+          "fixedAmountMinor": {
+            "type": "string",
+            "description": "Fixed minor-unit integer string"
+          },
+          "weight": {
+            "type": "string",
+            "description": "Decimal string weight (e.g. '2.5')"
+          },
+          "isPrimary": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "participantId"
+        ]
+      },
+      "CreateAllocationRuleDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "scopeType": {
+            "type": "string",
+            "enum": [
+              "GENERAL",
+              "GROUP",
+              "CATEGORY",
+              "EXPENSE",
+              "LOAN_TERM",
+              "LOAN_DEBT"
+            ],
+            "default": "GENERAL"
+          },
+          "groupId": {
+            "type": "string"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "EQUAL",
+              "INCOME",
+              "PERCENT",
+              "FIXED",
+              "SINGLE",
+              "WEIGHT",
+              "FIXED_PLUS_REMAINDER",
+              "COMBINED"
+            ]
+          },
+          "remainderMethod": {
+            "type": "string",
+            "enum": [
+              "EQUAL",
+              "INCOME",
+              "PERCENT",
+              "WEIGHT"
+            ]
+          },
+          "effectiveFrom": {
+            "type": "string",
+            "example": "2026-12-01"
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AllocationMemberDto"
+            }
+          }
+        },
+        "required": [
+          "name",
+          "method"
+        ]
+      },
+      "CreateAllocationRuleVersionDto": {
+        "type": "object",
+        "properties": {
+          "effectiveFrom": {
+            "type": "string",
+            "example": "2027-01-01"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "EQUAL",
+              "INCOME",
+              "PERCENT",
+              "FIXED",
+              "SINGLE",
+              "WEIGHT",
+              "FIXED_PLUS_REMAINDER",
+              "COMBINED"
+            ]
+          },
+          "remainderMethod": {
+            "type": "string",
+            "enum": [
+              "EQUAL",
+              "INCOME",
+              "PERCENT",
+              "WEIGHT"
+            ]
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AllocationMemberDto"
+            }
+          }
+        },
+        "required": [
+          "effectiveFrom",
+          "method"
+        ]
+      },
+      "PreviewAllocationDto": {
+        "type": "object",
+        "properties": {
+          "groupId": {
+            "type": "string"
+          },
+          "totalMinor": {
+            "type": "string",
+            "description": "Minor-unit amount string"
+          },
+          "allocationRuleId": {
+            "type": "string"
+          },
+          "categoryId": {
+            "type": "string"
+          },
+          "asOfDate": {
+            "type": "string",
+            "example": "2026-12-15"
+          }
+        },
+        "required": [
+          "groupId",
+          "totalMinor"
+        ]
+      },
+      "InvoiceLineDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "amountMinor": {
+            "type": "string",
+            "description": "Minor-unit integer string (non-negative)"
+          }
+        },
+        "required": [
+          "name",
+          "amountMinor"
+        ]
+      },
+      "CreateExpenseDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "groupId": {
+            "type": "string"
+          },
+          "categoryId": {
+            "type": "object",
+            "nullable": true,
+            "description": "Optional category ID (null = uncategorized)"
+          },
+          "vendorId": {
+            "type": "object",
+            "nullable": true
+          },
+          "paymentMethodId": {
+            "type": "object",
+            "nullable": true
+          },
+          "allocationRuleId": {
+            "type": "object",
+            "nullable": true
+          },
+          "responsiblePayerId": {
+            "type": "object",
+            "nullable": true
+          },
+          "dueDate": {
+            "type": "string",
+            "example": "2026-12-15"
+          },
+          "amountState": {
+            "type": "string",
+            "enum": [
+              "CONFIRMED",
+              "ESTIMATED",
+              "UNKNOWN"
+            ],
+            "default": "CONFIRMED"
+          },
+          "finalAmountMinor": {
+            "type": "object",
+            "nullable": true,
+            "description": "Confirmed final minor-unit string or null if unknown"
+          },
+          "expectedAmountMinor": {
+            "type": "object",
+            "nullable": true,
+            "description": "Estimated expected minor-unit string"
+          },
+          "autoMarkPaid": {
+            "type": "boolean",
+            "default": false
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InvoiceLineDto"
+            }
+          }
+        },
+        "required": [
+          "name",
+          "groupId",
+          "dueDate"
+        ]
+      },
+      "UpdateExpenseDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "categoryId": {
+            "type": "object",
+            "nullable": true
+          },
+          "vendorId": {
+            "type": "object",
+            "nullable": true
+          },
+          "paymentMethodId": {
+            "type": "object",
+            "nullable": true
+          },
+          "allocationRuleId": {
+            "type": "object",
+            "nullable": true
+          },
+          "responsiblePayerId": {
+            "type": "object",
+            "nullable": true
+          },
+          "dueDate": {
+            "type": "string"
+          },
+          "amountState": {
+            "type": "string",
+            "enum": [
+              "CONFIRMED",
+              "ESTIMATED",
+              "UNKNOWN"
+            ]
+          },
+          "finalAmountMinor": {
+            "type": "object",
+            "nullable": true
+          },
+          "expectedAmountMinor": {
+            "type": "object",
+            "nullable": true
+          },
+          "autoMarkPaid": {
+            "type": "boolean"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InvoiceLineDto"
+            }
+          },
+          "version": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "version"
+        ]
+      },
+      "CancelExpenseDto": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "version": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "version"
+        ]
+      },
+      "DuplicateExpenseDto": {
+        "type": "object",
+        "properties": {
+          "dueDate": {
+            "type": "string",
+            "example": "2026-12-20"
+          }
+        }
+      },
+      "BulkExpenseActionDto": {
+        "type": "object",
+        "properties": {
+          "expenseIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "CANCEL",
+              "CONFIRM_ESTIMATE"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "expenseIds",
+          "action"
+        ]
+      },
+      "CreateTemplateDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "groupId": {
+            "type": "string"
+          },
+          "categoryId": {
+            "type": "object",
+            "nullable": true
+          },
+          "vendorId": {
+            "type": "object",
+            "nullable": true
+          },
+          "paymentMethodId": {
+            "type": "object",
+            "nullable": true
+          },
+          "allocationRuleId": {
+            "type": "object",
+            "nullable": true
+          },
+          "responsiblePayerId": {
+            "type": "object",
+            "nullable": true
+          },
+          "amountState": {
+            "type": "string",
+            "enum": [
+              "CONFIRMED",
+              "ESTIMATED",
+              "UNKNOWN"
+            ],
+            "default": "CONFIRMED"
+          },
+          "amountMinor": {
+            "type": "object",
+            "nullable": true
+          },
+          "expectedMinor": {
+            "type": "object",
+            "nullable": true
+          },
+          "autoMarkPaid": {
+            "type": "boolean",
+            "default": false
+          },
+          "recurrenceUnit": {
+            "type": "string",
+            "enum": [
+              "DAY",
+              "WEEK",
+              "MONTH",
+              "YEAR"
+            ],
+            "default": "MONTH"
+          },
+          "recurrenceInterval": {
+            "type": "number",
+            "default": 1
+          },
+          "anchorDay": {
+            "type": "number",
+            "default": 15
+          },
+          "startDate": {
+            "type": "string",
+            "example": "2026-12-01"
+          },
+          "endDate": {
+            "type": "object",
+            "nullable": true
+          },
+          "maxOccurrences": {
+            "type": "object",
+            "nullable": true
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InvoiceLineDto"
+            }
+          }
+        },
+        "required": [
+          "name",
+          "groupId",
+          "recurrenceUnit",
+          "recurrenceInterval",
+          "anchorDay",
+          "startDate"
+        ]
+      },
+      "UpdateTemplateDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "categoryId": {
+            "type": "object",
+            "nullable": true
+          },
+          "vendorId": {
+            "type": "object",
+            "nullable": true
+          },
+          "paymentMethodId": {
+            "type": "object",
+            "nullable": true
+          },
+          "allocationRuleId": {
+            "type": "object",
+            "nullable": true
+          },
+          "responsiblePayerId": {
+            "type": "object",
+            "nullable": true
+          },
+          "amountState": {
+            "type": "string",
+            "enum": [
+              "CONFIRMED",
+              "ESTIMATED",
+              "UNKNOWN"
+            ]
+          },
+          "amountMinor": {
+            "type": "object",
+            "nullable": true
+          },
+          "expectedMinor": {
+            "type": "object",
+            "nullable": true
+          },
+          "autoMarkPaid": {
+            "type": "boolean"
+          },
+          "anchorDay": {
+            "type": "number"
+          },
+          "endDate": {
+            "type": "object",
+            "nullable": true
+          },
+          "maxOccurrences": {
+            "type": "object",
+            "nullable": true
+          },
+          "version": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "version"
+        ]
+      },
+      "CreateSubscriptionDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "groupId": {
+            "type": "string"
+          },
+          "categoryId": {
+            "type": "object",
+            "nullable": true
+          },
+          "vendorId": {
+            "type": "object",
+            "nullable": true
+          },
+          "paymentMethodId": {
+            "type": "object",
+            "nullable": true
+          },
+          "allocationRuleId": {
+            "type": "object",
+            "nullable": true
+          },
+          "amountMinor": {
+            "type": "string",
+            "description": "Minor-unit amount string"
+          },
+          "recurrenceUnit": {
+            "type": "string",
+            "enum": [
+              "DAY",
+              "WEEK",
+              "MONTH",
+              "YEAR"
+            ],
+            "default": "MONTH"
+          },
+          "recurrenceInterval": {
+            "type": "number",
+            "default": 1
+          },
+          "anchorDay": {
+            "type": "number",
+            "default": 1
+          },
+          "startDate": {
+            "type": "string",
+            "example": "2026-12-01"
+          },
+          "nextRenewalDate": {
+            "type": "string"
+          },
+          "bindingEndDate": {
+            "type": "string"
+          },
+          "cancellationDeadline": {
+            "type": "string"
+          },
+          "website": {
+            "type": "string"
+          },
+          "billingIntervalLabel": {
+            "type": "string"
+          },
+          "renewalReminderEnabled": {
+            "type": "boolean",
+            "default": true
+          },
+          "renewalLeadDays": {
+            "type": "object",
+            "nullable": true,
+            "description": "Per-subscription lead days before renewal (null = household default)"
+          },
+          "cancellationReminderEnabled": {
+            "type": "boolean",
+            "default": true
+          },
+          "cancellationLeadDays": {
+            "type": "object",
+            "nullable": true,
+            "description": "Per-subscription lead days before cancellation deadline (null = household default)"
+          },
+          "reminderRecipientUserIds": {
+            "nullable": true,
+            "description": "Optional explicit list of authorized user IDs to receive reminders (PD-13)",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "name",
+          "groupId",
+          "amountMinor",
+          "startDate"
+        ]
+      },
+      "UpdateSubscriptionDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "nextRenewalDate": {
+            "type": "object",
+            "nullable": true
+          },
+          "bindingEndDate": {
+            "type": "object",
+            "nullable": true
+          },
+          "cancellationDeadline": {
+            "type": "object",
+            "nullable": true
+          },
+          "renewalReminderEnabled": {
+            "type": "boolean"
+          },
+          "renewalLeadDays": {
+            "type": "object",
+            "nullable": true
+          },
+          "cancellationReminderEnabled": {
+            "type": "boolean"
+          },
+          "cancellationLeadDays": {
+            "type": "object",
+            "nullable": true
+          },
+          "reminderRecipientUserIds": {
+            "nullable": true,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "version": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "version"
+        ]
+      },
+      "AddSubscriptionPriceVersionDto": {
+        "type": "object",
+        "properties": {
+          "effectiveFrom": {
+            "type": "string",
+            "example": "2027-01-01"
+          },
+          "amountMinor": {
+            "type": "string",
+            "description": "New minor-unit amount string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "effectiveFrom",
+          "amountMinor"
+        ]
+      },
+      "CreateLoanDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "loanType": {
+            "type": "string",
+            "enum": [
+              "MORTGAGE",
+              "CAR",
+              "CONSUMER",
+              "REFINANCED",
+              "STUDENT",
+              "CREDIT_CARD_DEBT",
+              "PRIVATE",
+              "OTHER"
+            ]
+          },
+          "repaymentModel": {
+            "type": "string",
+            "enum": [
+              "ANNUITY",
+              "SERIAL",
+              "INTEREST_FREE",
+              "INTEREST_ONLY",
+              "STANDALONE"
+            ]
+          },
+          "lenderVendorId": {
+            "type": "string"
+          },
+          "lenderName": {
+            "type": "string"
+          },
+          "accountRef": {
+            "type": "string"
+          },
+          "groupId": {
+            "type": "string"
+          },
+          "originalPrincipalMinor": {
+            "type": "string",
+            "description": "Original principal in minor units"
+          },
+          "currentActualBalanceMinor": {
+            "type": "string",
+            "description": "Current actual balance in minor units (defaults to original)"
+          },
+          "nominalRateBps": {
+            "type": "number",
+            "description": "Nominal annual interest rate in bps (e.g. 510 = 5.10%)"
+          },
+          "effectiveRateBps": {
+            "type": "number"
+          },
+          "scheduledTermMinor": {
+            "type": "string",
+            "description": "Optional explicit scheduled term amount (minor units)"
+          },
+          "termFeeMinor": {
+            "type": "string",
+            "default": "0"
+          },
+          "dueDay": {
+            "type": "number",
+            "default": 15
+          },
+          "startDate": {
+            "type": "string",
+            "example": "2026-12-01"
+          },
+          "remainingMonths": {
+            "type": "number",
+            "example": 240
+          },
+          "termAllocationRuleId": {
+            "type": "string"
+          },
+          "debtAllocationRuleId": {
+            "type": "string"
+          },
+          "borrowerParticipantIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "name",
+          "loanType",
+          "repaymentModel",
+          "groupId",
+          "originalPrincipalMinor",
+          "nominalRateBps",
+          "startDate",
+          "remainingMonths"
+        ]
+      },
+      "LoanRateChangeDto": {
+        "type": "object",
+        "properties": {
+          "effectiveFrom": {
+            "type": "string",
+            "example": "2027-01-01"
+          },
+          "nominalRateBps": {
+            "type": "number"
+          },
+          "effectiveRateBps": {
+            "type": "number"
+          },
+          "termFeeMinor": {
+            "type": "string"
+          },
+          "adjustmentMode": {
+            "type": "string",
+            "enum": [
+              "SHORTEN_TERM",
+              "ADJUST_PAYMENT"
+            ],
+            "default": "ADJUST_PAYMENT"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "effectiveFrom",
+          "nominalRateBps"
+        ]
+      },
+      "LoanDeferralDto": {
+        "type": "object",
+        "properties": {
+          "startDate": {
+            "type": "string",
+            "example": "2027-01-01"
+          },
+          "months": {
+            "type": "number",
+            "example": 3
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "INTEREST_ONLY",
+              "CAPITALIZED_INTEREST"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "startDate",
+          "months",
+          "mode"
+        ]
+      },
+      "LoanExtraRepaymentDto": {
+        "type": "object",
+        "properties": {
+          "amountMinor": {
+            "type": "string",
+            "description": "Extra principal amount in minor units"
+          },
+          "effectiveDate": {
+            "type": "string",
+            "example": "2026-12-20"
+          },
+          "adjustmentMode": {
+            "type": "string",
+            "enum": [
+              "SHORTEN_TERM",
+              "ADJUST_PAYMENT"
+            ],
+            "default": "SHORTEN_TERM"
+          },
+          "createLinkedExpense": {
+            "type": "boolean",
+            "default": true
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "amountMinor",
+          "effectiveDate"
+        ]
+      },
+      "LoanReconcileDto": {
+        "type": "object",
+        "properties": {
+          "actualBalanceMinor": {
+            "type": "string",
+            "description": "Actual verified balance from lender in minor units"
+          },
+          "effectiveDate": {
+            "type": "string",
+            "example": "2026-12-20"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 3
+          }
+        },
+        "required": [
+          "actualBalanceMinor",
+          "effectiveDate",
+          "reason"
+        ]
+      },
+      "CloseLoanDto": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "RefinanceDebtInputDto": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "oldLoanId": {
+            "type": "string"
+          },
+          "amountMinor": {
+            "type": "string"
+          },
+          "ownershipBps": {
+            "type": "object",
+            "description": "Map of participantId -> basis points summing to 10000"
+          }
+        },
+        "required": [
+          "label",
+          "amountMinor",
+          "ownershipBps"
+        ]
+      },
+      "RefinancePreviewDto": {
+        "type": "object",
+        "properties": {
+          "oldDebts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RefinanceDebtInputDto"
+            }
+          },
+          "feeMinor": {
+            "type": "string",
+            "default": "0"
+          },
+          "feeAllocationMode": {
+            "type": "string",
+            "enum": [
+              "RESULTING_SPLIT",
+              "OVERRIDE"
+            ],
+            "default": "RESULTING_SPLIT"
+          },
+          "feeOverrideBps": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "oldDebts"
+        ]
+      },
+      "ExecuteRefinanceDto": {
+        "type": "object",
+        "properties": {
+          "oldDebts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RefinanceDebtInputDto"
+            }
+          },
+          "feeMinor": {
+            "type": "string",
+            "default": "0"
+          },
+          "feeAllocationMode": {
+            "type": "string",
+            "enum": [
+              "RESULTING_SPLIT",
+              "OVERRIDE"
+            ],
+            "default": "RESULTING_SPLIT"
+          },
+          "feeOverrideBps": {
+            "type": "object"
+          },
+          "newLoanName": {
+            "type": "string"
+          },
+          "groupId": {
+            "type": "string"
+          },
+          "repaymentModel": {
+            "type": "string",
+            "enum": [
+              "ANNUITY",
+              "SERIAL",
+              "INTEREST_FREE",
+              "INTEREST_ONLY",
+              "STANDALONE"
+            ],
+            "default": "ANNUITY"
+          },
+          "nominalRateBps": {
+            "type": "number"
+          },
+          "remainingMonths": {
+            "type": "number"
+          },
+          "startDate": {
+            "type": "string",
+            "example": "2027-01-01"
+          },
+          "dueDay": {
+            "type": "number",
+            "default": 15
+          },
+          "termFeeMinor": {
+            "type": "string",
+            "default": "0"
+          },
+          "lenderName": {
+            "type": "string"
+          },
+          "closeOldLoans": {
+            "type": "boolean",
+            "default": false,
+            "description": "PD-10 explicit opt-in: atomically close the referenced old loans as REFINANCED while preserving full history."
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "description": "Optional idempotency key to prevent duplicate refinancing execution."
+          }
+        },
+        "required": [
+          "oldDebts",
+          "newLoanName",
+          "groupId",
+          "repaymentModel",
+          "nominalRateBps",
+          "remainingMonths",
+          "startDate"
+        ]
+      },
+      "CreateCreditCardDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "vendorId": {
+            "type": "string"
+          },
+          "groupId": {
+            "type": "string"
+          },
+          "creditLimitMinor": {
+            "type": "string"
+          },
+          "carriedDebtMinor": {
+            "type": "string",
+            "default": "0"
+          },
+          "nominalRateBps": {
+            "type": "number",
+            "default": 0
+          },
+          "dueDay": {
+            "type": "number",
+            "default": 20
+          },
+          "allocationRuleId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "creditLimitMinor"
+        ]
+      },
+      "CreateCreditCardInvoiceDto": {
+        "type": "object",
+        "properties": {
+          "dueDate": {
+            "type": "string",
+            "example": "2026-12-24"
+          },
+          "amountState": {
+            "type": "string",
+            "enum": [
+              "CONFIRMED",
+              "ESTIMATED",
+              "UNKNOWN"
+            ],
+            "default": "ESTIMATED"
+          },
+          "finalAmountMinor": {
+            "type": "object",
+            "nullable": true
+          },
+          "expectedAmountMinor": {
+            "type": "object",
+            "nullable": true
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "dueDate"
+        ]
+      },
+      "CreditCardDebtRepaymentDto": {
+        "type": "object",
+        "properties": {
+          "amountMinor": {
+            "type": "string"
+          },
+          "paymentDate": {
+            "type": "string",
+            "example": "2026-12-20"
+          },
+          "notes": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "amountMinor",
+          "paymentDate"
+        ]
+      },
+      "CreatePrivateLoanDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "LENT",
+              "BORROWED"
+            ]
+          },
+          "counterpartyParticipantId": {
+            "type": "string"
+          },
+          "counterpartyName": {
+            "type": "string"
+          },
+          "purpose": {
+            "type": "string"
+          },
+          "initialPrincipalMinor": {
+            "type": "string"
+          },
+          "remainingPrincipalMinor": {
+            "type": "string"
+          },
+          "loanDate": {
+            "type": "string",
+            "example": "2026-12-01"
+          },
+          "dueDate": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "direction",
+          "counterpartyName",
+          "initialPrincipalMinor",
+          "loanDate"
+        ]
+      },
+      "PrivateLoanRepaymentDto": {
+        "type": "object",
+        "properties": {
+          "amountMinor": {
+            "type": "string"
+          },
+          "paymentDate": {
+            "type": "string",
+            "example": "2026-12-20"
+          },
+          "notes": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "amountMinor",
+          "paymentDate"
+        ]
+      },
+      "CreateExpensePaymentDto": {
+        "type": "object",
+        "properties": {
+          "amountMinor": {
+            "type": "string",
+            "description": "Payment amount in integer minor units"
+          },
+          "paymentDate": {
+            "type": "string",
+            "example": "2026-12-15"
+          },
+          "payerParticipantId": {
+            "type": "string",
+            "description": "Payer participant ID (defaults to current user)"
+          },
+          "paymentMethodId": {
+            "type": "string"
+          },
+          "loanPrincipalMinor": {
+            "type": "string",
+            "description": "Required for partial payments on loan-linked installments (BR-OPEN-03)"
+          },
+          "loanInterestMinor": {
+            "type": "string"
+          },
+          "loanFeeMinor": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "string"
+          },
+          "creditAsContribution": {
+            "type": "boolean",
+            "default": false,
+            "description": "PD-01 explicit opt-in: atomically record a linked group contribution for the specified payer."
+          },
+          "idempotencyKey": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "amountMinor",
+          "paymentDate"
+        ]
+      },
+      "ReversePaymentDto": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 3
+          }
+        },
+        "required": [
+          "reason"
+        ]
+      },
+      "CreateContributionDto": {
+        "type": "object",
+        "properties": {
+          "groupId": {
+            "type": "string"
+          },
+          "participantId": {
+            "type": "string",
+            "description": "Defaults to current participant"
+          },
+          "periodKey": {
+            "type": "string",
+            "example": "2026-12"
+          },
+          "amountMinor": {
+            "type": "string",
+            "description": "Positive integer minor-unit string"
+          },
+          "contributionDate": {
+            "type": "string",
+            "example": "2026-12-01"
+          },
+          "description": {
+            "type": "string"
+          },
+          "idempotencyKey": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "groupId",
+          "periodKey",
+          "amountMinor",
+          "contributionDate"
+        ]
+      },
+      "CreateCoverageAttributionDto": {
+        "type": "object",
+        "properties": {
+          "groupId": {
+            "type": "string"
+          },
+          "periodKey": {
+            "type": "string",
+            "example": "2026-12"
+          },
+          "expenseId": {
+            "type": "string"
+          },
+          "coveredByParticipantId": {
+            "type": "string"
+          },
+          "coveredForParticipantId": {
+            "type": "string"
+          },
+          "amountMinor": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "groupId",
+          "periodKey",
+          "coveredByParticipantId",
+          "coveredForParticipantId",
+          "amountMinor"
+        ]
+      },
+      "CreateSettlementDto": {
+        "type": "object",
+        "properties": {
+          "groupId": {
+            "type": "string"
+          },
+          "periodKey": {
+            "type": "string",
+            "example": "2026-12"
+          },
+          "fromParticipantId": {
+            "type": "string"
+          },
+          "toParticipantId": {
+            "type": "string"
+          },
+          "amountMinor": {
+            "type": "string"
+          },
+          "settlementDate": {
+            "type": "string",
+            "example": "2026-12-20"
+          },
+          "description": {
+            "type": "string"
+          },
+          "idempotencyKey": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "groupId",
+          "periodKey",
+          "fromParticipantId",
+          "toParticipantId",
+          "amountMinor",
+          "settlementDate"
+        ]
+      },
+      "ApproveSettlementDto": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "Required when acting as proxy for a non-login participant"
+          }
+        }
+      },
+      "CreateBalanceAdjustmentDto": {
+        "type": "object",
+        "properties": {
+          "groupId": {
+            "type": "string"
+          },
+          "participantId": {
+            "type": "string"
+          },
+          "periodKey": {
+            "type": "string",
+            "example": "2026-12"
+          },
+          "adjustmentMinor": {
+            "type": "string",
+            "description": "Signed minor-unit delta string (e.g. '-5000' or '5000')"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 3
+          }
+        },
+        "required": [
+          "groupId",
+          "participantId",
+          "periodKey",
+          "adjustmentMinor",
+          "reason"
+        ]
+      },
+      "CreateRepaymentPlanDto": {
+        "type": "object",
+        "properties": {
+          "groupId": {
+            "type": "string"
+          },
+          "fromParticipantId": {
+            "type": "string"
+          },
+          "toParticipantId": {
+            "type": "string"
+          },
+          "totalAmountMinor": {
+            "type": "string"
+          },
+          "monthlyAmountMinor": {
+            "type": "string"
+          },
+          "startPeriodKey": {
+            "type": "string",
+            "example": "2027-01"
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "groupId",
+          "fromParticipantId",
+          "toParticipantId",
+          "totalAmountMinor",
+          "monthlyAmountMinor",
+          "startPeriodKey"
+        ]
+      },
+      "OpenPeriodDto": {
+        "type": "object",
+        "properties": {
+          "periodKey": {
+            "type": "string",
+            "example": "2027-01"
+          }
+        },
+        "required": [
+          "periodKey"
+        ]
+      },
+      "ClosePeriodDto": {
+        "type": "object",
+        "properties": {
+          "acknowledgeWarnings": {
+            "type": "boolean",
+            "default": false,
+            "description": "Must be true if warnings exist in close checklist"
+          },
+          "note": {
+            "type": "string"
+          }
+        }
+      },
+      "ReopenPeriodDto": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 5
+          }
+        },
+        "required": [
+          "reason"
+        ]
+      },
+      "ExplicitCorrectionShareDto": {
+        "type": "object",
+        "properties": {
+          "participantId": {
+            "type": "string"
+          },
+          "deltaMinor": {
+            "type": "string",
+            "description": "Signed minor-unit delta for this participant"
+          }
+        },
+        "required": [
+          "participantId",
+          "deltaMinor"
+        ]
+      },
+      "CreatePeriodCorrectionDto": {
+        "type": "object",
+        "properties": {
+          "referenceType": {
+            "type": "string",
+            "enum": [
+              "EXPENSE",
+              "PAYMENT",
+              "CONTRIBUTION",
+              "SETTLEMENT",
+              "SALARY",
+              "CORRECTION_REVERSAL"
+            ]
+          },
+          "referenceId": {
+            "type": "string"
+          },
+          "deltaMinor": {
+            "type": "string",
+            "description": "Signed minor-unit delta to propagate to active open period"
+          },
+          "description": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 5
+          },
+          "groupId": {
+            "type": "string",
+            "description": "Target financial group ID (inferred automatically for EXPENSE references)"
+          },
+          "participantId": {
+            "type": "string",
+            "description": "Optional explicit single participant ID for participant-specific corrections"
+          },
+          "explicitShares": {
+            "description": "Optional explicit authorized participant allocation shares summing exactly to deltaMinor",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExplicitCorrectionShareDto"
+            }
+          },
+          "reversesCorrectionId": {
+            "type": "string",
+            "description": "Optional ID of an existing PeriodCorrection to reverse via an auditable compensating record (PD-06)"
+          },
+          "idempotencyKey": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "referenceType",
+          "referenceId",
+          "deltaMinor",
+          "description",
+          "reason"
+        ]
+      },
+      "CreateSavedReportDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "example": "Monthly housing breakdown"
+          },
+          "reportType": {
+            "type": "string",
+            "enum": [
+              "MONTHLY",
+              "YEARLY",
+              "CATEGORY",
+              "ALLOCATION",
+              "CONTRIBUTIONS",
+              "SETTLEMENT",
+              "SALARY",
+              "DEBT",
+              "SUBSCRIPTION"
+            ]
+          },
+          "config": {
+            "type": "object",
+            "description": "Saved filter/comparison configuration JSON object"
+          },
+          "isShared": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "name",
+          "reportType",
+          "config"
+        ]
+      },
+      "RegisterPushSubscriptionDto": {
+        "type": "object",
+        "properties": {
+          "endpoint": {
+            "type": "string",
+            "example": "https://push.example.test/sub/12345"
+          },
+          "p256dh": {
+            "type": "string"
+          },
+          "authKey": {
+            "type": "string"
+          },
+          "deviceLabel": {
+            "type": "string",
+            "example": "iPhone Safari"
+          },
+          "enabledTypes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "UPCOMING_DUE",
+                "OVERDUE",
+                "SUBSCRIPTION_RENEWAL",
+                "PERIOD_REMINDER"
+              ]
+            }
+          }
+        },
+        "required": [
+          "endpoint",
+          "p256dh",
+          "authKey"
+        ]
+      },
+      "RunJobsDto": {
+        "type": "object",
+        "properties": {
+          "referenceDate": {
+            "type": "string",
+            "example": "2027-01-12"
+          }
+        }
+      },
+      "ImportDataDto": {
+        "type": "object",
+        "properties": {
+          "payload": {
+            "type": "object",
+            "description": "Kost v3.0.0 versioned export JSON payload"
+          }
+        },
+        "required": [
+          "payload"
+        ]
+      },
+      "CreateBackupDto": {
+        "type": "object",
+        "properties": {
+          "password": {
+            "type": "string",
+            "description": "Optional password to encrypt the backup archive with AES-256-GCM"
+          },
+          "trigger": {
+            "type": "string",
+            "enum": [
+              "MANUAL",
+              "SCHEDULED",
+              "PRE_MIGRATION",
+              "PRE_RESTORE"
+            ],
+            "default": "MANUAL"
+          }
+        }
+      },
+      "RestoreBackupDto": {
+        "type": "object",
+        "properties": {
+          "backupId": {
+            "type": "string",
+            "description": "Existing backup record ID to restore from"
+          },
+          "archiveBase64": {
+            "type": "string",
+            "description": "Or base64-encoded backup file payload"
+          },
+          "password": {
+            "type": "string",
+            "description": "Password if archive is encrypted"
+          },
+          "confirmRestore": {
+            "type": "boolean",
+            "description": "Explicit confirmation flag required before restoring database"
+          }
+        },
+        "required": [
+          "confirmRestore"
+        ]
+      }
+    }
   }
 }

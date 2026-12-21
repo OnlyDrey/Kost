@@ -442,13 +442,22 @@ export class DataManagementService {
       }
       await this.prisma.household.count();
 
-      // Exit maintenance mode and revoke stale sessions other than current admin
+      // Exit maintenance mode, revoke stale sessions, and invalidate any restored setup artifacts
       await this.prisma.householdSettings.updateMany({
         data: { maintenanceMode: false },
       });
+      const restoreNow = new Date();
       await this.prisma.session.updateMany({
         where: { id: { not: auth.sessionId }, revokedAt: null },
-        data: { revokedAt: new Date() },
+        data: { revokedAt: restoreNow },
+      });
+      await this.prisma.setupActivationCode.updateMany({
+        where: { consumedAt: null, invalidatedAt: null },
+        data: { invalidatedAt: restoreNow },
+      });
+      await this.prisma.setupSession.updateMany({
+        where: { revokedAt: null },
+        data: { revokedAt: restoreNow },
       });
 
       await this.securityEvents.record({

@@ -1,6 +1,6 @@
 import request from "supertest";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { createTestApp, type TestContext } from "./test-app";
+import { createTestApp, issueTestSetupHeaders, type TestContext } from "./test-app";
 
 describe("WP-05..WP-11 End-to-End Household Finance Lifecycle & Security Isolation", () => {
   let ctx: TestContext;
@@ -21,8 +21,10 @@ describe("WP-05..WP-11 End-to-End Household Finance Lifecycle & Security Isolati
     ctx = await createTestApp();
 
     // 1. Initialize household & admin Emma
+    const setupHeaders = await issueTestSetupHeaders(ctx);
     const init = await request(ctx.app.getHttpServer())
       .post("/api/v1/setup/initialize")
+      .set(setupHeaders)
       .send({
         householdName: "Solberg Household",
         adminDisplayName: "Emma Solberg",

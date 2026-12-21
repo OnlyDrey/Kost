@@ -5,6 +5,7 @@ import { AppModule } from "./app.module";
 import { configureApp } from "./app.factory";
 import { StructuredLogger } from "./common/logger";
 import { getEnv } from "./config/env";
+import { ActivationService } from "./modules/auth/activation.service";
 import { SessionAuthGuard } from "./modules/auth/session.guard";
 
 function assertDecoratorMetadata(): void {
@@ -34,7 +35,21 @@ async function bootstrap(): Promise<void> {
     host: env.HOST,
     port: env.PORT,
     env: env.NODE_ENV,
+    setupMode: env.KOST_SETUP_MODE,
   });
+
+  // Non-sensitive operational guidance when awaiting first-run activation (never generates/prints codes)
+  try {
+    const activation = app.get(ActivationService);
+    const initialized = await activation.isInitialized();
+    if (!initialized && env.KOST_SETUP_MODE === "interactive") {
+      logger.info(
+        "Kost is awaiting first-time activation. Generate a one-time code using 'kost setup-code' (Docker/Portainer) or '.\\scripts\\kost-local.ps1 setup-code' (Windows).",
+      );
+    }
+  } catch {
+    // Non-fatal informational startup check
+  }
 }
 
 bootstrap().catch((err: unknown) => {

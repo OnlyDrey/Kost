@@ -1,4 +1,5 @@
 import { HttpStatus, Injectable } from "@nestjs/common";
+import { Prisma } from "@prisma/client";
 import * as OTPAuth from "otpauth";
 import type { AuthContext } from "../../common/decorators";
 import { DomainException, throwVersionConflict } from "../../common/errors";
@@ -7,6 +8,10 @@ import { PrismaService } from "../../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { BUILT_IN_ROLES } from "../authorization/authorization.service";
 import { SecurityEventsService } from "../security/security-events.service";
+import {
+  invalidateAllSetupArtifacts,
+  isInstallationInitialized,
+} from "./activation.service";
 import type {
   AcceptInvitationDto,
   ChangePasswordDto,
@@ -272,10 +277,7 @@ export class AuthService {
     const language = dto.language ?? "nb";
     const initialPeriodKey = dto.initialPeriodKey ?? this.currentPeriodKey(timeZone);
 
-    const existing = await this.prisma.household.findFirst({
-      include: { settings: true },
-    });
-    if (existing?.settings?.setupCompletedAt) {
+    if (await isInstallationInitialized(this.prisma)) {
       throw new DomainException(
         HttpStatus.CONFLICT,
         "ALREADY_INITIALIZED",
@@ -286,10 +288,28 @@ export class AuthService {
     const passwordHash = await hashPassword(dto.adminPassword);
     const todayIso = new Date().toISOString().slice(0, 10);
 
-    const created = await this.prisma.$transaction(async (tx) => {
-      const household = await tx.household.create({
-        data: { name: dto.householdName.trim() },
-      });
+    let created;
+    try {
+      created = await this.prisma.$transaction(async (tx) => {
+        if (await isInstallationInitialized(tx)) {
+          throw new DomainException(
+            HttpStatus.CONFLICT,
+            "ALREADY_INITIALIZED",
+            "Application has already been initialized.",
+          );
+        }
+
+        const household = await tx.household.create({
+          data: { name: dto.householdName.trim() },
+        });
+
+        // Singleton DB lock guarantees at most one concurrent initialization can ever succeed
+        await tx.installationState.create({
+          data: {
+            id: "singleton",
+            householdId: household.id,
+          },
+        });
 
       const settings = await tx.householdSettings.create({
         data: {
@@ -462,8 +482,21 @@ export class AuthService {
         },
       });
 
+      // Atomically invalidate all setup activation codes and restricted setup sessions
+      await invalidateAllSetupArtifacts(tx);
+
       return { household, settings, participant, user, privateGroup, sharedGroup, period };
     });
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+        throw new DomainException(
+          HttpStatus.CONFLICT,
+          "ALREADY_INITIALIZED",
+          "Application has already been initialized.",
+        );
+      }
+      throw err;
+    }
 
     const tokens = await this.createSession(
       created.user.id,

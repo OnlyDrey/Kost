@@ -44,6 +44,7 @@ ENV DATA_DIR="/data"
 ENV BACKUP_DIR="/backups"
 ENV UPLOAD_DIR="/data/uploads"
 ENV STATIC_WEB_DIR="/app/public"
+ENV KOST_SETUP_MODE="interactive"
 ENV SCHEDULER_ENABLED=true
 
 COPY --from=builder /workspace/node_modules ./node_modules
@@ -54,7 +55,10 @@ COPY --from=builder /workspace/apps/api/prisma ./apps/api/prisma
 COPY --from=builder /workspace/apps/web/dist ./public
 COPY apps/api/docker-entrypoint.sh ./docker-entrypoint.sh
 
-RUN mkdir -p /data /data/uploads /backups && \
+# Install deployment-independent `kost` administration CLI executable for non-root use
+RUN printf '#!/bin/sh\nset -eu\ncd /app/apps/api\nexec node /app/apps/api/dist/cli/kost.js "$@"\n' > /usr/local/bin/kost && \
+    chmod 0755 /usr/local/bin/kost && \
+    mkdir -p /data /data/uploads /backups && \
     sed -i 's/\r$//' /app/docker-entrypoint.sh && \
     chmod +x /app/docker-entrypoint.sh && \
     chown -R kost:kost /app /data /backups

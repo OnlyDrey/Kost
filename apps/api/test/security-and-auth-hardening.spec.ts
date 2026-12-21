@@ -1,7 +1,7 @@
 import * as OTPAuth from "otpauth";
 import request from "supertest";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { createTestApp, type TestContext } from "./test-app";
+import { createTestApp, issueTestSetupHeaders, type TestContext } from "./test-app";
 
 describe("QA-06, PD-07, PD-12 & PD-14 Security, Privacy, Authorization & Auth Policy Hardening", () => {
   let ctx: TestContext;
@@ -20,8 +20,10 @@ describe("QA-06, PD-07, PD-12 & PD-14 Security, Privacy, Authorization & Auth Po
   beforeAll(async () => {
     ctx = await createTestApp();
 
+    const setupHeaders = await issueTestSetupHeaders(ctx);
     const init = await request(ctx.app.getHttpServer())
       .post("/api/v1/setup/initialize")
+      .set(setupHeaders)
       .send({
         householdName: "Security Hardening Household",
         adminDisplayName: "Emma Admin",
