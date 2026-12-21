@@ -9,14 +9,42 @@ import {
 import { beforeEach, afterEach, describe, it, expect, vi } from "vitest";
 import { App } from "./App";
 import { resolveApiBaseUrl, resolveApiMode } from "./api/config";
+import {
+  UI_LANGUAGE_STORAGE_KEY,
+  UI_THEME_STORAGE_KEY,
+} from "./auth/ui-preferences";
+
+let mediaChangeListeners: Array<() => void> = [];
+let prefersDark = false;
 
 beforeEach(() => {
+  localStorage.clear();
+  sessionStorage.clear();
+  document.documentElement.lang = "nb";
+  delete document.documentElement.dataset.theme;
+  prefersDark = false;
+  mediaChangeListeners = [];
+
+  if (!document.querySelector('meta[name="theme-color"]')) {
+    const meta = document.createElement("meta");
+    meta.name = "theme-color";
+    meta.content = "#f3f5f3";
+    document.head.appendChild(meta);
+  }
+
   Object.defineProperty(window, "matchMedia", {
     configurable: true,
-    value: vi.fn(() => ({
-      matches: false,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
+    value: vi.fn((query: string) => ({
+      matches: query.includes("prefers-color-scheme: dark") ? prefersDark : false,
+      media: query,
+      addEventListener: vi.fn((_ev: string, fn: () => void) => {
+        if (query.includes("prefers-color-scheme: dark")) {
+          mediaChangeListeners.push(fn);
+        }
+      }),
+      removeEventListener: vi.fn((_ev: string, fn: () => void) => {
+        mediaChangeListeners = mediaChangeListeners.filter((l) => l !== fn);
+      }),
     })),
   });
   window.scrollTo = vi.fn();
@@ -36,7 +64,109 @@ function jsonResponse(body: unknown, status = 200) {
   });
 }
 
-describe("dual-mode real backend frontend integration", () => {
+function makeWorkspaceFetch(opts: {
+  initialized?: boolean;
+  authenticated?: boolean;
+  bootstrapTokenRequired?: boolean;
+  rejectSetupToken?: boolean;
+  setupDelayMs?: number;
+  onInitialize?: (payload: Record<string, unknown>, token: string) => void;
+}) {
+  let initialized = opts.initialized ?? false;
+  let authenticated = opts.authenticated ?? false;
+  let initCalls = 0;
+
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith("/setup/status")) {
+      return jsonResponse({
+        initialized,
+        version: "3.0.0-alpha.1",
+        bootstrapTokenRequired: opts.bootstrapTokenRequired ?? true,
+      });
+    }
+    if (url.endsWith("/setup/initialize") && init?.method === "POST") {
+      initCalls += 1;
+      if (opts.setupDelayMs) {
+        await new Promise((r) => setTimeout(r, opts.setupDelayMs));
+      }
+      const headers = (init.headers ?? {}) as Record<string, string>;
+      const token = headers["X-Setup-Token"] ?? "";
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      opts.onInitialize?.(body, token);
+      if (opts.rejectSetupToken) {
+        return jsonResponse(
+          {
+            code: "SETUP_TOKEN_INVALID",
+            message: "Invalid setup token",
+          },
+          403,
+        );
+      }
+      initialized = true;
+      authenticated = true;
+      return jsonResponse({ csrfToken: "csrf-setup-token" }, 201);
+    }
+    if (url.endsWith("/me/preferences") && init?.method === "PATCH") {
+      return jsonResponse({ ok: true });
+    }
+    if (url.endsWith("/auth/me")) {
+      if (!authenticated) return jsonResponse({ code: "UNAUTHENTICATED" }, 401);
+      return jsonResponse({
+        user: {
+          id: "u-nora",
+          participantId: "p-nora",
+          householdId: "h-1",
+          username: "nora",
+          email: "nora@example.test",
+          displayName: "Nora Nord",
+          totpEnabled: false,
+        },
+        isAdmin: true,
+        roleKeys: ["admin"],
+      });
+    }
+    if (url.includes("/household/settings")) {
+      return jsonResponse({ currencySymbol: "kr", timeZone: "Europe/Oslo", version: 1 });
+    }
+    if (url.includes("/household")) {
+      return jsonResponse({ id: "h-1", name: "Nord Household" });
+    }
+    if (url.includes("/me/preferences")) {
+      return jsonResponse({ language: "nb", theme: "light", accentColor: "#356953" });
+    }
+    if (url.includes("/participants")) {
+      return jsonResponse({
+        items: [{ id: "p-nora", displayName: "Nora Nord", status: "ACTIVE", version: 1 }],
+      });
+    }
+    if (url.includes("/groups")) {
+      return jsonResponse([
+        {
+          id: "g-shared",
+          name: "Felles",
+          type: "SHARED",
+          version: 1,
+          memberships: [{ participantId: "p-nora", status: "ACTIVE" }],
+        },
+      ]);
+    }
+    if (url.includes("/periods")) {
+      return jsonResponse([{ periodKey: "2026-12", status: "OPEN" }]);
+    }
+    if (url.includes("/system/status")) {
+      return jsonResponse({
+        version: "3.0.0-alpha.1",
+        database: { ok: true, latencyMs: 2 },
+      });
+    }
+    return jsonResponse([]);
+  });
+
+  return { fetchMock, getInitCalls: () => initCalls };
+}
+
+describe("dual-mode real backend & redesigned auth/onboarding experience", () => {
   it("prevents accidental mock mode in production builds and normalizes API base URLs", () => {
     expect(resolveApiMode(undefined, "mock", true, "production")).toBe("real");
     expect(resolveApiMode(undefined, "real", false, "development")).toBe("real");
@@ -46,7 +176,7 @@ describe("dual-mode real backend frontend integration", () => {
     expect(resolveApiBaseUrl("/api/v1/")).toBe("/api/v1");
   });
 
-  it("shows a backend connectivity error in real mode without silently falling back to mock data", async () => {
+  it("shows explicit backend connectivity error without mock fallback and supports pre-auth language/theme controls", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockRejectedValue(new TypeError("Failed to fetch")),
@@ -60,69 +190,169 @@ describe("dual-mode real backend frontend integration", () => {
     );
     expect(screen.queryByText("Oversikt, Emma")).toBeNull();
     expect(screen.getByRole("button", { name: "Prøv igjen" })).toBeTruthy();
+
+    // Switch language globally before login via Globe selector
+    fireEvent.click(screen.getByRole("button", { name: /Velg språk/i }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /English/i }));
+    expect(
+      screen.getByRole("heading", { name: "Cannot connect to backend" }),
+    ).toBeTruthy();
+    expect(localStorage.getItem(UI_LANGUAGE_STORAGE_KEY)).toBe("en");
   });
 
-  it("drives first-run setup with X-Setup-Token and hydrates real workspace after initialization", async () => {
-    let initialized = false;
-    let capturedSetupToken = "";
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      if (url.endsWith("/setup/status")) {
-        return jsonResponse({ initialized, bootstrapTokenRequired: true });
-      }
-      if (url.endsWith("/setup/initialize") && init?.method === "POST") {
-        capturedSetupToken =
-          (init.headers as Record<string, string>)["X-Setup-Token"] ?? "";
-        initialized = true;
-        return jsonResponse({ csrfToken: "csrf-setup-token" }, 201);
-      }
-      if (url.endsWith("/auth/me")) {
-        return jsonResponse({
-          user: {
-            id: "u-nora",
-            participantId: "p-nora",
-            householdId: "h-1",
-            username: "nora",
-            email: "nora@example.test",
-            displayName: "Nora Nord",
-            totpEnabled: false,
-          },
-          isAdmin: true,
-          roleKeys: ["admin"],
-        });
-      }
-      if (url.includes("/household/settings")) {
-        return jsonResponse({ currencySymbol: "kr", timeZone: "Europe/Oslo" });
-      }
-      if (url.includes("/household")) {
-        return jsonResponse({ id: "h-1", name: "Nord Household" });
-      }
-      if (url.includes("/me/preferences")) {
-        return jsonResponse({ language: "nb", theme: "LIGHT", accentColor: "#356953" });
-      }
-      if (url.includes("/participants")) {
-        return jsonResponse({
-          items: [{ id: "p-nora", displayName: "Nora Nord", status: "ACTIVE", version: 1 }],
-        });
-      }
-      if (url.includes("/groups")) {
-        return jsonResponse([
-          {
-            id: "g-shared",
-            name: "Felles",
-            type: "SHARED",
-            version: 1,
-            memberships: [{ participantId: "p-nora", status: "ACTIVE" }],
-          },
-        ]);
-      }
-      if (url.includes("/periods")) {
-        return jsonResponse([{ periodKey: "2026-12", status: "OPEN" }]);
-      }
-      if (url.includes("/system/status")) {
-        return jsonResponse({ version: "3.0.0-alpha.1", database: "SQLite (connected)" });
-      }
-      return jsonResponse([]);
+  it("drives the 3-step onboarding wizard with validation, value preservation, live language/theme switching, zero sensitive storage, and final submission", async () => {
+    let capturedPayload: Record<string, unknown> = {};
+    let capturedToken = "";
+    const { fetchMock, getInitCalls } = makeWorkspaceFetch({
+      initialized: false,
+      bootstrapTokenRequired: true,
+      onInitialize: (body, token) => {
+        capturedPayload = body;
+        capturedToken = token;
+      },
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<App mode="real" baseUrl="/api/v1" />);
+
+    // Step 1 heading & clean non-technical setup key label
+    await waitFor(() =>
+      expect(
+        screen.getByRole("heading", { name: "Velkommen til Kost" }),
+      ).toBeTruthy(),
+    );
+    expect(screen.getByText("Steg 1 av 3")).toBeTruthy();
+    expect(screen.queryByText(/SETUP_BOOTSTRAP_TOKEN/)).toBeNull();
+    expect(screen.getByLabelText("Oppsettsnøkkel")).toBeTruthy();
+
+    // Step 1 inline validation blocks advancing when empty
+    fireEvent.click(screen.getByRole("button", { name: "Fortsett" }));
+    expect(screen.getByText("Dette feltet må fylles ut.")).toBeTruthy();
+    expect(
+      screen.getByText("Skriv inn oppsettsnøkkelen for å fortsette."),
+    ).toBeTruthy();
+    expect(getInitCalls()).toBe(0);
+
+    // Fill Step 1 & verify visibility toggle on setup key
+    fireEvent.change(screen.getByLabelText("Husholdningsnavn"), {
+      target: { value: "Nord Household" },
+    });
+    const keyInput = screen.getByLabelText("Oppsettsnøkkel") as HTMLInputElement;
+    expect(keyInput.type).toBe("password");
+    fireEvent.change(keyInput, { target: { value: "secret-bootstrap-token" } });
+    fireEvent.click(screen.getByRole("button", { name: "Vis oppsettsnøkkel" }));
+    expect(keyInput.type).toBe("text");
+
+    // Advance to Step 2
+    fireEvent.click(screen.getByRole("button", { name: "Fortsett" }));
+    expect(
+      screen.getByRole("heading", { name: "Administratorkonto" }),
+    ).toBeTruthy();
+    expect(getInitCalls()).toBe(0);
+
+    // Step 2 inline validation catches short password (< 15 chars)
+    fireEvent.change(screen.getByLabelText("Visningsnavn"), {
+      target: { value: "Nora Nord" },
+    });
+    fireEvent.change(screen.getByLabelText("Brukernavn"), {
+      target: { value: "nora" },
+    });
+    fireEvent.change(screen.getByLabelText("E-post (valgfritt)"), {
+      target: { value: "nora@example.test" },
+    });
+    const pwInput = screen.getByLabelText("Passord") as HTMLInputElement;
+    fireEvent.change(pwInput, { target: { value: "too-short" } });
+    fireEvent.click(screen.getByRole("button", { name: "Fortsett" }));
+    expect(
+      screen.getByText(/Passordet må være minst 15 tegn/),
+    ).toBeTruthy();
+
+    // Enter valid >= 15 char password & verify live requirement indicator
+    fireEvent.change(pwInput, {
+      target: { value: "SuperSecurePassphrase2026!" },
+    });
+    expect(screen.getByText(/oppfyller kravet på minst 15 tegn/)).toBeTruthy();
+
+    // Navigate back to Step 1 and verify values are preserved
+    fireEvent.click(screen.getByRole("button", { name: "Tilbake" }));
+    expect(
+      (screen.getByLabelText("Husholdningsnavn") as HTMLInputElement).value,
+    ).toBe("Nord Household");
+    expect(
+      (screen.getByLabelText("Oppsettsnøkkel") as HTMLInputElement).value,
+    ).toBe("secret-bootstrap-token");
+
+    // Advance Step 1 -> Step 2 -> Step 3
+    fireEvent.click(screen.getByRole("button", { name: "Fortsett" }));
+    expect((screen.getByLabelText("Brukernavn") as HTMLInputElement).value).toBe(
+      "nora",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Fortsett" }));
+
+    // Step 3 — Preferences
+    expect(screen.getByRole("heading", { name: "Preferanser" })).toBeTruthy();
+    expect(getInitCalls()).toBe(0);
+
+    // Switch theme to Dark before login and verify immediate DOM + theme-color update
+    fireEvent.click(screen.getByRole("button", { name: "Mørk" }));
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(localStorage.getItem(UI_THEME_STORAGE_KEY)).toBe("dark");
+    expect(
+      document
+        .querySelector<HTMLMetaElement>('meta[name="theme-color"]')
+        ?.getAttribute("content"),
+    ).toBe("#141a17");
+
+    // Switch language globally to English and verify Step 3 + month names re-translate while preserving inputs
+    fireEvent.click(screen.getByRole("button", { name: /Velg språk/i }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /English/i }));
+    expect(screen.getByRole("heading", { name: "Preferences" })).toBeTruthy();
+    expect(screen.getByText("First period:")).toBeTruthy();
+    expect(localStorage.getItem(UI_LANGUAGE_STORAGE_KEY)).toBe("en");
+
+    // Verify ZERO sensitive data ever touches localStorage or sessionStorage
+    const allLocal = JSON.stringify(localStorage);
+    const allSession = JSON.stringify(sessionStorage);
+    for (const secret of [
+      "SuperSecurePassphrase2026!",
+      "secret-bootstrap-token",
+      "nora@example.test",
+      "Nord Household",
+    ]) {
+      expect(allLocal).not.toContain(secret);
+      expect(allSession).not.toContain(secret);
+    }
+
+    // Complete setup on final step
+    fireEvent.click(screen.getByRole("button", { name: "Complete setup" }));
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("heading", { name: "Oversikt, Nora" }),
+      ).toBeTruthy(),
+    );
+    expect(getInitCalls()).toBe(1);
+    expect(capturedToken).toBe("secret-bootstrap-token");
+    expect(capturedPayload).toMatchObject({
+      householdName: "Nord Household",
+      adminDisplayName: "Nora Nord",
+      adminUsername: "nora",
+      adminEmail: "nora@example.test",
+      currencySymbol: "kr",
+      language: "en",
+    });
+    expect(String(capturedPayload?.initialPeriodKey)).toMatch(
+      /^\d{4}-(0[1-9]|1[0-2])$/,
+    );
+    expect(screen.getByText("Backend API")).toBeTruthy();
+  });
+
+  it("prevents duplicate setup submissions and handles invalid bootstrap token gracefully while preserving values", async () => {
+    const { fetchMock, getInitCalls } = makeWorkspaceFetch({
+      initialized: false,
+      bootstrapTokenRequired: true,
+      rejectSetupToken: true,
+      setupDelayMs: 60,
     });
     vi.stubGlobal("fetch", fetchMock);
 
@@ -130,43 +360,106 @@ describe("dual-mode real backend frontend integration", () => {
 
     await waitFor(() =>
       expect(
-        screen.getByRole("heading", { name: "Førstegangsoppsett" }),
+        screen.getByRole("heading", { name: "Velkommen til Kost" }),
       ).toBeTruthy(),
     );
 
-    fireEvent.change(
-      screen.getByLabelText("Oppsettsnøkkel (SETUP_BOOTSTRAP_TOKEN)"),
-      { target: { value: "secret-bootstrap-token" } },
-    );
     fireEvent.change(screen.getByLabelText("Husholdningsnavn"), {
-      target: { value: "Nord Household" },
+      target: { value: "Test Husholdning" },
     });
+    fireEvent.change(screen.getByLabelText("Oppsettsnøkkel"), {
+      target: { value: "wrong-key" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Fortsett" }));
+
     fireEvent.change(screen.getByLabelText("Visningsnavn"), {
       target: { value: "Nora Nord" },
     });
     fireEvent.change(screen.getByLabelText("Brukernavn"), {
       target: { value: "nora" },
     });
-    fireEvent.change(screen.getByLabelText("Passord (minst 15 tegn)"), {
-      target: { value: "SuperSecurePassphrase2026!" },
+    fireEvent.change(screen.getByLabelText("Passord"), {
+      target: { value: "ValidPassphrase12345!" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Fullfør oppsett" }));
+    fireEvent.click(screen.getByRole("button", { name: "Fortsett" }));
+
+    // Rapidly click Complete Setup twice -> only 1 POST /setup/initialize sent
+    const submitBtn = screen.getByRole("button", { name: "Fullfør oppsett" });
+    fireEvent.click(submitBtn);
+    fireEvent.click(submitBtn);
 
     await waitFor(() =>
-      expect(
-        screen.getByRole("heading", { name: "Oversikt, Nora" }),
-      ).toBeTruthy(),
+      expect(screen.getByText(/Ugyldig oppsettsnøkkel/)).toBeTruthy(),
     );
-    expect(capturedSetupToken).toBe("secret-bootstrap-token");
-    expect(screen.getByText("Backend API")).toBeTruthy();
+    expect(getInitCalls()).toBe(1);
+
+    // Jump back to Step 1 via recovery link and confirm household name is preserved
+    fireEvent.click(
+      screen.getByRole("button", { name: /Gå til steg 1/i }),
+    );
+    expect(
+      (screen.getByLabelText("Husholdningsnavn") as HTMLInputElement).value,
+    ).toBe("Test Husholdning");
   });
 
-  it("handles real-mode login, 2FA TOTP challenge, and sign-out cleanly", async () => {
+  it("persists non-sensitive pre-auth theme & language across reloads and reacts to OS system theme changes", async () => {
+    localStorage.setItem(UI_LANGUAGE_STORAGE_KEY, "en");
+    localStorage.setItem(UI_THEME_STORAGE_KEY, "system");
+    prefersDark = false;
+
+    const { fetchMock } = makeWorkspaceFetch({ initialized: true });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<App mode="real" baseUrl="/api/v1" />);
+
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "Sign in" })).toBeTruthy(),
+    );
+    expect(document.documentElement.dataset.theme).toBe("light");
+
+    // Simulate OS switching to dark mode while theme === "system"
+    prefersDark = true;
+    mediaChangeListeners.forEach((fn) => fn());
+    expect(document.documentElement.dataset.theme).toBe("dark");
+  });
+
+  it("renders accessible auth shell landmarks, version footer, and full-width mobile-safe inputs", async () => {
+    const { fetchMock } = makeWorkspaceFetch({
+      initialized: false,
+      bootstrapTokenRequired: true,
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { container } = render(<App mode="real" baseUrl="/api/v1" />);
+    await waitFor(() =>
+      expect(
+        screen.getByRole("heading", { name: "Velkommen til Kost" }),
+      ).toBeTruthy(),
+    );
+
+    expect(container.querySelector("header.auth-topbar")).toBeTruthy();
+    expect(container.querySelector("main.auth-main")).toBeTruthy();
+    expect(container.querySelector("footer.auth-footer")?.textContent).toContain(
+      "Kost · v3.0.0-alpha.1",
+    );
+    const progress = screen.getByRole("progressbar", { name: "Fremdrift i oppsett" });
+    expect(progress.getAttribute("aria-valuenow")).toBe("1");
+    expect(progress.getAttribute("aria-valuemax")).toBe("3");
+    const inputs = container.querySelectorAll("input.auth-input");
+    expect(inputs.length).toBe(2);
+  });
+
+  it("handles real-mode login, password visibility, 2FA TOTP paste, recovery code toggle, and sign-out cleanly", async () => {
     let authed = false;
+    let lastTotp = "";
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.endsWith("/setup/status")) {
-        return jsonResponse({ initialized: true, bootstrapTokenRequired: false });
+        return jsonResponse({
+          initialized: true,
+          version: "3.0.0-alpha.1",
+          bootstrapTokenRequired: false,
+        });
       }
       if (url.endsWith("/auth/login") && init?.method === "POST") {
         const body = JSON.parse(String(init.body)) as { totpCode?: string };
@@ -176,6 +469,7 @@ describe("dual-mode real backend frontend integration", () => {
             401,
           );
         }
+        lastTotp = body.totpCode;
         authed = true;
         return jsonResponse({ csrfToken: "csrf-login-123" }, 200);
       }
@@ -211,7 +505,7 @@ describe("dual-mode real backend frontend integration", () => {
         return jsonResponse({ currencySymbol: "kr", timeZone: "Europe/Oslo" });
       }
       if (url.includes("/me/preferences")) {
-        return jsonResponse({ language: "nb", theme: "LIGHT", accentColor: "#356953" });
+        return jsonResponse({ language: "nb", theme: "light", accentColor: "#356953" });
       }
       return jsonResponse([]);
     });
@@ -226,25 +520,43 @@ describe("dual-mode real backend frontend integration", () => {
     fireEvent.change(screen.getByLabelText("Brukernavn eller e-post"), {
       target: { value: "nora" },
     });
-    fireEvent.change(screen.getByLabelText("Passord"), {
-      target: { value: "Pass1234" },
-    });
+    const loginPw = screen.getByLabelText("Passord") as HTMLInputElement;
+    expect(loginPw.type).toBe("password");
+    fireEvent.change(loginPw, { target: { value: "Pass1234" } });
+    fireEvent.click(screen.getByRole("button", { name: "Vis passord" }));
+    expect(loginPw.type).toBe("text");
+
     fireEvent.click(screen.getByRole("button", { name: "Logg inn" }));
 
-    // TOTP step appears on 401 TOTP_REQUIRED
+    // TOTP step appears cleanly on 401 TOTP_REQUIRED
     await waitFor(() =>
-      expect(screen.getByLabelText("Tofaktorkode (6 siffer)")).toBeTruthy(),
+      expect(
+        screen.getByRole("heading", { name: "Tofaktorbekreftelse" }),
+      ).toBeTruthy(),
     );
-    fireEvent.change(screen.getByLabelText("Tofaktorkode (6 siffer)"), {
-      target: { value: "123456" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Logg inn" }));
+
+    // Toggle to recovery code and back to TOTP
+    fireEvent.click(
+      screen.getByRole("button", { name: "Bruk gjenopprettingskode" }),
+    );
+    expect(screen.getByLabelText("Gjenopprettingskode")).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Bruk tofaktorkode i stedet" }),
+    );
+
+    // Paste formatted 6-digit code with space -> normalized to 6 digits
+    const otpInput = screen.getByLabelText("Tofaktorkode (6 siffer)");
+    fireEvent.change(otpInput, { target: { value: "123 456" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Bekreft og logg inn" }),
+    );
 
     await waitFor(() =>
       expect(
         screen.getByRole("heading", { name: "Oversikt, Nora" }),
       ).toBeTruthy(),
     );
+    expect(lastTotp).toBe("123456");
 
     // Navigate to profile and sign out
     fireEvent.click(screen.getByRole("button", { name: "Åpne min profil" }));

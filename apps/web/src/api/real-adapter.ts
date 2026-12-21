@@ -20,6 +20,7 @@ import { ApiError, HttpClient } from "./http-client";
 
 export interface SetupStatus {
   initialized: boolean;
+  version?: string;
   bootstrapTokenRequired?: boolean;
 }
 

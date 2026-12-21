@@ -1,83 +1,338 @@
-import { useState } from "react";
-import { AlertTriangle, Check, KeyRound, Lock, RefreshCw, Shield } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
+  Calendar,
+  Check,
+  ChevronDown,
+  Eye,
+  EyeOff,
+  Globe,
+  KeyRound,
+  Lock,
+  Monitor,
+  Moon,
+  RefreshCw,
+  Shield,
+  Sun,
+} from "lucide-react";
 import { Button, Card, Field, Input, Select } from "@kost/ui";
 import { ApiError } from "../api/http-client";
 import type { RealBackendClient, SetupStatus } from "../api/real-adapter";
+import type { UiLanguage, UiTheme } from "./ui-preferences";
 
 type Translate = (nb: string, en: string) => string;
+
+const DEFAULT_VERSION = "3.0.0-alpha.1";
+
+const MONTHS_NB = [
+  "Januar",
+  "Februar",
+  "Mars",
+  "April",
+  "Mai",
+  "Juni",
+  "Juli",
+  "August",
+  "September",
+  "Oktober",
+  "November",
+  "Desember",
+] as const;
+
+const MONTHS_EN = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+] as const;
+
+const CURRENCY_OPTIONS: { value: "kr" | "€" | "$" | "£"; nb: string; en: string }[] = [
+  { value: "kr", nb: "kr — Norske kroner", en: "kr — Norwegian krone" },
+  { value: "€", nb: "€ — Euro", en: "€ — Euro" },
+  { value: "$", nb: "$ — Amerikanske dollar", en: "$ — US dollar" },
+  { value: "£", nb: "£ — Britiske pund", en: "£ — British pound" },
+];
+
+function formatPeriodDisplay(year: number, month: number, lang: UiLanguage): string {
+  const names = lang === "en" ? MONTHS_EN : MONTHS_NB;
+  return `${names[month - 1] ?? names[0]} ${year}`;
+}
+
+function toPeriodKey(year: number, month: number): string {
+  return `${year}-${String(month).padStart(2, "0")}`;
+}
+
+export interface AuthChromeProps {
+  lang: UiLanguage;
+  onChangeLang: (lang: UiLanguage) => void;
+  theme: UiTheme;
+  onChangeTheme: (theme: UiTheme) => void;
+  version?: string;
+  t: Translate;
+}
+
+function HeaderDropdown({
+  triggerLabel,
+  triggerContent,
+  align = "right",
+  children,
+}: {
+  triggerLabel: string;
+  triggerContent: React.ReactNode;
+  align?: "left" | "right";
+  children: (close: () => void) => React.ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const menuId = useId();
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setOpen(false);
+        btnRef.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  return (
+    <div className="auth-menu-wrap" ref={rootRef}>
+      <button
+        ref={btnRef}
+        type="button"
+        className="auth-header-btn"
+        aria-label={triggerLabel}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        onClick={() => setOpen((v) => !v)}
+      >
+        {triggerContent}
+        <ChevronDown size={14} aria-hidden="true" className="auth-chevron" />
+      </button>
+      {open && (
+        <div
+          id={menuId}
+          role="menu"
+          className={`auth-menu auth-menu-${align}`}
+        >
+          {children(() => setOpen(false))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function AuthShell({
   title,
   subtitle,
+  headerSlot,
   lang,
-  onToggleLang,
+  onChangeLang,
+  theme,
+  onChangeTheme,
+  version = DEFAULT_VERSION,
+  t,
   children,
-}: {
-  title: string;
-  subtitle: string;
-  lang?: "nb" | "en";
-  onToggleLang?: () => void;
+}: AuthChromeProps & {
+  title?: string;
+  subtitle?: string;
+  headerSlot?: React.ReactNode;
   children: React.ReactNode;
 }) {
+  const ThemeIcon = theme === "light" ? Sun : theme === "dark" ? Moon : Monitor;
+  const themeLabel =
+    theme === "light"
+      ? t("Lys", "Light")
+      : theme === "dark"
+        ? t("Mørk", "Dark")
+        : t("System", "System");
+
   return (
     <div className="auth-shell">
-      <Card className="auth-card">
-        <div
-          className="auth-brand"
-          style={{ justifyContent: "space-between", width: "100%" }}
-        >
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
+      <header className="auth-topbar">
+        <div className="auth-topbar-inner">
+          <div className="auth-brand">
             <span className="brand-mark" aria-hidden="true" />
             <b>Kost</b>
-          </span>
-          {onToggleLang && lang && (
-            <Button
-              tone="ghost"
-              onClick={onToggleLang}
-              aria-label={lang === "nb" ? "Switch to English" : "Bytt til norsk"}
+          </div>
+          <div className="auth-controls">
+            <HeaderDropdown
+              triggerLabel={t(
+                `Velg språk (valgt: ${lang === "nb" ? "Norsk bokmål" : "English"})`,
+                `Choose language (selected: ${lang === "nb" ? "Norsk bokmål" : "English"})`,
+              )}
+              triggerContent={
+                <>
+                  <Globe size={16} aria-hidden="true" />
+                  <span className="auth-header-code">
+                    {lang === "nb" ? "NO" : "EN"}
+                  </span>
+                </>
+              }
             >
-              {lang === "nb" ? "EN" : "NB"}
-            </Button>
+              {(close) => (
+                <>
+                  {(
+                    [
+                      ["nb", "Norsk bokmål", "NO"],
+                      ["en", "English", "EN"],
+                    ] as const
+                  ).map(([value, label, code]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={lang === value}
+                      className={`auth-menu-item${lang === value ? " is-selected" : ""}`}
+                      onClick={() => {
+                        onChangeLang(value);
+                        close();
+                      }}
+                    >
+                      <span className="auth-menu-label">
+                        <span>{label}</span>
+                        <span className="auth-menu-meta">{code}</span>
+                      </span>
+                      {lang === value && <Check size={15} aria-hidden="true" />}
+                    </button>
+                  ))}
+                </>
+              )}
+            </HeaderDropdown>
+
+            <HeaderDropdown
+              triggerLabel={t(
+                `Velg utseende (valgt: ${themeLabel})`,
+                `Choose appearance (selected: ${themeLabel})`,
+              )}
+              triggerContent={
+                <>
+                  <ThemeIcon size={16} aria-hidden="true" />
+                  <span className="auth-header-theme-text">{themeLabel}</span>
+                </>
+              }
+            >
+              {(close) => (
+                <>
+                  {(
+                    [
+                      ["light", Sun, t("Lys", "Light")],
+                      ["dark", Moon, t("Mørk", "Dark")],
+                      ["system", Monitor, t("System", "System")],
+                    ] as const
+                  ).map(([value, Icon, label]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={theme === value}
+                      className={`auth-menu-item${theme === value ? " is-selected" : ""}`}
+                      onClick={() => {
+                        onChangeTheme(value);
+                        close();
+                      }}
+                    >
+                      <span className="auth-menu-label">
+                        <Icon size={15} aria-hidden="true" />
+                        <span>{label}</span>
+                      </span>
+                      {theme === value && <Check size={15} aria-hidden="true" />}
+                    </button>
+                  ))}
+                </>
+              )}
+            </HeaderDropdown>
+          </div>
+        </div>
+      </header>
+
+      <main className="auth-main">
+        <Card className="auth-card">
+          {headerSlot}
+          {title && (
+            <div className="auth-heading">
+              <h1>{title}</h1>
+              {subtitle && <p className="muted">{subtitle}</p>}
+            </div>
           )}
-        </div>
-        <div className="auth-heading">
-          <h1>{title}</h1>
-          <p className="muted">{subtitle}</p>
-        </div>
-        {children}
-      </Card>
+          {children}
+        </Card>
+      </main>
+
+      <footer className="auth-footer">
+        <span>Kost · v{version}</span>
+      </footer>
     </div>
+  );
+}
+
+export function AuthLoadingScreen(props: AuthChromeProps) {
+  return (
+    <AuthShell
+      {...props}
+      title={props.t("Kobler til Kost", "Connecting to Kost")}
+      subtitle={props.t(
+        "Kontrollerer serverstatus og tilgang…",
+        "Checking server status and access…",
+      )}
+    >
+      <div className="auth-loading-bar" role="status" aria-live="polite">
+        <span className="auth-loading-indicator" />
+      </div>
+    </AuthShell>
   );
 }
 
 export function BackendUnavailableScreen({
   message,
   onRetry,
-  lang,
-  onToggleLang,
-  t,
-}: {
+  ...chrome
+}: AuthChromeProps & {
   message: string;
   onRetry: () => void;
-  lang?: "nb" | "en";
-  onToggleLang?: () => void;
-  t: Translate;
 }) {
+  const { t } = chrome;
   return (
     <AuthShell
+      {...chrome}
       title={t("Kan ikke koble til serveren", "Cannot connect to backend")}
       subtitle={t(
         "Kost kjører i ekte backend-modus og faller ikke stille tilbake til demodata.",
         "Kost is running in real backend mode and will not silently fall back to demo data.",
       )}
-      lang={lang}
-      onToggleLang={onToggleLang}
     >
       <div className="auth-alert" role="alert">
         <AlertTriangle size={18} aria-hidden="true" />
-        <span>{message}</span>
+        <div className="auth-alert-body">
+          <strong>{t("Tilkobling utilgjengelig", "Connection unavailable")}</strong>
+          <span>{message}</span>
+        </div>
       </div>
-      <Button tone="primary" onClick={onRetry}>
+      <Button tone="primary" className="auth-submit-btn" onClick={onRetry}>
         <RefreshCw size={16} aria-hidden="true" />
         {t("Prøv igjen", "Retry connection")}
       </Button>
@@ -85,47 +340,241 @@ export function BackendUnavailableScreen({
   );
 }
 
+function MaskedField({
+  label,
+  value,
+  onChange,
+  autoComplete,
+  placeholder,
+  helper,
+  error,
+  showLabel,
+  hideLabel,
+  required = false,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  autoComplete: string;
+  placeholder?: string;
+  helper?: string;
+  error?: string;
+  showLabel: string;
+  hideLabel: string;
+  required?: boolean;
+}) {
+  const [visible, setVisible] = useState(false);
+  const inputId = useId();
+  const helperId = useId();
+  const errorId = useId();
+
+  return (
+    <div className="auth-field">
+      <label className="auth-field-label" htmlFor={inputId}>
+        {label}
+      </label>
+      <div className="auth-input-wrap">
+        <Input
+          id={inputId}
+          required={required}
+          type={visible ? "text" : "password"}
+          autoComplete={autoComplete}
+          autoCapitalize="none"
+          spellCheck={false}
+          placeholder={placeholder}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          aria-invalid={Boolean(error)}
+          aria-describedby={
+            [helper ? helperId : "", error ? errorId : ""].filter(Boolean).join(" ") ||
+            undefined
+          }
+          className="auth-input auth-input-with-toggle"
+        />
+        <button
+          type="button"
+          className="auth-visibility-btn"
+          aria-label={visible ? hideLabel : showLabel}
+          aria-pressed={visible}
+          onClick={() => setVisible((v) => !v)}
+        >
+          {visible ? (
+            <EyeOff size={18} aria-hidden="true" />
+          ) : (
+            <Eye size={18} aria-hidden="true" />
+          )}
+        </button>
+      </div>
+      {helper && (
+        <p id={helperId} className="auth-field-help">
+          {helper}
+        </p>
+      )}
+      {error && (
+        <p id={errorId} className="auth-field-error" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+type SetupFieldErrors = Partial<
+  Record<
+    "householdName" | "setupToken" | "adminDisplayName" | "adminUsername" | "adminEmail" | "adminPassword",
+    "required" | "tooShort" | "invalidUsername" | "invalidEmail" | "passwordMin15"
+  >
+>;
+
+type SetupSubmitError =
+  | { kind: "none" }
+  | { kind: "invalidToken" }
+  | { kind: "alreadyInitialized" }
+  | { kind: "network" }
+  | { kind: "api"; message: string };
+
 export function SetupScreen({
   client,
   status,
   onComplete,
-  lang,
-  onToggleLang,
-  t,
-}: {
+  ...chrome
+}: AuthChromeProps & {
   client: RealBackendClient;
   status: SetupStatus;
   onComplete: () => void;
-  lang?: "nb" | "en";
-  onToggleLang?: () => void;
-  t: Translate;
 }) {
-  const defaultPeriod = new Date().toISOString().slice(0, 7);
+  const { lang, onChangeLang, theme, onChangeTheme, t } = chrome;
+  const now = new Date();
+  const currentYear = now.getFullYear();
+  const currentMonth = now.getMonth() + 1;
+
+  const [step, setStep] = useState<1 | 2 | 3>(1);
+
+  // Step 1 — Household (sensitive setupToken stays strictly in component memory)
   const [householdName, setHouseholdName] = useState("");
+  const [setupToken, setSetupToken] = useState("");
+
+  // Step 2 — Administrator account (password stays strictly in component memory)
   const [adminDisplayName, setAdminDisplayName] = useState("");
   const [adminUsername, setAdminUsername] = useState("");
   const [adminEmail, setAdminEmail] = useState("");
   const [adminPassword, setAdminPassword] = useState("");
-  const [setupToken, setSetupToken] = useState("");
-  const [currencySymbol, setCurrencySymbol] = useState("kr");
-  const [language, setLanguage] = useState<"nb" | "en">("nb");
-  const [initialPeriodKey, setInitialPeriodKey] = useState(defaultPeriod);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
 
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (adminPassword.length < 15) {
-      setError(
-        t(
-          "Administratorpassordet må være minst 15 tegn (passord uten 2FA).",
-          "Administrator password must be at least 15 characters (password-only authentication).",
-        ),
-      );
+  // Step 3 — Preferences
+  const [currencySymbol, setCurrencySymbol] = useState<"kr" | "€" | "$" | "£">("kr");
+  const [startYear, setStartYear] = useState<number>(currentYear);
+  const [startMonth, setStartMonth] = useState<number>(currentMonth);
+
+  const [fieldErrors, setFieldErrors] = useState<SetupFieldErrors>({});
+  const [submitError, setSubmitError] = useState<SetupSubmitError>({ kind: "none" });
+  const [busy, setBusy] = useState(false);
+  const submittingRef = useRef(false);
+
+  const householdId = useId();
+  const displayNameId = useId();
+  const usernameId = useId();
+  const emailId = useId();
+
+  const resolveFieldError = (
+    key: keyof SetupFieldErrors,
+    code?: SetupFieldErrors[keyof SetupFieldErrors],
+  ): string | undefined => {
+    if (!code) return undefined;
+    switch (code) {
+      case "required":
+        if (key === "setupToken") {
+          return t("Skriv inn oppsettsnøkkelen for å fortsette.", "Enter the setup key to continue.");
+        }
+        return t("Dette feltet må fylles ut.", "This field is required.");
+      case "tooShort":
+        return t("Må inneholde minst 2 tegn.", "Must be at least 2 characters.");
+      case "invalidUsername":
+        return t(
+          "Bruk 3–40 tegn: bokstaver (a–z), tall, punktum, understrek eller bindestrek.",
+          "Use 3–40 characters: letters (a–z), numbers, period, underscore, or hyphen.",
+        );
+      case "invalidEmail":
+        return t("Skriv inn en gyldig e-postadresse.", "Enter a valid email address.");
+      case "passwordMin15":
+        return t(
+          "Passordet må være minst 15 tegn (for innlogging uten 2FA).",
+          "Password must be at least 15 characters (for password-only sign-in).",
+        );
+    }
+  };
+
+  const validateStep = (targetStep: 1 | 2 | 3): boolean => {
+    const errors: SetupFieldErrors = {};
+    if (targetStep === 1) {
+      const name = householdName.trim();
+      if (!name) errors.householdName = "required";
+      else if (name.length < 2) errors.householdName = "tooShort";
+      if (status.bootstrapTokenRequired && !setupToken.trim()) {
+        errors.setupToken = "required";
+      }
+    } else if (targetStep === 2) {
+      const display = adminDisplayName.trim();
+      const user = adminUsername.trim();
+      const email = adminEmail.trim();
+      if (!display) errors.adminDisplayName = "required";
+      else if (display.length < 2) errors.adminDisplayName = "tooShort";
+
+      if (!user) errors.adminUsername = "required";
+      else if (!/^[a-zA-Z0-9._-]{3,40}$/.test(user)) {
+        errors.adminUsername = "invalidUsername";
+      }
+
+      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        errors.adminEmail = "invalidEmail";
+      }
+
+      if (adminPassword.length < 15) {
+        errors.adminPassword = "passwordMin15";
+      }
+    }
+    setFieldErrors(errors);
+    return Object.keys(errors).length === 0;
+  };
+
+  const clearFieldError = (key: keyof SetupFieldErrors) => {
+    if (!fieldErrors[key]) return;
+    setFieldErrors((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  };
+
+  const handleNext = () => {
+    setSubmitError({ kind: "none" });
+    if (step === 1 && validateStep(1)) {
+      setStep(2);
+    } else if (step === 2 && validateStep(2)) {
+      setStep(3);
+    }
+  };
+
+  const handleBack = () => {
+    setSubmitError({ kind: "none" });
+    setFieldErrors({});
+    if (step === 2) setStep(1);
+    else if (step === 3) setStep(2);
+  };
+
+  const handleComplete = async () => {
+    if (submittingRef.current || busy) return;
+    if (!validateStep(1)) {
+      setStep(1);
       return;
     }
+    if (!validateStep(2)) {
+      setStep(2);
+      return;
+    }
+
+    submittingRef.current = true;
     setBusy(true);
-    setError("");
+    setSubmitError({ kind: "none" });
     try {
       await client.initializeSetup(
         {
@@ -136,146 +585,469 @@ export function SetupScreen({
           adminPassword,
           currencySymbol,
           timeZone: "Europe/Oslo",
-          language,
-          initialPeriodKey,
+          language: lang,
+          initialPeriodKey: toPeriodKey(startYear, startMonth),
         },
         setupToken.trim() || undefined,
       );
+      // Synchronize chosen pre-auth appearance & language with the newly created admin profile
+      try {
+        await client.http.request("PATCH", "/me/preferences", {
+          body: { language: lang, theme },
+        });
+      } catch {
+        // Non-fatal: setup succeeded and preferences remain stored locally
+      }
       onComplete();
     } catch (err) {
-      setError(
-        err instanceof ApiError
-          ? err.message
-          : t("Kunne ikke fullføre oppsett.", "Could not complete setup."),
-      );
+      if (err instanceof ApiError && err.code === "SETUP_TOKEN_INVALID") {
+        setSubmitError({ kind: "invalidToken" });
+      } else if (err instanceof ApiError && err.code === "ALREADY_INITIALIZED") {
+        setSubmitError({ kind: "alreadyInitialized" });
+      } else if (err instanceof ApiError && err.isNetworkError) {
+        setSubmitError({ kind: "network" });
+      } else if (err instanceof ApiError) {
+        setSubmitError({ kind: "api", message: err.message });
+      } else {
+        setSubmitError({
+          kind: "api",
+          message: t("Kunne ikke fullføre oppsett.", "Could not complete setup."),
+        });
+      }
     } finally {
+      submittingRef.current = false;
       setBusy(false);
     }
   };
 
+  const onFormSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (step < 3) {
+      handleNext();
+    } else {
+      void handleComplete();
+    }
+  };
+
+  const stepMeta = [
+    {
+      num: 1 as const,
+      short: t("Husholdning", "Household"),
+      title: t("Velkommen til Kost", "Welcome to Kost"),
+      subtitle: t(
+        "Opprett husholdningen din for å komme i gang.",
+        "Create your household to get started.",
+      ),
+    },
+    {
+      num: 2 as const,
+      short: t("Administratorkonto", "Administrator account"),
+      title: t("Administratorkonto", "Administrator account"),
+      subtitle: t(
+        "Opprett den første kontoen med administratortilgang.",
+        "Create the first account with administrator access.",
+      ),
+    },
+    {
+      num: 3 as const,
+      short: t("Preferanser", "Preferences"),
+      title: t("Preferanser", "Preferences"),
+      subtitle: t(
+        "Velg valuta, språk, utseende og første periode.",
+        "Choose currency, language, appearance, and start period.",
+      ),
+    },
+  ];
+  const activeMeta = stepMeta[step - 1]!;
+
+  const yearOptions = Array.from({ length: 4 }, (_, idx) => {
+    const y = currentYear - 1 + idx;
+    return { value: String(y), label: String(y) };
+  });
+  const monthNames = lang === "en" ? MONTHS_EN : MONTHS_NB;
+  const monthOptions = monthNames.map((name, idx) => ({
+    value: String(idx + 1),
+    label: name,
+  }));
+
+  const passwordLen = adminPassword.length;
+  const passwordOk = passwordLen >= 15;
+
+  const renderedSubmitError =
+    submitError.kind === "invalidToken"
+      ? t(
+          "Ugyldig oppsettsnøkkel. Kontroller nøkkelen i den lokale serverkonfigurasjonen og prøv igjen.",
+          "Invalid setup key. Check the key in your local server configuration and try again.",
+        )
+      : submitError.kind === "alreadyInitialized"
+        ? t(
+            "Denne Kost-installasjonen er allerede satt opp. Last siden på nytt for å logge inn.",
+            "This Kost installation is already initialized. Reload the page to sign in.",
+          )
+        : submitError.kind === "network"
+          ? t(
+              "Kan ikke nå Kost-serveren. Kontroller at backend kjører og prøv igjen.",
+              "Cannot reach the Kost server. Check that the backend is running and try again.",
+            )
+          : submitError.kind === "api"
+            ? submitError.message
+            : "";
+
   return (
     <AuthShell
-      title={t("Førstegangsoppsett", "First-time setup")}
-      subtitle={t(
-        "Opprett husholdning og første administratorkonto for denne Kost-installasjonen.",
-        "Create your household and initial administrator account for this Kost installation.",
-      )}
-      lang={lang}
-      onToggleLang={onToggleLang}
+      {...chrome}
+      version={status.version ?? chrome.version ?? DEFAULT_VERSION}
+      title={activeMeta.title}
+      subtitle={activeMeta.subtitle}
+      headerSlot={
+        <div className="wizard-header">
+          <div className="wizard-step-row">
+            <span className="wizard-step-count">
+              {t(`Steg ${step} av 3`, `Step ${step} of 3`)}
+            </span>
+            <span className="wizard-step-name">{activeMeta.short}</span>
+          </div>
+          <div
+            className="wizard-progress"
+            role="progressbar"
+            aria-label={t("Fremdrift i oppsett", "Setup progress")}
+            aria-valuenow={step}
+            aria-valuemin={1}
+            aria-valuemax={3}
+          >
+            {[1, 2, 3].map((n) => (
+              <span
+                key={n}
+                className={`wizard-progress-seg${
+                  n < step ? " is-done" : n === step ? " is-active" : ""
+                }`}
+              />
+            ))}
+          </div>
+        </div>
+      }
     >
-      <form className="stack" onSubmit={submit}>
-        {status.bootstrapTokenRequired && (
-          <Field label={t("Oppsettsnøkkel (SETUP_BOOTSTRAP_TOKEN)", "Setup bootstrap token")}>
-            <Input
-              required
-              type="password"
-              autoComplete="off"
-              value={setupToken}
-              onChange={(e) => setSetupToken(e.target.value)}
-            />
-          </Field>
-        )}
-        <Field label={t("Husholdningsnavn", "Household name")}>
-          <Input
-            required
-            placeholder={t("F.eks. Husholdning", "e.g. Household")}
-            value={householdName}
-            onChange={(e) => setHouseholdName(e.target.value)}
-          />
-        </Field>
-        <div className="drawer-field-pair">
-          <Field label={t("Visningsnavn", "Display name")}>
-            <Input
-              required
-              value={adminDisplayName}
-              onChange={(e) => setAdminDisplayName(e.target.value)}
-            />
-          </Field>
-          <Field label={t("Brukernavn", "Username")}>
-            <Input
-              required
-              autoComplete="username"
-              value={adminUsername}
-              onChange={(e) => setAdminUsername(e.target.value)}
-            />
-          </Field>
-        </div>
-        <Field label={t("E-post (valgfritt)", "Email (optional)")}>
-          <Input
-            type="email"
-            autoComplete="email"
-            value={adminEmail}
-            onChange={(e) => setAdminEmail(e.target.value)}
-          />
-        </Field>
-        <Field label={t("Passord (minst 15 tegn)", "Password (min. 15 characters)")}>
-          <Input
-            required
-            type="password"
-            autoComplete="new-password"
-            value={adminPassword}
-            onChange={(e) => setAdminPassword(e.target.value)}
-          />
-        </Field>
-        <div className="drawer-field-pair">
-          <Field label={t("Valuta", "Currency")}>
-            <Select
-              label={t("Valuta", "Currency")}
-              value={currencySymbol}
-              onChange={setCurrencySymbol}
-              options={["kr", "€", "$", "£"].map((v) => ({ value: v, label: v }))}
-            />
-          </Field>
-          <Field label={t("Språk", "Language")}>
-            <Select
-              label={t("Språk", "Language")}
-              value={language}
-              onChange={(v) => setLanguage(v as "nb" | "en")}
-              options={[
-                { value: "nb", label: "Norsk bokmål" },
-                { value: "en", label: "English" },
-              ]}
-            />
-          </Field>
-        </div>
-        <Field label={t("Startperiode (ÅÅÅÅ-MM)", "Initial period (YYYY-MM)")}>
-          <Input
-            required
-            pattern="\d{4}-(0[1-9]|1[0-2])"
-            value={initialPeriodKey}
-            onChange={(e) => setInitialPeriodKey(e.target.value)}
-          />
-        </Field>
-        {error && (
-          <div className="auth-alert" role="alert">
-            <AlertTriangle size={16} aria-hidden="true" />
-            <span>{error}</span>
+      <form className="auth-form" onSubmit={onFormSubmit} noValidate>
+        {step === 1 && (
+          <div className="auth-step-fields">
+            <div className="auth-field">
+              <label className="auth-field-label" htmlFor={householdId}>
+                {t("Husholdningsnavn", "Household name")}
+              </label>
+              <Input
+                id={householdId}
+                required
+                autoComplete="organization"
+                placeholder={t("F.eks. Familien Solberg", "e.g. Solberg Household")}
+                value={householdName}
+                onChange={(e) => {
+                  setHouseholdName(e.target.value);
+                  clearFieldError("householdName");
+                }}
+                aria-invalid={Boolean(fieldErrors.householdName)}
+                className="auth-input"
+              />
+              {fieldErrors.householdName && (
+                <p className="auth-field-error" role="alert">
+                  {resolveFieldError("householdName", fieldErrors.householdName)}
+                </p>
+              )}
+            </div>
+
+            {status.bootstrapTokenRequired && (
+              <MaskedField
+                label={t("Oppsettsnøkkel", "Setup key")}
+                value={setupToken}
+                onChange={(val) => {
+                  setSetupToken(val);
+                  clearFieldError("setupToken");
+                }}
+                autoComplete="off"
+                placeholder={t("Lim inn oppsettsnøkkel", "Paste setup key")}
+                helper={t(
+                  "Du finner oppsettsnøkkelen i lokal serverkonfigurasjon (apps/api/.env).",
+                  "You can find the setup key in your local server configuration (apps/api/.env).",
+                )}
+                error={resolveFieldError("setupToken", fieldErrors.setupToken)}
+                showLabel={t("Vis oppsettsnøkkel", "Show setup key")}
+                hideLabel={t("Skjul oppsettsnøkkel", "Hide setup key")}
+                required
+              />
+            )}
           </div>
         )}
-        <Button tone="primary" type="submit" disabled={busy}>
-          <Check size={16} aria-hidden="true" />
-          {busy
-            ? t("Oppretter…", "Initializing…")
-            : t("Fullfør oppsett", "Complete setup")}
-        </Button>
+
+        {step === 2 && (
+          <div className="auth-step-fields">
+            <div className="auth-field">
+              <label className="auth-field-label" htmlFor={displayNameId}>
+                {t("Visningsnavn", "Display name")}
+              </label>
+              <Input
+                id={displayNameId}
+                required
+                autoComplete="name"
+                placeholder={t("F.eks. Nora Nord", "e.g. Nora Nord")}
+                value={adminDisplayName}
+                onChange={(e) => {
+                  setAdminDisplayName(e.target.value);
+                  clearFieldError("adminDisplayName");
+                }}
+                aria-invalid={Boolean(fieldErrors.adminDisplayName)}
+                className="auth-input"
+              />
+              {fieldErrors.adminDisplayName && (
+                <p className="auth-field-error" role="alert">
+                  {resolveFieldError("adminDisplayName", fieldErrors.adminDisplayName)}
+                </p>
+              )}
+            </div>
+
+            <div className="auth-field">
+              <label className="auth-field-label" htmlFor={usernameId}>
+                {t("Brukernavn", "Username")}
+              </label>
+              <Input
+                id={usernameId}
+                required
+                autoComplete="username"
+                autoCapitalize="none"
+                spellCheck={false}
+                placeholder={t("F.eks. nora", "e.g. nora")}
+                value={adminUsername}
+                onChange={(e) => {
+                  setAdminUsername(e.target.value);
+                  clearFieldError("adminUsername");
+                }}
+                aria-invalid={Boolean(fieldErrors.adminUsername)}
+                className="auth-input"
+              />
+              {fieldErrors.adminUsername && (
+                <p className="auth-field-error" role="alert">
+                  {resolveFieldError("adminUsername", fieldErrors.adminUsername)}
+                </p>
+              )}
+            </div>
+
+            <div className="auth-field">
+              <label className="auth-field-label" htmlFor={emailId}>
+                {t("E-post (valgfritt)", "Email (optional)")}
+              </label>
+              <Input
+                id={emailId}
+                type="email"
+                autoComplete="email"
+                autoCapitalize="none"
+                placeholder={t("navn@eksempel.no", "name@example.com")}
+                value={adminEmail}
+                onChange={(e) => {
+                  setAdminEmail(e.target.value);
+                  clearFieldError("adminEmail");
+                }}
+                aria-invalid={Boolean(fieldErrors.adminEmail)}
+                className="auth-input"
+              />
+              {fieldErrors.adminEmail && (
+                <p className="auth-field-error" role="alert">
+                  {resolveFieldError("adminEmail", fieldErrors.adminEmail)}
+                </p>
+              )}
+            </div>
+
+            <div className="auth-password-block">
+              <MaskedField
+                label={t("Passord", "Password")}
+                value={adminPassword}
+                onChange={(val) => {
+                  setAdminPassword(val);
+                  clearFieldError("adminPassword");
+                }}
+                autoComplete="new-password"
+                placeholder={t("Minst 15 tegn", "At least 15 characters")}
+                error={resolveFieldError("adminPassword", fieldErrors.adminPassword)}
+                showLabel={t("Vis passord", "Show password")}
+                hideLabel={t("Skjul passord", "Hide password")}
+                required
+              />
+              <div
+                className={`password-req${passwordOk ? " is-met" : ""}`}
+                aria-live="polite"
+              >
+                <span className="password-req-icon" aria-hidden="true">
+                  {passwordOk ? <Check size={14} /> : <Lock size={13} />}
+                </span>
+                <span>
+                  {passwordOk
+                    ? t(
+                        `${passwordLen} tegn — oppfyller kravet på minst 15 tegn`,
+                        `${passwordLen} characters — meets the 15-character minimum`,
+                      )
+                    : t(
+                        `${passwordLen} av 15 tegn (minst 15 tegn kreves)`,
+                        `${passwordLen} of 15 characters (minimum 15 required)`,
+                      )}
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {step === 3 && (
+          <div className="auth-step-fields">
+            <Field label={t("Valuta", "Currency")} group>
+              <Select
+                label={t("Valuta", "Currency")}
+                value={currencySymbol}
+                onChange={(v) => setCurrencySymbol(v as "kr" | "€" | "$" | "£")}
+                options={CURRENCY_OPTIONS.map((c) => ({
+                  value: c.value,
+                  label: lang === "en" ? c.en : c.nb,
+                }))}
+              />
+            </Field>
+
+            <Field label={t("Språk", "Language")} group>
+              <Select
+                label={t("Språk", "Language")}
+                value={lang}
+                onChange={(v) => onChangeLang(v as UiLanguage)}
+                options={[
+                  { value: "nb", label: "Norsk bokmål" },
+                  { value: "en", label: "English" },
+                ]}
+              />
+            </Field>
+
+            <div className="auth-field">
+              <span className="auth-field-label">{t("Utseende", "Appearance")}</span>
+              <div
+                className="theme-choice-grid"
+                role="group"
+                aria-label={t("Utseende", "Appearance")}
+              >
+                {(
+                  [
+                    ["light", Sun, t("Lys", "Light")],
+                    ["dark", Moon, t("Mørk", "Dark")],
+                    ["system", Monitor, t("System", "System")],
+                  ] as const
+                ).map(([value, Icon, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={theme === value}
+                    className={`theme-choice-btn${theme === value ? " is-selected" : ""}`}
+                    onClick={() => onChangeTheme(value)}
+                  >
+                    <Icon size={18} aria-hidden="true" />
+                    <span>{label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="auth-field">
+              <span className="auth-field-label">
+                {t("Startperiode", "Start period")}
+              </span>
+              <div className="period-picker-row">
+                <Select
+                  label={t("Måned", "Month")}
+                  value={String(startMonth)}
+                  onChange={(v) => setStartMonth(Number(v))}
+                  options={monthOptions}
+                />
+                <Select
+                  label={t("År", "Year")}
+                  value={String(startYear)}
+                  onChange={(v) => setStartYear(Number(v))}
+                  options={yearOptions}
+                />
+              </div>
+              <p className="auth-field-help auth-period-preview">
+                <Calendar size={14} aria-hidden="true" />
+                <span>
+                  {t("Første periode:", "First period:")}{" "}
+                  <strong>{formatPeriodDisplay(startYear, startMonth, lang)}</strong>
+                </span>
+              </p>
+            </div>
+          </div>
+        )}
+
+        {renderedSubmitError && (
+          <div className="auth-alert" role="alert">
+            <AlertTriangle size={16} aria-hidden="true" />
+            <div className="auth-alert-body">
+              <span>{renderedSubmitError}</span>
+              {submitError.kind === "invalidToken" && step !== 1 && (
+                <button
+                  type="button"
+                  className="auth-inline-link"
+                  onClick={() => {
+                    setSubmitError({ kind: "none" });
+                    setStep(1);
+                  }}
+                >
+                  {t("Gå til steg 1 for å endre oppsettsnøkkel", "Go to step 1 to update setup key")}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        <div className={`wizard-actions${step === 1 ? " is-single" : ""}`}>
+          {step > 1 && (
+            <Button
+              tone="secondary"
+              className="wizard-back-btn"
+              disabled={busy}
+              onClick={handleBack}
+            >
+              <ArrowLeft size={16} aria-hidden="true" />
+              {t("Tilbake", "Back")}
+            </Button>
+          )}
+          {step < 3 ? (
+            <Button tone="primary" type="submit" className="wizard-next-btn">
+              {t("Fortsett", "Continue")}
+              <ArrowRight size={16} aria-hidden="true" />
+            </Button>
+          ) : (
+            <Button
+              tone="primary"
+              type="submit"
+              disabled={busy}
+              className="wizard-next-btn"
+            >
+              <Check size={16} aria-hidden="true" />
+              {busy
+                ? t("Oppretter…", "Setting up…")
+                : t("Fullfør oppsett", "Complete setup")}
+            </Button>
+          )}
+        </div>
       </form>
     </AuthShell>
   );
 }
 
+type LoginErrorKind =
+  | { kind: "none" }
+  | { kind: "totpPrompt" }
+  | { kind: "locked" }
+  | { kind: "network" }
+  | { kind: "invalid" };
+
 export function LoginScreen({
   client,
   onAuthenticated,
-  lang,
-  onToggleLang,
-  t,
-}: {
+  ...chrome
+}: AuthChromeProps & {
   client: RealBackendClient;
   onAuthenticated: () => void;
-  lang?: "nb" | "en";
-  onToggleLang?: () => void;
-  t: Translate;
 }) {
+  const { t } = chrome;
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [totpCode, setTotpCode] = useState("");
@@ -284,19 +1056,26 @@ export function LoginScreen({
   const [useRecovery, setUseRecovery] = useState(false);
   const [rememberMe, setRememberMe] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [errorKind, setErrorKind] = useState<LoginErrorKind>({ kind: "none" });
+  const submittingRef = useRef(false);
+
+  const identifierId = useId();
+  const totpId = useId();
+  const recoveryId = useId();
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current || busy) return;
+    submittingRef.current = true;
     setBusy(true);
-    setError("");
+    setErrorKind({ kind: "none" });
     try {
       await client.login({
         identifier: identifier.trim(),
         password,
         rememberMe,
         ...(needsTotp && !useRecovery && totpCode.trim()
-          ? { totpCode: totpCode.trim() }
+          ? { totpCode: totpCode.replace(/\s+/g, "").trim() }
           : {}),
         ...(needsTotp && useRecovery && recoveryCode.trim()
           ? { recoveryCode: recoveryCode.trim() }
@@ -306,117 +1085,211 @@ export function LoginScreen({
     } catch (err) {
       if (err instanceof ApiError && err.code === "TOTP_REQUIRED") {
         setNeedsTotp(true);
-        setError(
-          t(
-            "Skriv inn 6-sifret tofaktorkode eller en gjenopprettingskode.",
-            "Enter your 6-digit two-factor code or a recovery code.",
-          ),
-        );
+        setErrorKind({ kind: "totpPrompt" });
       } else if (err instanceof ApiError && err.code === "ACCOUNT_LOCKED") {
-        setError(
-          t(
-            "Kontoen er midlertidig låst etter for mange feilede forsøk. Prøv igjen senere.",
-            "Account is temporarily locked after too many failed attempts. Try again later.",
-          ),
-        );
+        setErrorKind({ kind: "locked" });
       } else if (err instanceof ApiError && err.isNetworkError) {
-        setError(
-          t(
-            "Kan ikke nå Kost-serveren. Kontroller at backend kjører.",
-            "Cannot reach Kost backend. Check that the server is running.",
-          ),
-        );
+        setErrorKind({ kind: "network" });
       } else {
-        setError(
-          t(
-            "Ugyldig brukernavn, passord eller kode.",
-            "Invalid username, password, or verification code.",
-          ),
-        );
+        setErrorKind({ kind: "invalid" });
       }
     } finally {
+      submittingRef.current = false;
       setBusy(false);
     }
   };
 
+  const renderedError =
+    errorKind.kind === "totpPrompt"
+      ? t(
+          "Skriv inn 6-sifret tofaktorkode eller bruk en gjenopprettingskode.",
+          "Enter your 6-digit two-factor code or use a recovery code.",
+        )
+      : errorKind.kind === "locked"
+        ? t(
+            "Kontoen er midlertidig låst etter for mange feilede forsøk. Prøv igjen senere.",
+            "Account is temporarily locked after too many failed attempts. Try again later.",
+          )
+        : errorKind.kind === "network"
+          ? t(
+              "Kan ikke nå Kost-serveren. Kontroller at backend kjører.",
+              "Cannot reach the Kost server. Check that the backend is running.",
+            )
+          : errorKind.kind === "invalid"
+            ? t(
+                "Ugyldig brukernavn, passord eller kode.",
+                "Invalid username, password, or verification code.",
+              )
+            : "";
+
   return (
     <AuthShell
-      title={t("Logg inn", "Sign in")}
-      subtitle={t(
-        "Logg inn med din lokale Kost-konto.",
-        "Sign in with your local Kost account.",
-      )}
-      lang={lang}
-      onToggleLang={onToggleLang}
+      {...chrome}
+      title={
+        needsTotp
+          ? useRecovery
+            ? t("Gjenopprettingskode", "Recovery code")
+            : t("Tofaktorbekreftelse", "Two-factor verification")
+          : t("Logg inn", "Sign in")
+      }
+      subtitle={
+        needsTotp
+          ? useRecovery
+            ? t(
+                "Skriv inn en ubrukt gjenopprettingskode for å logge inn.",
+                "Enter an unused recovery code to sign in.",
+              )
+            : t(
+                "Åpne autentiseringsappen og skriv inn 6-sifret kode.",
+                "Open your authenticator app and enter the 6-digit code.",
+              )
+          : t(
+              "Logg inn med din lokale Kost-konto.",
+              "Sign in with your local Kost account.",
+            )
+      }
     >
-      <form className="stack" onSubmit={submit}>
-        <Field label={t("Brukernavn eller e-post", "Username or email")}>
-          <Input
-            required
-            autoComplete="username"
-            value={identifier}
-            onChange={(e) => setIdentifier(e.target.value)}
-          />
-        </Field>
-        <Field label={t("Passord", "Password")}>
-          <Input
-            required
-            type="password"
-            autoComplete="current-password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-          />
-        </Field>
-        {needsTotp && (
-          <div className="stack">
+      <form className="auth-form" onSubmit={submit}>
+        {!needsTotp ? (
+          <>
+            <div className="auth-field">
+              <label className="auth-field-label" htmlFor={identifierId}>
+                {t("Brukernavn eller e-post", "Username or email")}
+              </label>
+              <Input
+                id={identifierId}
+                required
+                autoComplete="username"
+                autoCapitalize="none"
+                spellCheck={false}
+                value={identifier}
+                onChange={(e) => setIdentifier(e.target.value)}
+                className="auth-input"
+              />
+            </div>
+
+            <MaskedField
+              label={t("Passord", "Password")}
+              value={password}
+              onChange={setPassword}
+              autoComplete="current-password"
+              showLabel={t("Vis passord", "Show password")}
+              hideLabel={t("Skjul passord", "Hide password")}
+              required
+            />
+
+            <label className="auth-check-row">
+              <input
+                type="checkbox"
+                checked={rememberMe}
+                onChange={(e) => setRememberMe(e.target.checked)}
+              />
+              <span>{t("Husk denne enheten", "Remember this device")}</span>
+            </label>
+          </>
+        ) : (
+          <div className="auth-step-fields">
             {!useRecovery ? (
-              <Field label={t("Tofaktorkode (6 siffer)", "Two-factor code (6 digits)")}>
+              <div className="auth-field">
+                <label className="auth-field-label" htmlFor={totpId}>
+                  {t("Tofaktorkode (6 siffer)", "Two-factor code (6 digits)")}
+                </label>
                 <Input
+                  id={totpId}
                   required
                   inputMode="numeric"
                   autoComplete="one-time-code"
+                  maxLength={12}
+                  placeholder="000 000"
                   value={totpCode}
-                  onChange={(e) => setTotpCode(e.target.value)}
+                  onChange={(e) => {
+                    const digits = e.target.value.replace(/[^\d]/g, "").slice(0, 6);
+                    setTotpCode(digits);
+                  }}
+                  onPaste={(e) => {
+                    const text = e.clipboardData.getData("text");
+                    const digits = text.replace(/[^\d]/g, "").slice(0, 6);
+                    if (digits) {
+                      e.preventDefault();
+                      setTotpCode(digits);
+                    }
+                  }}
+                  className="auth-input auth-otp-input"
                 />
-              </Field>
+              </div>
             ) : (
-              <Field label={t("Gjenopprettingskode", "Recovery code")}>
+              <div className="auth-field">
+                <label className="auth-field-label" htmlFor={recoveryId}>
+                  {t("Gjenopprettingskode", "Recovery code")}
+                </label>
                 <Input
+                  id={recoveryId}
                   required
                   autoComplete="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  placeholder="XXXX-XXXX"
                   value={recoveryCode}
                   onChange={(e) => setRecoveryCode(e.target.value)}
+                  className="auth-input"
                 />
-              </Field>
+              </div>
             )}
-            <Button
-              tone="ghost"
-              onClick={() => setUseRecovery((v) => !v)}
-            >
-              <KeyRound size={15} aria-hidden="true" />
-              {useRecovery
-                ? t("Bruk tofaktorkode i stedet", "Use 2FA code instead")
-                : t("Bruk gjenopprettingskode", "Use a recovery code")}
-            </Button>
+
+            <div className="auth-totp-links">
+              <Button
+                tone="ghost"
+                className="auth-secondary-link"
+                onClick={() => {
+                  setUseRecovery((v) => !v);
+                  setErrorKind({ kind: "none" });
+                }}
+              >
+                <KeyRound size={15} aria-hidden="true" />
+                {useRecovery
+                  ? t("Bruk tofaktorkode i stedet", "Use 2FA code instead")
+                  : t("Bruk gjenopprettingskode", "Use a recovery code")}
+              </Button>
+              <Button
+                tone="ghost"
+                className="auth-secondary-link"
+                onClick={() => {
+                  setNeedsTotp(false);
+                  setUseRecovery(false);
+                  setTotpCode("");
+                  setRecoveryCode("");
+                  setErrorKind({ kind: "none" });
+                }}
+              >
+                <ArrowLeft size={15} aria-hidden="true" />
+                {t("Endre konto", "Change account")}
+              </Button>
+            </div>
           </div>
         )}
-        <label className="inline-check">
-          <input
-            type="checkbox"
-            checked={rememberMe}
-            onChange={(e) => setRememberMe(e.target.checked)}
-          />
-          <span>{t("Husk denne enheten", "Remember this device")}</span>
-        </label>
-        {error && (
-          <div className="auth-alert" role="alert">
+
+        {renderedError && (
+          <div
+            className={`auth-alert${errorKind.kind === "totpPrompt" ? " is-info" : ""}`}
+            role="alert"
+          >
             <Shield size={16} aria-hidden="true" />
-            <span>{error}</span>
+            <span>{renderedError}</span>
           </div>
         )}
-        <Button tone="primary" type="submit" disabled={busy}>
+
+        <Button
+          tone="primary"
+          type="submit"
+          disabled={busy}
+          className="auth-submit-btn"
+        >
           <Lock size={16} aria-hidden="true" />
-          {busy ? t("Logger inn…", "Signing in…") : t("Logg inn", "Sign in")}
+          {busy
+            ? t("Logger inn…", "Signing in…")
+            : needsTotp
+              ? t("Bekreft og logg inn", "Verify and sign in")
+              : t("Logg inn", "Sign in")}
         </Button>
       </form>
     </AuthShell>

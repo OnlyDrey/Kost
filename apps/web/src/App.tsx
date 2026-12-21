@@ -74,10 +74,20 @@ import {
   type SetupStatus,
 } from "./api/real-adapter";
 import {
+  AuthLoadingScreen,
   BackendUnavailableScreen,
   LoginScreen,
   SetupScreen,
 } from "./auth/AuthScreens";
+import {
+  applyThemeToDocument,
+  readStoredLanguage,
+  readStoredTheme,
+  writeStoredLanguage,
+  writeStoredTheme,
+  type UiLanguage,
+  type UiTheme,
+} from "./auth/ui-preferences";
 const {
   LayoutDashboard,
   CalendarDays,
@@ -413,15 +423,32 @@ function RealAppGate({ baseUrl }: { baseUrl: string }) {
     meta: RealWorkspaceMeta;
     activePeriodKey: string;
   } | null>(null);
-  const [authLang, setAuthLang] = useState<"nb" | "en">(() =>
-    typeof document !== "undefined" &&
-    document.documentElement.lang.toLowerCase().startsWith("en")
-      ? "en"
-      : "nb",
-  );
+  const [authLang, setAuthLang] = useState<UiLanguage>(() => readStoredLanguage());
+  const [authTheme, setAuthTheme] = useState<UiTheme>(() => readStoredTheme());
   const t = (nb: string, enText: string) => (authLang === "en" ? enText : nb);
-  const toggleAuthLang = () =>
-    setAuthLang((current) => (current === "nb" ? "en" : "nb"));
+  const handleChangeLang = (next: UiLanguage) => {
+    setAuthLang(next);
+    writeStoredLanguage(next);
+  };
+  const handleChangeTheme = (next: UiTheme) => {
+    setAuthTheme(next);
+    writeStoredTheme(next);
+    applyThemeToDocument(next);
+  };
+
+  useEffect(() => {
+    document.documentElement.lang = authLang;
+  }, [authLang]);
+
+  useEffect(() => {
+    if (stage === "ready") return;
+    const apply = () => applyThemeToDocument(authTheme);
+    apply();
+    if (authTheme !== "system" || typeof window.matchMedia !== "function") return;
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    media.addEventListener("change", apply);
+    return () => media.removeEventListener("change", apply);
+  }, [authTheme, stage]);
 
   const bootstrap = async (requestedPeriod?: string) => {
     setErrorMsg("");
@@ -435,6 +462,8 @@ function RealAppGate({ baseUrl }: { baseUrl: string }) {
       try {
         const loaded = await client.loadWorkspace(requestedPeriod);
         setWorkspace(loaded);
+        setAuthLang(loaded.data.preferences.language);
+        setAuthTheme(loaded.data.preferences.theme);
         setStage("ready");
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) {
@@ -459,61 +488,52 @@ function RealAppGate({ baseUrl }: { baseUrl: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [client]);
 
+  const chrome = {
+    lang: authLang,
+    onChangeLang: handleChangeLang,
+    theme: authTheme,
+    onChangeTheme: handleChangeTheme,
+    version: setupStatus.version ?? "3.0.0-alpha.1",
+    t,
+  };
+
   if (stage === "loading") {
-    return (
-      <div className="auth-shell">
-        <Card className="auth-card">
-          <div className="auth-brand">
-            <span className="brand-mark" aria-hidden="true" />
-            <b>Kost</b>
-          </div>
-          <p className="muted">
-            {t("Kobler til Kost-serveren…", "Connecting to Kost backend…")}
-          </p>
-        </Card>
-      </div>
-    );
+    return <AuthLoadingScreen {...chrome} />;
   }
   if (stage === "unavailable") {
     return (
       <BackendUnavailableScreen
+        {...chrome}
         message={errorMsg}
         onRetry={() => {
           setStage("loading");
           void bootstrap();
         }}
-        lang={authLang}
-        onToggleLang={toggleAuthLang}
-        t={t}
       />
     );
   }
   if (stage === "setup") {
     return (
       <SetupScreen
+        {...chrome}
         client={client}
         status={setupStatus}
         onComplete={() => {
           setStage("loading");
           void bootstrap();
         }}
-        lang={authLang}
-        onToggleLang={toggleAuthLang}
-        t={t}
       />
     );
   }
   if (stage === "login" || !workspace) {
     return (
       <LoginScreen
+        {...chrome}
         client={client}
         onAuthenticated={() => {
           setStage("loading");
           void bootstrap();
         }}
-        lang={authLang}
-        onToggleLang={toggleAuthLang}
-        t={t}
       />
     );
   }
@@ -532,6 +552,7 @@ function RealAppGate({ baseUrl }: { baseUrl: string }) {
       }}
       onSignedOut={() => {
         setWorkspace(null);
+        location.hash = "#/home";
         setStage("login");
       }}
     />
@@ -814,23 +835,22 @@ function AppWorkspace({
   }, []);
   useEffect(() => {
     const apply = () => {
-      document.documentElement.dataset.theme =
-        data.preferences.theme === "system"
-          ? matchMedia("(prefers-color-scheme: dark)").matches
-            ? "dark"
-            : "light"
-          : data.preferences.theme;
+      applyThemeToDocument(data.preferences.theme);
       document.documentElement.style.setProperty(
         "--accent",
         data.preferences.accent,
       );
       document.documentElement.lang = data.preferences.language;
+      if (isRealMode) {
+        writeStoredTheme(data.preferences.theme);
+        writeStoredLanguage(data.preferences.language);
+      }
     };
     apply();
     const m = matchMedia("(prefers-color-scheme: dark)");
     m.addEventListener("change", apply);
     return () => m.removeEventListener("change", apply);
-  }, [data.preferences]);
+  }, [data.preferences, isRealMode]);
   useEffect(() => {
     if (!toast) return;
     const timer = setTimeout(() => setToast(""), 4000);
