@@ -23,6 +23,7 @@ import type {
   RegistryType,
   RegistryItem,
   Preferences,
+  SystemSettings,
   Contribution,
   Loan,
   Template,
@@ -77,6 +78,10 @@ const {
   Shapes,
   PanelLeftClose,
   PanelLeftOpen,
+  ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
+  Filter,
 } = Icons;
 const defaultApi = createMockApi(
   (() => {
@@ -124,10 +129,7 @@ const nav = [
     nb: "Lønn",
     en: "Income",
     icon: Briefcase,
-    tabs: [
-      ["salary", "Lønn", "Salary", Wallet],
-      ["history", "Lønnshistorikk", "Salary history", History],
-    ],
+    tabs: [["salary", "Lønn", "Salary", Wallet]],
   },
   {
     id: "loans",
@@ -147,10 +149,7 @@ const nav = [
     nb: "Oppgjør",
     en: "Settlements",
     icon: ArrowLeftRight,
-    tabs: [
-      ["contributions", "Oversikt", "Overview", LayoutDashboard],
-      ["history", "Historikk", "History", History],
-    ],
+    tabs: [["contributions", "Oversikt", "Overview", LayoutDashboard]],
   },
   {
     id: "reports",
@@ -160,16 +159,15 @@ const nav = [
     tabs: [
       ["report", "Rapporter", "Reports", ChartNoAxesCombined],
       ["forecast", "Prognoser", "Forecasts", CalendarDays],
-      ["history", "Historikk", "History", History],
     ],
   },
+  { id: "history", nb: "Historikk", en: "History", icon: History, tabs: [] },
   {
     id: "settings",
     nb: "Innstillinger",
     en: "Settings",
     icon: Settings,
     tabs: [
-      ["profile", "Utseende", "Appearance", Sun],
       ["household", "Husholdning og tilgang", "Household & access", Shield],
       ["registers", "Registre", "Registers", FolderOpen],
       ["system", "Data og system", "Data & system", Settings],
@@ -245,6 +243,22 @@ const statusLabels: Record<string, [string, string]> = {
   expected: ["Forventet", "Expected"],
   cancelled: ["Kansellert", "Cancelled"],
 };
+type ExpenseSortKey = "name" | "due" | "status" | "amount";
+type ExpenseSort = { key: ExpenseSortKey; direction: "asc" | "desc" };
+const defaultExpenseSort: ExpenseSort = { key: "due", direction: "asc" };
+const emptyExpenseFilters = { vendor: "", from: "", to: "", min: "", max: "" };
+const availableTimeZones = () =>
+  Array.from(
+    new Set([
+      "UTC",
+      "Europe/Oslo",
+      ...(Intl.supportedValuesOf?.("timeZone") ?? [
+        "Europe/London",
+        "America/New_York",
+        "Asia/Tokyo",
+      ]),
+    ]),
+  ).sort();
 type FormField = {
   key: string;
   label: string;
@@ -264,6 +278,10 @@ const getRoute = () => {
   const [page = "home", tab = ""] = location.hash
     .replace(/^#\/?/, "")
     .split("/");
+  if (["income", "settlements", "reports"].includes(page) && tab === "history")
+    return { page: "history", tab: "" };
+  if (page === "settings" && tab === "profile")
+    return { page: "profile", tab: "" };
   return { page: nav.some((n) => n.id === page) ? page : "home", tab };
 };
 export function App({ api = defaultApi }: { api?: KostApi } = {}) {
@@ -290,6 +308,14 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
+  const [historyType, setHistoryType] = useState("");
+  const [historyActor, setHistoryActor] = useState("");
+  const [historyCollection, setHistoryCollection] = useState("");
+  const [expenseSort, setExpenseSort] =
+    useState<ExpenseSort>(defaultExpenseSort);
+  const [expenseColumn, setExpenseColumn] = useState<ExpenseSortKey | "">("");
+  const [expenseFilters, setExpenseFilters] = useState(emptyExpenseFilters);
+  const [timeZones] = useState(availableTimeZones);
   const [reg, setReg] = useState<RegistryType>("categories");
   const [wideRegistry, setWideRegistry] = useState(
     () => matchMedia("(min-width: 1280px)").matches,
@@ -314,6 +340,14 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
   }, [route.page]);
   const [notice, setNotice] = useState(false);
   const profile = data.people.find((p) => p.id === "emma");
+  const isAdmin = profile?.role === "Administrator";
+  const isGroupAdmin = profile?.role === "Group Manager";
+  const canAccessSettings = isAdmin || isGroupAdmin;
+  const allowedNav = nav.filter(
+    (n) => n.id !== "settings" || canAccessSettings,
+  );
+  const tabsFor = (n: (typeof nav)[number]) =>
+    n.tabs.filter(([id]) => n.id !== "settings" || id !== "system" || isAdmin);
   const profileFile = useRef<HTMLInputElement>(null);
   const en = data.preferences.language === "en";
   const t = (nb: string, enText: string) => (en ? enText : nb);
@@ -333,24 +367,36 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
       maximumFractionDigits: dec,
     }).format(a / 100);
   const money = (a: number, dec = 2) =>
-    data.preferences.currency === "kr"
+    data.systemSettings.currency === "kr"
       ? fmt(a, dec) + " kr"
-      : data.preferences.currency + fmt(a, dec);
+      : data.systemSettings.currency + fmt(a, dec);
   const person = (id: string) =>
     data.people.find((p) => p.id === id)?.name ?? id;
   const groupName = (id: string) =>
     data.groups.find((g) => g.id === id)?.name ?? id;
   const page = nav.find((n) => n.id === route.page) ?? nav[0];
+  const pageTabs = tabsFor(page);
   const tab =
-    page.tabs.find((x) => x[0] === route.tab)?.[0] ?? page.tabs[0]?.[0] ?? "";
+    pageTabs.find((x) => x[0] === route.tab)?.[0] ?? pageTabs[0]?.[0] ?? "";
   const open = data.periods.find((p) => p.id === period)?.status === "open";
   const navigate = (p: string, s = "") => {
+    if (
+      p === "settings" &&
+      (!canAccessSettings || (s === "system" && !isAdmin))
+    )
+      return;
     location.hash = "/" + p + (s ? "/" + s : "");
     setRoute({ page: p, tab: s });
     setMore(false);
     setNewOpen(false);
     setQuery("");
     setFilter("all");
+    setHistoryType("");
+    setHistoryActor("");
+    setHistoryCollection("");
+    setExpenseFilters(emptyExpenseFilters);
+    setExpenseColumn("");
+    setExpenseSort(defaultExpenseSort);
     window.scrollTo(0, 0);
   };
   useEffect(() => {
@@ -396,6 +442,11 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
   const prefs = (value: Partial<Preferences>) =>
     run(
       { type: "preferences", value: { ...data.preferences, ...value } },
+      false,
+    );
+  const systemPrefs = (value: Partial<SystemSettings>) =>
+    run(
+      { type: "systemSettings", value: { ...data.systemSettings, ...value } },
       false,
     );
   const groups =
@@ -771,77 +822,60 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
                 <Pencil size={17} />
                 {t("Rediger", "Edit")}
               </Button>
-              <Button
-                className="icon-btn"
-                aria-label={t("Flere handlinger", "More actions")}
-                onClick={() =>
-                  setModal({
-                    title: t("Flere handlinger", "More actions"),
-                    body: (
-                      <div className="stack">
-                        <Button
-                          onClick={() =>
-                            editExpense({
-                              ...e,
-                              id: uid(),
-                              name: e.name + " – " + t("kopi", "copy"),
-                              payments: [],
-                              cancelled: false,
-                              frozenShares: undefined,
-                            })
-                          }
-                        >
-                          <Icons.Copy size={17} />
-                          {t("Dupliser", "Duplicate")}
-                        </Button>
-                        <Button
-                          onClick={() =>
-                            editTemplate({
-                              id: uid(),
-                              name: e.name,
-                              group: e.group,
-                              category: e.category,
-                              vendor: e.vendor,
-                              method: e.method,
-                              rule: e.rule,
-                              amount: amountOf(e),
-                              day: Number(e.due.slice(-2)),
-                              interval: 1,
-                              active: true,
-                              description: e.description,
-                              subscription: false,
-                              renewal: e.due,
-                            })
-                          }
-                        >
-                          <Icons.FilePlus size={17} />
-                          {t("Lag mal", "Create template")}
-                        </Button>
-                        <Button
-                          tone="danger"
-                          onClick={() => {
-                            if (
-                              confirm(
-                                t("Kanseller utgiften?", "Cancel expense?"),
-                              )
-                            )
-                              run({
-                                type: "save",
-                                collection: "expenses",
-                                item: { ...e, cancelled: true },
-                              });
-                          }}
-                        >
-                          <Icons.Ban size={17} />
-                          {t("Kanseller", "Cancel")}
-                        </Button>
-                      </div>
-                    ),
-                  })
-                }
-              >
-                <MoreHorizontal size={20} />
-              </Button>
+              <ExpenseActions label={t("Flere handlinger", "More actions")}>
+                <Button
+                  onClick={() =>
+                    editExpense({
+                      ...e,
+                      id: uid(),
+                      name: e.name + " – " + t("kopi", "copy"),
+                      payments: [],
+                      cancelled: false,
+                      frozenShares: undefined,
+                    })
+                  }
+                >
+                  <Icons.Copy size={17} />
+                  {t("Dupliser", "Duplicate")}
+                </Button>
+                <Button
+                  onClick={() =>
+                    editTemplate({
+                      id: uid(),
+                      name: e.name,
+                      group: e.group,
+                      category: e.category,
+                      vendor: e.vendor,
+                      method: e.method,
+                      rule: e.rule,
+                      amount: amountOf(e),
+                      day: Number(e.due.slice(-2)),
+                      interval: 1,
+                      active: true,
+                      description: e.description,
+                      subscription: false,
+                      renewal: e.due,
+                    })
+                  }
+                >
+                  <Icons.FilePlus size={17} />
+                  {t("Lag mal", "Create template")}
+                </Button>
+                <Button
+                  tone="danger"
+                  onClick={() => {
+                    if (confirm(t("Kanseller utgiften?", "Cancel expense?")))
+                      run({
+                        type: "save",
+                        collection: "expenses",
+                        item: { ...e, cancelled: true },
+                      });
+                  }}
+                >
+                  <Icons.Ban size={17} />
+                  {t("Kanseller", "Cancel")}
+                </Button>
+              </ExpenseActions>
             </>
           )}
         </>
@@ -1529,13 +1563,109 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
     );
   }
   const listExpenses = () => {
+    const columns: { key: ExpenseSortKey; label: string }[] = [
+      { key: "name", label: t("Utgift", "Expense") },
+      { key: "due", label: t("Forfall", "Due") },
+      { key: "status", label: t("Status", "Status") },
+      { key: "amount", label: t("Beløp", "Amount") },
+    ];
+    const statusOptions = [
+      { value: "all", label: t("Alle statuser", "All statuses") },
+      ...Object.entries(statusLabels).map(([value, v]) => ({
+        value,
+        label: v[en ? 1 : 0],
+      })),
+    ];
+    const collator = new Intl.Collator(en ? "en-GB" : "nb-NO", {
+      numeric: true,
+      sensitivity: "base",
+    });
+    const term = query.trim().toLocaleLowerCase();
+    const from = parseDisplayDate(expenseFilters.from);
+    const to = parseDisplayDate(expenseFilters.to);
+    const min = expenseFilters.min.trim()
+      ? parseMoneyInput(expenseFilters.min)
+      : undefined;
+    const max = expenseFilters.max.trim()
+      ? parseMoneyInput(expenseFilters.max)
+      : undefined;
+    const invalid = !!(
+      (expenseFilters.from && !from) ||
+      (expenseFilters.to && !to) ||
+      (from && to && from > to) ||
+      (min !== undefined && !Number.isFinite(min)) ||
+      (max !== undefined && !Number.isFinite(max)) ||
+      (min !== undefined && max !== undefined && min > max)
+    );
     const items = visibleExpenses
-      .filter(
-        (e) =>
+      .filter((e) => {
+        const vendor = data.vendors.find((v) => v.id === e.vendor);
+        const category = data.categories.find((c) => c.id === e.category);
+        return (
           (filter === "all" || filter === statusOf(e)) &&
-          e.name.toLowerCase().includes(query.toLowerCase()),
-      )
-      .sort((a, b) => a.due.localeCompare(b.due));
+          (!term ||
+            [e.name, e.description, vendor?.name, category?.name].some(
+              (value) => value?.toLocaleLowerCase().includes(term),
+            )) &&
+          (!expenseFilters.vendor || e.vendor === expenseFilters.vendor) &&
+          (!from || e.due >= from) &&
+          (!to || e.due <= to) &&
+          (min === undefined || !Number.isFinite(min) || amountOf(e) >= min) &&
+          (max === undefined || !Number.isFinite(max) || amountOf(e) <= max)
+        );
+      })
+      .sort((a, b) => {
+        const key = expenseSort.key;
+        const compare =
+          key === "amount"
+            ? amountOf(a) - amountOf(b)
+            : key === "status"
+              ? collator.compare(
+                  statusLabels[statusOf(a)]![en ? 1 : 0],
+                  statusLabels[statusOf(b)]![en ? 1 : 0],
+                )
+              : key === "due"
+                ? a.due.localeCompare(b.due)
+                : collator.compare(a.name, b.name);
+        return (
+          compare * (expenseSort.direction === "asc" ? 1 : -1) ||
+          a.due.localeCompare(b.due) ||
+          a.id.localeCompare(b.id)
+        );
+      });
+    const active = (key: ExpenseSortKey) =>
+      key === "name"
+        ? !!(query || expenseFilters.vendor)
+        : key === "due"
+          ? !!(expenseFilters.from || expenseFilters.to)
+          : key === "status"
+            ? filter !== "all"
+            : !!(expenseFilters.min || expenseFilters.max);
+    const changeFilter = (
+      key: keyof typeof emptyExpenseFilters,
+      value: string,
+    ) => setExpenseFilters((old) => ({ ...old, [key]: value }));
+    const clearFilters = () => {
+      setQuery("");
+      setFilter("all");
+      setExpenseFilters(emptyExpenseFilters);
+      setExpenseColumn("");
+    };
+    const filterField = (
+      key: "from" | "to" | "min" | "max",
+      label: string,
+      date = false,
+    ) => (
+      <Field label={label}>
+        <Input
+          aria-label={label}
+          value={expenseFilters[key]}
+          placeholder={date ? "dd.MM.yyyy" : undefined}
+          inputMode={date ? "text" : "decimal"}
+          onChange={(e) => changeFilter(key, e.target.value)}
+        />
+      </Field>
+    );
     return (
       <Card className="compact-card expense-register-card">
         <div className="toolbar">
@@ -1549,17 +1679,153 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
             label={t("Status", "Status")}
             value={filter}
             onChange={setFilter}
-            options={[
-              { value: "all", label: t("Alle statuser", "All statuses") },
-              ...Object.entries(statusLabels).map(([value, v]) => ({
-                value,
-                label: v[en ? 1 : 0],
-              })),
-            ]}
+            options={statusOptions}
           />
           {open &&
             newButton(t("Ny utgift", "New expense"), () => editExpense())}
         </div>
+        <div className="expense-compact-controls">
+          <Select
+            label={t("Sortering", "Sort order")}
+            value={expenseSort.key + ":" + expenseSort.direction}
+            onChange={(value) => {
+              const [key, direction] = value.split(":") as [
+                ExpenseSortKey,
+                ExpenseSort["direction"],
+              ];
+              setExpenseSort({ key, direction });
+            }}
+            options={columns.flatMap(({ key, label }) => [
+              { value: key + ":asc", label: label + " ↑" },
+              { value: key + ":desc", label: label + " ↓" },
+            ])}
+          />
+          <Select
+            label={t("Kolonnefilter", "Column filter")}
+            value={expenseColumn}
+            onChange={(value) => setExpenseColumn(value as ExpenseSortKey | "")}
+            options={[
+              { value: "", label: t("Kolonnefilter", "Column filter") },
+              ...columns.map(({ key, label }) => ({ value: key, label })),
+            ]}
+          />
+        </div>
+        <div
+          className="expense-table-header"
+          role="group"
+          aria-label={t("Kolonneoverskrifter", "Column headings")}
+        >
+          {columns.map(({ key, label }) => {
+            const selected = expenseSort.key === key;
+            const SortIcon = selected
+              ? expenseSort.direction === "asc"
+                ? ArrowUp
+                : ArrowDown
+              : ArrowUpDown;
+            return (
+              <div className={"expense-column expense-column-" + key} key={key}>
+                <button
+                  type="button"
+                  className="expense-sort"
+                  aria-label={t("Sorter etter", "Sort by") + " " + label}
+                  aria-pressed={selected}
+                  title={
+                    selected
+                      ? expenseSort.direction === "asc"
+                        ? t("Stigende", "Ascending")
+                        : t("Synkende", "Descending")
+                      : label
+                  }
+                  onClick={() =>
+                    setExpenseSort({
+                      key,
+                      direction:
+                        selected && expenseSort.direction === "asc"
+                          ? "desc"
+                          : "asc",
+                    })
+                  }
+                >
+                  {label}
+                  <SortIcon size={12} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className={
+                    "expense-filter-button" + (active(key) ? " filtered" : "")
+                  }
+                  aria-label={t("Filtrer etter", "Filter by") + " " + label}
+                  aria-expanded={expenseColumn === key}
+                  onClick={() =>
+                    setExpenseColumn(expenseColumn === key ? "" : key)
+                  }
+                >
+                  <Filter size={13} aria-hidden="true" />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+        {expenseColumn && (
+          <div className="expense-filter-panel">
+            {expenseColumn === "name" && (
+              <Field label={t("Leverandør", "Vendor")}>
+                <Select
+                  label={t("Filtrer leverandør", "Filter vendor")}
+                  value={expenseFilters.vendor}
+                  onChange={(value) => changeFilter("vendor", value)}
+                  options={[
+                    { value: "", label: t("Alle leverandører", "All vendors") },
+                    ...data.vendors.map((v) => ({
+                      value: v.id,
+                      label: v.name,
+                    })),
+                  ]}
+                />
+              </Field>
+            )}
+            {expenseColumn === "due" && (
+              <>
+                {filterField("from", t("Fra dato", "From date"), true)}
+                {filterField("to", t("Til dato", "To date"), true)}
+              </>
+            )}
+            {expenseColumn === "status" && (
+              <Field label={t("Status", "Status")}>
+                <Select
+                  label={t("Statusfilter", "Status filter")}
+                  value={filter}
+                  onChange={setFilter}
+                  options={statusOptions}
+                />
+              </Field>
+            )}
+            {expenseColumn === "amount" && (
+              <>
+                {filterField("min", t("Minste beløp", "Minimum amount"))}
+                {filterField("max", t("Største beløp", "Maximum amount"))}
+              </>
+            )}
+          </div>
+        )}
+        {invalid && (
+          <p role="alert" className="expense-filter-alert">
+            {t(
+              "Kontroller filterverdiene og intervallene.",
+              "Check the filter values and ranges.",
+            )}
+          </p>
+        )}
+        {columns.some(({ key }) => active(key)) && (
+          <div className="expense-filter-summary">
+            <span className="muted">
+              {items.length} / {visibleExpenses.length}
+            </span>
+            <Button tone="ghost" onClick={clearFilters}>
+              {t("Nullstill filtre", "Clear filters")}
+            </Button>
+          </div>
+        )}
         <div className="expense-list">
           {items.map((e) => expenseRow(e, () => detail(e)))}
           {!items.length &&
@@ -1720,12 +1986,104 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
         return value;
       }
     };
-    const history = data.history.filter(
-      (h) => !query || h.subject.toLowerCase().includes(query.toLowerCase()),
+    const eventType = (action: string) =>
+      action === "Period opened" ? "open" : action;
+    const types = Array.from(
+      new Set(data.history.map((h) => eventType(h.action))),
     );
+    const actorKey = (h: Data["history"][number]) =>
+      h.actorId ? "id:" + h.actorId : "legacy:" + h.actor;
+    const actors = Array.from(
+      new Map(
+        data.history.map((h) => [
+          actorKey(h),
+          { value: actorKey(h), label: h.actor },
+        ]),
+      ).values(),
+    ).sort((a, b) => a.label.localeCompare(b.label));
+    const collectionLabel = (key: string) =>
+      (
+        ({
+          people: t("Brukere", "Users"),
+          groups: t("Grupper", "Groups"),
+          rules: t("Fordelingsregler", "Allocation rules"),
+          expenses: t("Utgifter", "Expenses"),
+          templates: t("Utgiftsmaler", "Expense templates"),
+          contributions: t("Innbetalinger", "Contributions"),
+          settlements: t("Oppgjør", "Settlements"),
+          loans: t("Lån", "Loans"),
+          privateLoans: t("Private lån", "Private loans"),
+          cards: t("Kredittkort", "Credit cards"),
+          periods: t("Perioder", "Periods"),
+          categories: t("Kategorier", "Categories"),
+          vendors: t("Leverandører", "Vendors"),
+          methods: t("Betalingsmåter", "Payment methods"),
+          unknown: t("Uspesifisert", "Unspecified"),
+        }) as Record<string, string>
+      )[key] ?? key;
+    const collectionKey = (h: Data["history"][number]) =>
+      h.collection ??
+      (["open", "close"].includes(eventType(h.action)) ? "periods" : "unknown");
+    const collections = Array.from(new Set(data.history.map(collectionKey)));
+    const term = query.trim().toLocaleLowerCase();
+    const history = data.history
+      .filter(
+        (h) =>
+          (!historyType || eventType(h.action) === historyType) &&
+          (!historyActor || actorKey(h) === historyActor) &&
+          (!historyCollection || collectionKey(h) === historyCollection) &&
+          (!term ||
+            [
+              h.subject,
+              h.actor,
+              historyAction(h.action),
+              collectionLabel(collectionKey(h)),
+              h.before,
+              h.after,
+            ].some((value) => value?.toLocaleLowerCase().includes(term))),
+      )
+      .sort((a, b) => b.date.localeCompare(a.date));
     return (
       <Card className="compact-card">
         {head(t("Endringshistorikk", "Change history"))}
+        <div className="history-filters">
+          <Input
+            aria-label={t("Søk historikk", "Search history")}
+            placeholder={t("Søk i historikk…", "Search history…")}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          <Select
+            label={t("Hendelsestype", "Event type")}
+            value={historyType}
+            onChange={setHistoryType}
+            options={[
+              { value: "", label: t("Alle hendelser", "All events") },
+              ...types.map((value) => ({ value, label: historyAction(value) })),
+            ]}
+          />
+          <Select
+            label={t("Bruker", "User")}
+            value={historyActor}
+            onChange={setHistoryActor}
+            options={[
+              { value: "", label: t("Alle brukere", "All users") },
+              ...actors,
+            ]}
+          />
+          <Select
+            label={t("Objekttype", "Object type")}
+            value={historyCollection}
+            onChange={setHistoryCollection}
+            options={[
+              { value: "", label: t("Alle objekttyper", "All object types") },
+              ...collections.map((value) => ({
+                value,
+                label: collectionLabel(value),
+              })),
+            ]}
+          />
+        </div>
         {history.length === 0 && empty(t("Ingen hendelser", "No events"))}
         {history.map((h) => (
           <details className="history-row" key={h.id}>
@@ -1740,7 +2098,7 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
                 </small>
               </span>
               <time dateTime={h.date} className="date-value">
-                {displayDate(h.date.slice(0, 10))}
+                {displayTimestamp(h.date, data.systemSettings.timeZone, false)}
               </time>
               <ChevronDown
                 size={18}
@@ -1750,12 +2108,19 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
             </summary>
             <div className="history-details">
               <Line label={t("Objekt", "Subject")} value={h.subject} />
+              <Line
+                label={t("Objekttype", "Object type")}
+                value={collectionLabel(collectionKey(h))}
+              />
               <Line label={t("Utført av", "Performed by")} value={h.actor} />
               <Line
-                label={t("Tidspunkt (UTC)", "Timestamp (UTC)")}
-                value={
-                  displayDate(h.date.slice(0, 10)) + " " + h.date.slice(11, 16)
+                label={
+                  t("Tidspunkt", "Timestamp") +
+                  " (" +
+                  data.systemSettings.timeZone +
+                  ")"
                 }
+                value={displayTimestamp(h.date, data.systemSettings.timeZone)}
               />
               {h.before || h.after ? (
                 <div className="history-diff">
@@ -2383,76 +2748,98 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
         </Card>
         <Card className="profile-card">
           {head(t("Personlige innstillinger", "Personal preferences"))}
-          <Button
-            tone="ghost"
-            className="profile-link profile-preferences-link"
-            onClick={() => navigate("settings", "profile")}
-          >
-            <Sun size={18} />
-            <span>
-              {t(
-                "Utseende, språk og region",
-                "Appearance, language and region",
-              )}
-              <small>
-                {data.preferences.theme === "system"
-                  ? t("System", "System")
-                  : data.preferences.theme === "dark"
-                    ? t("Mørk", "Dark")
-                    : t("Lys", "Light")}
-                {" · "}
-                {en ? "English" : "Norsk bokmål"}
-              </small>
-            </span>
-            <ChevronRight size={17} />
-          </Button>
+          <Field label={t("Tema", "Theme")}>
+            <div className="segmented">
+              {(
+                [
+                  ["system", Monitor, t("System", "System")],
+                  ["light", Sun, t("Lys", "Light")],
+                  ["dark", Moon, t("Mørk", "Dark")],
+                ] as const
+              ).map(([id, Icon, label]) => (
+                <button
+                  key={id}
+                  aria-pressed={data.preferences.theme === id}
+                  onClick={() => prefs({ theme: id })}
+                >
+                  <Icon size={18} />
+                  {label}
+                </button>
+              ))}
+            </div>
+          </Field>
+          <Field label={t("Aksentfarge", "Accent color")}>
+            <div className="swatches">
+              {palette.map((c) => (
+                <button
+                  key={c}
+                  aria-label={c}
+                  aria-pressed={data.preferences.accent === c}
+                  style={{ background: c }}
+                  onClick={() => prefs({ accent: c })}
+                >
+                  {data.preferences.accent === c && <Check size={20} />}
+                </button>
+              ))}
+            </div>
+          </Field>
+          <Field label={t("Språk", "Language")}>
+            <Select
+              label={t("Språk", "Language")}
+              value={data.preferences.language}
+              onChange={(v) =>
+                prefs({ language: v as Preferences["language"] })
+              }
+              options={[
+                { value: "nb", label: "Norsk bokmål" },
+                { value: "en", label: "English" },
+              ]}
+            />
+          </Field>
         </Card>
       </div>
     );
-  const salaryView = () =>
-    tab === "history" ? (
-      historyView()
-    ) : (
-      <Card className="compact-card profile-card">
-        {head(
-          t("Min lønn", "My salary"),
-          profile && editButton(() => editSalary(profile)),
-        )}
-        {profile && (
-          <>
-            <div className="profile-identity">
-              <ProfileAvatar
-                name={profile.name}
-                image={data.preferences.profileAvatar}
-              />
-              <strong>{profile.name}</strong>
+  const salaryView = () => (
+    <Card className="compact-card profile-card">
+      {head(
+        t("Min lønn", "My salary"),
+        profile && editButton(() => editSalary(profile)),
+      )}
+      {profile && (
+        <>
+          <div className="profile-identity">
+            <ProfileAvatar
+              name={profile.name}
+              image={data.preferences.profileAvatar}
+            />
+            <strong>{profile.name}</strong>
+          </div>
+          <div className="profile-salary">
+            <span className="muted">
+              {t("Forventet netto per måned", "Expected monthly net")}
+            </span>
+            <strong>{money(expectedNet(profile))}</strong>
+          </div>
+          <dl className="profile-facts">
+            <div>
+              <dt>{t("Brutto årslønn", "Gross annual salary")}</dt>
+              <dd>{money(profile.salary)}</dd>
             </div>
-            <div className="profile-salary">
-              <span className="muted">
-                {t("Forventet netto per måned", "Expected monthly net")}
-              </span>
-              <strong>{money(expectedNet(profile))}</strong>
+            <div>
+              <dt>{t("Fast skatt", "Fixed tax")}</dt>
+              <dd>{profile.tax}%</dd>
             </div>
-            <dl className="profile-facts">
-              <div>
-                <dt>{t("Brutto årslønn", "Gross annual salary")}</dt>
-                <dd>{money(profile.salary)}</dd>
-              </div>
-              <div>
-                <dt>{t("Fast skatt", "Fixed tax")}</dt>
-                <dd>{profile.tax}%</dd>
-              </div>
-            </dl>
-            <small className="profile-note">
-              {t(
-                "Forenklet lønnsestimat. Skattebehandling av tillegg og trekk er ikke ferdig avklart.",
-                "Simplified salary estimate. Tax treatment of components remains unresolved.",
-              )}
-            </small>
-          </>
-        )}
-      </Card>
-    );
+          </dl>
+          <small className="profile-note">
+            {t(
+              "Forenklet lønnsestimat. Skattebehandling av tillegg og trekk er ikke ferdig avklart.",
+              "Simplified salary estimate. Tax treatment of components remains unresolved.",
+            )}
+          </small>
+        </>
+      )}
+    </Card>
+  );
   const loansView = () => (
     <div className="two-col">
       {data.loans
@@ -2747,13 +3134,34 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
       registryView()
     ) : tab === "household" ? (
       <div className="two-col aligned-cards">
+        {isGroupAdmin && (
+          <p className="muted group-admin-note">
+            {t(
+              "Gruppeoversikten er begrenset til demogruppene dine. Endring av roller og gruppetilganger krever backend.",
+              "Group overview is limited to your demo groups. Changing roles and group grants requires the backend.",
+            )}
+          </p>
+        )}
         <Card>
           {head(
             t("Brukere og deltakere", "Users and participants"),
-            newButton(t("Ny deltaker", "New participant"), () => editPerson()),
+            isAdmin
+              ? newButton(t("Ny deltaker", "New participant"), () =>
+                  editPerson(),
+                )
+              : undefined,
           )}
           <SearchList
-            items={data.people}
+            items={
+              isAdmin
+                ? data.people
+                : data.people.filter((p) =>
+                    data.groups.some(
+                      (g) =>
+                        g.members.includes("emma") && g.members.includes(p.id),
+                    ),
+                  )
+            }
             placeholder={t("Søk deltakere…", "Search participants…")}
             render={(p) => (
               <div className="list-row" key={p.id}>
@@ -2769,7 +3177,7 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
                   <strong>{p.name}</strong>
                   <small>{roleLabel(p.role)}</small>
                 </div>
-                {editButton(() => editPerson(p))}
+                {isAdmin && editButton(() => editPerson(p))}
               </div>
             )}
           />
@@ -2777,10 +3185,16 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
         <Card>
           {head(
             t("Økonomiske grupper", "Financial groups"),
-            newButton(t("Ny gruppe", "New group"), () => editGroup()),
+            isAdmin
+              ? newButton(t("Ny gruppe", "New group"), () => editGroup())
+              : undefined,
           )}
           <SearchList
-            items={data.groups}
+            items={
+              isAdmin
+                ? data.groups
+                : data.groups.filter((g) => g.members.includes("emma"))
+            }
             placeholder={t("Søk grupper…", "Search groups…")}
             render={(g) => (
               <div className="list-row" key={g.id}>
@@ -2794,7 +3208,7 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
                     · {g.members.length}
                   </small>
                 </div>
-                {editButton(() => editGroup(g))}
+                {isAdmin && editButton(() => editGroup(g))}
               </div>
             )}
           />
@@ -2863,75 +3277,24 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
           </div>
         </Card>
         <Card>
-          {head(t("Systemstatus", "System status"))}
-          <Line label={t("Versjon", "Version")} value="3.0.0-alpha.1" />
-          <Line label="API" value={<Chip>{t("Demo", "Demo")}</Chip>} />
-          <Line
-            label={t("Database", "Database")}
-            value={<Chip>{t("Ikke tilkoblet", "Not connected")}</Chip>}
-          />
-        </Card>
-      </div>
-    ) : (
-      <div className="two-col aligned-cards">
-        <Card>
-          {head(t("Utseende", "Appearance"))}
-          <Field label={t("Tema", "Theme")}>
-            <div className="segmented">
-              {(
-                [
-                  ["system", Monitor, t("System", "System")],
-                  ["light", Sun, t("Lys", "Light")],
-                  ["dark", Moon, t("Mørk", "Dark")],
-                ] as const
-              ).map(([id, Icon, label]) => (
-                <button
-                  key={id}
-                  aria-pressed={data.preferences.theme === id}
-                  onClick={() => prefs({ theme: id })}
-                >
-                  <Icon size={18} />
-                  {label}
-                </button>
-              ))}
-            </div>
-          </Field>
-          <Field label={t("Aksentfarge", "Accent color")}>
-            <div className="swatches">
-              {palette.map((c) => (
-                <button
-                  key={c}
-                  aria-label={c}
-                  aria-pressed={data.preferences.accent === c}
-                  style={{ background: c }}
-                  onClick={() => prefs({ accent: c })}
-                >
-                  {data.preferences.accent === c && <Check size={20} />}
-                </button>
-              ))}
-            </div>
-          </Field>
-        </Card>
-        <Card>
-          {head(t("Språk og region", "Language & region"))}
-          <Field label={t("Språk", "Language")}>
+          {head(t("Systeminnstillinger", "System settings"))}
+          <Field label={t("Tidssone", "Time zone")}>
             <Select
-              label={t("Språk", "Language")}
-              value={data.preferences.language}
-              onChange={(v) =>
-                prefs({ language: v as Preferences["language"] })
-              }
-              options={[
-                { value: "nb", label: "Norsk bokmål" },
-                { value: "en", label: "English" },
-              ]}
+              label={t("Tidssone", "Time zone")}
+              value={data.systemSettings.timeZone}
+              onChange={(timeZone) => systemPrefs({ timeZone })}
+              options={Array.from(
+                new Set([...timeZones, data.systemSettings.timeZone]),
+              )
+                .sort()
+                .map((value) => ({ value, label: value }))}
             />
           </Field>
           <Field label={t("Valutasymbol", "Currency symbol")}>
             <Select
               label={t("Valutasymbol", "Currency symbol")}
-              value={data.preferences.currency}
-              onChange={(currency) => prefs({ currency })}
+              value={data.systemSettings.currency}
+              onChange={(currency) => systemPrefs({ currency })}
               options={["kr", "€", "$", "£"].map((value) => ({
                 value,
                 label: value,
@@ -2945,12 +3308,19 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
             )}
           </p>
         </Card>
+        <Card>
+          {head(t("Systemstatus", "System status"))}
+          <Line label={t("Versjon", "Version")} value="3.0.0-alpha.1" />
+          <Line label="API" value={<Chip>{t("Demo", "Demo")}</Chip>} />
+          <Line
+            label={t("Database", "Database")}
+            value={<Chip>{t("Ikke tilkoblet", "Not connected")}</Chip>}
+          />
+        </Card>
       </div>
-    );
+    ) : null;
   const reportsView = () =>
-    tab === "history" ? (
-      historyView()
-    ) : tab === "forecast" ? (
+    tab === "forecast" ? (
       <Card className="compact-card forecast-card">
         {head(t("Forventede utgifter", "Expected expenses"))}
         <div className="forecast-table-head" aria-hidden="true">
@@ -3017,40 +3387,52 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
       </div>
     );
   const content =
-    route.page === "profile"
-      ? profileView()
-      : route.page === "home"
-        ? dashboard()
-        : route.page === "month"
-          ? monthView()
-          : route.page === "expenses"
-            ? tab === "templates"
-              ? templatesView(false)
-              : tab === "subscriptions"
-                ? templatesView(true)
-                : tab === "rules"
-                  ? rulesView()
-                  : listExpenses()
-            : route.page === "income"
-              ? salaryView()
-              : route.page === "loans"
-                ? loanContent()
-                : route.page === "settlements"
-                  ? tab === "history"
-                    ? historyView()
-                    : settlementOverview()
-                  : route.page === "reports"
-                    ? reportsView()
-                    : settingsView();
+    route.page === "settings" &&
+    (!canAccessSettings || (route.tab === "system" && !isAdmin))
+      ? empty(
+          t("Krever administratortilgang.", "Administrator access required."),
+        )
+      : route.page === "history"
+        ? historyView()
+        : route.page === "profile"
+          ? profileView()
+          : route.page === "home"
+            ? dashboard()
+            : route.page === "month"
+              ? monthView()
+              : route.page === "expenses"
+                ? tab === "templates"
+                  ? templatesView(false)
+                  : tab === "subscriptions"
+                    ? templatesView(true)
+                    : tab === "rules"
+                      ? rulesView()
+                      : listExpenses()
+                : route.page === "income"
+                  ? salaryView()
+                  : route.page === "loans"
+                    ? loanContent()
+                    : route.page === "settlements"
+                      ? settlementOverview()
+                      : route.page === "reports"
+                        ? reportsView()
+                        : settingsView();
   const navItem = (n: (typeof nav)[number]) => {
     const active = route.page === n.id;
     const label = t(n.nb, n.en);
-    const hasTabs = n.tabs.length > 0;
+    const menuTabs = tabsFor(n);
+    const hasTabs = menuTabs.length > 0;
     const submenuOpen = hasTabs && !collapsed && sidebarExpanded.includes(n.id);
     const submenuId = `sidebar-subnav-${n.id}`;
     return (
       <div key={n.id}>
-        <div className={"nav-row" + (active ? " active" : "")}>
+        <div
+          className={
+            "nav-row" +
+            (active ? " active" : "") +
+            (hasTabs && !collapsed ? " has-submenu" : "")
+          }
+        >
           <button
             type="button"
             className={"nav-item " + (active ? "active" : "")}
@@ -3099,7 +3481,7 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
         </div>
         {submenuOpen && (
           <div className="subnav" id={submenuId}>
-            {n.tabs.map(([id, nb, eng, Icon]) => (
+            {menuTabs.map(([id, nb, eng, Icon]) => (
               <button
                 type="button"
                 key={id}
@@ -3235,7 +3617,7 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
           </Button>
         </div>
 
-        <nav>{nav.filter((n) => n.id !== "profile").map(navItem)}</nav>
+        <nav>{allowedNav.filter((n) => n.id !== "profile").map(navItem)}</nav>
         {profileEntry("sidebar-person profile-entry")}
       </aside>
       <div className="workspace">
@@ -3390,17 +3772,18 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
               tab === "loans" &&
               newButton(t("Nytt lån", "New loan"), () => editLoan())}
           </div>
-          {page.tabs.length > 0 && (
-            <Tabs
-              items={page.tabs.map(([id, nb, eng, icon]) => ({
-                id,
-                label: t(nb, eng),
-                icon,
-              }))}
-              value={tab}
-              change={(v) => navigate(page.id, v)}
-            />
-          )}
+          {pageTabs.length > 0 &&
+            (route.page !== "settings" || canAccessSettings) && (
+              <Tabs
+                items={pageTabs.map(([id, nb, eng, icon]) => ({
+                  id,
+                  label: t(nb, eng),
+                  icon,
+                }))}
+                value={tab}
+                change={(v) => navigate(page.id, v)}
+              />
+            )}
           <div className="page-content">{content}</div>
           <footer className="app-footer">
             Kost 3.0.0-alpha.1 · {t("Fiktive demodata", "Fictional demo data")}
@@ -3456,7 +3839,7 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
       </nav>
       {more && (
         <Dialog title={t("Mer", "More")} onClose={() => setMore(false)}>
-          {nav
+          {allowedNav
             .filter(
               (n) => !["home", "month", "expenses", "profile"].includes(n.id),
             )
@@ -3465,19 +3848,25 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
                 <button
                   className="more-row"
                   onClick={() =>
-                    setExpanded((old) =>
-                      old.includes(n.id)
-                        ? old.filter((x) => x !== n.id)
-                        : [...old, n.id],
-                    )
+                    tabsFor(n).length
+                      ? setExpanded((old) =>
+                          old.includes(n.id)
+                            ? old.filter((x) => x !== n.id)
+                            : [...old, n.id],
+                        )
+                      : navigate(n.id)
                   }
                 >
                   <n.icon size={20} />
                   <span>{en ? n.en : n.nb}</span>
-                  <ChevronDown size={16} />
+                  {tabsFor(n).length ? (
+                    <ChevronDown size={16} />
+                  ) : (
+                    <ChevronRight size={16} />
+                  )}
                 </button>
                 {expanded.includes(n.id) &&
-                  n.tabs.map(([id, nb, eng, I]) => (
+                  tabsFor(n).map(([id, nb, eng, I]) => (
                     <button
                       className="more-row more-sub"
                       key={id}
@@ -3706,6 +4095,89 @@ function LoanSchedule({
   );
 }
 
+export function displayTimestamp(
+  value: string,
+  timeZone: string,
+  includeTime = true,
+) {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return value || "—";
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    ...(includeTime
+      ? { hour: "2-digit", minute: "2-digit", hourCycle: "h23" as const }
+      : {}),
+  }).formatToParts(date);
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((p) => p.type === type)?.value;
+  const localDate = [part("day"), part("month"), part("year")].join(".");
+  return includeTime
+    ? localDate + " " + part("hour") + ":" + part("minute")
+    : localDate;
+}
+function ExpenseActions({
+  label,
+  children,
+}: {
+  label: string;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const closeOutside = (event: PointerEvent) => {
+      if (!root.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", closeOutside);
+    root.current
+      ?.querySelector<HTMLElement>(".expense-action-popover button")
+      ?.focus();
+    return () => document.removeEventListener("pointerdown", closeOutside);
+  }, [open]);
+  return (
+    <div
+      ref={root}
+      className="expense-action-anchor"
+      onKeyDown={(event) => {
+        if (open && event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          setOpen(false);
+          trigger.current?.focus();
+        }
+      }}
+    >
+      <button
+        ref={trigger}
+        type="button"
+        className="btn btn-secondary icon-btn"
+        aria-label={label}
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        <MoreHorizontal size={20} />
+      </button>
+      {open && (
+        <div
+          role="group"
+          aria-label={label}
+          className="expense-action-popover"
+          onClick={() => {
+            setOpen(false);
+            trigger.current?.focus();
+          }}
+        >
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}
 function displayDate(value: string) {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   return match ? match[3] + "." + match[2] + "." + match[1] : value || "—";

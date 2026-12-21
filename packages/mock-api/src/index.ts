@@ -315,13 +315,15 @@ export function fixtures(): Data {
         subject: "2026-12",
         action: "Period opened",
         actor: "Emma Solberg",
+        actorId: "emma",
+        collection: "periods",
       },
     ],
+    systemSettings: { currency: "kr", timeZone: "Europe/Oslo" },
     preferences: {
       theme: "system",
       language: "nb",
       accent: "#356953",
-      currency: "kr",
       widgets: [
         "income",
         "expenses",
@@ -337,7 +339,33 @@ export function fixtures(): Data {
 }
 // Preserve existing fictional data and imports while retiring the old display
 // preference and translating the old "none" option into automatic artwork.
-function normalizeArtwork(data: Data): Data {
+function normalizeSystemSettings(
+  value: Partial<Data["systemSettings"]> | undefined,
+): Data["systemSettings"] {
+  let timeZone = "Europe/Oslo";
+  if (typeof value?.timeZone === "string") {
+    try {
+      new Intl.DateTimeFormat("en", { timeZone: value.timeZone });
+      timeZone = value.timeZone;
+    } catch {
+      // Older or invalid demo exports fall back to the household default.
+    }
+  }
+  return {
+    currency: ["kr", "€", "$", "£"].includes(value?.currency ?? "")
+      ? value!.currency!
+      : "kr",
+    timeZone,
+  };
+}
+function normalizeDemoData(data: Data): Data {
+  const legacy = data.preferences as Data["preferences"] & {
+    currency?: string;
+  };
+  data.systemSettings = normalizeSystemSettings(
+    data.systemSettings ?? { currency: legacy.currency },
+  );
+  delete legacy.currency;
   delete (data.preferences as Data["preferences"] & { display?: unknown })
     .display;
   for (const registry of [data.categories, data.vendors, data.methods]) {
@@ -361,7 +389,7 @@ export function createMockApi(
   let data = fixtures();
   try {
     const raw = storage?.getItem(KEY);
-    if (raw) data = normalizeArtwork(JSON.parse(raw) as Data);
+    if (raw) data = normalizeDemoData(JSON.parse(raw) as Data);
   } catch {
     /* demo reset */
   }
@@ -378,9 +406,12 @@ export function createMockApi(
           !command.data.preferences
         )
           throw Error("Invalid demo file");
-        data = normalizeArtwork(structuredClone(command.data));
+        data = normalizeDemoData(structuredClone(command.data));
       } else if (command.type === "preferences") {
         next.preferences = command.value;
+        data = next;
+      } else if (command.type === "systemSettings") {
+        next.systemSettings = normalizeSystemSettings(command.value);
         data = next;
       } else {
         let subject = "",
@@ -478,6 +509,8 @@ export function createMockApi(
           subject,
           action: command.type,
           actor: next.people.find((p) => p.id === "emma")?.name ?? "Demo",
+          actorId: "emma",
+          collection: command.type === "save" ? command.collection : "periods",
           before,
           after,
         });

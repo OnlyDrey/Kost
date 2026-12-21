@@ -8,9 +8,14 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { beforeEach, afterEach, describe, it, expect, vi } from "vitest";
-import { App, ExpenseArtwork, groupLoanSchedule } from "./App";
+import {
+  App,
+  ExpenseArtwork,
+  groupLoanSchedule,
+  displayTimestamp,
+} from "./App";
 import { schedule } from "@kost/domain";
-import { fixtures } from "@kost/mock-api";
+import { fixtures, createMockApi } from "@kost/mock-api";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -182,7 +187,8 @@ describe("frontend shell", () => {
     expect(details.open).toBe(false);
     fireEvent.click(details.querySelector("summary")!);
     expect(details.open).toBe(true);
-    expect(within(details).getByText("Tidspunkt (UTC)")).toBeTruthy();
+    expect(within(details).getByText("Tidspunkt (Europe/Oslo)")).toBeTruthy();
+    expect(within(details).getByText("01.12.2026 10:00")).toBeTruthy();
     expect(
       within(details).getByText(/Ingen før- eller etterverdier/),
     ).toBeTruthy();
@@ -365,7 +371,9 @@ describe("frontend shell", () => {
     fireEvent.click(screen.getByRole("button", { name: "Bytt tema" }));
     expect(document.documentElement.dataset.theme).toBe("dark");
     fireEvent.click(screen.getByRole("button", { name: "Innstillinger" }));
-    expect(screen.getByRole("heading", { name: "Utseende" })).toBeTruthy();
+    expect(
+      screen.getByRole("heading", { name: "Brukere og deltakere" }),
+    ).toBeTruthy();
   });
   it("opens the expense register and detail", () => {
     location.hash = "#/expenses/list";
@@ -732,5 +740,194 @@ describe("frontend shell", () => {
     );
     expect(dialog.querySelectorAll(".artwork-previews img")).toHaveLength(2);
     fireEvent.click(within(dialog).getByRole("button", { name: "Avbryt" }));
+  });
+});
+
+describe("expense register columns and centralized preferences", () => {
+  const names = () =>
+    Array.from(
+      document.querySelectorAll(".expense-register-card .expense-name strong"),
+      (el) => el.textContent,
+    );
+  const selectOption = (label: string, value: string) => {
+    fireEvent.click(screen.getByRole("combobox", { name: label }));
+    const option = within(screen.getByRole("listbox", { name: label }))
+      .getAllByRole("option")
+      .find((el) => el.getAttribute("data-value") === value);
+    expect(option).toBeTruthy();
+    fireEvent.click(option!);
+  };
+  it.each(["month/expenses", "expenses/list"])(
+    "sorts and filters register on %s",
+    (route) => {
+      location.hash = "#/" + route;
+      render(<App api={createMockApi()} />);
+      expect(names()).toHaveLength(9);
+      fireEvent.click(
+        screen.getByRole("button", { name: "Sorter etter Beløp" }),
+      );
+      expect(names().slice(0, 3)).toEqual([
+        "Stream+",
+        "Mobilabonnement",
+        "Internett",
+      ]);
+      fireEvent.click(
+        screen.getByRole("button", { name: "Sorter etter Beløp" }),
+      );
+      expect(names()[0]).toBe("Boliglån");
+      fireEvent.click(
+        screen.getByRole("button", { name: "Filtrer etter Beløp" }),
+      );
+      fireEvent.change(screen.getByRole("textbox", { name: "Minste beløp" }), {
+        target: { value: "600" },
+      });
+      fireEvent.change(screen.getByRole("textbox", { name: "Største beløp" }), {
+        target: { value: "2000" },
+      });
+      expect(names()).toEqual(["Barnehage", "Internett"]);
+      fireEvent.click(screen.getByRole("button", { name: "Nullstill filtre" }));
+      fireEvent.click(
+        screen.getByRole("button", { name: "Filtrer etter Forfall" }),
+      );
+      fireEvent.change(screen.getByRole("textbox", { name: "Fra dato" }), {
+        target: { value: "24.12.2026" },
+      });
+      expect(names()).toHaveLength(3);
+      fireEvent.click(screen.getByRole("button", { name: "Nullstill filtre" }));
+      fireEvent.change(screen.getByRole("textbox", { name: "Søk utgifter" }), {
+        target: { value: "Nordhavn Bank" },
+      });
+      expect(names()).toEqual(["Boliglån", "Billån"]);
+      fireEvent.click(screen.getByRole("button", { name: "Nullstill filtre" }));
+      fireEvent.click(
+        screen.getByRole("button", { name: "Filtrer etter Status" }),
+      );
+      selectOption("Statusfilter", "paid");
+      expect(names()).toHaveLength(5);
+      selectOption("Sortering", "due:asc");
+      expect(names()[0]).toBe("Mobilabonnement");
+    },
+  );
+  it("shows consistent time zone conversion without changing the stored instant", () => {
+    expect(displayTimestamp("2026-07-01T23:30:00Z", "Europe/Oslo")).toBe(
+      "02.07.2026 01:30",
+    );
+    expect(displayTimestamp("2026-12-01T23:30:00Z", "Europe/Oslo")).toBe(
+      "02.12.2026 00:30",
+    );
+    expect(displayTimestamp("2026-07-01T23:30:00Z", "America/New_York")).toBe(
+      "01.07.2026 19:30",
+    );
+    const api = createMockApi();
+    location.hash = "#/settings/system";
+    render(<App api={api} />);
+    selectOption("Tidssone", "UTC");
+    selectOption("Valutasymbol", "€");
+    expect(api.read().systemSettings).toEqual({
+      timeZone: "UTC",
+      currency: "€",
+    });
+    const sidebar = within(document.querySelector(".sidebar") as HTMLElement);
+    fireEvent.click(sidebar.getByRole("button", { name: "Historikk" }));
+    fireEvent.click(screen.getByText("Periode åpnet"));
+    expect(screen.getByText("01.12.2026 09:00")).toBeTruthy();
+    expect(api.read().history[0]!.date).toBe("2026-12-01T09:00:00Z");
+    fireEvent.click(sidebar.getByRole("button", { name: "Åpne min profil" }));
+    expect(screen.getByRole("combobox", { name: "Språk" })).toBeTruthy();
+    expect(screen.queryByRole("combobox", { name: "Valutasymbol" })).toBeNull();
+  });
+  it("filters the centralized history by type, actor, and search", () => {
+    const api = createMockApi();
+    const d = api.read();
+    api.execute({
+      type: "restore",
+      data: {
+        ...d,
+        history: [
+          ...d.history,
+          {
+            id: "h2",
+            date: "2026-12-02T12:00:00Z",
+            subject: "Demo expense",
+            actor: "Jon Solberg",
+            action: "save",
+          },
+        ],
+      },
+    });
+    location.hash = "#/history";
+    render(<App api={api} />);
+    expect(document.querySelectorAll(".history-row")).toHaveLength(2);
+    selectOption("Bruker", "legacy:Jon Solberg");
+    expect(document.querySelectorAll(".history-row")).toHaveLength(1);
+    selectOption("Hendelsestype", "open");
+    expect(document.querySelectorAll(".history-row")).toHaveLength(0);
+    selectOption("Hendelsestype", "");
+    fireEvent.change(screen.getByRole("textbox", { name: "Søk historikk" }), {
+      target: { value: "Demo expense" },
+    });
+    expect(document.querySelectorAll(".history-row")).toHaveLength(1);
+  });
+  it.each(["Member", "Group Manager"])(
+    "restricts system settings for %s in demo",
+    (role) => {
+      const api = createMockApi();
+      const d = api.read();
+      api.execute({
+        type: "restore",
+        data: {
+          ...d,
+          people: d.people.map((p) => (p.id === "emma" ? { ...p, role } : p)),
+        },
+      });
+      location.hash = "#/settings/system";
+      render(<App api={api} />);
+      const sidebar = within(document.querySelector(".sidebar") as HTMLElement);
+      expect(!!sidebar.queryByRole("button", { name: "Innstillinger" })).toBe(
+        role === "Group Manager",
+      );
+      expect(screen.queryByRole("combobox", { name: "Tidssone" })).toBeNull();
+      expect(screen.getByText("Krever administratortilgang.")).toBeTruthy();
+      if (role === "Group Manager") {
+        fireEvent.click(sidebar.getByRole("button", { name: "Innstillinger" }));
+        expect(
+          screen.getByRole("heading", { name: "Brukere og deltakere" }),
+        ).toBeTruthy();
+        fireEvent.click(
+          within(
+            document.querySelector(".page-content")!
+              .parentElement as HTMLElement,
+          ).getByRole("button", { name: "Registre" }),
+        );
+        expect(
+          screen.getByRole("heading", { name: "Kategorier" }),
+        ).toBeTruthy();
+        expect(
+          screen.queryByRole("button", { name: "Data og system" }),
+        ).toBeNull();
+      }
+    },
+  );
+  it("opens overflow actions without replacing the expense detail dialog", () => {
+    location.hash = "#/expenses/list";
+    render(<App api={createMockApi()} />);
+    fireEvent.click(screen.getByRole("button", { name: /Mobilabonnement/ }));
+    const details = screen.getByRole("dialog", { name: "Mobilabonnement" });
+    const trigger = within(details).getByRole("button", {
+      name: "Flere handlinger",
+    });
+    fireEvent.click(trigger);
+    expect(screen.getByRole("dialog", { name: "Mobilabonnement" })).toBe(
+      details,
+    );
+    expect(
+      within(details).getByRole("button", { name: "Dupliser" }),
+    ).toBeTruthy();
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.keyDown(trigger, { key: "Escape" });
+    expect(
+      within(details).queryByRole("button", { name: "Dupliser" }),
+    ).toBeNull();
+    expect(details).toBeTruthy();
   });
 });

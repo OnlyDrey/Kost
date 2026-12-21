@@ -111,3 +111,37 @@ it("preserves no category through storage and recurring generation", () => {
     )?.category,
   ).toBeNull();
 });
+
+it("migrates old currency to household settings and preserves UTC history", () => {
+  const original = createMockApi().read();
+  const legacy = {
+    ...original,
+    systemSettings: undefined,
+    preferences: { ...original.preferences, currency: "€" },
+  };
+  const api = createMockApi({
+    getItem: () => JSON.stringify(legacy),
+    setItem: () => {},
+  });
+  expect(api.read().systemSettings).toEqual({
+    currency: "€",
+    timeZone: "Europe/Oslo",
+  });
+  expect(api.read().preferences).not.toHaveProperty("currency");
+  api.execute({
+    type: "systemSettings",
+    value: { currency: "£", timeZone: "America/New_York" },
+  });
+  expect(api.read().systemSettings).toEqual({
+    currency: "£",
+    timeZone: "America/New_York",
+  });
+  expect(api.read().history).toEqual(original.history);
+  expect(api.read().expenses).toEqual(original.expenses);
+  expect(
+    api.execute({
+      type: "systemSettings",
+      value: { currency: "£", timeZone: "invalid" },
+    }).systemSettings.timeZone,
+  ).toBe("Europe/Oslo");
+});

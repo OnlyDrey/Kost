@@ -239,10 +239,9 @@ describe("local demo registration workflows on insecure LAN HTTP", () => {
         }) as HTMLButtonElement
       ).disabled,
     ).toBe(true);
-    fireEvent.click(
-      screen.getByRole("button", { name: /Utseende, språk og region/ }),
-    );
-    expect(location.hash).toBe("#/settings/profile");
+    expect(screen.getByRole("combobox", { name: "Språk" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Mørk" })).toBeTruthy();
+    expect(location.hash).toBe("#/profile");
   });
 
   it("opens a separate refinancing loan and preserves the original loans", () => {

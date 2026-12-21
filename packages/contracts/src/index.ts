@@ -159,7 +159,9 @@ export interface History {
   date: string;
   subject: string;
   action: string;
-  actor: string;
+  actor: string; // Display-name snapshot.
+  actorId?: Id;
+  collection?: Collection;
   before?: string;
   after?: string;
 }
@@ -167,9 +169,12 @@ export interface Preferences {
   theme: Theme;
   language: Language;
   accent: string;
-  currency: string;
   widgets: string[];
   profileAvatar?: string; // Local fictional demo only.
+}
+export interface SystemSettings {
+  currency: string;
+  timeZone: string; // IANA zone for household local time.
 }
 export interface Data {
   people: Person[];
@@ -188,14 +193,19 @@ export interface Data {
   methods: RegistryItem[];
   history: History[];
   preferences: Preferences;
+  systemSettings: SystemSettings;
 }
-export type Collection = Exclude<keyof Data, "preferences" | "history">;
+export type Collection = Exclude<
+  keyof Data,
+  "preferences" | "history" | "systemSettings"
+>;
 export type Item<K extends Collection> = Data[K][number];
 export type Command =
   | {
       [K in Collection]: { type: "save"; collection: K; item: Item<K> };
     }[Collection]
   | { type: "preferences"; value: Preferences }
+  | { type: "systemSettings"; value: SystemSettings }
   | { type: "close"; period: string }
   | { type: "open"; period: string }
   | { type: "reset" }

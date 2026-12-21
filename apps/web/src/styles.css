@@ -317,18 +317,23 @@ textarea {
   flex-direction: column;
   gap: 3px;
 }
-.nav-row {
-  display: flex;
+.sidebar .nav-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
   align-items: stretch;
   border-radius: 8px;
   min-width: 0;
+}
+.sidebar .nav-row.has-submenu {
+  grid-template-columns: minmax(0, 1fr) 40px;
 }
 .nav-row.active {
   background: var(--surface-muted);
 }
 .nav-row > .nav-item {
-  flex: 1;
-  width: auto;
+  grid-column: 1;
+  width: 100%;
   min-width: 0;
   min-height: 42px;
 }
@@ -338,7 +343,10 @@ textarea {
 .nav-chevron {
   display: grid;
   place-items: center;
-  flex: 0 0 40px;
+  grid-column: 2;
+  grid-row: 1;
+  width: 40px;
+  min-height: 42px;
   border: 0;
   background: transparent;
   color: var(--muted);
@@ -2869,4 +2877,180 @@ th {
   .dialog-quick-flow:not(.dialog-form) > .dialog-body {
     padding: 12px 16px;
   }
+}
+
+/* A single set of column tracks applies to every register row and its header. */
+.expense-register-card {
+  --expense-columns: 36px minmax(0, 1fr) 94px 90px 144px 18px;
+}
+.expense-table-header {
+  display: none;
+}
+.expense-compact-controls,
+.history-filters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.history-filters > .input {
+  grid-column: 1 / -1;
+}
+.expense-filter-panel {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 12px;
+  background: var(--surface-muted);
+  border-radius: 8px;
+  margin-bottom: 8px;
+}
+.expense-filter-panel > :only-child {
+  grid-column: 1 / -1;
+}
+.expense-filter-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.expense-filter-alert {
+  color: var(--danger);
+  font-size: 12px;
+  margin: 8px 0;
+}
+@container (min-width: 560px) {
+  .expense-register-card .expense-table-header,
+  .expense-register-card .expense-row {
+    display: grid;
+    grid-template-columns: var(--expense-columns);
+    gap: 8px;
+    padding-inline: 8px;
+    align-items: center;
+  }
+  .expense-register-card .expense-table-header {
+    background: var(--surface-muted);
+    color: var(--muted);
+    border-radius: 7px;
+    padding-block: 4px;
+    font-size: 12px;
+  }
+  .expense-register-card .expense-row {
+    grid-template-areas: "art name date status amount arrow";
+  }
+  .expense-register-card .expense-row > .artwork-item {
+    grid-area: art;
+  }
+  .expense-register-card .expense-name {
+    grid-area: name;
+  }
+  .expense-register-card .expense-date {
+    grid-area: date;
+  }
+  .expense-register-card .expense-date > span {
+    display: none;
+  }
+  .expense-register-card .expense-row > .chip {
+    grid-area: status;
+    justify-self: start;
+  }
+  .expense-register-card .expense-amount {
+    grid-area: amount;
+    text-align: right;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .expense-register-card .expense-row > svg:last-child {
+    grid-area: arrow;
+  }
+  .expense-register-card .expense-compact-controls {
+    display: none;
+  }
+  .expense-column {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    gap: 2px;
+  }
+  .expense-column-name {
+    grid-column: 1 / 3;
+    padding-left: 44px;
+  }
+  .expense-column-amount {
+    justify-content: flex-end;
+  }
+}
+.expense-sort,
+.expense-filter-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 32px;
+  border-radius: 5px;
+  font-weight: 600;
+  background: transparent;
+  border: 0;
+  padding: 2px;
+  white-space: nowrap;
+}
+.expense-sort svg,
+.expense-filter-button svg {
+  flex: none;
+}
+.expense-filter-button {
+  min-width: 24px;
+}
+.expense-sort:hover,
+.expense-filter-button:hover {
+  background: var(--line);
+}
+.expense-sort[aria-pressed="true"],
+.expense-filter-button.filtered,
+.expense-filter-button[aria-expanded="true"] {
+  color: var(--accent-ink);
+}
+.expense-action-anchor {
+  position: relative;
+  flex: none;
+}
+.expense-action-popover {
+  position: absolute;
+  z-index: 2;
+  bottom: calc(100% + 8px);
+  right: 0;
+  width: min(240px, calc(100vw - 40px));
+  max-height: 45dvh;
+  overflow-y: auto;
+  display: grid;
+  gap: 4px;
+  padding: 8px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+}
+.expense-action-popover .btn {
+  justify-content: flex-start;
+  text-align: left;
+}
+@container (max-width: 350px) {
+  .expense-compact-controls,
+  .expense-filter-panel {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.group-admin-note {
+  grid-column: 1 / -1;
+}
+.history-filters {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+@media (max-width: 480px) {
+  .history-filters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.profile-layout > .profile-card {
+  align-self: stretch;
 }
