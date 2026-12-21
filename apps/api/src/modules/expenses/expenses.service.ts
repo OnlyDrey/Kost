@@ -568,31 +568,10 @@ export class ExpensesService {
     });
 
     // Preserves ALL existing ExpensePayment records while recomputing status (FR-024)
+    // Uses atomic compare-and-swap on `version` inside the transaction to prevent lost updates (DEF-015)
     const updated = await this.prisma.$transaction(async (tx) => {
-      if (parsedLines !== null) {
-        await tx.expenseLine.deleteMany({ where: { expenseId } });
-        if (parsedLines.length > 0) {
-          await tx.expenseLine.createMany({
-            data: parsedLines.map((l) => ({ ...l, expenseId })),
-          });
-        }
-      }
-
-      await tx.expenseAllocation.deleteMany({ where: { expenseId } });
-      await tx.expenseAllocation.createMany({
-        data: resolvedAlloc.shares.map((s) => ({
-          expenseId,
-          participantId: s.participantId,
-          participantNameSnapshot: s.participantNameSnapshot,
-          shareMinor: s.shareMinor,
-          sharePercentBps: s.sharePercentBps,
-          allocationRuleVersionId: resolvedAlloc.ruleVersionId || null,
-          isFrozen: false,
-        })),
-      });
-
-      return tx.expense.update({
-        where: { id: expenseId },
+      const cas = await tx.expense.updateMany({
+        where: { id: expenseId, version: dto.version },
         data: {
           ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
           ...(dto.description !== undefined ? { description: dto.description.trim() } : {}),
@@ -615,6 +594,39 @@ export class ExpensesService {
           requiresManualConfirm,
           version: { increment: 1 },
         },
+      });
+      if (cas.count === 0) {
+        const latest = await tx.expense.findUnique({
+          where: { id: expenseId },
+          select: { version: true },
+        });
+        throwVersionConflict(latest?.version ?? existing.version + 1, "Expense");
+      }
+
+      if (parsedLines !== null) {
+        await tx.expenseLine.deleteMany({ where: { expenseId } });
+        if (parsedLines.length > 0) {
+          await tx.expenseLine.createMany({
+            data: parsedLines.map((l) => ({ ...l, expenseId })),
+          });
+        }
+      }
+
+      await tx.expenseAllocation.deleteMany({ where: { expenseId } });
+      await tx.expenseAllocation.createMany({
+        data: resolvedAlloc.shares.map((s) => ({
+          expenseId,
+          participantId: s.participantId,
+          participantNameSnapshot: s.participantNameSnapshot,
+          shareMinor: s.shareMinor,
+          sharePercentBps: s.sharePercentBps,
+          allocationRuleVersionId: resolvedAlloc.ruleVersionId || null,
+          isFrozen: false,
+        })),
+      });
+
+      return tx.expense.findUniqueOrThrow({
+        where: { id: expenseId },
         include: {
           period: { select: { status: true } },
           lines: true,

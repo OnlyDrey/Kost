@@ -1,19 +1,28 @@
+import { statSync } from "fs";
 import request from "supertest";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { computeAllocation } from "../src/domain/allocation";
 import { addMonthsToPeriod } from "../src/domain/dates";
 import { createTestApp, type TestContext } from "./test-app";
 
-describe("WP-13 Performance, Multi-Year History & Concurrency Baseline", () => {
+function percentile(values: number[], p: number): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const idx = Math.min(sorted.length - 1, Math.floor((p / 100) * sorted.length));
+  return Math.round((sorted[idx] ?? 0) * 100) / 100;
+}
+
+describe("QA-08 Performance, 36-Month Multi-Year History, Concurrency & Stability Benchmarks", () => {
   let ctx: TestContext;
   let token = "";
   let sharedGroupId = "";
-  let incomeRuleId = "";
+  let secondGroupId = "";
+  let equalRuleId = "";
+  let bootMs = 0;
 
   beforeAll(async () => {
     const startBoot = performance.now();
     ctx = await createTestApp();
-    const bootMs = Math.round(performance.now() - startBoot);
+    bootMs = Math.round(performance.now() - startBoot);
 
     const init = await request(ctx.app.getHttpServer())
       .post("/api/v1/setup/initialize")
@@ -22,7 +31,7 @@ describe("WP-13 Performance, Multi-Year History & Concurrency Baseline", () => {
         adminDisplayName: "Emma Perf",
         adminUsername: "emmaperf",
         adminPassword: "PerfStrongPassword!2026",
-        initialPeriodKey: "2025-01",
+        initialPeriodKey: "2024-01",
       })
       .expect(201);
     token = init.body.accessToken;
@@ -39,29 +48,35 @@ describe("WP-13 Performance, Multi-Year History & Concurrency Baseline", () => {
       .send({ displayName: "Nora Perf" })
       .expect(201);
 
-    await request(ctx.app.getHttpServer())
-      .post(`/api/v1/groups/${sharedGroupId}/members`)
+    for (const pid of [p2.body.id, p3.body.id]) {
+      await request(ctx.app.getHttpServer())
+        .post(`/api/v1/groups/${sharedGroupId}/members`)
+        .set("Authorization", `Bearer ${token}`)
+        .send({ participantId: pid })
+        .expect(201);
+    }
+
+    const g2 = await request(ctx.app.getHttpServer())
+      .post("/api/v1/groups")
       .set("Authorization", `Bearer ${token}`)
-      .send({ participantId: p2.body.id })
+      .send({ name: "Cabin Shared Group", type: "SHARED", memberParticipantIds: [p2.body.id] })
       .expect(201);
-    await request(ctx.app.getHttpServer())
-      .post(`/api/v1/groups/${sharedGroupId}/members`)
-      .set("Authorization", `Bearer ${token}`)
-      .send({ participantId: p3.body.id })
-      .expect(201);
+    secondGroupId = g2.body.id;
 
     const rules = await request(ctx.app.getHttpServer())
       .get("/api/v1/allocation-rules")
       .set("Authorization", `Bearer ${token}`)
       .expect(200);
-    incomeRuleId = rules.body.items[0].id;
+    equalRuleId = rules.body.items.find(
+      (r: { versions: Array<{ method: string }> }) => r.versions[0]?.method === "EQUAL",
+    ).id;
 
-    // Seed 24 months of multi-year history (240 expenses + 24 periods + 240-month loan) directly via Prisma for fast realistic volume
+    // Seed 36 months (3 full years) of history: 360 expenses across 2 shared groups + 240-month mortgage
     const household = await ctx.prisma.household.findFirstOrThrow();
     const firstPeriod = await ctx.prisma.period.findFirstOrThrow();
 
-    for (let m = 0; m < 24; m++) {
-      const pKey = addMonthsToPeriod("2025-01", m);
+    for (let m = 0; m < 36; m++) {
+      const pKey = addMonthsToPeriod("2024-01", m);
       const period =
         m === 0
           ? firstPeriod
@@ -69,7 +84,7 @@ describe("WP-13 Performance, Multi-Year History & Concurrency Baseline", () => {
               data: {
                 householdId: household.id,
                 periodKey: pKey,
-                status: m === 23 ? "OPEN" : "CLOSED",
+                status: m === 35 ? "OPEN" : "CLOSED",
               },
             });
       if (m === 0) {
@@ -86,8 +101,8 @@ describe("WP-13 Performance, Multi-Year History & Concurrency Baseline", () => {
             periodId: period.id,
             periodKey: pKey,
             name: `Recurring Expense #${e}`,
-            groupId: sharedGroupId,
-            allocationRuleId: incomeRuleId,
+            groupId: e <= 8 ? sharedGroupId : secondGroupId,
+            allocationRuleId: equalRuleId,
             dueDate: `${pKey}-${String(e * 2).padStart(2, "0")}`,
             amountState: "CONFIRMED",
             finalAmountMinor: BigInt(100000 * e),
@@ -121,7 +136,7 @@ describe("WP-13 Performance, Multi-Year History & Concurrency Baseline", () => {
     await ctx.cleanup();
   });
 
-  it("handles 1,000 multi-participant allocation calculations cleanly in <250ms", () => {
+  it("handles 1,000 multi-participant allocation calculations cleanly in <1500ms", () => {
     const start = performance.now();
     for (let i = 1; i <= 1000; i++) {
       const total = BigInt(i * 12345);
@@ -138,51 +153,99 @@ describe("WP-13 Performance, Multi-Year History & Concurrency Baseline", () => {
       });
       expect(res.reduce((s, r) => s + r.shareMinor, 0n)).toBe(total);
     }
-    const elapsedMs = performance.now() - start;
+    const elapsedMs = Math.round((performance.now() - start) * 100) / 100;
+    process.stdout.write(`[BENCH] 1000x 4-participant INCOME allocations: ${elapsedMs}ms\n`);
     expect(elapsedMs).toBeLessThan(1500);
   });
 
-  it("serves multi-year reports, 60-month forecasts, dashboard, and 20 concurrent requests without errors", async () => {
-    const tDash = performance.now();
-    const dash = await request(ctx.app.getHttpServer())
-      .get("/api/v1/dashboard?periodKey=2026-12")
-      .set("Authorization", `Bearer ${token}`)
-      .expect(200);
-    const dashMs = performance.now() - tDash;
-    expect(dash.body.metrics.totalExpensesMinor).toBe("5500000");
+  it("benchmarks 36-month reports, repeated dashboards, 60-month forecasts, mixed concurrent read+write WAL requests, repeated job runs, memory & DB size", async () => {
+    const rssBeforeMb = Math.round((process.memoryUsage().rss / (1024 * 1024)) * 10) / 10;
+    const dbSizeBeforeKb = Math.round(statSync(ctx.dbPath).size / 1024);
 
+    // 10 repeated dashboard queries (p50 / p95)
+    const dashLatencies: number[] = [];
+    for (let i = 0; i < 10; i++) {
+      const t0 = performance.now();
+      const dash = await request(ctx.app.getHttpServer())
+        .get("/api/v1/dashboard?periodKey=2026-12")
+        .set("Authorization", `Bearer ${token}`)
+        .expect(200);
+      dashLatencies.push(performance.now() - t0);
+      expect(dash.body.metrics.totalExpensesMinor).toBe("5500000");
+    }
+
+    // 36-month multi-year summary report (360 expenses)
     const tRep = performance.now();
     const rep = await request(ctx.app.getHttpServer())
-      .get("/api/v1/reports/summary?fromPeriod=2025-01&toPeriod=2026-12")
+      .get("/api/v1/reports/summary?fromPeriod=2024-01&toPeriod=2026-12")
       .set("Authorization", `Bearer ${token}`)
       .expect(200);
-    const repMs = performance.now() - tRep;
-    expect(rep.body.primary.expenseCount).toBe(240);
+    const repMs = Math.round((performance.now() - tRep) * 100) / 100;
+    expect(rep.body.primary.expenseCount).toBe(360);
 
+    // 60-month expense forecast + 240-month debt forecast
     const tFore = performance.now();
     const fore = await request(ctx.app.getHttpServer())
       .get("/api/v1/forecast/expenses?months=60&startPeriod=2027-01")
       .set("Authorization", `Bearer ${token}`)
       .expect(200);
-    const foreMs = performance.now() - tFore;
+    const foreMs = Math.round((performance.now() - tFore) * 100) / 100;
     expect(fore.body.timeline).toHaveLength(60);
 
-    // 20 concurrent API reads under SQLite WAL
-    const tConc = performance.now();
-    const results = await Promise.all(
-      Array.from({ length: 20 }, (_, i) =>
-        request(ctx.app.getHttpServer())
-          .get(i % 2 === 0 ? "/api/v1/expenses?periodKey=2026-12" : "/api/v1/forecast/debt")
-          .set("Authorization", `Bearer ${token}`),
-      ),
-    );
-    const concMs = performance.now() - tConc;
-    expect(results.every((r) => r.status === 200)).toBe(true);
+    const tDebt = performance.now();
+    const debt = await request(ctx.app.getHttpServer())
+      .get("/api/v1/forecast/debt")
+      .set("Authorization", `Bearer ${token}`)
+      .expect(200);
+    const debtMs = Math.round((performance.now() - tDebt) * 100) / 100;
+    expect(debt.body.monthly).toHaveLength(240);
 
-    // Record sanity bounds (baseline metrics also logged in docs)
-    expect(dashMs).toBeLessThan(5000);
+    // 30 concurrent mixed read + write requests under SQLite WAL (24 reads + 6 writes)
+    const tConc = performance.now();
+    const mixedResults = await Promise.all(
+      Array.from({ length: 30 }, (_, i) => {
+        if (i % 5 === 0) {
+          return request(ctx.app.getHttpServer())
+            .post("/api/v1/expenses")
+            .set("Authorization", `Bearer ${token}`)
+            .send({
+              name: `Concurrent Write #${i}`,
+              groupId: sharedGroupId,
+              allocationRuleId: equalRuleId,
+              dueDate: "2026-12-22",
+              finalAmountMinor: "12300",
+            });
+        }
+        return request(ctx.app.getHttpServer())
+          .get(i % 2 === 0 ? "/api/v1/expenses?periodKey=2026-12" : "/api/v1/forecast/debt")
+          .set("Authorization", `Bearer ${token}`);
+      }),
+    );
+    const concMs = Math.round((performance.now() - tConc) * 100) / 100;
+    const errorCount = mixedResults.filter((r) => r.status >= 400).length;
+    expect(errorCount).toBe(0);
+
+    // Repeated background job execution (idempotency & stability)
+    const tJob = performance.now();
+    for (let j = 0; j < 3; j++) {
+      await request(ctx.app.getHttpServer())
+        .post("/api/v1/jobs/run")
+        .set("Authorization", `Bearer ${token}`)
+        .send({ referenceDate: "2026-12-20" })
+        .expect(200);
+    }
+    const jobMs = Math.round((performance.now() - tJob) * 100) / 100;
+
+    const rssAfterMb = Math.round((process.memoryUsage().rss / (1024 * 1024)) * 10) / 10;
+    const dbSizeAfterKb = Math.round(statSync(ctx.dbPath).size / 1024);
+
+    process.stdout.write(
+      `[BENCH] boot=${bootMs}ms | dash(p50=${percentile(dashLatencies, 50)}ms, p95=${percentile(dashLatencies, 95)}ms) | 36mReport=${repMs}ms | 60mForecast=${foreMs}ms | 240mDebt=${debtMs}ms | 30MixedConc=${concMs}ms(err=${errorCount}) | 3xJobs=${jobMs}ms | rss=${rssBeforeMb}->${rssAfterMb}MB | db=${dbSizeBeforeKb}->${dbSizeAfterKb}KB\n`,
+    );
+
+    expect(percentile(dashLatencies, 95)).toBeLessThan(5000);
     expect(repMs).toBeLessThan(5000);
     expect(foreMs).toBeLessThan(5000);
-    expect(concMs).toBeLessThan(10000);
+    expect(concMs).toBeLessThan(15000);
   });
 });
