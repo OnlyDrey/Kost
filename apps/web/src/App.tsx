@@ -1,4 +1,11 @@
-import { useState, useEffect, useRef, type ReactNode } from "react";
+import {
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  type ReactNode,
+  type CSSProperties,
+} from "react";
 import * as Icons from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { Button, Card, Input, Field, Chip, Dialog, Select } from "@kost/ui";
@@ -38,6 +45,7 @@ import "@fontsource/inter/latin-500.css";
 import "@fontsource/inter/latin-600.css";
 import "@fontsource/inter/latin-700.css";
 import "./styles.css";
+import "./register-layout.css";
 const {
   LayoutDashboard,
   CalendarDays,
@@ -274,6 +282,53 @@ type Modal = {
   layout?: "form" | "full" | "wide";
   fromQuick?: boolean;
 };
+const expenseColumnsStyle: CSSProperties = {
+  display: "grid",
+  gridTemplateColumns: "36px minmax(0, 1fr) 94px 90px 144px 18px",
+  alignItems: "center",
+  gap: 8,
+  paddingInline: 8,
+};
+const expenseRowStyle: CSSProperties = {
+  ...expenseColumnsStyle,
+  gridTemplateAreas: '"art name date status amount arrow"',
+};
+function ExpenseRegisterLayout({
+  children,
+}: {
+  children: (columns: boolean) => ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [columns, setColumns] = useState(() => window.innerWidth >= 960);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const measure = () => {
+      const width = element.getBoundingClientRect().width;
+      setColumns(width > 0 ? width >= 600 : window.innerWidth >= 960);
+    };
+    measure();
+    const observer =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(measure)
+        : undefined;
+    observer?.observe(element);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, []);
+  return (
+    <div
+      ref={ref}
+      className="expense-register-layout"
+      data-layout={columns ? "columns" : "compact"}
+    >
+      {children(columns)}
+    </div>
+  );
+}
 const getRoute = () => {
   const [page = "home", tab = ""] = location.hash
     .replace(/^#\/?/, "")
@@ -1509,6 +1564,7 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
     e: Expense,
     onClick: () => void,
     mode: "share" | "remaining" = "share",
+    columns = false,
   ) {
     const category = data.categories.find((c) => c.id === e.category);
     const vendor = data.vendors.find((v) => v.id === e.vendor);
@@ -1530,6 +1586,7 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
           "expense-row" + (mode === "remaining" ? " expense-preview" : "")
         }
         key={e.id}
+        style={columns ? expenseRowStyle : undefined}
         onClick={onClick}
       >
         <ExpenseArtwork vendor={vendor} category={category} name={e.name} />
@@ -1540,7 +1597,7 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
           )}
         </div>
         <div className="expense-date">
-          <span className="muted">{t("Forfall", "Due")}</span>
+          {!columns && <span className="muted">{t("Forfall", "Due")}</span>}
           <time dateTime={e.due}>{displayDate(e.due)}</time>
         </div>
         <Status expense={e} />
@@ -1668,169 +1725,211 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
     );
     return (
       <Card className="compact-card expense-register-card">
-        <div className="toolbar">
-          <Input
-            aria-label={t("Søk utgifter", "Search expenses")}
-            placeholder={t("Søk etter utgift…", "Search expenses…")}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-          <Select
-            label={t("Status", "Status")}
-            value={filter}
-            onChange={setFilter}
-            options={statusOptions}
-          />
-          {open &&
-            newButton(t("Ny utgift", "New expense"), () => editExpense())}
-        </div>
-        <div className="expense-compact-controls">
-          <Select
-            label={t("Sortering", "Sort order")}
-            value={expenseSort.key + ":" + expenseSort.direction}
-            onChange={(value) => {
-              const [key, direction] = value.split(":") as [
-                ExpenseSortKey,
-                ExpenseSort["direction"],
-              ];
-              setExpenseSort({ key, direction });
-            }}
-            options={columns.flatMap(({ key, label }) => [
-              { value: key + ":asc", label: label + " ↑" },
-              { value: key + ":desc", label: label + " ↓" },
-            ])}
-          />
-          <Select
-            label={t("Kolonnefilter", "Column filter")}
-            value={expenseColumn}
-            onChange={(value) => setExpenseColumn(value as ExpenseSortKey | "")}
-            options={[
-              { value: "", label: t("Kolonnefilter", "Column filter") },
-              ...columns.map(({ key, label }) => ({ value: key, label })),
-            ]}
-          />
-        </div>
-        <div
-          className="expense-table-header"
-          role="group"
-          aria-label={t("Kolonneoverskrifter", "Column headings")}
-        >
-          {columns.map(({ key, label }) => {
-            const selected = expenseSort.key === key;
-            const SortIcon = selected
-              ? expenseSort.direction === "asc"
-                ? ArrowUp
-                : ArrowDown
-              : ArrowUpDown;
-            return (
-              <div className={"expense-column expense-column-" + key} key={key}>
-                <button
-                  type="button"
-                  className="expense-sort"
-                  aria-label={t("Sorter etter", "Sort by") + " " + label}
-                  aria-pressed={selected}
-                  title={
-                    selected
-                      ? expenseSort.direction === "asc"
-                        ? t("Stigende", "Ascending")
-                        : t("Synkende", "Descending")
-                      : label
-                  }
-                  onClick={() =>
-                    setExpenseSort({
-                      key,
-                      direction:
-                        selected && expenseSort.direction === "asc"
-                          ? "desc"
-                          : "asc",
-                    })
-                  }
-                >
-                  {label}
-                  <SortIcon size={12} aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  className={
-                    "expense-filter-button" + (active(key) ? " filtered" : "")
-                  }
-                  aria-label={t("Filtrer etter", "Filter by") + " " + label}
-                  aria-expanded={expenseColumn === key}
-                  onClick={() =>
-                    setExpenseColumn(expenseColumn === key ? "" : key)
-                  }
-                >
-                  <Filter size={13} aria-hidden="true" />
-                </button>
-              </div>
-            );
-          })}
-        </div>
-        {expenseColumn && (
-          <div className="expense-filter-panel">
-            {expenseColumn === "name" && (
-              <Field label={t("Leverandør", "Vendor")}>
-                <Select
-                  label={t("Filtrer leverandør", "Filter vendor")}
-                  value={expenseFilters.vendor}
-                  onChange={(value) => changeFilter("vendor", value)}
-                  options={[
-                    { value: "", label: t("Alle leverandører", "All vendors") },
-                    ...data.vendors.map((v) => ({
-                      value: v.id,
-                      label: v.name,
-                    })),
-                  ]}
+        <ExpenseRegisterLayout>
+          {(showColumns) => (
+            <>
+              <div className="toolbar">
+                <Input
+                  aria-label={t("Søk utgifter", "Search expenses")}
+                  placeholder={t("Søk etter utgift…", "Search expenses…")}
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
                 />
-              </Field>
-            )}
-            {expenseColumn === "due" && (
-              <>
-                {filterField("from", t("Fra dato", "From date"), true)}
-                {filterField("to", t("Til dato", "To date"), true)}
-              </>
-            )}
-            {expenseColumn === "status" && (
-              <Field label={t("Status", "Status")}>
                 <Select
-                  label={t("Statusfilter", "Status filter")}
+                  label={t("Status", "Status")}
                   value={filter}
                   onChange={setFilter}
                   options={statusOptions}
                 />
-              </Field>
-            )}
-            {expenseColumn === "amount" && (
-              <>
-                {filterField("min", t("Minste beløp", "Minimum amount"))}
-                {filterField("max", t("Største beløp", "Maximum amount"))}
-              </>
-            )}
-          </div>
-        )}
-        {invalid && (
-          <p role="alert" className="expense-filter-alert">
-            {t(
-              "Kontroller filterverdiene og intervallene.",
-              "Check the filter values and ranges.",
-            )}
-          </p>
-        )}
-        {columns.some(({ key }) => active(key)) && (
-          <div className="expense-filter-summary">
-            <span className="muted">
-              {items.length} / {visibleExpenses.length}
-            </span>
-            <Button tone="ghost" onClick={clearFilters}>
-              {t("Nullstill filtre", "Clear filters")}
-            </Button>
-          </div>
-        )}
-        <div className="expense-list">
-          {items.map((e) => expenseRow(e, () => detail(e)))}
-          {!items.length &&
-            empty(t("Ingen utgifter funnet", "No expenses found"))}
-        </div>
+                {open &&
+                  newButton(t("Ny utgift", "New expense"), () => editExpense())}
+              </div>
+              {!showColumns ? (
+                <div className="expense-compact-controls">
+                  <Select
+                    label={t("Sortering", "Sort order")}
+                    value={expenseSort.key + ":" + expenseSort.direction}
+                    onChange={(value) => {
+                      const [key, direction] = value.split(":") as [
+                        ExpenseSortKey,
+                        ExpenseSort["direction"],
+                      ];
+                      setExpenseSort({ key, direction });
+                    }}
+                    options={columns.flatMap(({ key, label }) => [
+                      { value: key + ":asc", label: label + " ↑" },
+                      { value: key + ":desc", label: label + " ↓" },
+                    ])}
+                  />
+                  <Select
+                    label={t("Kolonnefilter", "Column filter")}
+                    value={expenseColumn}
+                    onChange={(value) =>
+                      setExpenseColumn(value as ExpenseSortKey | "")
+                    }
+                    options={[
+                      { value: "", label: t("Kolonnefilter", "Column filter") },
+                      ...columns.map(({ key, label }) => ({
+                        value: key,
+                        label,
+                      })),
+                    ]}
+                  />
+                </div>
+              ) : (
+                <div
+                  className="expense-table-header"
+                  style={expenseColumnsStyle}
+                  role="group"
+                  aria-label={t("Kolonneoverskrifter", "Column headings")}
+                >
+                  {columns.map(({ key, label }) => {
+                    const selected = expenseSort.key === key;
+                    const SortIcon = selected
+                      ? expenseSort.direction === "asc"
+                        ? ArrowUp
+                        : ArrowDown
+                      : ArrowUpDown;
+                    return (
+                      <div
+                        className={"expense-column expense-column-" + key}
+                        key={key}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 2,
+                          gridColumn: key === "name" ? "1 / 3" : undefined,
+                          paddingLeft: key === "name" ? 44 : undefined,
+                          justifyContent:
+                            key === "amount" ? "flex-end" : undefined,
+                        }}
+                      >
+                        <button
+                          type="button"
+                          className="expense-sort"
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 3,
+                          }}
+                          aria-label={
+                            t("Sorter etter", "Sort by") + " " + label
+                          }
+                          aria-pressed={selected}
+                          title={
+                            selected
+                              ? expenseSort.direction === "asc"
+                                ? t("Stigende", "Ascending")
+                                : t("Synkende", "Descending")
+                              : label
+                          }
+                          onClick={() =>
+                            setExpenseSort({
+                              key,
+                              direction:
+                                selected && expenseSort.direction === "asc"
+                                  ? "desc"
+                                  : "asc",
+                            })
+                          }
+                        >
+                          {label}
+                          <SortIcon size={12} aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          className={
+                            "expense-filter-button" +
+                            (active(key) ? " filtered" : "")
+                          }
+                          aria-label={
+                            t("Filtrer etter", "Filter by") + " " + label
+                          }
+                          aria-expanded={expenseColumn === key}
+                          onClick={() =>
+                            setExpenseColumn(expenseColumn === key ? "" : key)
+                          }
+                        >
+                          <Filter size={13} aria-hidden="true" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              {expenseColumn && (
+                <div className="expense-filter-panel">
+                  {expenseColumn === "name" && (
+                    <Field label={t("Leverandør", "Vendor")}>
+                      <Select
+                        label={t("Filtrer leverandør", "Filter vendor")}
+                        value={expenseFilters.vendor}
+                        onChange={(value) => changeFilter("vendor", value)}
+                        options={[
+                          {
+                            value: "",
+                            label: t("Alle leverandører", "All vendors"),
+                          },
+                          ...data.vendors.map((v) => ({
+                            value: v.id,
+                            label: v.name,
+                          })),
+                        ]}
+                      />
+                    </Field>
+                  )}
+                  {expenseColumn === "due" && (
+                    <>
+                      {filterField("from", t("Fra dato", "From date"), true)}
+                      {filterField("to", t("Til dato", "To date"), true)}
+                    </>
+                  )}
+                  {expenseColumn === "status" && (
+                    <Field label={t("Status", "Status")}>
+                      <Select
+                        label={t("Statusfilter", "Status filter")}
+                        value={filter}
+                        onChange={setFilter}
+                        options={statusOptions}
+                      />
+                    </Field>
+                  )}
+                  {expenseColumn === "amount" && (
+                    <>
+                      {filterField("min", t("Minste beløp", "Minimum amount"))}
+                      {filterField("max", t("Største beløp", "Maximum amount"))}
+                    </>
+                  )}
+                </div>
+              )}
+              {invalid && (
+                <p role="alert" className="expense-filter-alert">
+                  {t(
+                    "Kontroller filterverdiene og intervallene.",
+                    "Check the filter values and ranges.",
+                  )}
+                </p>
+              )}
+              {columns.some(({ key }) => active(key)) && (
+                <div className="expense-filter-summary">
+                  <span className="muted">
+                    {items.length} / {visibleExpenses.length}
+                  </span>
+                  <Button tone="ghost" onClick={clearFilters}>
+                    {t("Nullstill filtre", "Clear filters")}
+                  </Button>
+                </div>
+              )}
+              <div className="expense-list">
+                {items.map((e) =>
+                  expenseRow(e, () => detail(e), "share", showColumns),
+                )}
+                {!items.length &&
+                  empty(t("Ingen utgifter funnet", "No expenses found"))}
+              </div>
+            </>
+          )}
+        </ExpenseRegisterLayout>
       </Card>
     );
   };
@@ -3432,10 +3531,18 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
             (active ? " active" : "") +
             (hasTabs && !collapsed ? " has-submenu" : "")
           }
+          style={{
+            display: "grid",
+            gridTemplateColumns:
+              hasTabs && !collapsed ? "minmax(0, 1fr) 40px" : "minmax(0, 1fr)",
+            alignItems: "stretch",
+            gap: 0,
+          }}
         >
           <button
             type="button"
             className={"nav-item " + (active ? "active" : "")}
+            style={{ gridColumn: 1, gridRow: 1, minWidth: 0 }}
             aria-label={label}
             title={collapsed ? label : undefined}
             onClick={() => {
@@ -3454,6 +3561,14 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
             <button
               type="button"
               className="nav-chevron"
+              style={{
+                gridColumn: 2,
+                gridRow: 1,
+                width: 40,
+                minHeight: 42,
+                display: "grid",
+                placeItems: "center",
+              }}
               aria-label={
                 submenuOpen
                   ? t(

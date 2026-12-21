@@ -804,10 +804,96 @@ describe("expense register columns and centralized preferences", () => {
       );
       selectOption("Statusfilter", "paid");
       expect(names()).toHaveLength(5);
-      selectOption("Sortering", "due:asc");
+      fireEvent.click(
+        screen.getByRole("button", { name: "Sorter etter Forfall" }),
+      );
       expect(names()[0]).toBe("Mobilabonnement");
+      expect(screen.queryByRole("combobox", { name: "Sortering" })).toBeNull();
+      const header = document.querySelector<HTMLElement>(
+        ".expense-table-header",
+      )!;
+      const rows = Array.from(
+        document.querySelectorAll<HTMLElement>(
+          ".expense-register-card .expense-row",
+        ),
+      );
+      expect(header.style.display).toBe("grid");
+      expect(
+        rows.every(
+          (row) =>
+            row.style.gridTemplateColumns ===
+              header.style.gridTemplateColumns &&
+            row.style.gap === header.style.gap,
+        ),
+      ).toBe(true);
+      expect(
+        rows.every((row) => !row.querySelector(".expense-date > span")),
+      ).toBe(true);
     },
   );
+  it("switches register modes using content width and preserves the active sort", () => {
+    location.hash = "#/month/expenses";
+    let width = 640;
+    const original = HTMLElement.prototype.getBoundingClientRect;
+    const measure = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        return this.classList.contains("expense-register-layout")
+          ? new DOMRect(0, 0, width, 500)
+          : original.call(this);
+      });
+    try {
+      render(<App api={createMockApi()} />);
+      expect(
+        screen.getByRole("group", { name: "Kolonneoverskrifter" }),
+      ).toBeTruthy();
+      expect(screen.queryByRole("combobox", { name: "Sortering" })).toBeNull();
+      fireEvent.click(
+        screen.getByRole("button", { name: "Sorter etter Beløp" }),
+      );
+      expect(names()[0]).toBe("Stream+");
+      width = 375;
+      fireEvent(window, new Event("resize"));
+      expect(
+        screen.queryByRole("group", { name: "Kolonneoverskrifter" }),
+      ).toBeNull();
+      expect(screen.getByRole("combobox", { name: "Sortering" })).toBeTruthy();
+      expect(document.querySelector(".expense-date > span")?.textContent).toBe(
+        "Forfall",
+      );
+      expect(names()[0]).toBe("Stream+");
+      selectOption("Sortering", "due:asc");
+      expect(names()[0]).toBe("Mobilabonnement");
+      width = 640;
+      fireEvent(window, new Event("resize"));
+      expect(screen.queryByRole("combobox", { name: "Sortering" })).toBeNull();
+      expect(
+        screen
+          .getByRole("button", { name: "Sorter etter Forfall" })
+          .getAttribute("aria-pressed"),
+      ).toBe("true");
+      expect(names()[0]).toBe("Mobilabonnement");
+    } finally {
+      measure.mockRestore();
+    }
+  });
+  it("pins navigation and independent chevron buttons to the same grid row", () => {
+    location.hash = "#/month/expenses";
+    render(<App api={createMockApi()} />);
+    const rows = Array.from(
+      document.querySelectorAll<HTMLElement>(".sidebar .nav-row.has-submenu"),
+    );
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) {
+      const nav = row.querySelector<HTMLElement>(".nav-item")!;
+      const toggle = row.querySelector<HTMLElement>(".nav-chevron")!;
+      expect(row.style.display).toBe("grid");
+      expect(row.style.gridTemplateColumns).toBe("minmax(0, 1fr) 40px");
+      expect(nav.style.gridRow).toBe("1");
+      expect(toggle.style.gridRow).toBe("1");
+      expect(toggle.style.gridColumn).toBe("2");
+    }
+  });
   it("shows consistent time zone conversion without changing the stored instant", () => {
     expect(displayTimestamp("2026-07-01T23:30:00Z", "Europe/Oslo")).toBe(
       "02.07.2026 01:30",

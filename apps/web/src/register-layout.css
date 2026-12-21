@@ -1,0 +1,219 @@
+/* Register and sidebar layout is imported directly by the feature entrypoint.
+   Column/compact mode is determined from the actual register content width. */
+.sidebar .nav-row {
+  border-radius: 8px;
+  min-width: 0;
+}
+.sidebar .nav-row.active {
+  background: var(--surface-muted);
+}
+.sidebar .nav-row > .nav-item {
+  border-radius: 8px;
+  min-width: 0;
+  min-height: 42px;
+}
+.sidebar .nav-chevron {
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  padding: 0;
+  border-radius: 8px;
+}
+.sidebar .nav-chevron:hover {
+  color: var(--text);
+  background: var(--line);
+}
+.sidebar .nav-chevron[aria-expanded="true"] > svg {
+  transform: rotate(90deg);
+}
+.sidebar .nav-chevron:focus-visible {
+  outline-offset: -3px;
+}
+
+/* Keep the register readable rather than forcing a half-column when the
+   available width cannot accommodate its controls. Other compact cards retain
+   their ordinary half-width rules. */
+.page-content > .expense-register-card {
+  max-width: min(100%, 680px);
+}
+@media (min-width: 1200px) {
+  .page-content > .expense-register-card {
+    max-width: min(100%, max(680px, calc((100% - 16px) / 2)));
+  }
+}
+.expense-register-layout {
+  min-width: 0;
+  width: 100%;
+  container-type: inline-size;
+}
+.expense-register-layout[data-layout="columns"] .toolbar {
+  grid-template-columns: minmax(0, 1fr) minmax(128px, 150px) auto;
+  gap: 10px;
+}
+.expense-register-layout[data-layout="columns"] .toolbar > .input {
+  grid-column: auto;
+}
+.expense-table-header {
+  background: var(--surface-muted);
+  color: var(--muted);
+  border-radius: 7px;
+  padding-block: 4px;
+  font-size: 12px;
+}
+.expense-column {
+  min-width: 0;
+}
+.expense-sort,
+.expense-filter-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 32px;
+  border-radius: 5px;
+  font-weight: 600;
+  background: transparent;
+  border: 0;
+  padding: 2px;
+  white-space: nowrap;
+}
+.expense-sort svg,
+.expense-filter-button svg {
+  flex: none;
+}
+.expense-filter-button {
+  min-width: 24px;
+}
+.expense-sort:hover,
+.expense-filter-button:hover {
+  background: var(--line);
+}
+.expense-sort[aria-pressed="true"],
+.expense-filter-button.filtered,
+.expense-filter-button[aria-expanded="true"] {
+  color: var(--accent-ink);
+}
+.expense-register-layout[data-layout="columns"] .expense-name {
+  grid-area: name;
+}
+.expense-register-layout[data-layout="columns"] .expense-row > .artwork-item {
+  grid-area: art;
+  align-self: center;
+}
+.expense-register-layout[data-layout="columns"] .expense-date {
+  grid-area: date;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.expense-register-layout[data-layout="columns"] .expense-row > .chip {
+  grid-area: status;
+  justify-self: start;
+}
+.expense-register-layout[data-layout="columns"] .expense-amount {
+  grid-area: amount;
+  text-align: right;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.expense-register-layout[data-layout="columns"] .expense-row > svg:last-child {
+  grid-area: arrow;
+  align-self: center;
+}
+.expense-compact-controls,
+.history-filters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.history-filters {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.history-filters > .input {
+  grid-column: 1 / -1;
+}
+.expense-filter-panel {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 12px;
+  background: var(--surface-muted);
+  border-radius: 8px;
+  margin-bottom: 8px;
+}
+.expense-filter-panel > :only-child {
+  grid-column: 1 / -1;
+}
+.expense-filter-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.expense-filter-alert {
+  color: var(--danger);
+  font-size: 12px;
+  margin: 8px 0;
+}
+.expense-register-layout[data-layout="compact"] .toolbar {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.expense-register-layout[data-layout="compact"] .toolbar > .input {
+  grid-column: 1 / -1;
+}
+.expense-register-layout[data-layout="compact"] .toolbar .btn {
+  white-space: normal;
+}
+.expense-register-layout[data-layout="compact"] .expense-row {
+  grid-template-columns: 36px minmax(0, 1fr) minmax(0, auto) 16px;
+  grid-template-areas: "art name amount arrow" "art date status arrow";
+  gap: 8px;
+  align-items: start;
+}
+.expense-register-layout[data-layout="compact"] .expense-row > .artwork-item {
+  grid-area: art;
+  align-self: center;
+}
+.expense-register-layout[data-layout="compact"] .expense-name {
+  grid-area: name;
+}
+.expense-register-layout[data-layout="compact"] .expense-date {
+  grid-area: date;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.expense-register-layout[data-layout="compact"] .expense-row > .chip {
+  grid-area: status;
+  justify-self: end;
+}
+.expense-register-layout[data-layout="compact"] .expense-amount {
+  grid-area: amount;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.expense-register-layout[data-layout="compact"] .expense-row > svg:last-child {
+  grid-area: arrow;
+  align-self: center;
+}
+@container (max-width: 435px) {
+  .expense-register-layout[data-layout="compact"] .expense-row {
+    grid-template-areas: "art name name arrow" "art date date arrow" "art amount status arrow";
+  }
+  .expense-register-layout[data-layout="compact"] .expense-amount {
+    text-align: left;
+  }
+}
+@container (max-width: 350px) {
+  .expense-compact-controls,
+  .expense-filter-panel {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 480px) {
+  .history-filters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
