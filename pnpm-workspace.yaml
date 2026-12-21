@@ -9,3 +9,9 @@ allowBuilds:
   "@swc/core": true
   "@nestjs/core": false
   "@scarf/scarf": false
+overrides:
+  multer@<2.5.0: ">=2.5.0"
+  path-to-regexp@>=8.0.0 <8.4.0: ">=8.4.0 <9.0.0"
+  lodash@<4.18.1: ">=4.18.1"
+  js-yaml@>=4.0.0 <4.3.2: ">=4.3.2 <5.0.0"
+  file-type@<21.3.2: ">=21.3.2"

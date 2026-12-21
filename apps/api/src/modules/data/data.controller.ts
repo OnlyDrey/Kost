@@ -1,0 +1,86 @@
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Post,
+  Res,
+} from "@nestjs/common";
+import { ApiOperation, ApiTags } from "@nestjs/swagger";
+import type { Response } from "express";
+import {
+  CurrentAuth,
+  RequireReauth,
+  type AuthContext,
+} from "../../common/decorators";
+import { CreateBackupDto, ImportDataDto, RestoreBackupDto } from "./data.dto";
+import { DataManagementService } from "./data.service";
+
+@ApiTags("data-backup-system")
+@Controller()
+export class DataController {
+  constructor(private readonly service: DataManagementService) {}
+
+  @Get("data/export")
+  @ApiOperation({ summary: "Export authorized financial objects in Kost v3.0.0 versioned JSON format" })
+  exportData(@CurrentAuth() auth: AuthContext) {
+    return this.service.exportOwnFormat(auth);
+  }
+
+  @Post("data/import/preview")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "Validate and preview a Kost v3.0.0 export file without modifying data" })
+  previewImport(@Body() dto: ImportDataDto) {
+    return this.service.previewImport(dto.payload);
+  }
+
+  @Post("data/import/apply")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "Atomically import a validated Kost v3.0.0 export file (admin)" })
+  applyImport(@CurrentAuth() auth: AuthContext, @Body() dto: ImportDataDto) {
+    return this.service.applyImport(auth, dto.payload);
+  }
+
+  @Get("backups")
+  @ApiOperation({ summary: "List recorded SQLite database backups (admin)" })
+  listBackups(@CurrentAuth() auth: AuthContext) {
+    return this.service.listBackups(auth);
+  }
+
+  @Post("backups")
+  @ApiOperation({ summary: "Create a consistent WAL-safe SQLite backup with optional AES-256-GCM encryption (admin)" })
+  createBackup(@CurrentAuth() auth: AuthContext, @Body() dto: CreateBackupDto) {
+    return this.service.createBackup(auth, dto);
+  }
+
+  @RequireReauth()
+  @Get("backups/:id/download")
+  @ApiOperation({ summary: "Download a verified database backup (admin + re-authentication required)" })
+  async downloadBackup(
+    @CurrentAuth() auth: AuthContext,
+    @Param("id") id: string,
+    @Res() res: Response,
+  ) {
+    const file = await this.service.getBackupFileForDownload(auth, id);
+    res.setHeader("Content-Type", "application/octet-stream");
+    res.setHeader("Content-Disposition", `attachment; filename="${file.fileName}"`);
+    res.setHeader("X-Backup-Sha256", file.checksumSha256);
+    res.status(HttpStatus.OK).send(file.buffer);
+  }
+
+  @RequireReauth()
+  @Post("backups/restore")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "Restore database from backup in maintenance mode with pre-restore safety backup & rollback (admin + re-auth)" })
+  restoreBackup(@CurrentAuth() auth: AuthContext, @Body() dto: RestoreBackupDto) {
+    return this.service.restoreBackup(auth, dto);
+  }
+
+  @Get("system/status")
+  @ApiOperation({ summary: "Operational system status: DB health, last backup, background jobs, version (admin)" })
+  systemStatus(@CurrentAuth() auth: AuthContext) {
+    return this.service.getSystemStatus(auth);
+  }
+}

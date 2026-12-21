@@ -1,0 +1,1008 @@
+import { HttpStatus, Injectable } from "@nestjs/common";
+import type { AuthContext } from "../../common/decorators";
+import { DomainException, throwVersionConflict } from "../../common/errors";
+import { parseMinorUnits, parseOptionalMinorUnits } from "../../common/money";
+import { buildPaginatedResult, normalizePagination } from "../../common/pagination";
+import {
+  assertValidIsoDate,
+  periodKeyFromDate,
+  todayInTimeZone,
+} from "../../domain/dates";
+import { deriveExpenseStatus } from "../../domain/expenses-and-settlements";
+import { PrismaService } from "../../prisma/prisma.service";
+import { AllocationRulesService } from "../allocation/allocation.service";
+import { AuditService } from "../audit/audit.service";
+import { AuthorizationService } from "../authorization/authorization.service";
+import type {
+  AddSubscriptionPriceVersionDto,
+  BulkExpenseActionDto,
+  CancelExpenseDto,
+  CreateExpenseDto,
+  CreateSubscriptionDto,
+  CreateTemplateDto,
+  DuplicateExpenseDto,
+  UpdateExpenseDto,
+  UpdateTemplateDto,
+} from "./expenses.dto";
+
+@Injectable()
+export class ExpensesService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly authz: AuthorizationService,
+    private readonly allocation: AllocationRulesService,
+    private readonly audit: AuditService,
+  ) {}
+
+  private async getHouseholdToday(householdId: string): Promise<string> {
+    const settings = await this.prisma.householdSettings.findUnique({
+      where: { householdId },
+      select: { timeZone: true },
+    });
+    return todayInTimeZone(settings?.timeZone ?? "Europe/Oslo");
+  }
+
+  private async assertOpenPeriod(householdId: string, periodKey: string) {
+    const period = await this.prisma.period.findUnique({
+      where: { householdId_periodKey: { householdId, periodKey } },
+    });
+    if (!period) {
+      throw new DomainException(
+        HttpStatus.BAD_REQUEST,
+        "PERIOD_NOT_FOUND",
+        `Financial period ${periodKey} does not exist. Open the period first.`,
+      );
+    }
+    if (period.status !== "OPEN") {
+      throw new DomainException(
+        HttpStatus.CONFLICT,
+        "PERIOD_NOT_OPEN",
+        `Financial period ${periodKey} is ${period.status} and cannot be modified directly.`,
+      );
+    }
+    return period;
+  }
+
+  private decorateExpense<
+    T extends {
+      finalAmountMinor: bigint | null;
+      expectedAmountMinor: bigint | null;
+      amountState: string;
+      isCancelled: boolean;
+      dueDate: string;
+      period?: { status: string };
+      payments: Array<{ amountMinor: bigint; isReversed: boolean }>;
+    },
+  >(expense: T, todayDate: string, mayWrite: boolean) {
+    const validPaidMinor = expense.payments
+      .filter((p) => !p.isReversed)
+      .reduce((s, p) => s + p.amountMinor, 0n);
+
+    const derived = deriveExpenseStatus({
+      finalAmountMinor: expense.finalAmountMinor,
+      expectedAmountMinor: expense.expectedAmountMinor,
+      amountState: expense.amountState,
+      isCancelled: expense.isCancelled,
+      dueDate: expense.dueDate,
+      todayDate,
+      validPaidMinor,
+    });
+
+    const isOpen = (expense.period?.status ?? "OPEN") === "OPEN";
+    return {
+      ...expense,
+      derivedStatus: derived.status,
+      effectiveAmountMinor: derived.effectiveAmountMinor,
+      paidMinor: derived.paidMinor,
+      remainingMinor: derived.remainingMinor,
+      overpaidMinor: derived.overpaidMinor,
+      capabilities: {
+        mayEdit: mayWrite && isOpen && !expense.isCancelled,
+        mayPay:
+          mayWrite &&
+          isOpen &&
+          !expense.isCancelled &&
+          expense.finalAmountMinor !== null &&
+          expense.finalAmountMinor > 0n,
+        mayReverse: mayWrite && isOpen && validPaidMinor > 0n,
+        mayCancel: mayWrite && isOpen && !expense.isCancelled,
+      },
+    };
+  }
+
+  async listExpenses(
+    auth: AuthContext,
+    query: {
+      page?: string;
+      pageSize?: string;
+      search?: string;
+      periodKey?: string;
+      groupId?: string;
+      categoryId?: string;
+      vendorId?: string;
+      status?: string;
+      dueFrom?: string;
+      dueTo?: string;
+      sortBy?: string;
+      sortDir?: string;
+    },
+  ) {
+    await this.authz.assertPermission(auth, { module: "expenses", action: "read" });
+    const accessibleGroupIds = await this.authz.getAccessibleGroupIds(auth, "expenses", "read");
+    const mayWrite = await this.authz.hasPermission(auth, { module: "expenses", action: "write" });
+    const todayDate = await this.getHouseholdToday(auth.householdId);
+
+    if (query.groupId && !accessibleGroupIds.includes(query.groupId)) {
+      throw new DomainException(HttpStatus.FORBIDDEN, "GROUP_ACCESS_DENIED", "Group not accessible.");
+    }
+
+    const params = normalizePagination(query, 25, 200);
+    const where = {
+      householdId: auth.householdId,
+      groupId: query.groupId ? query.groupId : { in: accessibleGroupIds },
+      ...(query.periodKey ? { periodKey: query.periodKey } : {}),
+      ...(query.categoryId === "uncategorized"
+        ? { categoryId: null }
+        : query.categoryId
+          ? { categoryId: query.categoryId }
+          : {}),
+      ...(query.vendorId ? { vendorId: query.vendorId } : {}),
+      ...(query.dueFrom || query.dueTo
+        ? {
+            dueDate: {
+              ...(query.dueFrom ? { gte: query.dueFrom } : {}),
+              ...(query.dueTo ? { lte: query.dueTo } : {}),
+            },
+          }
+        : {}),
+      ...(params.search
+        ? {
+            OR: [
+              { name: { contains: params.search } },
+              { description: { contains: params.search } },
+            ],
+          }
+        : {}),
+    };
+
+    const dir = query.sortDir === "desc" ? "desc" : "asc";
+    const orderBy =
+      query.sortBy === "name"
+        ? { name: dir as "asc" | "desc" }
+        : query.sortBy === "amount"
+          ? { finalAmountMinor: dir as "asc" | "desc" }
+          : { dueDate: dir as "asc" | "desc" };
+
+    const raw = await this.prisma.expense.findMany({
+      where,
+      orderBy,
+      include: {
+        period: { select: { status: true } },
+        category: { select: { id: true, name: true, artworkKind: true, artworkValue: true, artworkColor: true } },
+        vendor: { select: { id: true, name: true, artworkKind: true, artworkValue: true, artworkColor: true } },
+        paymentMethod: { select: { id: true, name: true } },
+        group: { select: { id: true, name: true, type: true } },
+        lines: { orderBy: { sortOrder: "asc" } },
+        allocations: true,
+        payments: { orderBy: { paymentDate: "asc" }, include: { reversal: true } },
+      },
+    });
+
+    let decorated = raw.map((e) => this.decorateExpense(e, todayDate, mayWrite));
+    if (query.status) {
+      const target = query.status.toUpperCase();
+      decorated = decorated.filter((e) => e.derivedStatus === target);
+    }
+
+    const total = decorated.length;
+    const start = (params.page - 1) * params.pageSize;
+    const paged = decorated.slice(start, start + params.pageSize);
+    return buildPaginatedResult(paged, total, params);
+  }
+
+  async getExpense(auth: AuthContext, expenseId: string) {
+    const expense = await this.prisma.expense.findUnique({
+      where: { id: expenseId },
+      include: {
+        period: { select: { status: true } },
+        category: true,
+        vendor: true,
+        paymentMethod: true,
+        group: { select: { id: true, name: true, type: true } },
+        lines: { orderBy: { sortOrder: "asc" } },
+        allocations: true,
+        payments: { orderBy: { createdAt: "asc" }, include: { reversal: true } },
+      },
+    });
+    if (!expense || expense.householdId !== auth.householdId) {
+      throw new DomainException(HttpStatus.NOT_FOUND, "EXPENSE_NOT_FOUND", "Expense not found.");
+    }
+    await this.authz.assertGroupAccess(auth, expense.groupId, "expenses", "read");
+    const mayWrite = await this.authz.hasPermission(auth, { module: "expenses", action: "write" });
+    const todayDate = await this.getHouseholdToday(auth.householdId);
+    return this.decorateExpense(expense, todayDate, mayWrite);
+  }
+
+  async createExpense(auth: AuthContext, dto: CreateExpenseDto) {
+    await this.authz.assertGroupAccess(auth, dto.groupId, "expenses", "write");
+    assertValidIsoDate(dto.dueDate, "dueDate");
+
+    const periodKey = periodKeyFromDate(dto.dueDate);
+    const period = await this.assertOpenPeriod(auth.householdId, periodKey);
+
+    const parsedLines = (dto.lines ?? []).map((line, idx) => ({
+      name: line.name.trim(),
+      amountMinor: parseMinorUnits(line.amountMinor, `lines[${idx}].amountMinor`),
+      sortOrder: idx,
+    }));
+
+    const lineSum = parsedLines.length
+      ? parsedLines.reduce((s, l) => s + l.amountMinor, 0n)
+      : null;
+
+    let amountState = dto.amountState ?? "CONFIRMED";
+    let finalAmountMinor =
+      lineSum !== null
+        ? lineSum
+        : parseOptionalMinorUnits(dto.finalAmountMinor, "finalAmountMinor");
+    let expectedAmountMinor =
+      lineSum !== null
+        ? lineSum
+        : parseOptionalMinorUnits(dto.expectedAmountMinor, "expectedAmountMinor");
+
+    if (amountState === "CONFIRMED" && finalAmountMinor === null) {
+      throw new DomainException(
+        HttpStatus.BAD_REQUEST,
+        "AMOUNT_REQUIRED",
+        "Confirmed expense requires finalAmountMinor or invoice lines.",
+      );
+    }
+    if (amountState !== "CONFIRMED") {
+      finalAmountMinor = null;
+      if (expectedAmountMinor === null && amountState === "ESTIMATED") {
+        amountState = "UNKNOWN";
+      }
+    } else if (expectedAmountMinor === null) {
+      expectedAmountMinor = finalAmountMinor;
+    }
+
+    const allocTotal = finalAmountMinor ?? expectedAmountMinor ?? 0n;
+    const resolvedAlloc = await this.allocation.computeForResource({
+      householdId: auth.householdId,
+      groupId: dto.groupId,
+      explicitRuleId: dto.allocationRuleId ?? null,
+      categoryId: dto.categoryId ?? null,
+      totalMinor: allocTotal,
+      asOfDate: dto.dueDate,
+    });
+
+    const created = await this.prisma.expense.create({
+      data: {
+        householdId: auth.householdId,
+        periodId: period.id,
+        periodKey,
+        name: dto.name.trim(),
+        description: dto.description?.trim() ?? "",
+        groupId: dto.groupId,
+        ownerParticipantId: auth.participantId,
+        categoryId: dto.categoryId ?? null,
+        vendorId: dto.vendorId ?? null,
+        paymentMethodId: dto.paymentMethodId ?? null,
+        allocationRuleId:
+          resolvedAlloc.ruleId === "private-owner" ? null : resolvedAlloc.ruleId,
+        allocationRuleVersionId: resolvedAlloc.ruleVersionId || null,
+        responsiblePayerId: dto.responsiblePayerId ?? null,
+        dueDate: dto.dueDate,
+        amountState,
+        finalAmountMinor,
+        expectedAmountMinor,
+        autoMarkPaid: dto.autoMarkPaid ?? false,
+        lines: { create: parsedLines },
+        allocations: {
+          create: resolvedAlloc.shares.map((s) => ({
+            participantId: s.participantId,
+            participantNameSnapshot: s.participantNameSnapshot,
+            shareMinor: s.shareMinor,
+            sharePercentBps: s.sharePercentBps,
+            allocationRuleVersionId: resolvedAlloc.ruleVersionId || null,
+            isFrozen: false,
+          })),
+        },
+      },
+      include: {
+        period: { select: { status: true } },
+        lines: true,
+        allocations: true,
+        payments: true,
+      },
+    });
+
+    await this.audit.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      module: "expenses",
+      entityType: "expense",
+      entityId: created.id,
+      action: "CREATE",
+      subject: created.name,
+      after: {
+        id: created.id,
+        periodKey: created.periodKey,
+        finalAmountMinor: created.finalAmountMinor,
+        expectedAmountMinor: created.expectedAmountMinor,
+      },
+    });
+
+    const todayDate = await this.getHouseholdToday(auth.householdId);
+    return this.decorateExpense(created, todayDate, true);
+  }
+
+  async updateExpense(auth: AuthContext, expenseId: string, dto: UpdateExpenseDto) {
+    const existing = await this.prisma.expense.findUnique({
+      where: { id: expenseId },
+      include: {
+        period: true,
+        payments: true,
+        lines: true,
+        allocations: true,
+      },
+    });
+    if (!existing || existing.householdId !== auth.householdId) {
+      throw new DomainException(HttpStatus.NOT_FOUND, "EXPENSE_NOT_FOUND", "Expense not found.");
+    }
+    await this.authz.assertGroupAccess(auth, existing.groupId, "expenses", "write");
+
+    if (existing.version !== dto.version) {
+      throwVersionConflict(existing.version, "Expense");
+    }
+
+    // Reject edits to closed-period expenses even if client attempts to move dueDate to open period
+    if (existing.period.status !== "OPEN") {
+      throw new DomainException(
+        HttpStatus.CONFLICT,
+        "PERIOD_CLOSED",
+        "Cannot edit an expense belonging to a closed or frozen period. Use authorized post-close corrections.",
+      );
+    }
+
+    const nextDueDate = dto.dueDate ?? existing.dueDate;
+    assertValidIsoDate(nextDueDate, "dueDate");
+    const nextPeriodKey = periodKeyFromDate(nextDueDate);
+    const nextPeriod =
+      nextPeriodKey === existing.periodKey
+        ? existing.period
+        : await this.assertOpenPeriod(auth.householdId, nextPeriodKey);
+
+    const parsedLines =
+      dto.lines !== undefined
+        ? dto.lines.map((line, idx) => ({
+            name: line.name.trim(),
+            amountMinor: parseMinorUnits(line.amountMinor, `lines[${idx}].amountMinor`),
+            sortOrder: idx,
+          }))
+        : null;
+
+    let nextAmountState = dto.amountState ?? existing.amountState;
+    let nextFinalMinor =
+      parsedLines !== null && parsedLines.length > 0
+        ? parsedLines.reduce((s, l) => s + l.amountMinor, 0n)
+        : dto.finalAmountMinor !== undefined
+          ? parseOptionalMinorUnits(dto.finalAmountMinor, "finalAmountMinor")
+          : existing.finalAmountMinor;
+    const nextExpectedMinor =
+      dto.expectedAmountMinor !== undefined
+        ? parseOptionalMinorUnits(dto.expectedAmountMinor, "expectedAmountMinor")
+        : existing.expectedAmountMinor;
+
+    if (nextAmountState !== "CONFIRMED" && dto.finalAmountMinor === undefined && parsedLines === null) {
+      nextFinalMinor = null;
+    } else if (nextFinalMinor !== null && dto.amountState === undefined) {
+      nextAmountState = "CONFIRMED";
+    }
+
+    // FR-024: If final amount was unknown and confirmed AFTER due date while autoMarkPaid is on,
+    // require explicit manual payment confirmation rather than silently auto-paying late.
+    const todayDate = await this.getHouseholdToday(auth.householdId);
+    const wasUnknown = existing.finalAmountMinor === null;
+    const isNowConfirmed = nextFinalMinor !== null;
+    const autoMark = dto.autoMarkPaid ?? existing.autoMarkPaid;
+    const requiresManualConfirm =
+      existing.requiresManualConfirm ||
+      (wasUnknown && isNowConfirmed && autoMark && nextDueDate < todayDate);
+
+    const nextCategoryId =
+      dto.categoryId !== undefined ? dto.categoryId : existing.categoryId;
+    const nextRuleId =
+      dto.allocationRuleId !== undefined ? dto.allocationRuleId : existing.allocationRuleId;
+
+    const allocTotal = nextFinalMinor ?? nextExpectedMinor ?? 0n;
+    const resolvedAlloc = await this.allocation.computeForResource({
+      householdId: auth.householdId,
+      groupId: existing.groupId,
+      explicitRuleId: nextRuleId,
+      categoryId: nextCategoryId,
+      totalMinor: allocTotal,
+      asOfDate: nextDueDate,
+    });
+
+    // Preserves ALL existing ExpensePayment records while recomputing status (FR-024)
+    const updated = await this.prisma.$transaction(async (tx) => {
+      if (parsedLines !== null) {
+        await tx.expenseLine.deleteMany({ where: { expenseId } });
+        if (parsedLines.length > 0) {
+          await tx.expenseLine.createMany({
+            data: parsedLines.map((l) => ({ ...l, expenseId })),
+          });
+        }
+      }
+
+      await tx.expenseAllocation.deleteMany({ where: { expenseId } });
+      await tx.expenseAllocation.createMany({
+        data: resolvedAlloc.shares.map((s) => ({
+          expenseId,
+          participantId: s.participantId,
+          participantNameSnapshot: s.participantNameSnapshot,
+          shareMinor: s.shareMinor,
+          sharePercentBps: s.sharePercentBps,
+          allocationRuleVersionId: resolvedAlloc.ruleVersionId || null,
+          isFrozen: false,
+        })),
+      });
+
+      return tx.expense.update({
+        where: { id: expenseId },
+        data: {
+          ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
+          ...(dto.description !== undefined ? { description: dto.description.trim() } : {}),
+          categoryId: nextCategoryId,
+          ...(dto.vendorId !== undefined ? { vendorId: dto.vendorId } : {}),
+          ...(dto.paymentMethodId !== undefined ? { paymentMethodId: dto.paymentMethodId } : {}),
+          allocationRuleId:
+            resolvedAlloc.ruleId === "private-owner" ? null : resolvedAlloc.ruleId,
+          allocationRuleVersionId: resolvedAlloc.ruleVersionId || null,
+          ...(dto.responsiblePayerId !== undefined
+            ? { responsiblePayerId: dto.responsiblePayerId }
+            : {}),
+          periodId: nextPeriod.id,
+          periodKey: nextPeriodKey,
+          dueDate: nextDueDate,
+          amountState: nextAmountState,
+          finalAmountMinor: nextFinalMinor,
+          expectedAmountMinor: nextExpectedMinor,
+          autoMarkPaid: autoMark,
+          requiresManualConfirm,
+          version: { increment: 1 },
+        },
+        include: {
+          period: { select: { status: true } },
+          lines: true,
+          allocations: true,
+          payments: { include: { reversal: true } },
+        },
+      });
+    });
+
+    await this.audit.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      module: "expenses",
+      entityType: "expense",
+      entityId: expenseId,
+      action: "UPDATE",
+      subject: updated.name,
+      before: {
+        finalAmountMinor: existing.finalAmountMinor,
+        dueDate: existing.dueDate,
+        categoryId: existing.categoryId,
+      },
+      after: {
+        finalAmountMinor: updated.finalAmountMinor,
+        dueDate: updated.dueDate,
+        categoryId: updated.categoryId,
+      },
+    });
+
+    return this.decorateExpense(updated, todayDate, true);
+  }
+
+  async cancelExpense(auth: AuthContext, expenseId: string, dto: CancelExpenseDto) {
+    const existing = await this.prisma.expense.findUnique({
+      where: { id: expenseId },
+      include: { period: true, payments: true },
+    });
+    if (!existing || existing.householdId !== auth.householdId) {
+      throw new DomainException(HttpStatus.NOT_FOUND, "EXPENSE_NOT_FOUND", "Expense not found.");
+    }
+    await this.authz.assertGroupAccess(auth, existing.groupId, "expenses", "write");
+    if (existing.version !== dto.version) throwVersionConflict(existing.version, "Expense");
+    if (existing.period.status !== "OPEN") {
+      throw new DomainException(HttpStatus.CONFLICT, "PERIOD_CLOSED", "Cannot cancel a closed-period expense.");
+    }
+
+    const updated = await this.prisma.expense.update({
+      where: { id: expenseId },
+      data: {
+        isCancelled: true,
+        cancelledAt: new Date(),
+        cancelReason: dto.reason?.trim() ?? null,
+        version: { increment: 1 },
+      },
+      include: { period: { select: { status: true } }, payments: true },
+    });
+
+    await this.audit.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      module: "expenses",
+      entityType: "expense",
+      entityId: expenseId,
+      action: "CANCEL",
+      subject: updated.name,
+      reason: dto.reason ?? null,
+    });
+
+    const todayDate = await this.getHouseholdToday(auth.householdId);
+    return this.decorateExpense(updated, todayDate, true);
+  }
+
+  async duplicateExpense(auth: AuthContext, expenseId: string, dto: DuplicateExpenseDto) {
+    const source = await this.prisma.expense.findUnique({
+      where: { id: expenseId },
+      include: { lines: true },
+    });
+    if (!source || source.householdId !== auth.householdId) {
+      throw new DomainException(HttpStatus.NOT_FOUND, "EXPENSE_NOT_FOUND", "Expense not found.");
+    }
+    await this.authz.assertGroupAccess(auth, source.groupId, "expenses", "write");
+
+    const activePeriod = await this.prisma.period.findFirst({
+      where: { householdId: auth.householdId, status: "OPEN" },
+    });
+    if (!activePeriod) {
+      throw new DomainException(HttpStatus.CONFLICT, "NO_OPEN_PERIOD", "No active open period.");
+    }
+
+    const dueDate = dto.dueDate ?? `${activePeriod.periodKey}-${source.dueDate.slice(8, 10)}`;
+    return this.createExpense(auth, {
+      name: source.name,
+      description: source.description,
+      groupId: source.groupId,
+      categoryId: source.categoryId,
+      vendorId: source.vendorId,
+      paymentMethodId: source.paymentMethodId,
+      allocationRuleId: source.allocationRuleId,
+      responsiblePayerId: source.responsiblePayerId,
+      dueDate,
+      amountState: source.amountState as "CONFIRMED" | "ESTIMATED" | "UNKNOWN",
+      finalAmountMinor: source.finalAmountMinor?.toString() ?? null,
+      expectedAmountMinor: source.expectedAmountMinor?.toString() ?? null,
+      autoMarkPaid: source.autoMarkPaid,
+      lines: source.lines.map((l) => ({ name: l.name, amountMinor: l.amountMinor.toString() })),
+    });
+  }
+
+  async createTemplateFromExpense(auth: AuthContext, expenseId: string) {
+    const source = await this.prisma.expense.findUnique({
+      where: { id: expenseId },
+      include: { lines: true },
+    });
+    if (!source || source.householdId !== auth.householdId) {
+      throw new DomainException(HttpStatus.NOT_FOUND, "EXPENSE_NOT_FOUND", "Expense not found.");
+    }
+    return this.createTemplate(auth, {
+      name: source.name,
+      description: source.description,
+      groupId: source.groupId,
+      categoryId: source.categoryId,
+      vendorId: source.vendorId,
+      paymentMethodId: source.paymentMethodId,
+      allocationRuleId: source.allocationRuleId,
+      responsiblePayerId: source.responsiblePayerId,
+      amountState: source.amountState as "CONFIRMED" | "ESTIMATED" | "UNKNOWN",
+      amountMinor: source.finalAmountMinor?.toString() ?? null,
+      expectedMinor: source.expectedAmountMinor?.toString() ?? null,
+      autoMarkPaid: source.autoMarkPaid,
+      recurrenceUnit: "MONTH",
+      recurrenceInterval: 1,
+      anchorDay: Number(source.dueDate.slice(8, 10)),
+      startDate: source.dueDate,
+      lines: source.lines.map((l) => ({ name: l.name, amountMinor: l.amountMinor.toString() })),
+    });
+  }
+
+  async bulkAction(auth: AuthContext, dto: BulkExpenseActionDto) {
+    const results: Array<{ id: string; ok: boolean; error?: string }> = [];
+    for (const id of dto.expenseIds) {
+      try {
+        const exp = await this.prisma.expense.findUnique({
+          where: { id },
+          include: { period: true },
+        });
+        if (!exp || exp.householdId !== auth.householdId) {
+          results.push({ id, ok: false, error: "NOT_FOUND" });
+          continue;
+        }
+        await this.authz.assertGroupAccess(auth, exp.groupId, "expenses", "write");
+        if (exp.period.status !== "OPEN") {
+          results.push({ id, ok: false, error: "PERIOD_CLOSED" });
+          continue;
+        }
+        if (dto.action === "CANCEL") {
+          await this.cancelExpense(auth, id, { reason: dto.reason, version: exp.version });
+        } else if (dto.action === "CONFIRM_ESTIMATE") {
+          if (exp.expectedAmountMinor === null) {
+            results.push({ id, ok: false, error: "NO_EXPECTED_AMOUNT" });
+            continue;
+          }
+          await this.updateExpense(auth, id, {
+            amountState: "CONFIRMED",
+            finalAmountMinor: exp.expectedAmountMinor.toString(),
+            version: exp.version,
+          });
+        }
+        results.push({ id, ok: true });
+      } catch (err: unknown) {
+        results.push({
+          id,
+          ok: false,
+          error: err instanceof Error ? err.message : "FAILED",
+        });
+      }
+    }
+    return { results };
+  }
+
+  // ---- RECURRING TEMPLATES ----
+
+  async listTemplates(auth: AuthContext) {
+    await this.authz.assertPermission(auth, { module: "templates", action: "read" });
+    const accessibleGroupIds = await this.authz.getAccessibleGroupIds(auth, "templates", "read");
+    const items = await this.prisma.expenseTemplate.findMany({
+      where: { householdId: auth.householdId, groupId: { in: accessibleGroupIds } },
+      orderBy: { name: "asc" },
+      include: {
+        category: { select: { id: true, name: true } },
+        vendor: { select: { id: true, name: true } },
+        paymentMethod: { select: { id: true, name: true } },
+        lines: true,
+        subscription: true,
+      },
+    });
+    return { items };
+  }
+
+  async createTemplate(auth: AuthContext, dto: CreateTemplateDto) {
+    await this.authz.assertGroupAccess(auth, dto.groupId, "templates", "write");
+    assertValidIsoDate(dto.startDate, "startDate");
+    if (dto.endDate) assertValidIsoDate(dto.endDate, "endDate");
+
+    const lines = (dto.lines ?? []).map((l, idx) => ({
+      name: l.name.trim(),
+      amountMinor: parseMinorUnits(l.amountMinor, `lines[${idx}].amountMinor`),
+      sortOrder: idx,
+    }));
+
+    const amountMinor =
+      lines.length > 0
+        ? lines.reduce((s, l) => s + l.amountMinor, 0n)
+        : parseOptionalMinorUnits(dto.amountMinor, "amountMinor");
+    const expectedMinor =
+      parseOptionalMinorUnits(dto.expectedMinor, "expectedMinor") ?? amountMinor;
+
+    const template = await this.prisma.expenseTemplate.create({
+      data: {
+        householdId: auth.householdId,
+        name: dto.name.trim(),
+        description: dto.description?.trim() ?? "",
+        groupId: dto.groupId,
+        ownerParticipantId: auth.participantId,
+        categoryId: dto.categoryId ?? null,
+        vendorId: dto.vendorId ?? null,
+        paymentMethodId: dto.paymentMethodId ?? null,
+        allocationRuleId: dto.allocationRuleId ?? null,
+        responsiblePayerId: dto.responsiblePayerId ?? null,
+        amountState: dto.amountState ?? "CONFIRMED",
+        amountMinor,
+        expectedMinor,
+        autoMarkPaid: dto.autoMarkPaid ?? false,
+        recurrenceUnit: dto.recurrenceUnit,
+        recurrenceInterval: dto.recurrenceInterval,
+        anchorDay: dto.anchorDay,
+        startDate: dto.startDate,
+        endDate: dto.endDate ?? null,
+        maxOccurrences: dto.maxOccurrences ?? null,
+        lines: { create: lines },
+      },
+      include: { lines: true },
+    });
+
+    await this.audit.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      module: "templates",
+      entityType: "expense_template",
+      entityId: template.id,
+      action: "CREATE",
+      subject: template.name,
+    });
+    return template;
+  }
+
+  async updateTemplate(auth: AuthContext, id: string, dto: UpdateTemplateDto) {
+    const existing = await this.prisma.expenseTemplate.findUnique({ where: { id } });
+    if (!existing || existing.householdId !== auth.householdId) {
+      throw new DomainException(HttpStatus.NOT_FOUND, "TEMPLATE_NOT_FOUND", "Template not found.");
+    }
+    await this.authz.assertGroupAccess(auth, existing.groupId, "templates", "write");
+    if (existing.version !== dto.version) throwVersionConflict(existing.version, "ExpenseTemplate");
+
+    const nextAmountMinor =
+      dto.amountMinor !== undefined
+        ? parseOptionalMinorUnits(dto.amountMinor, "amountMinor")
+        : existing.amountMinor;
+    const nextExpectedMinor =
+      dto.expectedMinor !== undefined
+        ? parseOptionalMinorUnits(dto.expectedMinor, "expectedMinor")
+        : existing.expectedMinor;
+
+    const updated = await this.prisma.expenseTemplate.update({
+      where: { id },
+      data: {
+        ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
+        ...(dto.description !== undefined ? { description: dto.description.trim() } : {}),
+        ...(dto.categoryId !== undefined ? { categoryId: dto.categoryId } : {}),
+        ...(dto.vendorId !== undefined ? { vendorId: dto.vendorId } : {}),
+        ...(dto.paymentMethodId !== undefined ? { paymentMethodId: dto.paymentMethodId } : {}),
+        ...(dto.allocationRuleId !== undefined ? { allocationRuleId: dto.allocationRuleId } : {}),
+        ...(dto.amountState !== undefined ? { amountState: dto.amountState } : {}),
+        amountMinor: nextAmountMinor,
+        expectedMinor: nextExpectedMinor,
+        ...(dto.autoMarkPaid !== undefined ? { autoMarkPaid: dto.autoMarkPaid } : {}),
+        ...(dto.anchorDay !== undefined ? { anchorDay: dto.anchorDay } : {}),
+        ...(dto.endDate !== undefined ? { endDate: dto.endDate } : {}),
+        ...(dto.maxOccurrences !== undefined ? { maxOccurrences: dto.maxOccurrences } : {}),
+        version: { increment: 1 },
+      },
+    });
+
+    // FR-022: Propagate template amount changes to OPEN UNPAID generated instances only;
+    // leave paid instances untouched!
+    if (dto.amountMinor !== undefined || dto.expectedMinor !== undefined) {
+      const openInstances = await this.prisma.expense.findMany({
+        where: {
+          templateId: id,
+          isCancelled: false,
+          period: { status: "OPEN" },
+        },
+        include: { payments: true },
+      });
+
+      for (const inst of openInstances) {
+        const hasValidPayment = inst.payments.some((p) => !p.isReversed && p.amountMinor > 0n);
+        if (hasValidPayment) continue; // Paid/partially paid instances remain unchanged!
+        await this.updateExpense(auth, inst.id, {
+          amountState: updated.amountState as "CONFIRMED" | "ESTIMATED" | "UNKNOWN",
+          finalAmountMinor:
+            updated.amountState === "CONFIRMED"
+              ? (updated.amountMinor?.toString() ?? null)
+              : null,
+          expectedAmountMinor: updated.expectedMinor?.toString() ?? null,
+          version: inst.version,
+        });
+      }
+    }
+
+    await this.audit.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      module: "templates",
+      entityType: "expense_template",
+      entityId: id,
+      action: "UPDATE",
+      subject: updated.name,
+      before: existing,
+      after: updated,
+    });
+    return updated;
+  }
+
+  async setTemplateStatus(
+    auth: AuthContext,
+    id: string,
+    status: "ACTIVE" | "PAUSED" | "STOPPED",
+  ) {
+    const existing = await this.prisma.expenseTemplate.findUnique({ where: { id } });
+    if (!existing || existing.householdId !== auth.householdId) {
+      throw new DomainException(HttpStatus.NOT_FOUND, "TEMPLATE_NOT_FOUND", "Template not found.");
+    }
+    await this.authz.assertGroupAccess(auth, existing.groupId, "templates", "write");
+    // FR-022: Pausing/stopping preserves all already generated expense instances
+    const updated = await this.prisma.expenseTemplate.update({
+      where: { id },
+      data: { status, version: { increment: 1 } },
+    });
+    await this.audit.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      module: "templates",
+      entityType: "expense_template",
+      entityId: id,
+      action: status,
+      subject: updated.name,
+    });
+    return updated;
+  }
+
+  // ---- SUBSCRIPTIONS ----
+
+  async listSubscriptions(auth: AuthContext) {
+    await this.authz.assertPermission(auth, { module: "subscriptions", action: "read" });
+    const accessibleGroupIds = await this.authz.getAccessibleGroupIds(
+      auth,
+      "subscriptions",
+      "read",
+    );
+    const items = await this.prisma.subscription.findMany({
+      where: {
+        householdId: auth.householdId,
+        expenseTemplate: { groupId: { in: accessibleGroupIds } },
+      },
+      orderBy: { name: "asc" },
+      include: {
+        expenseTemplate: true,
+        vendor: { select: { id: true, name: true } },
+        priceVersions: { orderBy: { effectiveFrom: "desc" } },
+      },
+    });
+    return { items };
+  }
+
+  async createSubscription(auth: AuthContext, dto: CreateSubscriptionDto) {
+    await this.authz.assertGroupAccess(auth, dto.groupId, "subscriptions", "write");
+    assertValidIsoDate(dto.startDate, "startDate");
+    if (dto.nextRenewalDate) assertValidIsoDate(dto.nextRenewalDate, "nextRenewalDate");
+    if (dto.bindingEndDate) assertValidIsoDate(dto.bindingEndDate, "bindingEndDate");
+    if (dto.cancellationDeadline) assertValidIsoDate(dto.cancellationDeadline, "cancellationDeadline");
+
+    const amountMinor = parseMinorUnits(dto.amountMinor, "amountMinor");
+
+    const sub = await this.prisma.$transaction(async (tx) => {
+      const template = await tx.expenseTemplate.create({
+        data: {
+          householdId: auth.householdId,
+          name: dto.name.trim(),
+          groupId: dto.groupId,
+          ownerParticipantId: auth.participantId,
+          categoryId: dto.categoryId ?? null,
+          vendorId: dto.vendorId ?? null,
+          paymentMethodId: dto.paymentMethodId ?? null,
+          allocationRuleId: dto.allocationRuleId ?? null,
+          amountState: "CONFIRMED",
+          amountMinor,
+          expectedMinor: amountMinor,
+          recurrenceUnit: dto.recurrenceUnit ?? "MONTH",
+          recurrenceInterval: dto.recurrenceInterval ?? 1,
+          anchorDay: dto.anchorDay ?? Number(dto.startDate.slice(8, 10)),
+          startDate: dto.startDate,
+        },
+      });
+
+      return tx.subscription.create({
+        data: {
+          householdId: auth.householdId,
+          expenseTemplateId: template.id,
+          name: dto.name.trim(),
+          vendorId: dto.vendorId ?? null,
+          ownerParticipantId: auth.participantId,
+          website: dto.website?.trim() ?? null,
+          billingIntervalLabel: dto.billingIntervalLabel ?? "monthly",
+          nextRenewalDate: dto.nextRenewalDate ?? dto.startDate,
+          bindingEndDate: dto.bindingEndDate ?? null,
+          cancellationDeadline: dto.cancellationDeadline ?? null,
+          startDate: dto.startDate,
+          priceVersions: {
+            create: {
+              effectiveFrom: dto.startDate,
+              amountMinor,
+              reason: "Initial subscription price",
+              createdByUserId: auth.userId,
+              createdByName: auth.displayName,
+            },
+          },
+        },
+        include: { expenseTemplate: true, priceVersions: true },
+      });
+    });
+
+    await this.audit.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      module: "subscriptions",
+      entityType: "subscription",
+      entityId: sub.id,
+      action: "CREATE",
+      subject: sub.name,
+    });
+    return sub;
+  }
+
+  async addSubscriptionPriceVersion(
+    auth: AuthContext,
+    subscriptionId: string,
+    dto: AddSubscriptionPriceVersionDto,
+  ) {
+    assertValidIsoDate(dto.effectiveFrom, "effectiveFrom");
+    const sub = await this.prisma.subscription.findUnique({
+      where: { id: subscriptionId },
+      include: { expenseTemplate: true },
+    });
+    if (!sub || sub.householdId !== auth.householdId) {
+      throw new DomainException(HttpStatus.NOT_FOUND, "SUBSCRIPTION_NOT_FOUND", "Subscription not found.");
+    }
+    await this.authz.assertGroupAccess(auth, sub.expenseTemplate.groupId, "subscriptions", "write");
+
+    const amountMinor = parseMinorUnits(dto.amountMinor, "amountMinor");
+    const priceVersion = await this.prisma.subscriptionPriceVersion.create({
+      data: {
+        subscriptionId,
+        effectiveFrom: dto.effectiveFrom,
+        amountMinor,
+        reason: dto.reason?.trim() ?? "",
+        createdByUserId: auth.userId,
+        createdByName: auth.displayName,
+      },
+    });
+
+    // Update linked template (which also propagates to open unpaid generated instances!)
+    await this.updateTemplate(auth, sub.expenseTemplateId, {
+      amountMinor: amountMinor.toString(),
+      expectedMinor: amountMinor.toString(),
+      version: sub.expenseTemplate.version,
+    });
+
+    return priceVersion;
+  }
+
+  async cancelSubscription(auth: AuthContext, subscriptionId: string) {
+    const sub = await this.prisma.subscription.findUnique({
+      where: { id: subscriptionId },
+      include: { expenseTemplate: true },
+    });
+    if (!sub || sub.householdId !== auth.householdId) {
+      throw new DomainException(HttpStatus.NOT_FOUND, "SUBSCRIPTION_NOT_FOUND", "Subscription not found.");
+    }
+    await this.authz.assertGroupAccess(auth, sub.expenseTemplate.groupId, "subscriptions", "write");
+
+    const todayDate = await this.getHouseholdToday(auth.householdId);
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await tx.expenseTemplate.update({
+        where: { id: sub.expenseTemplateId },
+        data: { status: "STOPPED", endDate: todayDate, version: { increment: 1 } },
+      });
+      return tx.subscription.update({
+        where: { id: subscriptionId },
+        data: { status: "CANCELLED", endDate: todayDate, version: { increment: 1 } },
+        include: { expenseTemplate: true },
+      });
+    });
+
+    await this.audit.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      module: "subscriptions",
+      entityType: "subscription",
+      entityId: subscriptionId,
+      action: "CANCEL",
+      subject: updated.name,
+    });
+    return updated;
+  }
+}

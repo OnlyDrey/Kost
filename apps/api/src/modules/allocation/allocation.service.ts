@@ -1,0 +1,348 @@
+import { HttpStatus, Injectable } from "@nestjs/common";
+import type { AuthContext } from "../../common/decorators";
+import { DomainException } from "../../common/errors";
+import { parseMinorUnits } from "../../common/money";
+import {
+  computeAllocation,
+  type AllocationMethod,
+  type RemainderMethod,
+} from "../../domain/allocation";
+import { assertValidIsoDate } from "../../domain/dates";
+import { PrismaService } from "../../prisma/prisma.service";
+import { AuditService } from "../audit/audit.service";
+import { AuthorizationService } from "../authorization/authorization.service";
+import { SalariesService } from "../salaries/salaries.service";
+import type {
+  CreateAllocationRuleDto,
+  CreateAllocationRuleVersionDto,
+  PreviewAllocationDto,
+} from "./allocation.dto";
+
+export interface ResolvedAllocationOutput {
+  ruleId: string;
+  ruleName: string;
+  ruleVersionId: string;
+  method: string;
+  precedenceSource: "EXPLICIT" | "CATEGORY" | "GROUP_DEFAULT";
+  indirectSalaryInferenceNotice: boolean;
+  shares: Array<{
+    participantId: string;
+    participantNameSnapshot: string;
+    shareMinor: bigint;
+    sharePercentBps: number;
+  }>;
+}
+
+@Injectable()
+export class AllocationRulesService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly authz: AuthorizationService,
+    private readonly salaries: SalariesService,
+    private readonly audit: AuditService,
+  ) {}
+
+  async list(auth: AuthContext) {
+    await this.authz.assertPermission(auth, { module: "allocation_rules", action: "read" });
+    const accessibleGroupIds = await this.authz.getAccessibleGroupIds(
+      auth,
+      "allocation_rules",
+      "read",
+    );
+    const items = await this.prisma.allocationRule.findMany({
+      where: {
+        householdId: auth.householdId,
+        OR: [{ groupId: null }, { groupId: { in: accessibleGroupIds } }],
+      },
+      orderBy: { name: "asc" },
+      include: {
+        versions: {
+          orderBy: { versionNumber: "desc" },
+          include: {
+            members: {
+              include: { participant: { select: { id: true, displayName: true } } },
+            },
+          },
+        },
+      },
+    });
+    return { items };
+  }
+
+  async create(auth: AuthContext, dto: CreateAllocationRuleDto) {
+    await this.authz.assertPermission(auth, { module: "allocation_rules", action: "write" });
+    if (dto.groupId) {
+      await this.authz.assertGroupAccess(auth, dto.groupId, "allocation_rules", "write");
+    }
+    const effectiveFrom = dto.effectiveFrom ?? new Date().toISOString().slice(0, 10);
+    assertValidIsoDate(effectiveFrom, "effectiveFrom");
+
+    const members = (dto.members ?? []).map((m) => ({
+      participantId: m.participantId,
+      percentBps: m.percentBps ?? null,
+      fixedAmountMinor: m.fixedAmountMinor ? parseMinorUnits(m.fixedAmountMinor) : null,
+      weight: m.weight ?? null,
+      isPrimary: m.isPrimary ?? false,
+    }));
+
+    const rule = await this.prisma.allocationRule.create({
+      data: {
+        householdId: auth.householdId,
+        name: dto.name.trim(),
+        scopeType: dto.scopeType ?? "GENERAL",
+        groupId: dto.groupId ?? null,
+        versions: {
+          create: {
+            versionNumber: 1,
+            effectiveFrom,
+            method: dto.method,
+            remainderMethod: dto.remainderMethod ?? null,
+            createdByUserId: auth.userId,
+            createdByName: auth.displayName,
+            members: { create: members },
+          },
+        },
+      },
+      include: { versions: { include: { members: true } } },
+    });
+
+    await this.audit.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      module: "allocation_rules",
+      entityType: "allocation_rule",
+      entityId: rule.id,
+      action: "CREATE",
+      subject: rule.name,
+      after: rule,
+    });
+    return rule;
+  }
+
+  async addVersion(
+    auth: AuthContext,
+    ruleId: string,
+    dto: CreateAllocationRuleVersionDto,
+  ) {
+    await this.authz.assertPermission(auth, { module: "allocation_rules", action: "write" });
+    assertValidIsoDate(dto.effectiveFrom, "effectiveFrom");
+
+    const existing = await this.prisma.allocationRule.findUnique({
+      where: { id: ruleId },
+      include: { versions: { orderBy: { versionNumber: "desc" }, take: 1 } },
+    });
+    if (!existing || existing.householdId !== auth.householdId) {
+      throw new DomainException(HttpStatus.NOT_FOUND, "RULE_NOT_FOUND", "Allocation rule not found.");
+    }
+    if (existing.groupId) {
+      await this.authz.assertGroupAccess(auth, existing.groupId, "allocation_rules", "write");
+    }
+
+    const nextVersionNumber = (existing.versions[0]?.versionNumber ?? 0) + 1;
+    const members = (dto.members ?? []).map((m) => ({
+      participantId: m.participantId,
+      percentBps: m.percentBps ?? null,
+      fixedAmountMinor: m.fixedAmountMinor ? parseMinorUnits(m.fixedAmountMinor) : null,
+      weight: m.weight ?? null,
+      isPrimary: m.isPrimary ?? false,
+    }));
+
+    const created = await this.prisma.allocationRuleVersion.create({
+      data: {
+        allocationRuleId: ruleId,
+        versionNumber: nextVersionNumber,
+        effectiveFrom: dto.effectiveFrom,
+        method: dto.method,
+        remainderMethod: dto.remainderMethod ?? null,
+        createdByUserId: auth.userId,
+        createdByName: auth.displayName,
+        members: { create: members },
+      },
+      include: { members: true },
+    });
+
+    await this.audit.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      module: "allocation_rules",
+      entityType: "allocation_rule_version",
+      entityId: created.id,
+      action: "CREATE",
+      subject: `${existing.name} v${nextVersionNumber}`,
+      after: created,
+    });
+    return created;
+  }
+
+  /**
+   * Resolves effective allocation rule using approved precedence:
+   * 1. Explicit resource-level rule
+   * 2. Category default rule (skipped when category is null)
+   * 3. Financial group default rule
+   */
+  async computeForResource(input: {
+    householdId: string;
+    groupId: string;
+    explicitRuleId?: string | null;
+    categoryId?: string | null;
+    totalMinor: bigint;
+    asOfDate: string;
+  }): Promise<ResolvedAllocationOutput> {
+    const group = await this.prisma.financialGroup.findUnique({
+      where: { id: input.groupId },
+      include: {
+        memberships: {
+          where: { status: "ACTIVE" },
+          include: { participant: { select: { id: true, displayName: true } } },
+        },
+      },
+    });
+    if (!group || group.householdId !== input.householdId) {
+      throw new DomainException(HttpStatus.NOT_FOUND, "GROUP_NOT_FOUND", "Financial group not found.");
+    }
+
+    let resolvedRuleId: string | null = input.explicitRuleId ?? null;
+    let precedenceSource: "EXPLICIT" | "CATEGORY" | "GROUP_DEFAULT" = "EXPLICIT";
+
+    if (!resolvedRuleId && input.categoryId) {
+      const cat = await this.prisma.category.findUnique({
+        where: { id: input.categoryId },
+        select: { defaultAllocationRuleId: true },
+      });
+      if (cat?.defaultAllocationRuleId) {
+        resolvedRuleId = cat.defaultAllocationRuleId;
+        precedenceSource = "CATEGORY";
+      }
+    }
+
+    if (!resolvedRuleId && group.defaultAllocationRuleId) {
+      resolvedRuleId = group.defaultAllocationRuleId;
+      precedenceSource = "GROUP_DEFAULT";
+    }
+
+    // For a single-owner PRIVATE group without explicit rule, 100% belongs to the owner
+    if (!resolvedRuleId && group.type === "PRIVATE" && group.ownerParticipantId) {
+      const owner = group.memberships.find((m) => m.participantId === group.ownerParticipantId);
+      const ownerName = owner?.participant.displayName ?? owner?.displayNameSnapshot ?? "Owner";
+      return {
+        ruleId: "private-owner",
+        ruleName: "Private owner (100%)",
+        ruleVersionId: "",
+        method: "SINGLE",
+        precedenceSource: "GROUP_DEFAULT",
+        indirectSalaryInferenceNotice: false,
+        shares: [
+          {
+            participantId: group.ownerParticipantId,
+            participantNameSnapshot: ownerName,
+            shareMinor: input.totalMinor,
+            sharePercentBps: 10000,
+          },
+        ],
+      };
+    }
+
+    if (!resolvedRuleId) {
+      throw new DomainException(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        "ALLOCATION_RULE_REQUIRED",
+        "No allocation rule configured on resource, category, or financial group. Select an explicit allocation rule.",
+      );
+    }
+
+    const rule = await this.prisma.allocationRule.findUnique({
+      where: { id: resolvedRuleId },
+      include: {
+        versions: {
+          orderBy: { effectiveFrom: "asc" },
+          include: { members: true },
+        },
+      },
+    });
+    if (!rule || rule.householdId !== input.householdId || rule.versions.length === 0) {
+      throw new DomainException(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        "ALLOCATION_RULE_NOT_FOUND",
+        "Resolved allocation rule has no active version.",
+      );
+    }
+
+    let version = rule.versions[0]!;
+    for (const v of rule.versions) {
+      if (v.effectiveFrom <= input.asOfDate) {
+        version = v;
+      } else {
+        break;
+      }
+    }
+
+    const participantIds = group.memberships.map((m) => m.participantId);
+    const nameMap = new Map(
+      group.memberships.map((m) => [m.participantId, m.participant.displayName]),
+    );
+
+    const needsIncome =
+      version.method === "INCOME" ||
+      ((version.method === "FIXED_PLUS_REMAINDER" || version.method === "COMBINED") &&
+        version.remainderMethod === "INCOME");
+
+    const salariesByParticipant = needsIncome
+      ? await this.salaries.getGrossAnnualSalariesAsOf(
+          input.householdId,
+          participantIds,
+          input.asOfDate,
+        )
+      : {};
+
+    const computed = computeAllocation({
+      totalMinor: input.totalMinor,
+      participantIds,
+      rule: {
+        method: version.method as AllocationMethod,
+        remainderMethod: (version.remainderMethod ?? null) as RemainderMethod | null,
+        members: version.members.map((m) => ({
+          participantId: m.participantId,
+          percentBps: m.percentBps,
+          fixedAmountMinor: m.fixedAmountMinor,
+          weight: m.weight,
+          isPrimary: m.isPrimary,
+        })),
+      },
+      salariesByParticipant,
+    });
+
+    return {
+      ruleId: rule.id,
+      ruleName: rule.name,
+      ruleVersionId: version.id,
+      method: version.method,
+      precedenceSource,
+      indirectSalaryInferenceNotice: needsIncome,
+      shares: computed.map((c) => ({
+        participantId: c.participantId,
+        participantNameSnapshot: nameMap.get(c.participantId) ?? "Participant",
+        shareMinor: c.shareMinor,
+        sharePercentBps: c.sharePercentBps,
+      })),
+    };
+  }
+
+  async preview(auth: AuthContext, dto: PreviewAllocationDto) {
+    await this.authz.assertGroupAccess(auth, dto.groupId, "allocation_rules", "read");
+    const totalMinor = parseMinorUnits(dto.totalMinor, "totalMinor");
+    const asOfDate = dto.asOfDate ?? new Date().toISOString().slice(0, 10);
+    assertValidIsoDate(asOfDate, "asOfDate");
+
+    // Never returns private gross salaries — only calculated share percentages & minor amounts (FR-013)
+    return this.computeForResource({
+      householdId: auth.householdId,
+      groupId: dto.groupId,
+      explicitRuleId: dto.allocationRuleId ?? null,
+      categoryId: dto.categoryId ?? null,
+      totalMinor,
+      asOfDate,
+    });
+  }
+}

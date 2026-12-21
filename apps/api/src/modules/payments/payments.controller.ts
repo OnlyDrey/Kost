@@ -1,0 +1,153 @@
+import {
+  Body,
+  Controller,
+  Get,
+  Headers,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Post,
+  Query,
+} from "@nestjs/common";
+import { ApiOperation, ApiTags } from "@nestjs/swagger";
+import { CurrentAuth, type AuthContext } from "../../common/decorators";
+import {
+  ApproveSettlementDto,
+  CreateBalanceAdjustmentDto,
+  CreateContributionDto,
+  CreateCoverageAttributionDto,
+  CreateExpensePaymentDto,
+  CreateRepaymentPlanDto,
+  CreateSettlementDto,
+  ReversePaymentDto,
+} from "./payments.dto";
+import { PaymentsService } from "./payments.service";
+
+@ApiTags("payments-contributions-settlements")
+@Controller()
+export class PaymentsController {
+  constructor(private readonly service: PaymentsService) {}
+
+  @Post("expenses/:id/payments")
+  @ApiOperation({ summary: "Register an actual payment on an expense (idempotent, posts loan principal if loan-linked)" })
+  recordPayment(
+    @CurrentAuth() auth: AuthContext,
+    @Param("id") expenseId: string,
+    @Body() dto: CreateExpensePaymentDto,
+    @Headers("idempotency-key") idempotencyKey?: string,
+  ) {
+    return this.service.recordExpensePayment(auth, expenseId, dto, idempotencyKey);
+  }
+
+  @Post("expenses/:id/payments/:paymentId/reverse")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "Reverse an erroneous payment with auditable reason without deleting records" })
+  reversePayment(
+    @CurrentAuth() auth: AuthContext,
+    @Param("id") expenseId: string,
+    @Param("paymentId") paymentId: string,
+    @Body() dto: ReversePaymentDto,
+  ) {
+    return this.service.reverseExpensePayment(auth, expenseId, paymentId, dto);
+  }
+
+  @Get("contributions")
+  @ApiOperation({ summary: "List group contributions (separate from direct bill payments)" })
+  listContributions(
+    @CurrentAuth() auth: AuthContext,
+    @Query() query: { groupId?: string; periodKey?: string },
+  ) {
+    return this.service.listContributions(auth, query);
+  }
+
+  @Post("contributions")
+  @ApiOperation({ summary: "Register an actual contribution to a financial group for a period" })
+  createContribution(
+    @CurrentAuth() auth: AuthContext,
+    @Body() dto: CreateContributionDto,
+    @Headers("idempotency-key") idempotencyKey?: string,
+  ) {
+    return this.service.createContribution(auth, dto, idempotencyKey);
+  }
+
+  @Post("contributions/coverage")
+  @ApiOperation({ summary: "Record explicit funding coverage attribution when one participant covers another's share" })
+  createCoverage(
+    @CurrentAuth() auth: AuthContext,
+    @Body() dto: CreateCoverageAttributionDto,
+  ) {
+    return this.service.createCoverageAttribution(auth, dto);
+  }
+
+  @Get("settlements")
+  @ApiOperation({ summary: "List direct peer settlements" })
+  listSettlements(
+    @CurrentAuth() auth: AuthContext,
+    @Query() query: { groupId?: string; periodKey?: string; status?: string },
+  ) {
+    return this.service.listSettlements(auth, query);
+  }
+
+  @Post("settlements")
+  @ApiOperation({ summary: "Create direct peer settlement (sender -> pending; receiver -> auto-confirmed)" })
+  createSettlement(
+    @CurrentAuth() auth: AuthContext,
+    @Body() dto: CreateSettlementDto,
+    @Headers("idempotency-key") idempotencyKey?: string,
+  ) {
+    return this.service.createSettlement(auth, dto, idempotencyKey);
+  }
+
+  @Post("settlements/:id/approve")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "Approve a pending settlement (receiver, or authorized proxy for non-login receiver)" })
+  approveSettlement(
+    @CurrentAuth() auth: AuthContext,
+    @Param("id") id: string,
+    @Body() dto: ApproveSettlementDto,
+  ) {
+    return this.service.reviewSettlement(auth, id, "CONFIRMED", dto);
+  }
+
+  @Post("settlements/:id/reject")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "Reject a pending settlement" })
+  rejectSettlement(
+    @CurrentAuth() auth: AuthContext,
+    @Param("id") id: string,
+    @Body() dto: ApproveSettlementDto,
+  ) {
+    return this.service.reviewSettlement(auth, id, "REJECTED", dto);
+  }
+
+  @Post("balance-adjustments")
+  @ApiOperation({ summary: "Record a reasoned manual balance adjustment" })
+  createAdjustment(
+    @CurrentAuth() auth: AuthContext,
+    @Body() dto: CreateBalanceAdjustmentDto,
+  ) {
+    return this.service.createBalanceAdjustment(auth, dto);
+  }
+
+  @Get("repayment-plans")
+  @ApiOperation({ summary: "List multi-month peer repayment plans" })
+  listPlans(@CurrentAuth() auth: AuthContext, @Query("groupId") groupId?: string) {
+    return this.service.listRepaymentPlans(auth, groupId);
+  }
+
+  @Post("repayment-plans")
+  @ApiOperation({ summary: "Create a multi-month peer repayment plan" })
+  createPlan(@CurrentAuth() auth: AuthContext, @Body() dto: CreateRepaymentPlanDto) {
+    return this.service.createRepaymentPlan(auth, dto);
+  }
+
+  @Get("groups/:groupId/reconciliation")
+  @ApiOperation({ summary: "Compute authoritative group period reconciliation (shortfalls, credits, unmatched funding, genuine peer debt)" })
+  getReconciliation(
+    @CurrentAuth() auth: AuthContext,
+    @Param("groupId") groupId: string,
+    @Query("periodKey") periodKey: string,
+  ) {
+    return this.service.getGroupReconciliation(auth, groupId, periodKey);
+  }
+}

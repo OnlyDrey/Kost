@@ -1,0 +1,40 @@
+# Portainer-compatible stack template for Kost v3.0.0 Backend API (Linux AMD64)
+# Note: Image publication is NOT authorized during development. Replace `image:` with your
+# locally built or future approved registry tag once release is authorized.
+
+version: "3.8"
+
+services:
+  kost-api:
+    image: kost-api:3.0.0-alpha.1
+    container_name: kost-api
+    restart: unless-stopped
+    ports:
+      - "3001:3001"
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 3001
+      DATABASE_URL: "file:/data/kost.db"
+      DATA_DIR: "/data"
+      BACKUP_DIR: "/backups"
+      UPLOAD_DIR: "/data/uploads"
+      # REQUIRED: 64-char hex key (generate via `openssl rand -hex 32`)
+      APP_ENCRYPTION_KEY: "${APP_ENCRYPTION_KEY}"
+      CORS_ORIGINS: "${CORS_ORIGINS:-https://kost.example.com}"
+      COOKIE_SECURE: "true"
+      COOKIE_SAME_SITE: "lax"
+      TRUST_PROXY: "true"
+      LOG_LEVEL: "info"
+      SCHEDULER_ENABLED: "true"
+    volumes:
+      - kost_data:/data
+      - kost_backups:/backups
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+volumes:
+  kost_data:
+  kost_backups:

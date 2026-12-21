@@ -22,9 +22,9 @@
     "openapi:generate": "tsx src/cli/generate-openapi.ts"
   },
   "dependencies": {
-    "@nestjs/common": "11.1.9",
-    "@nestjs/core": "11.1.9",
-    "@nestjs/platform-express": "11.1.9",
+    "@nestjs/common": "11.1.18",
+    "@nestjs/core": "11.1.18",
+    "@nestjs/platform-express": "11.1.18",
     "@nestjs/swagger": "11.2.3",
     "@nestjs/throttler": "6.5.0",
     "@prisma/client": "6.19.1",
@@ -37,10 +37,10 @@
     "otpauth": "9.4.1",
     "reflect-metadata": "0.2.2",
     "rxjs": "7.8.2",
-    "zod": "3.25.76"
+    "zod": "4.6.7"
   },
   "devDependencies": {
-    "@nestjs/testing": "11.1.9",
+    "@nestjs/testing": "11.1.18",
     "@swc/core": "1.15.3",
     "@types/cookie-parser": "1.4.10",
     "@types/express": "5.0.6",

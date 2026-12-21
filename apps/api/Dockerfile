@@ -1,0 +1,60 @@
+# Multi-stage production Dockerfile for Kost v3.0.0 Backend API (@kost/api)
+# Target platform: linux/amd64 (non-root execution, persistent SQLite & backup volumes)
+
+FROM node:24-bookworm-slim AS builder
+WORKDIR /workspace
+
+RUN corepack enable && corepack prepare pnpm@11.25.0 --activate
+RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/*
+
+# Copy workspace manifests for reproducible frozen-lockfile install
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY apps/api/package.json ./apps/api/package.json
+COPY apps/web/package.json ./apps/web/package.json
+COPY packages/contracts/package.json ./packages/contracts/package.json
+COPY packages/domain/package.json ./packages/domain/package.json
+COPY packages/mock-api/package.json ./packages/mock-api/package.json
+COPY packages/ui/package.json ./packages/ui/package.json
+
+RUN pnpm install --frozen-lockfile --filter @kost/api...
+
+COPY apps/api ./apps/api
+
+ENV DATABASE_URL="file:/data/kost.db"
+RUN pnpm --filter @kost/api db:generate && pnpm --filter @kost/api build
+
+# ---- Runtime stage ----
+FROM node:24-bookworm-slim AS runner
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN groupadd --system --gid 1001 kost && useradd --system --uid 1001 --gid kost kost
+
+ENV NODE_ENV=production
+ENV HOST=0.0.0.0
+ENV PORT=3001
+ENV DATABASE_URL="file:/data/kost.db"
+ENV DATA_DIR="/data"
+ENV BACKUP_DIR="/backups"
+ENV UPLOAD_DIR="/data/uploads"
+ENV SCHEDULER_ENABLED=true
+
+COPY --from=builder /workspace/node_modules ./node_modules
+COPY --from=builder /workspace/apps/api/node_modules ./apps/api/node_modules
+COPY --from=builder /workspace/apps/api/package.json ./apps/api/package.json
+COPY --from=builder /workspace/apps/api/dist ./apps/api/dist
+COPY --from=builder /workspace/apps/api/prisma ./apps/api/prisma
+COPY apps/api/docker-entrypoint.sh ./docker-entrypoint.sh
+
+RUN mkdir -p /data /data/uploads /backups && \
+    chmod +x /app/docker-entrypoint.sh && \
+    chown -R kost:kost /app /data /backups
+
+USER kost
+
+EXPOSE 3001
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:3001/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+
+ENTRYPOINT ["/app/docker-entrypoint.sh"]

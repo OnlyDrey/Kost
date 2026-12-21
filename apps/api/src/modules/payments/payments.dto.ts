@@ -1,0 +1,236 @@
+import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import {
+  IsOptional,
+  IsString,
+  Matches,
+  MinLength,
+} from "class-validator";
+
+export class CreateExpensePaymentDto {
+  @ApiProperty({ description: "Payment amount in integer minor units" })
+  @IsString()
+  @Matches(/^\d+$/)
+  amountMinor!: string;
+
+  @ApiProperty({ example: "2026-12-15" })
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  paymentDate!: string;
+
+  @ApiPropertyOptional({ description: "Payer participant ID (defaults to current user)" })
+  @IsOptional()
+  @IsString()
+  payerParticipantId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  paymentMethodId?: string;
+
+  @ApiPropertyOptional({ description: "Required for partial payments on loan-linked installments (BR-OPEN-03)" })
+  @IsOptional()
+  @Matches(/^\d+$/)
+  loanPrincipalMinor?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Matches(/^\d+$/)
+  loanInterestMinor?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Matches(/^\d+$/)
+  loanFeeMinor?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  notes?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  idempotencyKey?: string;
+}
+
+export class ReversePaymentDto {
+  @ApiProperty({ minLength: 3 })
+  @IsString()
+  @MinLength(3)
+  reason!: string;
+}
+
+export class CreateContributionDto {
+  @ApiProperty()
+  @IsString()
+  groupId!: string;
+
+  @ApiPropertyOptional({ description: "Defaults to current participant" })
+  @IsOptional()
+  @IsString()
+  participantId?: string;
+
+  @ApiProperty({ example: "2026-12" })
+  @IsString()
+  @Matches(/^\d{4}-(0[1-9]|1[0-2])$/)
+  periodKey!: string;
+
+  @ApiProperty({ description: "Positive integer minor-unit string" })
+  @IsString()
+  @Matches(/^\d+$/)
+  amountMinor!: string;
+
+  @ApiProperty({ example: "2026-12-01" })
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  contributionDate!: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  description?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  idempotencyKey?: string;
+}
+
+export class CreateCoverageAttributionDto {
+  @ApiProperty()
+  @IsString()
+  groupId!: string;
+
+  @ApiProperty({ example: "2026-12" })
+  @IsString()
+  @Matches(/^\d{4}-(0[1-9]|1[0-2])$/)
+  periodKey!: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  expenseId?: string;
+
+  @ApiProperty()
+  @IsString()
+  coveredByParticipantId!: string;
+
+  @ApiProperty()
+  @IsString()
+  coveredForParticipantId!: string;
+
+  @ApiProperty()
+  @IsString()
+  @Matches(/^\d+$/)
+  amountMinor!: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  reason?: string;
+}
+
+export class CreateSettlementDto {
+  @ApiProperty()
+  @IsString()
+  groupId!: string;
+
+  @ApiProperty({ example: "2026-12" })
+  @IsString()
+  @Matches(/^\d{4}-(0[1-9]|1[0-2])$/)
+  periodKey!: string;
+
+  @ApiProperty()
+  @IsString()
+  fromParticipantId!: string;
+
+  @ApiProperty()
+  @IsString()
+  toParticipantId!: string;
+
+  @ApiProperty()
+  @IsString()
+  @Matches(/^\d+$/)
+  amountMinor!: string;
+
+  @ApiProperty({ example: "2026-12-20" })
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  settlementDate!: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  description?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  idempotencyKey?: string;
+}
+
+export class ApproveSettlementDto {
+  @ApiPropertyOptional({ description: "Required when acting as proxy for a non-login participant" })
+  @IsOptional()
+  @IsString()
+  reason?: string;
+}
+
+export class CreateBalanceAdjustmentDto {
+  @ApiProperty()
+  @IsString()
+  groupId!: string;
+
+  @ApiProperty()
+  @IsString()
+  participantId!: string;
+
+  @ApiProperty({ example: "2026-12" })
+  @IsString()
+  @Matches(/^\d{4}-(0[1-9]|1[0-2])$/)
+  periodKey!: string;
+
+  @ApiProperty({ description: "Signed minor-unit delta string (e.g. '-5000' or '5000')" })
+  @IsString()
+  @Matches(/^-?\d+$/)
+  adjustmentMinor!: string;
+
+  @ApiProperty({ minLength: 3 })
+  @IsString()
+  @MinLength(3)
+  reason!: string;
+}
+
+export class CreateRepaymentPlanDto {
+  @ApiProperty()
+  @IsString()
+  groupId!: string;
+
+  @ApiProperty()
+  @IsString()
+  fromParticipantId!: string;
+
+  @ApiProperty()
+  @IsString()
+  toParticipantId!: string;
+
+  @ApiProperty()
+  @IsString()
+  @Matches(/^\d+$/)
+  totalAmountMinor!: string;
+
+  @ApiProperty()
+  @IsString()
+  @Matches(/^\d+$/)
+  monthlyAmountMinor!: string;
+
+  @ApiProperty({ example: "2027-01" })
+  @IsString()
+  @Matches(/^\d{4}-(0[1-9]|1[0-2])$/)
+  startPeriodKey!: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  description?: string;
+}
