@@ -349,7 +349,7 @@ export function Dialog({
   title: string;
   children: ReactNode;
   footer?: ReactNode;
-  layout?: "form" | "full" | "quick" | "wide";
+  layout?: "form" | "full" | "quick" | "wide" | "center";
   anchorQuick?: boolean;
   onClose: () => void;
 }) {
@@ -367,9 +367,11 @@ export function Dialog({
       className={
         (layout === "quick"
           ? "overlay overlay-quick"
-          : layout && layout !== "wide"
-            ? "overlay overlay-form"
-            : "overlay") + (anchorQuick ? " overlay-quick-flow" : "")
+          : layout === "center"
+            ? "overlay overlay-center"
+            : layout && layout !== "wide"
+              ? "overlay overlay-form"
+              : "overlay") + (anchorQuick ? " overlay-quick-flow" : "")
       }
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -380,12 +382,14 @@ export function Dialog({
         className={
           (layout === "quick"
             ? "dialog dialog-quick"
-            : layout === "wide"
-              ? "dialog dialog-wide"
-              : layout
-                ? "dialog dialog-form" +
-                  (layout === "full" ? " dialog-full" : "")
-                : "dialog") + (anchorQuick ? " dialog-quick-flow" : "")
+            : layout === "center"
+              ? "dialog dialog-center"
+              : layout === "wide"
+                ? "dialog dialog-wide"
+                : layout
+                  ? "dialog dialog-form" +
+                    (layout === "full" ? " dialog-full" : "")
+                  : "dialog") + (anchorQuick ? " dialog-quick-flow" : "")
         }
         role="dialog"
         aria-modal="true"

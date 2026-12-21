@@ -28,7 +28,7 @@ Source: [abstract-layers-s5.svg](../../assets/branding/abstract-layers-s5.svg). 
 - Wordmark: centered, Inter Bold (700), 31 SVG units, letter spacing −1.3, color `#edf3ef`.
 - Do not apply the D4 symbol or additional decorative elements inside S5. Do not alter the layer positions, radii, colors or wordmark proportions without explicit approval.
 
-Keep the canonical SVG editable. Render PNGs with Inter Bold available locally. The supplied 192 × 192 and 512 × 512 PNGs are ordinary manifest icons, not maskable icons. The supplied 180 × 180 PNG is referenced as the Apple touch icon. The favicon is D4 in the default green (with a lighter system-dark SVG variant); a 32 × 32 PNG provides a fallback.
+Keep the canonical SVG editable. Render PNGs with Inter Bold available locally. The supplied 192 × 192 and 512 × 512 PNGs are ordinary manifest icons, not maskable icons. The supplied 180 × 180 PNG is served unchanged at the conventional root path /apple-touch-icon.png and explicitly linked with sizes="180x180". The branded asset remains available at its original path. The favicon is D4 in the default green (with a lighter system-dark SVG variant); a 32 × 32 PNG provides a fallback.
 
 ## Implementation and acceptance
 

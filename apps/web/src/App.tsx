@@ -279,7 +279,7 @@ type Modal = {
   title: string;
   body: ReactNode;
   footer?: ReactNode;
-  layout?: "form" | "full" | "wide";
+  layout?: "form" | "full" | "wide" | "center";
   fromQuick?: boolean;
 };
 const expenseColumnsStyle: CSSProperties = {
@@ -329,15 +329,27 @@ function ExpenseRegisterLayout({
     </div>
   );
 }
-const getRoute = () => {
-  const [page = "home", tab = ""] = location.hash
+type Route = { page: string; tab: string; category?: string };
+const getRoute = (): Route => {
+  const [page = "home", tab = "", filterKind, categoryId = ""] = location.hash
     .replace(/^#\/?/, "")
     .split("/");
   if (["income", "settlements", "reports"].includes(page) && tab === "history")
     return { page: "history", tab: "" };
   if (page === "settings" && tab === "profile")
     return { page: "profile", tab: "" };
-  return { page: nav.some((n) => n.id === page) ? page : "home", tab };
+  const result: Route = {
+    page: nav.some((n) => n.id === page) ? page : "home",
+    tab,
+  };
+  if (page === "month" && tab === "expenses" && filterKind === "category") {
+    try {
+      result.category = decodeURIComponent(categoryId);
+    } catch {
+      // Malformed deep links must not break the expense register.
+    }
+  }
+  return result;
 };
 export function App({ api = defaultApi }: { api?: KostApi } = {}) {
   const [data, setData] = useState<Data>(() => api.read());
@@ -477,14 +489,20 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
   const tab =
     pageTabs.find((x) => x[0] === route.tab)?.[0] ?? pageTabs[0]?.[0] ?? "";
   const open = data.periods.find((p) => p.id === period)?.status === "open";
-  const navigate = (p: string, s = "") => {
+  const navigate = (p: string, s = "", category?: string) => {
     if (
       p === "settings" &&
       (!canAccessSettings || (s === "system" && !isAdmin))
     )
       return;
-    location.hash = "/" + p + (s ? "/" + s : "");
-    setRoute({ page: p, tab: s });
+    location.hash =
+      "/" +
+      p +
+      (s ? "/" + s : "") +
+      (category !== undefined
+        ? "/category/" + encodeURIComponent(category)
+        : "");
+    setRoute({ page: p, tab: s, category });
     setMore(false);
     setExpanded([]);
     setSidebarExpanded([]);
@@ -562,6 +580,11 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
             .filter((g) => !g.private || g.members.includes("emma"))
             .map((g) => g.id)
         : [scope];
+  const matchesCategory = (e: Expense, id: string) =>
+    !e.cancelled &&
+    (id
+      ? e.category === id
+      : !data.categories.some((category) => category.id === e.category));
   const visibleExpenses = data.expenses.filter(
     (e) => e.period === period && groups.includes(e.group),
   );
@@ -838,7 +861,7 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
       </div>,
     );
   }
-  function detail(e: Expense) {
+  function detail(e: Expense, layout?: "center") {
     let shares: Record<string, number> = {};
     try {
       shares = expenseShares(e, data);
@@ -847,6 +870,7 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
     }
     setModal({
       title: e.name,
+      layout,
       body: (
         <div className="stack">
           <div className="detail-total">
@@ -1709,6 +1733,8 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
         const vendor = data.vendors.find((v) => v.id === e.vendor);
         const category = data.categories.find((c) => c.id === e.category);
         return (
+          (route.category === undefined ||
+            matchesCategory(e, route.category)) &&
           (filter === "all" || filter === statusOf(e)) &&
           (!term ||
             [e.name, e.description, vendor?.name, category?.name].some(
@@ -1753,6 +1779,10 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
       value: string,
     ) => setExpenseFilters((old) => ({ ...old, [key]: value }));
     const clearFilters = () => {
+      if (route.category !== undefined) {
+        navigate(route.page, route.tab);
+        return;
+      }
       setQuery("");
       setFilter("all");
       setExpenseFilters(emptyExpenseFilters);
@@ -2044,11 +2074,24 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
                   )}
                 </p>
               )}
-              {columns.some(({ key }) => active(key)) && (
+              {(route.category !== undefined ||
+                columns.some(({ key }) => active(key))) && (
                 <div className="expense-filter-summary">
-                  <span className="muted">
-                    {items.length} / {visibleExpenses.length}
-                  </span>
+                  <div className="expense-filter-context">
+                    {route.category !== undefined && (
+                      <span className="category-filter-label">
+                        {t("Kategori", "Category")}:{" "}
+                        {route.category === ""
+                          ? t("Uten kategori", "Uncategorized")
+                          : (data.categories.find(
+                              (c) => c.id === route.category,
+                            )?.name ?? route.category)}
+                      </span>
+                    )}
+                    <span className="muted">
+                      {items.length} / {visibleExpenses.length}
+                    </span>
+                  </div>
                   <Button tone="ghost" onClick={clearFilters}>
                     {t("Nullstill filtre", "Clear filters")}
                   </Button>
@@ -2490,7 +2533,7 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
   const categoryChart = () => (
     <Card>
       {head(t("Kategori", "Category"))}
-      <div className="stack">
+      <div className="category-chart-list">
         {[
           ...data.categories,
           {
@@ -2501,24 +2544,31 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
           },
         ].map((c) => {
           const v = visibleExpenses
-            .filter(
-              (e) =>
-                !e.cancelled &&
-                (c.id
-                  ? e.category === c.id
-                  : !data.categories.some(
-                      (category) => category.id === e.category,
-                    )),
-            )
+            .filter((e) => matchesCategory(e, c.id))
             .reduce((s, e) => s + amountOf(e), 0);
           return (
             v > 0 && (
-              <div key={c.id}>
-                <div className="row">
+              <button
+                type="button"
+                className="category-chart-row"
+                key={c.id}
+                aria-label={
+                  t("Se utgifter i", "View expenses in") +
+                  " " +
+                  c.name +
+                  " · " +
+                  money(v, 0)
+                }
+                onClick={() => navigate("month", "expenses", c.id)}
+              >
+                <span className="row">
                   <ArtworkItem item={c} category={c} showName compact />
-                  <strong>{money(v, 0)}</strong>
-                </div>
-                <div className="bar">
+                  <span className="category-chart-value">
+                    <strong>{money(v, 0)}</strong>
+                    <ChevronRight size={15} aria-hidden="true" />
+                  </span>
+                </span>
+                <span className="bar">
                   <i
                     style={{
                       width: (v / Math.max(1, summary.total)) * 100 + "%",
@@ -2527,8 +2577,8 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
                         : "var(--accent)",
                     }}
                   />
-                </div>
-              </div>
+                </span>
+              </button>
             )
           );
         })}
@@ -2571,45 +2621,47 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
       </div>
       <div className="two-col aligned-cards dashboard-summary-grid">
         {categoryChart()}
-        <Card className="dashboard-activity">
-          {head(
-            t("Oppgjør", "Settlements"),
-            <Button
-              tone="ghost"
-              onClick={() => navigate("settlements", "contributions")}
-            >
-              {t("Se detaljer", "Details")}
-              <ChevronRight size={15} />
-            </Button>,
-          )}
-          {debts.map((d) => (
-            <div className="list-row finance-list-row" key={d.from + d.to}>
-              <div className="tile">
-                <ArrowLeftRight size={18} />
+        <div className="dashboard-right-stack">
+          <Card className="dashboard-settlement">
+            {head(
+              t("Oppgjør", "Settlements"),
+              <Button
+                className="dashboard-details-button"
+                onClick={() => navigate("settlements")}
+              >
+                {t("Se detaljer", "Details")}
+                <ChevronRight size={15} />
+              </Button>,
+            )}
+            {debts.map((d) => (
+              <div className="list-row finance-list-row" key={d.from + d.to}>
+                <div className="tile">
+                  <ArrowLeftRight size={18} />
+                </div>
+                <div className="grow">
+                  <strong>
+                    {person(d.from)} → {person(d.to)}
+                  </strong>
+                  <small>
+                    {t("Illustrativt oppgjør", "Illustrative settlement")}
+                  </small>
+                </div>
+                <strong>{money(d.amount)}</strong>
               </div>
-              <div className="grow">
-                <strong>
-                  {person(d.from)} → {person(d.to)}
-                </strong>
-                <small>
-                  {t("Illustrativt oppgjør", "Illustrative settlement")}
-                </small>
-              </div>
-              <strong>{money(d.amount)}</strong>
-            </div>
-          ))}
-          {!debts.length &&
-            empty(t("Ingen beregnet gjeld", "No calculated debt"))}
-          <div className="dashboard-upcoming">
-            <h3>{t("Kommende betalinger", "Upcoming payments")}</h3>
-            {visibleExpenses
-              .filter((e) => e.due >= today && statusOf(e) !== "paid")
+            ))}
+            {!debts.length &&
+              empty(t("Ingen beregnet gjeld", "No calculated debt"))}
+          </Card>
+          <Card className="dashboard-upcoming">
+            {head(t("Kommende betalinger", "Upcoming payments"))}
+            {notifications
+              .filter((e) => e.due >= today)
               .slice(0, 5)
               .map((e) => (
                 <button
                   className="plain-row"
                   key={e.id}
-                  onClick={() => detail(e)}
+                  onClick={() => detail(e, "center")}
                 >
                   <ExpenseArtwork
                     vendor={data.vendors.find((v) => v.id === e.vendor)}
@@ -2624,8 +2676,10 @@ export function App({ api = defaultApi }: { api?: KostApi } = {}) {
                   <ChevronRight size={15} />
                 </button>
               ))}
-          </div>
-        </Card>
+            {!notifications.some((e) => e.due >= today) &&
+              empty(t("Ingen kommende betalinger", "No upcoming payments"))}
+          </Card>
+        </div>
       </div>
     </>
   );

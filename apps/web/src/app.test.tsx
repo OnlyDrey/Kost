@@ -40,6 +40,77 @@ describe("frontend shell", () => {
     ).toBeTruthy();
     expect(screen.getByText("Jon Solberg → Emma Solberg")).toBeTruthy();
   });
+  it("drills into the exact category and clears the filter in the month register", () => {
+    render(<App api={createMockApi()} />);
+    fireEvent.click(
+      screen.getByRole("button", { name: /Se utgifter i Bolig/ }),
+    );
+    expect(location.hash).toBe("#/month/expenses/category/home");
+    expect(screen.getByText("Kategori: Bolig")).toBeTruthy();
+    const register = within(
+      document.querySelector(".expense-register-card")! as HTMLElement,
+    );
+    expect(register.getByRole("button", { name: /Boliglån/ })).toBeTruthy();
+    expect(
+      register.getByRole("button", { name: /Strøm og nettleie/ }),
+    ).toBeTruthy();
+    expect(register.queryByRole("button", { name: /Billån/ })).toBeNull();
+    fireEvent.click(register.getByRole("button", { name: "Nullstill filtre" }));
+    expect(location.hash).toBe("#/month/expenses");
+    expect(register.getByRole("button", { name: /Billån/ })).toBeTruthy();
+    expect(screen.queryByText("Kategori: Bolig")).toBeNull();
+  });
+  it("restores a category from a deep link and excludes cancelled expenses", () => {
+    const api = createMockApi();
+    const data = api.read();
+    api.execute({
+      type: "restore",
+      data: {
+        ...data,
+        expenses: data.expenses.map((e) =>
+          e.id === "e5" ? { ...e, cancelled: true } : e,
+        ),
+      },
+    });
+    location.hash = "#/month/expenses/category/home";
+    render(<App api={api} />);
+    const register = within(
+      document.querySelector(".expense-register-card")! as HTMLElement,
+    );
+    expect(register.queryByRole("button", { name: /Boliglån/ })).toBeNull();
+    expect(
+      register.getByRole("button", { name: /Strøm og nettleie/ }),
+    ).toBeTruthy();
+  });
+  it("separates settlement and upcoming tiles and opens a centered payment detail", () => {
+    render(<App api={createMockApi()} />);
+    const settlement = screen
+      .getByRole("heading", { name: "Oppgjør" })
+      .closest(".card")!;
+    const upcoming = screen
+      .getByRole("heading", { name: "Kommende betalinger" })
+      .closest(".card")!;
+    expect(settlement).not.toBe(upcoming);
+    expect(
+      within(settlement as HTMLElement)
+        .getByRole("button", { name: "Se detaljer" })
+        .classList.contains("btn-secondary"),
+    ).toBe(true);
+    fireEvent.click(
+      within(upcoming as HTMLElement).getByRole("button", {
+        name: /Internett/,
+      }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Internett" });
+    expect(dialog.classList.contains("dialog-center")).toBe(true);
+    expect(dialog.parentElement?.classList.contains("overlay-center")).toBe(
+      true,
+    );
+    expect(within(dialog).getByRole("button", { name: "Betal" })).toBeTruthy();
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(location.hash).toBe("#/home");
+  });
   it("keeps upcoming payment artwork fixed while the description grows", () => {
     const style = document.createElement("style");
     style.textContent = readFileSync(
