@@ -85,8 +85,35 @@ Refined mobile presentation and interaction across `@kost/ui` and `apps/web` wit
 - **Module refinements**: Applied unified `ListToolbar` + `MobileFilterDrawer` + removable active filter chips across Expense Register, Monthly Expenses, History, Recurring Expenses, Subscriptions, and Loans; redesigned mobile expense rows, recurring/subscription rows, credit cards, private loans (explicit `Avdrag` button + semantic direction tiles), loan cards (3-column metrics strip), compact Dashboard KPI cards (semantic tones + `+` prefix), balanced Monthly Overview (full-width Total hero with `% betalt` progress bar + 2 balanced Paid/Remaining cards), and compact 2-band Loan Repayment Schedule with localized month names (`Januar`–`Desember`).
 - **Validation**: `pnpm lint`, `pnpm typecheck`, `pnpm build`, and **82/82 frontend & shared package tests** passed (including 6 new responsive UX tests in `apps/web/src/mobile-ux.test.tsx`; `workflows.test.tsx` passes 21/21 with `--testTimeout=15000` on Windows). Live browser viewport verification at `390×844`, `320×568`, and `1440×900` (Light & Dark themes) confirmed 0px horizontal overflow, unclipped period dropdown, working mobile filter drawer, compact schedule layout, and zero desktop regressions. Physical iOS/Android standalone PWA acceptance remains pending. Changes are committed locally on `v3.0.0` (not pushed).
 
+## Backend integration & runtime validation (local on v3.0.0, awaiting push approval)
+
+Kost v3.0.0 now integrates the frontend (`apps/web`) with the real NestJS + Prisma + SQLite backend (`apps/api`) via an explicit dual-mode architecture (`mock` vs `real`), while preserving the mock backend as an isolated dev/demo/test mode:
+
+- **Dual-mode API & same-origin proxy**:
+  - `apps/web/src/api/config.ts`: Resolves `VITE_KOST_API_MODE` (`mock` default in local dev/Vitest; `real` required in production builds, blocking accidental mock builds in production).
+  - `apps/web/src/api/http-client.ts` & `apps/web/src/api/real-adapter.ts`: Cookie-based sessions (`credentials: "include"`), automatic `X-CSRF-Token` forwarding, `Idempotency-Key` generation, full workspace hydration (`versions`, server allocation shares, group reconciliations, refinancing warnings, sessions, backups, system status), and command-to-REST persistence.
+  - `apps/web/src/auth/AuthScreens.tsx`: `BackendUnavailableScreen` (no silent fallback to mock data), `SetupScreen` (15-char password-only policy + `SETUP_BOOTSTRAP_TOKEN` support), and `LoginScreen` (username/email + conditional TOTP/recovery code challenge + lockout handling).
+  - `apps/web/vite.config.ts`: Same-origin `/api` proxy → `http://127.0.0.1:${KOST_API_PORT || 3001}` (`xfwd: true`, `changeOrigin: false`) preserving port `5173` and `kost.akio.no` (`KOST_EXTERNAL_DOMAIN` / `__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS`).
+- **Backend runtime & operational hardening**:
+  - `apps/api/src/config/env.ts`: Zero-dependency `.env` auto-loader (skipped in tests), `SETUP_BOOTSTRAP_TOKEN`, and `STATIC_WEB_DIR`.
+  - `apps/api/src/modules/auth/setup.controller.ts`: Timing-safe `X-Setup-Token` enforcement on `POST /api/v1/setup/initialize` when `SETUP_BOOTSTRAP_TOKEN` is configured (`403 SETUP_TOKEN_INVALID`).
+  - `apps/api/src/app.factory.ts`: `Cache-Control: no-store, private, max-age=0` on all `/api/*` routes; optional single-container static SPA serving (`STATIC_WEB_DIR=/app/public`).
+  - `apps/api/src/modules/auth/auth.controller.ts`: Reverse-proxy-aware `Secure` cookies (`TRUST_PROXY=true` + `X-Forwarded-Proto: https`).
+  - `apps/api/Dockerfile`, `deploy/docker-compose.yml`, `deploy/portainer-stack.yml`: Integrated multi-stage production container building both `@kost/web` (`VITE_KOST_API_MODE=real`) and `@kost/api` without Vite dev server.
+- **Developer workflow & secrets**:
+  - `.env.example`, `apps/api/.env.example`, `apps/web/.env.example`: Safe placeholders only. `.gitignore` ignores `.env*`, `*.db*`, `*.enc`, and `apps/api/data/` (verified via `git check-ignore`).
+  - `scripts/kost-local.ps1`: PowerShell workflow (`init-env`, `migrate`, `start-api`, `start-web-real`, `start-mock`, `backup`, `test-all`).
+- **Validation & Gates A–E**:
+  - `pnpm lint`, `pnpm typecheck`, `pnpm api:typecheck`, `pnpm build`, `pnpm api:build`: **PASS**.
+  - **Backend tests**: **13/13 files, 68/68 tests passing** (including `test/three-month-acceptance.spec.ts` covering bootstrap token security, 3-month multi-user synthetic household reconciliation, carry-forward, `PD-01`/`PD-06`/`PD-09`, process restart persistence, and cross-user private salary/audit isolation).
+  - **Frontend & package tests**: **7/7 files, 86/86 tests passing** (including 4 new real-mode integration tests in `apps/web/src/real-integration.test.tsx`; mock mode remains 100% intact).
+  - **Live browser E2E & OS-process restart persistence**: Verified against live Vite real mode (`:5179`) proxying `/api` → NestJS (`127.0.0.1:3002`) + SQLite: `/api/v1/health` & `/api/v1/ready`, bootstrap-token Setup, Login, Admin Settings access, Expense creation (including `422` enforcement on 0 kr income split per `PD-05` and `201` on `Lik fordeling`), Payment registration (`Betalt`), SQLite backup creation (`1076 KB`), Logout, explicit `"Kan ikke koble til serveren"` error when backend stopped (zero mock fallback), and full persistence after killing (`PID 15188`) and restarting (`PID 15332`) the backend OS process.
+  - **Gates**: **A (Foundation): PASS**, **B (Auth & Isolation): PASS**, **C (Financial & Persistence): PASS**, **D (Quality & Compatibility): PASS**, **E (Docker Runtime): BLOCKED** (Docker CLI is not installed on this Windows host; static Dockerfile/Compose/Portainer configs are updated and documented in [Integration & Runtime Guide](docs/backend/integration-and-runtime-guide.md)).
+- **Status**: Changes are committed locally on `v3.0.0` (not pushed). Awaiting explicit project-owner approval to push, test Docker container runtime on Linux AMD64, and perform physical iOS/Android acceptance.
+
 ## Read next
 
+- [Backend integration, runtime & operations guide](docs/backend/integration-and-runtime-guide.md) — dual-mode architecture, PowerShell commands, `kost.akio.no` proxy flow, backup/restore runbook, and Gates A–E
 - [Backend implementation tracker & readiness docs](docs/backend/README.md) — complete WP-00–WP-14 backend implementation status, OpenAPI contract, security threat model, and deferred integration plan
 - [Frontend handoff and acceptance evidence](docs/development/frontend-handoff.md) — exact scope, known gaps and AI instructions
 - [Implementation plan](docs/development/implementation-plan.md)
