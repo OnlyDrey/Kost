@@ -10,13 +10,42 @@ The starting commit was the user's `8083281a6f2cbd88177c9febb51a5ae8649b4c5c`. E
 
 ## Run locally
 
+All unified local lifecycle commands run from the repository root (`C:\Users\arkasa\Git\Kost`):
+
 ```powershell
-pnpm install --frozen-lockfile
-pnpm dev
-pnpm check
+Push-Location app; pnpm install --frozen-lockfile; Pop-Location
+.\scripts\kost-local.ps1 start
+.\scripts\kost-local.ps1 status
+.\scripts\kost-local.ps1 stop
 ```
 
-The demo is served at http://localhost:5173. Settings → Data & system → Reset demo restores fictional fixtures. The local storage is a development convenience and is not a backup or a secure persistence mechanism.
+For isolated mock-mode frontend development:
+
+```powershell
+.\scripts\kost-local.ps1 start-mock
+# or directly inside the application workspace:
+Push-Location app; pnpm dev; pnpm check; Pop-Location
+```
+
+The app is served at `http://localhost:5173`. In mock mode, Settings → Data & system → Reset demo restores fictional fixtures.
+
+## Application workspace relocation & repository cleanup (REPO-001, local on v3.0.0)
+
+Relocated the complete pnpm application workspace into top-level `app/` using Git-aware moves (`git mv`, preserving history) and cleaned up the repository root from **21 tracked entries → 12 tracked entries**:
+
+- **Workspace relocation (`app/`)**: Moved `apps/`, `packages/`, `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `eslint.config.js`, `tsconfig.json`, and `vitest.config.ts` into `app/`. Zero duplicate root `package.json` or lockfile was created.
+- **Documentation & branding**: Moved canonical documentation branding assets (`assets/branding/*`) into `docs/assets/branding/`, moved `HANDOVER.md` into `docs/development/HANDOVER.md`, retained `AGENTS.md` and minimal `CLAUDE.md` (`@AGENTS.md`) at root, added a full categorized documentation index at [docs/README.md](../README.md), and updated all documentation, branding (`app/apps/web/src/branding.test.ts`), and OpenAPI generator (`app/apps/api/src/cli/generate-openapi.ts`) paths (`BROKEN_DOC_LINKS: 0`).
+- **Docker, Portainer & CI**: Updated `app/apps/api/Dockerfile` (`COPY app/...`, preserving container paths `/app`, `/data`, `/backups`, non-root `kost` user, and `/usr/local/bin/kost`), added root `.dockerignore`, updated `deploy/docker-compose.yml` and `deploy/docker-compose.backend.yml`, and updated `.github/workflows/frontend.yml` (`working-directory: app`, `pnpm@11.25.0`, `cache-dependency-path: app/pnpm-lock.yaml`, running full frontend + backend checks). Existing Docker/Portainer volumes require **no database migration**.
+- **Root-level Windows PowerShell 5.1 lifecycle & safe local migration (`scripts/kost-local.ps1`, [local-workspace-migration.md](../deployment/local-workspace-migration.md))**: Preserved all root commands (`start`, `stop`, `restart`, `status`, `logs`, `setup-code`, `init-env`, `migrate`, `backup`, `test-all`, `start-mock`, `start-api`, `start-web-real`) resolving paths relative to `$PSScriptRoot` (verified from outside repo CWD). Added safe `migrate-local` (`-DryRun`, active-process guard, pre-flight conflict detection refusing overwrite, SHA-256 checksum verification before/after, repeatable `[SKIP-IDENTICAL]`, preserves legacy `apps/` files for rollback) plus a legacy-pending guard on `start`/`init-env`/`migrate` so existing local installations never silently create an empty DB. Updated `.gitignore` to ignore both legacy `apps/` and new `app/apps/` env/data/DB paths.
+- **Post-relocation validation**:
+  - `Push-Location app; pnpm install --frozen-lockfile; pnpm api:db:generate; Pop-Location`: **PASS** (`pnpm@11.25.0`, Prisma Client `6.19.3`).
+  - Frontend & shared packages from `app/`: `eslint` (0 errors/warnings), `tsc --noEmit`, `vite v7.3.8 build`, **8/8 test files, 99/99 tests PASS** (including `branding.test.ts` and `ui-refinements.test.tsx`).
+  - Backend from `app/`: `pnpm api:typecheck`, `pnpm api:build`, `pnpm --filter @kost/api openapi:generate` (**131 paths**), **16/16 test files, 76/76 tests PASS** = **24/24 files, 175/175 tests PASS**.
+  - Production audit from `app/`: `pnpm audit --prod` = **2** (exact 2 documented CLI-only Prisma advisories, 0 new).
+  - Synthetic `migrate-local` verification: dry run, SHA-256 copy of `.env`/`.env.local`/`.db`/`-wal`/backup, idempotent repeat (`[SKIP-IDENTICAL]`), conflict refusal (exit 1), and legacy-pending guard on `start` all **PASS**.
+  - Isolated relocated `scripts/kost-local.ps1` lifecycle from outside repo CWD (`3103`/`5275`, isolated `-RuntimeDirPath`): `migrate`, `start`, `status`, direct & proxied `/health` & `/ready` (`200`), PWA manifest & apple-touch-icon (`200`), `setup-code`, `restart`, and clean process-tree `stop` all **PASS**.
+  - Owner's actual local files (`apps/api/.env`, `apps/web/.env.local`, `apps/api/data/kost-integration.db`) were **NOT moved or modified** (SHA-256 unchanged), and the owner's live Kost instance was left undisturbed.
+  - **Honest limitations**: Live Docker Compose / Portainer image build & runtime acceptance remains **BLOCKED** (Docker CLI not installed on this Windows host); physical iOS PWA validation remains **PENDING**. Local commits on `v3.0.0` only — awaiting push approval.
 
 ## Frontend review refinements
 
@@ -104,7 +133,7 @@ Implemented and verified all eight approved UI/UX improvements (`UI-001`–`UI-0
 Completed focused dependency security hardening and Windows lifecycle edge-case validation on top of commits `56210d6` and `e79a522`:
 
 - **Vite security upgrade (`apps/web/package.json`, `pnpm-lock.yaml`)**: Upgraded `vite` from `7.2.2` → **`7.3.8`** (single resolved version across `@kost/web`, `@tailwindcss/vite@4.1.17`, `@vitejs/plugin-react@5.1.1`, and `vitest@3.2.4`). Resolves **all 11 reported Vite advisories** (1 critical `GHSA-p4f5-76q4-ffq7`, 3 high, 6 moderate, 1 low), protecting the externally exposed `kost.akio.no` dev proxy while preserving strict `allowedHosts` (`Host: kost.akio.no` → `200`, `Host: evil.example.com` → `403`), same-origin `/api` proxy, filesystem restrictions, and PWA assets (`/manifest.webmanifest`, `/apple-touch-icon.png`).
-- **Prisma patch upgrade & exposure assessment (`apps/api/package.json`, `docs/backend/dependency-advisory-assessment.md`)**: Upgraded `prisma` and `@prisma/client` from `6.19.1` → **`6.19.3`** (official non-major 6.19.x patch). This updates `@prisma/config@6.19.3` → `effect@3.21.0`, resolving `GHSA-38f7-945m-qr2g` (high). **2 high-severity CLI-only advisories remain** in `pnpm audit --prod` (`effect@3.21.0` `GHSA-7589-6fvf-x4pw`, `deepmerge-ts@7.1.5` `GHSA-ggr8-5vv4-36mx`, both strictly inside build/migration-time `@prisma/config` and unreachable in `dist/main.js` HTTP runtime). Unsupported `pnpm.overrides` and a breaking Prisma 7.x upgrade were intentionally avoided; see [dependency-advisory-assessment.md](docs/backend/dependency-advisory-assessment.md).
+- **Prisma patch upgrade & exposure assessment (`apps/api/package.json`, `docs/backend/dependency-advisory-assessment.md`)**: Upgraded `prisma` and `@prisma/client` from `6.19.1` → **`6.19.3`** (official non-major 6.19.x patch). This updates `@prisma/config@6.19.3` → `effect@3.21.0`, resolving `GHSA-38f7-945m-qr2g` (high). **2 high-severity CLI-only advisories remain** in `pnpm audit --prod` (`effect@3.21.0` `GHSA-7589-6fvf-x4pw`, `deepmerge-ts@7.1.5` `GHSA-ggr8-5vv4-36mx`, both strictly inside build/migration-time `@prisma/config` and unreachable in `dist/main.js` HTTP runtime). Unsupported `pnpm.overrides` and a breaking Prisma 7.x upgrade were intentionally avoided; see [dependency-advisory-assessment.md](../backend/dependency-advisory-assessment.md).
 - **Production audit delta (`pnpm audit --prod`)**: Reduced from **14 advisories (1 critical, 6 high, 6 moderate, 1 low)** → **2 advisories (0 critical, 2 high CLI-only, 0 moderate, 0 low)**.
 - **Windows PowerShell 5.1 lifecycle edge-case verification (`scripts/kost-local.ps1`)**: Added explicit corrupted `state.json` detection and safe PID coercion; verified missing state, corrupted JSON state, stale PIDs, reused PIDs (mismatched `startTimeTicks` left untouched), inaccessible non-node system PID (`PID 4` classified `PidReused`), unrelated listeners on ports `3001` & `5173` (start aborts exit `1`, unrelated processes left alive), full managed process-tree termination on `restart` & `stop`, and immediate Prisma DLL unlock (`prisma generate` succeeds right after `stop`). Live automated spawning of an elevated `node` process (`AccessDenied` branch) cannot be performed from a non-elevated shell and is verified by code review + the prior real elevated `PID 12988` incident.
 - **Full regression gate**: `pnpm lint`, `pnpm typecheck`, `pnpm api:typecheck`, `pnpm build` (Vite `7.3.8`), `pnpm api:build` (Prisma `6.19.3`), **15/15 backend test files (74/74 tests)**, **7/7 frontend/package test files (91/91 tests)**, and isolated Windows PS 5.1 activation/onboarding/login/logout/proxy/host/PWA checks all **PASS**.
@@ -163,18 +192,19 @@ Kost v3.0.0 now integrates the frontend (`apps/web`) with the real NestJS + Pris
   - **Backend tests**: **14/14 files, 70/70 tests passing** (including `test/bootstrap-runtime.spec.ts` exercising real `tsc`-compiled `dist/main.js` with a UTF-8 BOM `.env` file, plus `test/three-month-acceptance.spec.ts`).
   - **Frontend & package tests**: **7/7 files, 86/86 tests passing** (including 4 real-mode integration tests in `apps/web/src/real-integration.test.tsx`; mock mode remains 100% intact).
   - **Live Windows PowerShell 5.1 runtime verification**: Verified `start-api` on `127.0.0.1:3001` with `http://127.0.0.1:3001/api/v1/health`, `http://127.0.0.1:3001/api/v1/ready`, `http://localhost:5173/api/v1/health`, and `http://localhost:5173/api/v1/ready` all returning **HTTP 200 OK**, plus full unified lifecycle (`start`, `status`, `403 SETUP_TOKEN_INVALID`, duplicate-start prevention, `logs`, `restart`, `stop`, port-conflict protection preserving unrelated processes, and SHA-256 verification that existing `.env` secrets and `kost-integration.db` remained unchanged).
-  - **Gates**: **A (Foundation): PASS**, **B (Auth & Isolation): PASS**, **C (Financial & Persistence): PASS**, **D (Quality & Compatibility): PASS**, **E (Docker Runtime): BLOCKED** (Docker CLI is not installed on this Windows host; static Dockerfile/Compose/Portainer configs are updated and documented in [Integration & Runtime Guide](docs/backend/integration-and-runtime-guide.md)).
+  - **Gates**: **A (Foundation): PASS**, **B (Auth & Isolation): PASS**, **C (Financial & Persistence): PASS**, **D (Quality & Compatibility): PASS**, **E (Docker Runtime): BLOCKED** (Docker CLI is not installed on this Windows host; static Dockerfile/Compose/Portainer configs are updated and documented in [Integration & Runtime Guide](../backend/integration-and-runtime-guide.md)).
 - **Status**: Changes are committed locally on `v3.0.0` (not pushed). Awaiting explicit project-owner approval to push, test Docker container runtime on Linux AMD64, and perform physical iOS/Android acceptance.
 
 ## Read next
 
-- [Backend integration, runtime & operations guide](docs/backend/integration-and-runtime-guide.md) — dual-mode architecture, PowerShell commands, `kost.akio.no` proxy flow, backup/restore runbook, and Gates A–E
-- [Backend implementation tracker & readiness docs](docs/backend/README.md) — complete WP-00–WP-14 backend implementation status, OpenAPI contract, security threat model, and deferred integration plan
-- [Frontend handoff and acceptance evidence](docs/development/frontend-handoff.md) — exact scope, known gaps and AI instructions
-- [Implementation plan](docs/development/implementation-plan.md)
-- [Business rules](docs/requirements/business-rules.md)
-- [Decision register](docs/requirements/decision-register.md)
-- [AGENTS.md](AGENTS.md)
+- [Local workspace migration guide (`REPO-001`)](../deployment/local-workspace-migration.md) — safe local `.env` and SQLite migration into `app/`
+- [Backend integration, runtime & operations guide](../backend/integration-and-runtime-guide.md) — dual-mode architecture, PowerShell commands, `kost.akio.no` proxy flow, backup/restore runbook, and Gates A–E
+- [Backend implementation tracker & readiness docs](../backend/README.md) — complete WP-00–WP-14 backend implementation status, OpenAPI contract, security threat model, and deferred integration plan
+- [Frontend handoff and acceptance evidence](frontend-handoff.md) — exact scope, known gaps and AI instructions
+- [Implementation plan](implementation-plan.md)
+- [Business rules](../requirements/business-rules.md)
+- [Decision register](../requirements/decision-register.md)
+- [AGENTS.md](../../AGENTS.md)
 
 ## Production backend implementation, QA hardening & approved product decisions (isolated alongside mock frontend)
 
@@ -184,7 +214,7 @@ A complete, independently verified and hardened production backend (`apps/api`, 
 - **Scope delivered & verified**: NestJS modular monolith, **53-model** Prisma SQLite schema with **2 additive migrations** (`20261221120000_init`, `20261221150000_pd_owner_decisions`) and PostgreSQL portability, **129 REST paths** (`docs/backend/openapi.json`), setup wizard, local auth (`scrypt`), server sessions + CSRF, TOTP + single-use recovery codes, conditional 15/8 password policy + global configurable lockout (`PD-14`), deny-by-default RBAC with explicit `DENY` precedence, owner-controlled read-only private sharing, scoped time-limited temp admin access (`READ` default, non-self `WRITE` approval), former-member historical read isolation (`PD-07`), strict pre-pagination private audit filtering (`PD-12`), pure `BigInt` + `decimal.js` financial engines, opt-in atomic linked payment+contribution (`PD-01`), group-first reconciliation + non-mutating settlement suggestions (`PD-02`), explicit partial loan principal + overpayment separation (`PD-03`), expired employment validation (`PD-04`), strict allocation validation & rounding (`PD-05`), active-period reconciled closed-period corrections (`PD-06`), explicit auto-pay payer enforcement (`PD-08`), transactional open-period salary recalculation including paid bills (`PD-09`), atomic opt-in refinancing closure + double-count warnings (`PD-10`), raw overpayment unmatched funding (`PD-11`), independent subscription renewal & cancellation deadline alerts (`PD-13`), encrypted WAL-safe backups, operator CLI tools, and isolated Docker/Portainer configs (`apps/api/Dockerfile`, `deploy/`).
 - **QA & verification results**: **15 defects (`DEF-001`..`DEF-015`)** identified and resolved; **12 test files / 67 backend tests passing (0 failed, 0 skipped)**; V8 coverage **85.26% overall Stmts**, **90.70% `src/domain` Branch**, **92.74% `src/modules/authorization` Branch**; 36-month multi-year performance benchmark passed with **0 errors** under 30 mixed concurrent WAL requests (`p50 = 26ms` dashboard); 3 remaining high advisories (`effect` x2, `deepmerge-ts` x1) verified build/migration-time only inside `prisma@6.19.1` (unreachable in production HTTP runtime).
 - **Commands**: `pnpm lint`, `pnpm api:typecheck`, `pnpm api:build`, `pnpm api:test`, `pnpm --filter @kost/api test:coverage`, `pnpm api:db:migrate`, `pnpm api:db:seed`, `pnpm api:dev`, `pnpm --filter @kost/api openapi:generate`.
-- **Key QA reports**: [Consolidated verification report](docs/backend/verification-report.md), [Defect register](docs/backend/defect-register.md), [Approved product decisions](docs/backend/owner-decisions-br-open.md), [API verification matrix](docs/backend/api-verification-matrix.md), [Dependency advisory assessment](docs/backend/dependency-advisory-assessment.md), [Docker validation procedure](docs/backend/docker-validation-procedure.md), [Integration readiness](docs/backend/integration-readiness.md).
+- **Key QA reports**: [Consolidated verification report](../backend/verification-report.md), [Defect register](../backend/defect-register.md), [Approved product decisions](../backend/owner-decisions-br-open.md), [API verification matrix](../backend/api-verification-matrix.md), [Dependency advisory assessment](../backend/dependency-advisory-assessment.md), [Docker validation procedure](../backend/docker-validation-procedure.md), [Integration readiness](../backend/integration-readiness.md).
 - **Status distinction**: **Backend implementation complete, QA-hardened, rebased onto `8508cec`, and backend integration ready.** Frontend integration/cutover has NOT been performed (mock transport remains the active default), live Docker container build/runtime smoke awaits a Linux AMD64 host with Docker CLI installed (`docker-validation-procedure.md`), and real browser/iOS mobile acceptance (`BR-OPEN-08`) remains open.
 
 Do not import the source Excel or previous codebases. Track remaining frontend acceptance gaps and obtain product-owner approval before switching the frontend from the mock transport to the real API.

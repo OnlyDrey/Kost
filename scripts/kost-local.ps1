@@ -37,6 +37,7 @@ param(
     "logs",
     "init-env",
     "migrate",
+    "migrate-local",
     "start-mock",
     "start-api",
     "start-web-real",
@@ -54,24 +55,45 @@ param(
   [string]$Service = "all",
 
   [int]$Tail = 60,
-  [switch]$Follow
+  [switch]$Follow,
+  [switch]$DryRun,
+  [string]$SourceRoot = "",
+  [string]$TargetAppRoot = "",
+  [string]$RuntimeDirPath = ""
 )
 
 $ErrorActionPreference = "Stop"
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
-Set-Location $RepoRoot
-
-$ApiDir = Join-Path $RepoRoot "apps\api"
-$WebDir = Join-Path $RepoRoot "apps\web"
+$AppRoot = Join-Path $RepoRoot "app"
+$ApiDir = Join-Path $AppRoot "apps\api"
+$WebDir = Join-Path $AppRoot "apps\web"
+$DataDir = Join-Path $ApiDir "data"
 $ApiEnvPath = Join-Path $ApiDir ".env"
 $WebEnvPath = Join-Path $WebDir ".env.local"
-$RuntimeDir = Join-Path $RepoRoot ".kost-runtime"
+$LegacyApiEnvPath = Join-Path $RepoRoot "apps\api\.env"
+$LegacyWebEnvPath = Join-Path $RepoRoot "apps\web\.env.local"
+$LegacyDataDir = Join-Path $RepoRoot "apps\api\data"
+$RuntimeDir = if ($RuntimeDirPath) { $RuntimeDirPath } else { Join-Path $RepoRoot ".kost-runtime" }
 $StateFile = Join-Path $RuntimeDir "state.json"
 $BackendOutLog = Join-Path $RuntimeDir "backend.stdout.log"
 $BackendErrLog = Join-Path $RuntimeDir "backend.stderr.log"
 $FrontendOutLog = Join-Path $RuntimeDir "frontend.stdout.log"
 $FrontendErrLog = Join-Path $RuntimeDir "frontend.stderr.log"
 $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+
+function Invoke-PnpmInApp {
+  param([string[]]$Arguments)
+  Push-Location $AppRoot
+  try {
+    & pnpm @Arguments
+  } finally {
+    Pop-Location
+  }
+}
+
+function Test-LegacyLocalInstallPending {
+  return ((-not (Test-Path $ApiEnvPath)) -and (Test-Path $LegacyApiEnvPath))
+}
 
 function Write-Utf8NoBom([string]$Path, [string]$Content) {
   $parent = Split-Path -Parent $Path
@@ -383,12 +405,12 @@ function Show-RecentLog([string]$Path, [string]$Heading, [int]$Lines = 25) {
 function Resolve-ViteBin {
   $candidates = @(
     (Join-Path $WebDir "node_modules\vite\bin\vite.js"),
-    (Join-Path $RepoRoot "node_modules\vite\bin\vite.js")
+    (Join-Path $AppRoot "node_modules\vite\bin\vite.js")
   )
   foreach ($c in $candidates) {
     if (Test-Path $c) { return (Resolve-Path $c).Path }
   }
-  throw "Could not locate Vite binary. Run 'pnpm install --frozen-lockfile' first."
+  throw "Could not locate Vite binary. Run 'Push-Location app; pnpm install --frozen-lockfile; Pop-Location' first."
 }
 
 function Resolve-SqliteDbPath([string]$DbUrl) {
@@ -450,10 +472,16 @@ function Invoke-StartManaged {
     exit 1
   }
   if (-not (Test-Path (Join-Path $ApiDir "node_modules")) -or -not (Test-Path (Join-Path $WebDir "node_modules"))) {
-    Write-Error "Workspace dependencies are missing. Run 'pnpm install --frozen-lockfile' first."
+    Write-Error "Workspace dependencies are missing in $AppRoot. Run 'Push-Location app; pnpm install --frozen-lockfile; Pop-Location' first."
     exit 1
   }
-  if (-not (Test-Path $ApiEnvPath)) {
+  if ((Test-LegacyLocalInstallPending) -and -not $DatabaseUrl) {
+    Write-Host "Legacy local configuration detected at '$LegacyApiEnvPath', while '$ApiEnvPath' does not exist yet." -ForegroundColor Yellow
+    Write-Host "Refusing to start or create an empty database. Migrate your existing local env and database first:" -ForegroundColor Yellow
+    Write-Host "  .\scripts\kost-local.ps1 migrate-local" -ForegroundColor Cyan
+    exit 1
+  }
+  if (-not (Test-Path $ApiEnvPath) -and -not $DatabaseUrl) {
     Write-Error "Missing $ApiEnvPath. Run '.\scripts\kost-local.ps1 init-env' and '.\scripts\kost-local.ps1 migrate' first."
     exit 1
   }
@@ -503,7 +531,7 @@ function Invoke-StartManaged {
 
   # 4. Build backend with full tsc emitDecoratorMetadata
   Write-Host "Building @kost/api..." -ForegroundColor Cyan
-  pnpm --filter @kost/api build
+  Invoke-PnpmInApp @("--filter", "@kost/api", "build")
   if ($LASTEXITCODE -ne 0) {
     Write-Host "Backend build failed. Startup aborted." -ForegroundColor Red
     exit $LASTEXITCODE
@@ -762,9 +790,159 @@ function Invoke-Logs {
   }
 }
 
+function Copy-FileVerified([string]$Src, [string]$Dst, [switch]$WhatIfMode) {
+  if (-not (Test-Path $Src)) { return "missing" }
+  $srcHash = (Get-FileHash -Path $Src -Algorithm SHA256).Hash
+  if (Test-Path $Dst) {
+    $dstHash = (Get-FileHash -Path $Dst -Algorithm SHA256).Hash
+    if ($srcHash -eq $dstHash) {
+      Write-Host "  [SKIP-IDENTICAL] $Dst (SHA-256 verified)" -ForegroundColor DarkGray
+      return "identical"
+    }
+    Write-Host "  [CONFLICT] Destination already exists with different content:" -ForegroundColor Red
+    Write-Host "    Source: $Src ($srcHash)" -ForegroundColor Red
+    Write-Host "    Dest  : $Dst ($dstHash)" -ForegroundColor Red
+    return "conflict"
+  }
+  if ($WhatIfMode) {
+    Write-Host "  [DRY-RUN COPY] $Src -> $Dst ($srcHash)" -ForegroundColor Cyan
+    return "planned"
+  }
+  $parent = Split-Path -Parent $Dst
+  if ($parent -and -not (Test-Path $parent)) {
+    New-Item -ItemType Directory -Path $parent -Force | Out-Null
+  }
+  Copy-Item -Path $Src -Destination $Dst -Force
+  $verifyHash = (Get-FileHash -Path $Dst -Algorithm SHA256).Hash
+  if ($verifyHash -ne $srcHash) {
+    throw "Integrity verification failed after copying '$Src' to '$Dst'!"
+  }
+  Write-Host "  [MIGRATED] $Src -> $Dst (SHA-256 OK)" -ForegroundColor Green
+  return "copied"
+}
+
+function Invoke-MigrateLocal {
+  $srcRoot = if ($SourceRoot) { (Resolve-Path $SourceRoot).Path } else { $RepoRoot }
+  $dstAppRoot = if ($TargetAppRoot) { [System.IO.Path]::GetFullPath($TargetAppRoot) } else { $AppRoot }
+  $isRealRepo = ($srcRoot -eq $RepoRoot -and $dstAppRoot -eq $AppRoot)
+
+  # 1. Require managed processes to be stopped before migrating live repo state
+  if ($isRealRepo) {
+    $existingState = Read-RuntimeState
+    if ($null -ne $existingState) {
+      if ((Test-TrackedProcessRunning $existingState.backend) -or (Test-TrackedProcessRunning $existingState.frontend)) {
+        Write-Host "Kost appears to be running. Stop managed services first: .\scripts\kost-local.ps1 stop" -ForegroundColor Red
+        exit 1
+      }
+    }
+    $p3001 = Get-ListeningPortOwner -Port $ApiPort
+    $p5173 = Get-ListeningPortOwner -Port $WebPort
+    if ($null -ne $p3001 -or $null -ne $p5173) {
+      Write-Host "Detected active listener(s) on port $ApiPort (PID $p3001) or $WebPort (PID $p5173). Stop Kost before migrating local files." -ForegroundColor Red
+      exit 1
+    }
+  }
+
+  $srcApiDir = Join-Path $srcRoot "apps\api"
+  $srcWebDir = Join-Path $srcRoot "apps\web"
+  $dstApiDir = Join-Path $dstAppRoot "apps\api"
+  $dstWebDir = Join-Path $dstAppRoot "apps\web"
+
+  $srcApiEnv = Join-Path $srcApiDir ".env"
+  $dstApiEnv = Join-Path $dstApiDir ".env"
+  $srcWebEnv = Join-Path $srcWebDir ".env.local"
+  $dstWebEnv = Join-Path $dstWebDir ".env.local"
+
+  # Build deterministic list of source -> destination files to migrate (preserving legacy originals for rollback)
+  $plan = New-Object System.Collections.ArrayList
+  if (Test-Path $srcApiEnv) { [void]$plan.Add(@{ Src = $srcApiEnv; Dst = $dstApiEnv }) }
+  if (Test-Path $srcWebEnv) { [void]$plan.Add(@{ Src = $srcWebEnv; Dst = $dstWebEnv }) }
+
+  # Resolve configured SQLite database path from legacy apps/api/.env (and include WAL/SHM/journal companions)
+  $envMap = Read-DotEnvMap $srcApiEnv
+  $dbUrl = if ($envMap.ContainsKey("DATABASE_URL")) { $envMap["DATABASE_URL"] } else { "" }
+  if ($dbUrl -and $dbUrl.StartsWith("file:")) {
+    $rel = $dbUrl.Substring(5)
+    $qIdx = $rel.IndexOf("?")
+    if ($qIdx -ge 0) { $rel = $rel.Substring(0, $qIdx) }
+    if ([System.IO.Path]::IsPathRooted($rel)) {
+      Write-Host "Configured DATABASE_URL uses an absolute path ('$rel'); keeping external database path untouched." -ForegroundColor Cyan
+    } else {
+      $srcDbFull = [System.IO.Path]::GetFullPath((Join-Path (Join-Path $srcApiDir "prisma") $rel))
+      $dstDbFull = [System.IO.Path]::GetFullPath((Join-Path (Join-Path $dstApiDir "prisma") $rel))
+      foreach ($suffix in @("", "-wal", "-shm", "-journal")) {
+        $s = "$srcDbFull$suffix"
+        $d = "$dstDbFull$suffix"
+        if (Test-Path $s) {
+          [void]$plan.Add(@{ Src = $s; Dst = $d })
+        }
+      }
+    }
+  }
+
+  # Also include any additional files under legacy apps/api/data (backups, uploads, secondary DBs)
+  $srcDataDir = Join-Path $srcApiDir "data"
+  $dstDataDir = Join-Path $dstApiDir "data"
+  if (Test-Path $srcDataDir) {
+    $alreadyPlanned = @{}
+    foreach ($item in $plan) { $alreadyPlanned[$item.Src.ToLowerInvariant()] = $true }
+    Get-ChildItem -Path $srcDataDir -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object {
+      $key = $_.FullName.ToLowerInvariant()
+      if (-not $alreadyPlanned.ContainsKey($key)) {
+        $relPath = $_.FullName.Substring($srcDataDir.Length).TrimStart("\")
+        [void]$plan.Add(@{ Src = $_.FullName; Dst = (Join-Path $dstDataDir $relPath) })
+      }
+    }
+  }
+
+  if ($plan.Count -eq 0) {
+    Write-Host "No legacy local env or database files found under '$srcRoot\apps'." -ForegroundColor Yellow
+    return
+  }
+
+  Write-Host "Checking $($plan.Count) local file(s) for migration ($srcRoot -> $dstAppRoot)..." -ForegroundColor Cyan
+
+  # Pre-flight conflict scan before copying anything (never leave partial conflicts)
+  $conflicts = 0
+  foreach ($item in $plan) {
+    if (Test-Path $item.Dst) {
+      $sh = (Get-FileHash -Path $item.Src -Algorithm SHA256).Hash
+      $dh = (Get-FileHash -Path $item.Dst -Algorithm SHA256).Hash
+      if ($sh -ne $dh) {
+        Write-Host "  [CONFLICT] $($item.Dst) already exists with different content (source SHA=$sh, dest SHA=$dh)." -ForegroundColor Red
+        $conflicts += 1
+      }
+    }
+  }
+  if ($conflicts -gt 0) {
+    Write-Host "Migration aborted: $conflicts conflicting destination file(s) detected. Resolve manually without overwriting data." -ForegroundColor Red
+    exit 1
+  }
+
+  $copied = 0
+  $identical = 0
+  foreach ($item in $plan) {
+    $res = Copy-FileVerified -Src $item.Src -Dst $item.Dst -WhatIfMode:$DryRun
+    if ($res -eq "copied" -or $res -eq "planned") { $copied += 1 }
+    elseif ($res -eq "identical") { $identical += 1 }
+    elseif ($res -eq "conflict") { exit 1 }
+  }
+
+  if ($DryRun) {
+    Write-Host "Dry-run complete: $copied file(s) would be copied, $identical already identical. No files were modified." -ForegroundColor Cyan
+  } else {
+    Write-Host "Local workspace migration complete: $copied file(s) copied & SHA-256 verified, $identical already identical." -ForegroundColor Green
+    Write-Host "Original files under '$srcRoot\apps' were preserved intact for safe rollback." -ForegroundColor Cyan
+  }
+}
+
 switch ($Action) {
   "start" {
     Invoke-StartManaged
+  }
+
+  "migrate-local" {
+    Invoke-MigrateLocal
   }
 
   "setup-code" {
@@ -775,7 +953,7 @@ switch ($Action) {
     $cliJs = Join-Path $ApiDir "dist\cli\kost.js"
     if (-not (Test-Path $cliJs)) {
       Write-Host "Building @kost/api CLI..." -ForegroundColor Cyan
-      pnpm --filter @kost/api build
+      Invoke-PnpmInApp @("--filter", "@kost/api", "build")
       if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
     $savedDb = $env:DATABASE_URL
@@ -815,6 +993,11 @@ switch ($Action) {
   }
 
   "init-env" {
+    if (Test-LegacyLocalInstallPending) {
+      Write-Host "Legacy local environment detected at '$LegacyApiEnvPath'." -ForegroundColor Yellow
+      Write-Host "Refusing to generate new secrets. Run '.\scripts\kost-local.ps1 migrate-local' to preserve your existing secrets and database." -ForegroundColor Yellow
+      exit 1
+    }
     if (Test-Path $ApiEnvPath) {
       Write-Host "Keeping existing $ApiEnvPath (never overwritten automatically)." -ForegroundColor Yellow
     } else {
@@ -855,10 +1038,15 @@ VITE_KOST_API_BASE_URL=/api/v1
   }
 
   "migrate" {
+    if ((Test-LegacyLocalInstallPending) -and -not $DatabaseUrl) {
+      Write-Host "Legacy local environment detected at '$LegacyApiEnvPath'." -ForegroundColor Yellow
+      Write-Host "Refusing to create a new empty database under '$ApiDir'. Run '.\scripts\kost-local.ps1 migrate-local' first." -ForegroundColor Yellow
+      exit 1
+    }
     if ($DatabaseUrl) { $env:DATABASE_URL = $DatabaseUrl }
-    pnpm --filter @kost/api db:generate
+    Invoke-PnpmInApp @("--filter", "@kost/api", "db:generate")
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    pnpm --filter @kost/api db:migrate
+    Invoke-PnpmInApp @("--filter", "@kost/api", "db:migrate")
     exit $LASTEXITCODE
   }
 
@@ -867,14 +1055,16 @@ VITE_KOST_API_BASE_URL=/api/v1
     $env:KOST_EXTERNAL_DOMAIN = $ExternalDomain
     $env:VITE_KOST_API_MODE = "mock"
     Write-Host "Starting Kost frontend in MOCK mode on port $WebPort (allowed host: $ExternalDomain)..." -ForegroundColor Cyan
-    pnpm --filter @kost/web dev
+    Invoke-PnpmInApp @("--filter", "@kost/web", "dev")
+    exit $LASTEXITCODE
   }
 
   "start-api" {
     if ($DatabaseUrl) { $env:DATABASE_URL = $DatabaseUrl }
     $env:PORT = "$ApiPort"
     Write-Host "Starting Kost NestJS backend in foreground watch mode on 127.0.0.1:$ApiPort..." -ForegroundColor Cyan
-    pnpm --filter @kost/api dev
+    Invoke-PnpmInApp @("--filter", "@kost/api", "dev")
+    exit $LASTEXITCODE
   }
 
   "start-web-real" {
@@ -884,31 +1074,32 @@ VITE_KOST_API_BASE_URL=/api/v1
     $env:VITE_KOST_API_MODE = "real"
     $env:VITE_KOST_API_BASE_URL = "/api/v1"
     Write-Host "Starting Kost frontend in REAL mode on port $WebPort -> /api proxy 127.0.0.1:$ApiPort (allowed host: $ExternalDomain)..." -ForegroundColor Cyan
-    pnpm --filter @kost/web dev
+    Invoke-PnpmInApp @("--filter", "@kost/web", "dev")
+    exit $LASTEXITCODE
   }
 
   "backup" {
     if ($DatabaseUrl) { $env:DATABASE_URL = $DatabaseUrl }
-    pnpm --filter @kost/api cli:backup
+    Invoke-PnpmInApp @("--filter", "@kost/api", "cli:backup")
     exit $LASTEXITCODE
   }
 
   "test-all" {
-    pnpm lint
+    Invoke-PnpmInApp @("lint")
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    pnpm typecheck
+    Invoke-PnpmInApp @("typecheck")
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    pnpm api:typecheck
+    Invoke-PnpmInApp @("api:typecheck")
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    pnpm build
+    Invoke-PnpmInApp @("build")
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    pnpm api:build
+    Invoke-PnpmInApp @("api:build")
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    pnpm exec vitest run packages/domain packages/mock-api apps/web/src/branding.test.ts apps/web/src/mobile-ux.test.tsx apps/web/src/real-integration.test.tsx apps/web/src/app.test.tsx --testTimeout=15000
+    Invoke-PnpmInApp @("exec", "vitest", "run", "packages/domain", "packages/mock-api", "apps/web/src/branding.test.ts", "apps/web/src/mobile-ux.test.tsx", "apps/web/src/real-integration.test.tsx", "apps/web/src/ui-refinements.test.tsx", "apps/web/src/app.test.tsx", "--testTimeout=15000")
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    pnpm exec vitest run apps/web/src/workflows.test.tsx --testTimeout=15000
+    Invoke-PnpmInApp @("exec", "vitest", "run", "apps/web/src/workflows.test.tsx", "--testTimeout=15000")
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    pnpm api:test
+    Invoke-PnpmInApp @("api:test")
     exit $LASTEXITCODE
   }
 }

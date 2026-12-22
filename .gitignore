@@ -17,6 +17,11 @@ test-results/
 *.enc
 data/
 apps/api/data/
+app/apps/api/data/
+apps/api/.env
+app/apps/api/.env
+apps/web/.env.local
+app/apps/web/.env.local
 backups/
 uploads/
 .kost-runtime/

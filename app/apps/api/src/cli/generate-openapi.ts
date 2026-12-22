@@ -27,7 +27,7 @@ async function main(): Promise<void> {
     .build();
 
   const document = SwaggerModule.createDocument(app, config);
-  const outPath = resolve(__dirname, "../../../../docs/backend/openapi.json");
+  const outPath = resolve(__dirname, "../../../../../docs/backend/openapi.json");
   writeFileSync(outPath, `${JSON.stringify(document, null, 2)}\n`, "utf8");
   const pathCount = Object.keys(document.paths).length;
   process.stdout.write(`Generated OpenAPI spec at ${outPath} (${pathCount} paths)\n`);

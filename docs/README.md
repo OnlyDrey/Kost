@@ -1,18 +1,20 @@
-# Kost documentation
+# Kost Documentation Index
 
-## Quick start
+Welcome to the Kost v3.0.0 documentation. Before contributing, read [README.md](../README.md), [AGENTS.md](../AGENTS.md), and [HANDOVER.md](development/HANDOVER.md).
 
-The v3 branch contains an interactive fictional frontend demo. See [root README](../README.md#run-the-frontend-demo) for the install/run commands and [WP-06 handoff](development/frontend-handoff.md) for status, checks and gaps. Do not install earlier releases expecting v3. Before contributing, read [AGENTS.md](../AGENTS.md) and [HANDOVER.md](../HANDOVER.md).
+## Quick links
 
-## Guides
+- **Application workspace**: [`app/`](../app/) (`app/apps/api`, `app/apps/web`, `app/packages/*`)
+- **Local Windows lifecycle**: [`scripts/kost-local.ps1`](../scripts/kost-local.ps1) (run from repository root)
+- **Production deployment manifests**: [`deploy/`](../deploy/)
 
-| Area | Documents |
+## Documentation by category
+
+| Category | Documents |
 | --- | --- |
-| Product | [Specification](product/product-specification.md) |
-| Features | [Functional requirements](requirements/functional-requirements.md), [business rules](requirements/business-rules.md), [decisions](requirements/decision-register.md) |
-| Architecture | [Overview](architecture/overview.md), [logical data model](architecture/data-model.md), [ADR](architecture/decisions/0001-foundation.md) |
-| API | [Contract plan](api/api-specification.md) |
-| Design | [Branding](design/branding.md), [system](design/design-system.md), [navigation](design/navigation.md) |
-| Development | [Guide](development/development-guide.md), [work packages](development/implementation-plan.md), [non-functional requirements](requirements/non-functional-requirements.md) |
-| Quality | [Test strategy](testing/test-strategy.md), [acceptance criteria](testing/acceptance-criteria.md) |
-| Deployment | [Docker](deployment/docker.md), [backup/restore](deployment/backup-and-restore.md) |
+| **Product & Requirements** | [Product specification](product/product-specification.md), [Functional requirements](requirements/functional-requirements.md), [Business rules](requirements/business-rules.md), [Non-functional requirements](requirements/non-functional-requirements.md), [Decision register](requirements/decision-register.md) |
+| **Architecture & API** | [Architecture overview](architecture/overview.md), [Logical data model](architecture/data-model.md), [ADR-0001 Foundation](architecture/decisions/0001-foundation.md), [ADR-0002 Backend isolation](architecture/decisions/0002-backend-isolation-and-persistence.md), [API contract plan](api/api-specification.md), [Generated OpenAPI spec](backend/openapi.json) |
+| **Design & Branding** | [Branding](design/branding.md), [Design system](design/design-system.md), [Navigation](design/navigation.md), [Canonical branding assets](assets/branding/) |
+| **Deployment & Operations** | [Docker & Portainer guide](deployment/docker.md), [Local workspace migration](deployment/local-workspace-migration.md), [Backup & restore](deployment/backup-and-restore.md), [Backend integration & runtime guide](backend/integration-and-runtime-guide.md), [Docker validation procedure](backend/docker-validation-procedure.md), [Operations & deployment](backend/operations-and-deployment.md) |
+| **Backend Verification & Security** | [Backend tracker](backend/README.md), [Verification report](backend/verification-report.md), [Security & threat model](backend/security-and-threat-model.md), [Dependency advisory assessment](backend/dependency-advisory-assessment.md), [Approved owner decisions](backend/owner-decisions-br-open.md), [Financial calculations](backend/financial-calculations.md), [Requirements traceability](backend/requirements-traceability.md), [API verification matrix](backend/api-verification-matrix.md), [Defect register](backend/defect-register.md) |
+| **Development & Testing** | [Development handover](development/HANDOVER.md), [Development guide](development/development-guide.md), [Implementation plan](development/implementation-plan.md), [Frontend handoff](development/frontend-handoff.md), [Test strategy](testing/test-strategy.md), [Acceptance criteria](testing/acceptance-criteria.md) |

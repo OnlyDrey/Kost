@@ -1,20 +1,41 @@
-name: Frontend checks
+name: Application checks
 on:
   push:
     branches: [v3.0.0]
+    paths:
+      - "app/**"
+      - "docs/assets/branding/**"
+      - ".github/workflows/frontend.yml"
   pull_request:
     branches: [v3.0.0]
+    paths:
+      - "app/**"
+      - "docs/assets/branding/**"
+      - ".github/workflows/frontend.yml"
 permissions:
   contents: read
+defaults:
+  run:
+    working-directory: app
 jobs:
   checks:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
+        with:
+          version: "11.25.0"
       - uses: actions/setup-node@v4
         with:
-          node-version: '24'
+          node-version: "24"
           cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
-      - run: pnpm check
+      - run: pnpm api:db:generate
+      - run: pnpm typecheck
+      - run: pnpm api:typecheck
+      - run: pnpm lint
+      - run: pnpm test
+      - run: pnpm api:test
+      - run: pnpm build
+      - run: pnpm api:build

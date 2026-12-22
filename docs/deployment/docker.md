@@ -4,7 +4,7 @@
 
 ## Architecture
 
-[`apps/api/Dockerfile`](../../apps/api/Dockerfile) builds a single non-root (`uid=1001`, `gid=1001`, `cap_drop: [ALL]`, `no-new-privileges:true`) production image containing:
+[`app/apps/api/Dockerfile`](../../app/apps/api/Dockerfile) builds a single non-root (`uid=1001`, `gid=1001`, `cap_drop: [ALL]`, `no-new-privileges:true`) production image containing:
 
 - Static production `@kost/web` PWA built with `VITE_KOST_API_MODE=real` and `VITE_KOST_API_BASE_URL=/api/v1` (served by NestJS via `STATIC_WEB_DIR=/app/public` — no Vite dev server in production).
 - Compiled NestJS `@kost/api` backend (`tsc -p tsconfig.build.json`) and Prisma SQLite runtime with automatic `prisma migrate deploy` on startup.

@@ -1,6 +1,6 @@
 <!-- LOGO -->
 <h1 align="center">
-  <img src="assets/branding/app.png" alt="Kost app icon" width="200">
+  <img src="docs/assets/branding/app.png" alt="Kost app icon" width="200">
   <br>Kost
 </h1>
 <p align="center">
@@ -9,9 +9,9 @@
   <br>
   <a href="docs/README.md">Documentation</a>
   ·
-  <a href="docs/README.md#quick-start">Quick Start</a>
+  <a href="#quick-start">Quick Start</a>
   ·
-  <a href="docs/deployment/docker.md">Build &amp; Deployment</a>
+  <a href="docs/deployment/docker.md">Docker &amp; Portainer</a>
   ·
   <a href="docs/requirements/functional-requirements.md">Features</a>
   ·
@@ -24,24 +24,20 @@
 
 ## Overview
 
-Kost is a self-hosted household finance planning and administration application. It replaces a spreadsheet-based workflow for salary, shared expense allocation, payments, contributions, settlements and debt. It is not a receipt tracker, bank account ledger, bank integration or investment application.
+Kost is a self-hosted household finance planning and administration application. It replaces spreadsheet-based workflows for salary, shared expense allocation, payments, contributions, settlements and debt. It is not a receipt tracker, bank account ledger, bank integration or investment application.
 
-**Development target:** 3.0.0 (initial development version: 3.0.0-alpha.1). The `v3.0.0` branch is a new, independent codebase; the existing branches and releases remain untouched.
+**Development branch:** `v3.0.0` (version `3.0.0-alpha.1`). The application workspace (React + Vite PWA, NestJS + Prisma + SQLite API, shared packages and pnpm lockfile) lives under [`app/`](app/).
 
-## Current status
+> **Deployment status:** Interactive activation, backend/frontend integration, and Windows local lifecycle validation are implemented and tested on `v3.0.0`. Live Docker Compose / Portainer container runtime validation and physical iOS PWA validation remain pending before production release. See [HANDOVER.md](docs/development/HANDOVER.md) for current verification status.
 
-The initial interactive frontend is available for WP-06 review. It uses fictional local demo data, not a production API. No production backend, database, installer or Docker image is available from this branch. The existing Kost Concept v0.16 remains a visual reference.
+## Quick start
 
-The implementation is frontend-first: React/TypeScript/Vite, reusable UI components, a typed API boundary and fictional mock data. After review, build the NestJS/Prisma/SQLite backend separately and replace the mock transport. Do not use the prototype as a financial engine. See [HANDOVER.md](HANDOVER.md) before contributing.
-
-## Quick start — First-run activation
-
-Kost v3.0.0 uses a deployment-independent **interactive activation** lifecycle (`KOST_SETUP_MODE=interactive` by default). Ordinary installations do not need to edit `.env` files to retrieve a bootstrap token.
+Kost uses a deployment-independent **interactive activation** flow (`KOST_SETUP_MODE=interactive` by default). You do not need to manually edit `.env` files to retrieve a bootstrap token.
 
 ### Docker Compose (primary production target)
 
 ```bash
-# Set a 64-hex-char APP_ENCRYPTION_KEY in your environment, then start Kost:
+# Set a 64-hex-char APP_ENCRYPTION_KEY in your local environment, then start Kost:
 docker compose -f deploy/docker-compose.yml up -d
 
 # Generate a temporary, single-use 6-digit activation code (valid 15 minutes):
@@ -50,7 +46,7 @@ docker compose -f deploy/docker-compose.yml exec kost kost setup-code
 
 ### Portainer
 
-Deploy [`deploy/portainer-stack.yml`](deploy/portainer-stack.yml), open the **kost** container console in Portainer, and run:
+Deploy [`deploy/portainer-stack.yml`](deploy/portainer-stack.yml), open the **`kost`** container console in Portainer, and run:
 
 ```bash
 kost setup-code
@@ -58,42 +54,52 @@ kost setup-code
 
 ### Windows PowerShell 5.1 (local development & testing)
 
-Requires Node.js 24 and pnpm (see the pinned version in `package.json`).
+Requires Node.js 24 and pnpm (see the pinned `packageManager` in [`app/package.json`](app/package.json)). All lifecycle commands run directly from the repository root:
 
 ```powershell
 corepack enable
-pnpm install --frozen-lockfile
+Push-Location app; pnpm install --frozen-lockfile; Pop-Location
 .\scripts\kost-local.ps1 init-env
 .\scripts\kost-local.ps1 migrate
 .\scripts\kost-local.ps1 start
 .\scripts\kost-local.ps1 setup-code
 ```
 
-Open `http://localhost:5173`, enter the 6-digit activation code, and complete the three-step onboarding wizard (Household → Administrator account → Preferences). For unattended automation, see **Advanced bootstrap mode** in [Backend integration, runtime & operations guide](docs/backend/integration-and-runtime-guide.md).
+> **Upgrading an existing local installation?** Follow [Local Workspace Migration](docs/deployment/local-workspace-migration.md) (`.\scripts\kost-local.ps1 migrate-local`) so your existing local `.env` files and SQLite database are preserved safely.
 
-## Run the isolated frontend demo (mock mode)
+### Isolated frontend demo (mock mode)
 
 ```powershell
-pnpm dev
+.\scripts\kost-local.ps1 start-mock
+# or directly from the application workspace:
+Push-Location app; pnpm dev; Pop-Location
 ```
 
-Open http://localhost:5173 (or run `.\scripts\kost-local.ps1 start-mock`). Use Settings → Data & system → Reset demo to return to the fictional starting values. Run `pnpm check` for targeted frontend checks. **Do not enter real financial data in mock mode.**
+Open `http://localhost:5173`. **Do not enter real financial data in mock mode.**
 
-## Start here
+## Repository layout
 
-- [Product specification](docs/product/product-specification.md)
-- [Functional requirements](docs/requirements/functional-requirements.md)
-- [Business rules](docs/requirements/business-rules.md)
-- [Non-functional requirements](docs/requirements/non-functional-requirements.md)
-- [Decision register](docs/requirements/decision-register.md)
-- [Architecture](docs/architecture/overview.md) and [logical data model](docs/architecture/data-model.md)
-- [API contract plan](docs/api/api-specification.md)
-- [Design system and UX](docs/design/design-system.md), [navigation](docs/design/navigation.md), [branding](docs/design/branding.md)
-- [Implementation plan](docs/development/implementation-plan.md), [developer guide](docs/development/development-guide.md)
-- [Test strategy](docs/testing/test-strategy.md), [acceptance criteria](docs/testing/acceptance-criteria.md)
-- [Docker and deployment](docs/deployment/docker.md), [backup and restore](docs/deployment/backup-and-restore.md)
+```text
+Kost/
+├── .github/workflows/  # CI workflows (pnpm workspace under app/)
+├── app/                # pnpm workspace (apps/api, apps/web, packages/*)
+├── deploy/             # Docker Compose & Portainer stack manifests
+├── docs/               # Specifications, architecture, backend QA, guides & branding
+├── scripts/            # Windows PowerShell 5.1 lifecycle & migration helpers
+├── .env.example        # Safe environment variable template
+├── AGENTS.md           # Development agent instructions
+└── README.md
+```
+
+## Documentation
+
+Browse the full [Documentation Index](docs/README.md) or jump directly to:
+
+- [Development handover & current status](docs/development/HANDOVER.md)
+- [Docker & Portainer deployment](docs/deployment/docker.md) and [local workspace migration](docs/deployment/local-workspace-migration.md)
+- [Backend integration, runtime & operations guide](docs/backend/integration-and-runtime-guide.md)
+- [Product specification](docs/product/product-specification.md), [functional requirements](docs/requirements/functional-requirements.md), and [business rules](docs/requirements/business-rules.md)
+- [Architecture overview](docs/architecture/overview.md) and [design system](docs/design/design-system.md)
 - [Repository agent instructions](AGENTS.md)
 
-All implementation and technical documentation are in English. The first stable release supports Norwegian Bokmål and English. Code is licensed under GPL-3.0 (see [LICENSE](LICENSE)); third-party assets retain their respective license and notices.
-
-Do not use real household information in development fixtures, tests, screenshots or published artifacts.
+All implementation and technical documentation are in English; the UI supports Norwegian Bokmål and English. Code is licensed under GPL-3.0 (see [LICENSE](LICENSE)); third-party assets retain their respective licenses and notices.

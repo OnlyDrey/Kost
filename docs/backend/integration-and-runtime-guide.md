@@ -29,8 +29,8 @@ Kost ships one unified frontend (`apps/web`) supporting two explicit API modes r
 
 Safe placeholder templates live at:
 - Root: [`.env.example`](../../.env.example)
-- Backend: [`apps/api/.env.example`](../../apps/api/.env.example)
-- Frontend: [`apps/web/.env.example`](../../apps/web/.env.example)
+- Backend: [`app/apps/api/.env.example`](../../app/apps/api/.env.example)
+- Frontend: [`app/apps/web/.env.example`](../../app/apps/web/.env.example)
 
 ### Key backend variables (`apps/api/.env`)
 
@@ -83,7 +83,7 @@ SQLite database (WAL mode, foreign_keys=ON)
 
 ### Production deployment (Docker / Portainer)
 
-In production, Vite's dev server is **not** used. The multi-stage [`apps/api/Dockerfile`](../../apps/api/Dockerfile) builds both `@kost/web` (with `VITE_KOST_API_MODE=real`) and `@kost/api`, and serves the static SPA via `STATIC_WEB_DIR=/app/public` on port `3001` behind your reverse proxy (TLS termination). Ready-to-use templates live at:
+In production, Vite's dev server is **not** used. The multi-stage [`app/apps/api/Dockerfile`](../../app/apps/api/Dockerfile) builds both `@kost/web` (with `VITE_KOST_API_MODE=real`) and `@kost/api`, and serves the static SPA via `STATIC_WEB_DIR=/app/public` on port `3001` behind your reverse proxy (TLS termination). Ready-to-use templates live at:
 - [`deploy/docker-compose.yml`](../../deploy/docker-compose.yml)
 - [`deploy/portainer-stack.yml`](../../deploy/portainer-stack.yml)
 

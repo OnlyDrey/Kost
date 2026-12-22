@@ -11,7 +11,7 @@ describe("installed app branding", () => {
     );
     const appleIcon = read("../public/apple-touch-icon.png");
     expect(
-      appleIcon.equals(read("../../../assets/branding/apple-touch-180.png")),
+      appleIcon.equals(read("../../../../docs/assets/branding/apple-touch-180.png")),
     ).toBe(true);
     expect(appleIcon.readUInt32BE(16)).toBe(180);
     expect(appleIcon.readUInt32BE(20)).toBe(180);

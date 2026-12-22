@@ -7,20 +7,20 @@ WORKDIR /workspace
 RUN corepack enable && corepack prepare pnpm@11.25.0 --activate
 RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/*
 
-# Copy workspace manifests for reproducible frozen-lockfile install
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.json ./
-COPY apps/api/package.json ./apps/api/package.json
-COPY apps/web/package.json ./apps/web/package.json
-COPY packages/contracts/package.json ./packages/contracts/package.json
-COPY packages/domain/package.json ./packages/domain/package.json
-COPY packages/mock-api/package.json ./packages/mock-api/package.json
-COPY packages/ui/package.json ./packages/ui/package.json
+# Copy workspace manifests from app/ for reproducible frozen-lockfile install
+COPY app/package.json app/pnpm-lock.yaml app/pnpm-workspace.yaml app/tsconfig.json ./
+COPY app/apps/api/package.json ./apps/api/package.json
+COPY app/apps/web/package.json ./apps/web/package.json
+COPY app/packages/contracts/package.json ./packages/contracts/package.json
+COPY app/packages/domain/package.json ./packages/domain/package.json
+COPY app/packages/mock-api/package.json ./packages/mock-api/package.json
+COPY app/packages/ui/package.json ./packages/ui/package.json
 
 RUN pnpm install --frozen-lockfile
 
-COPY packages ./packages
-COPY apps/api ./apps/api
-COPY apps/web ./apps/web
+COPY app/packages ./packages
+COPY app/apps/api ./apps/api
+COPY app/apps/web ./apps/web
 
 ENV DATABASE_URL="file:/data/kost.db"
 ENV VITE_KOST_API_MODE="real"
@@ -53,7 +53,7 @@ COPY --from=builder /workspace/apps/api/package.json ./apps/api/package.json
 COPY --from=builder /workspace/apps/api/dist ./apps/api/dist
 COPY --from=builder /workspace/apps/api/prisma ./apps/api/prisma
 COPY --from=builder /workspace/apps/web/dist ./public
-COPY apps/api/docker-entrypoint.sh ./docker-entrypoint.sh
+COPY app/apps/api/docker-entrypoint.sh ./docker-entrypoint.sh
 
 # Install deployment-independent `kost` administration CLI executable for non-root use
 RUN printf '#!/bin/sh\nset -eu\ncd /app/apps/api\nexec node /app/apps/api/dist/cli/kost.js "$@"\n' > /usr/local/bin/kost && \

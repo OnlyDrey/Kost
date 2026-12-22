@@ -2,7 +2,7 @@
 
 ## Read before changing code
 
-1. Read [README.md](README.md) and [HANDOVER.md](HANDOVER.md).
+1. Read [README.md](README.md) and [docs/development/HANDOVER.md](docs/development/HANDOVER.md). The pnpm application workspace lives in `app/`.
 2. Read the relevant requirements, business rules, design system, API contract and ADRs. `docs/requirements/decision-register.md` records questions and decisions that are not approved.
 3. Read the current work package, acceptance criteria and test strategy. Do not implement a later phase merely because a screen resembles the prototype.
 
