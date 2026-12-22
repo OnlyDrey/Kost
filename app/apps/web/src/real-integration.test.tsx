@@ -740,12 +740,10 @@ describe("dual-mode real backend & redesigned auth/onboarding experience", () =>
       screen.getByRole("button", { name: "Bruk tofaktorkode i stedet" }),
     );
 
-    // Paste formatted 6-digit code with space -> normalized to 6 digits
+    // Paste formatted 6-digit code with space -> normalized to 6 digits and auto-submitted (UI-009)
     const otpInput = screen.getByLabelText("Tofaktorkode (6 siffer)");
+    expect(screen.getByRole("button", { name: "Bekreft og logg inn" })).toBeTruthy();
     fireEvent.change(otpInput, { target: { value: "123 456" } });
-    fireEvent.click(
-      screen.getByRole("button", { name: "Bekreft og logg inn" }),
-    );
 
     await waitFor(() =>
       expect(

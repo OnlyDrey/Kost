@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
+  ArrowLeftRight,
   ArrowRight,
   Calendar,
   Check,
@@ -422,6 +423,131 @@ function MaskedField({
   );
 }
 
+function SixDigitCodeInput({
+  id,
+  label,
+  value,
+  onChange,
+  invalid = false,
+  disabled = false,
+  helper,
+  autoFocus = false,
+  inputRef: externalRef,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  onChange: (digits: string) => void;
+  invalid?: boolean;
+  disabled?: boolean;
+  helper?: string;
+  autoFocus?: boolean;
+  inputRef?: React.RefObject<HTMLInputElement | null>;
+}) {
+  const internalRef = useRef<HTMLInputElement>(null);
+  const inputRef = externalRef ?? internalRef;
+  const [focused, setFocused] = useState(false);
+  const [caret, setCaret] = useState(0);
+  const helperId = useId();
+
+  useEffect(() => {
+    if (autoFocus) {
+      inputRef.current?.focus({ preventScroll: true });
+    }
+  }, [autoFocus, inputRef]);
+
+  const syncCaret = (el: HTMLInputElement | null, len = value.length) => {
+    const pos = el?.selectionStart ?? len;
+    setCaret(Math.max(0, Math.min(pos, 5)));
+  };
+
+  const handleRaw = (raw: string) => {
+    const clean = raw.replace(/[^\d]/g, "").slice(0, 6);
+    setCaret(Math.min(clean.length, 5));
+    onChange(clean);
+  };
+
+  const activeSlotIndex = focused ? Math.min(caret, Math.min(value.length, 5)) : -1;
+
+  return (
+    <div className="auth-field">
+      <label className="auth-field-label" htmlFor={id}>
+        {label}
+      </label>
+      <div
+        className={`activation-code-group${focused ? " is-focused" : ""}${
+          invalid ? " is-invalid" : ""
+        }${disabled ? " is-disabled" : ""}`}
+        onClick={() => inputRef.current?.focus()}
+      >
+        <input
+          ref={inputRef}
+          id={id}
+          type="text"
+          inputMode="numeric"
+          pattern="[0-9]*"
+          autoComplete="one-time-code"
+          autoCapitalize="none"
+          spellCheck={false}
+          maxLength={12}
+          disabled={disabled}
+          value={value}
+          onFocus={(e) => {
+            setFocused(true);
+            syncCaret(e.currentTarget, value.length);
+          }}
+          onBlur={() => setFocused(false)}
+          onSelect={(e) => syncCaret(e.currentTarget, value.length)}
+          onKeyUp={(e) => syncCaret(e.currentTarget, value.length)}
+          onChange={(e) => handleRaw(e.target.value)}
+          onPaste={(e) => {
+            const pasted = e.clipboardData.getData("text");
+            if (pasted) {
+              e.preventDefault();
+              handleRaw(pasted);
+            }
+          }}
+          aria-invalid={invalid}
+          aria-describedby={helper ? helperId : undefined}
+          className="activation-code-input"
+        />
+        <div className="activation-code-slots" aria-hidden="true">
+          <div className="activation-slot-triplet">
+            {[0, 1, 2].map((idx) => (
+              <span
+                key={idx}
+                className={`activation-slot${
+                  activeSlotIndex === idx ? " is-current" : ""
+                }${value[idx] !== undefined ? " is-filled" : ""}`}
+              >
+                {value[idx] ?? ""}
+              </span>
+            ))}
+          </div>
+          <span className="activation-slot-sep" />
+          <div className="activation-slot-triplet">
+            {[3, 4, 5].map((idx) => (
+              <span
+                key={idx}
+                className={`activation-slot${
+                  activeSlotIndex === idx ? " is-current" : ""
+                }${value[idx] !== undefined ? " is-filled" : ""}`}
+              >
+                {value[idx] ?? ""}
+              </span>
+            ))}
+          </div>
+        </div>
+      </div>
+      {helper && (
+        <p id={helperId} className="auth-field-help">
+          {helper}
+        </p>
+      )}
+    </div>
+  );
+}
+
 type ActivationMethod = "docker" | "portainer" | "windows";
 
 type ActivationErrorState =
@@ -479,7 +605,6 @@ export function ActivationScreen({
 }) {
   const { t } = chrome;
   const [digits, setDigits] = useState("");
-  const [focused, setFocused] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [method, setMethod] = useState<ActivationMethod>("docker");
   const [copied, setCopied] = useState(false);
@@ -625,7 +750,6 @@ export function ActivationScreen({
                       : "";
 
   const activeMethod = DEPLOYMENT_COMMANDS[method];
-  const activeSlotIndex = Math.min(digits.length, 5);
 
   return (
     <AuthShell
@@ -650,75 +774,19 @@ export function ActivationScreen({
       )}
 
       <form className="auth-form" onSubmit={handleSubmit} noValidate>
-        <div className="auth-field">
-          <label className="auth-field-label" htmlFor={codeId}>
-            {t("Aktiveringskode", "Activation code")}
-          </label>
-          <div
-            className={`activation-code-group${focused ? " is-focused" : ""}${
-              errorState.kind !== "none" ? " is-invalid" : ""
-            }`}
-            onClick={() => inputRef.current?.focus()}
-          >
-            <input
-              ref={inputRef}
-              id={codeId}
-              type="text"
-              inputMode="numeric"
-              pattern="[0-9]*"
-              autoComplete="one-time-code"
-              autoCapitalize="none"
-              spellCheck={false}
-              maxLength={7}
-              value={digits}
-              onFocus={() => setFocused(true)}
-              onBlur={() => setFocused(false)}
-              onChange={(e) => updateDigits(e.target.value)}
-              onPaste={(e) => {
-                const pasted = e.clipboardData.getData("text");
-                if (pasted) {
-                  e.preventDefault();
-                  updateDigits(pasted);
-                }
-              }}
-              aria-invalid={errorState.kind !== "none"}
-              className="activation-code-input"
-            />
-            <div className="activation-code-slots" aria-hidden="true">
-              <div className="activation-slot-triplet">
-                {[0, 1, 2].map((idx) => (
-                  <span
-                    key={idx}
-                    className={`activation-slot${
-                      focused && activeSlotIndex === idx ? " is-current" : ""
-                    }${digits[idx] ? " is-filled" : ""}`}
-                  >
-                    {digits[idx] ?? ""}
-                  </span>
-                ))}
-              </div>
-              <span className="activation-slot-sep" />
-              <div className="activation-slot-triplet">
-                {[3, 4, 5].map((idx) => (
-                  <span
-                    key={idx}
-                    className={`activation-slot${
-                      focused && activeSlotIndex === idx ? " is-current" : ""
-                    }${digits[idx] ? " is-filled" : ""}`}
-                  >
-                    {digits[idx] ?? ""}
-                  </span>
-                ))}
-              </div>
-            </div>
-          </div>
-          <p className="auth-field-help">
-            {t(
-              "Skriv inn den 6-sifrede engangskoden generert på serveren.",
-              "Enter the 6-digit one-time code generated on your server.",
-            )}
-          </p>
-        </div>
+        <SixDigitCodeInput
+          id={codeId}
+          label={t("Aktiveringskode", "Activation code")}
+          value={digits}
+          onChange={updateDigits}
+          invalid={errorState.kind !== "none"}
+          disabled={busy}
+          inputRef={inputRef}
+          helper={t(
+            "Skriv inn den 6-sifrede engangskoden generert på serveren.",
+            "Enter the 6-digit one-time code generated on your server.",
+          )}
+        />
 
         {renderedError && (
           <div className="auth-alert" role="alert">
@@ -1458,7 +1526,9 @@ export function SetupScreen({
 
 type LoginErrorKind =
   | { kind: "none" }
-  | { kind: "totpPrompt" }
+  | { kind: "incompleteTotp" }
+  | { kind: "expired" }
+  | { kind: "rateLimited" }
   | { kind: "locked" }
   | { kind: "network" }
   | { kind: "invalid" };
@@ -1482,14 +1552,22 @@ export function LoginScreen({
   const [busy, setBusy] = useState(false);
   const [errorKind, setErrorKind] = useState<LoginErrorKind>({ kind: "none" });
   const submittingRef = useRef(false);
+  const lastAutoSubmittedCodeRef = useRef<string | null>(null);
+  const totpInputRef = useRef<HTMLInputElement>(null);
 
   const identifierId = useId();
   const totpId = useId();
   const recoveryId = useId();
 
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitCredentials = async (opts?: { totpCodeOverride?: string }) => {
     if (submittingRef.current || busy) return;
+    const activeTotp = (opts?.totpCodeOverride ?? totpCode).replace(/[^\d]/g, "").slice(0, 6);
+    if (needsTotp && !useRecovery && activeTotp.length !== 6) {
+      setErrorKind({ kind: "incompleteTotp" });
+      totpInputRef.current?.focus();
+      return;
+    }
+
     submittingRef.current = true;
     setBusy(true);
     setErrorKind({ kind: "none" });
@@ -1498,8 +1576,8 @@ export function LoginScreen({
         identifier: identifier.trim(),
         password,
         rememberMe,
-        ...(needsTotp && !useRecovery && totpCode.trim()
-          ? { totpCode: totpCode.replace(/\s+/g, "").trim() }
+        ...(needsTotp && !useRecovery && activeTotp
+          ? { totpCode: activeTotp }
           : {}),
         ...(needsTotp && useRecovery && recoveryCode.trim()
           ? { recoveryCode: recoveryCode.trim() }
@@ -1508,8 +1586,25 @@ export function LoginScreen({
       onAuthenticated();
     } catch (err) {
       if (err instanceof ApiError && err.code === "TOTP_REQUIRED") {
+        lastAutoSubmittedCodeRef.current = null;
+        setTotpCode("");
+        setRecoveryCode("");
+        setUseRecovery(false);
         setNeedsTotp(true);
-        setErrorKind({ kind: "totpPrompt" });
+        setErrorKind({ kind: "none" });
+      } else if (
+        err instanceof ApiError &&
+        (err.code === "CHALLENGE_EXPIRED" ||
+          err.code === "TOTP_EXPIRED" ||
+          err.code === "SESSION_EXPIRED" ||
+          err.code === "MFA_CHALLENGE_EXPIRED")
+      ) {
+        setErrorKind({ kind: "expired" });
+      } else if (
+        err instanceof ApiError &&
+        (err.status === 429 || err.code === "RATE_LIMITED")
+      ) {
+        setErrorKind({ kind: "rateLimited" });
       } else if (err instanceof ApiError && err.code === "ACCOUNT_LOCKED") {
         setErrorKind({ kind: "locked" });
       } else if (err instanceof ApiError && err.isNetworkError) {
@@ -1523,28 +1618,84 @@ export function LoginScreen({
     }
   };
 
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitCredentials();
+  };
+
+  const handleTotpChange = (nextDigits: string) => {
+    setTotpCode(nextDigits);
+    if (errorKind.kind !== "none") {
+      setErrorKind({ kind: "none" });
+    }
+    if (nextDigits.length < 6) {
+      lastAutoSubmittedCodeRef.current = null;
+      return;
+    }
+    if (
+      needsTotp &&
+      !useRecovery &&
+      nextDigits.length === 6 &&
+      !busy &&
+      !submittingRef.current &&
+      lastAutoSubmittedCodeRef.current !== nextDigits
+    ) {
+      lastAutoSubmittedCodeRef.current = nextDigits;
+      void submitCredentials({ totpCodeOverride: nextDigits });
+    }
+  };
+
+  const handleSwitchAccount = () => {
+    lastAutoSubmittedCodeRef.current = null;
+    setNeedsTotp(false);
+    setUseRecovery(false);
+    setTotpCode("");
+    setRecoveryCode("");
+    setErrorKind({ kind: "none" });
+  };
+
   const renderedError =
-    errorKind.kind === "totpPrompt"
+    errorKind.kind === "incompleteTotp"
       ? t(
-          "Skriv inn 6-sifret tofaktorkode eller bruk en gjenopprettingskode.",
-          "Enter your 6-digit two-factor code or use a recovery code.",
+          "Skriv inn alle 6 sifrene fra autentiseringsappen.",
+          "Enter all 6 digits from your authenticator app.",
         )
-      : errorKind.kind === "locked"
+      : errorKind.kind === "expired"
         ? t(
-            "Kontoen er midlertidig låst etter for mange feilede forsøk. Prøv igjen senere.",
-            "Account is temporarily locked after too many failed attempts. Try again later.",
+            "Bekreftelsesøkten utløp. Bytt konto eller logg inn på nytt.",
+            "Verification challenge expired. Switch account or sign in again.",
           )
-        : errorKind.kind === "network"
+        : errorKind.kind === "rateLimited"
           ? t(
-              "Kan ikke nå Kost-serveren. Kontroller at backend kjører.",
-              "Cannot reach the Kost server. Check that the backend is running.",
+              "For mange forsøk på kort tid. Vent et øyeblikk og prøv igjen.",
+              "Too many attempts in a short time. Wait a moment and try again.",
             )
-          : errorKind.kind === "invalid"
+          : errorKind.kind === "locked"
             ? t(
-                "Ugyldig brukernavn, passord eller kode.",
-                "Invalid username, password, or verification code.",
+                "Kontoen er midlertidig låst etter for mange feilede forsøk. Prøv igjen senere.",
+                "Account is temporarily locked after too many failed attempts. Try again later.",
               )
-            : "";
+            : errorKind.kind === "network"
+              ? t(
+                  "Kan ikke nå Kost-serveren. Kontroller at backend kjører.",
+                  "Cannot reach the Kost server. Check that the backend is running.",
+                )
+              : errorKind.kind === "invalid"
+                ? needsTotp
+                  ? useRecovery
+                    ? t(
+                        "Ugyldig gjenopprettingskode. Kontroller koden og prøv igjen.",
+                        "Invalid recovery code. Check the code and try again.",
+                      )
+                    : t(
+                        "Ugyldig bekreftelseskode. Prøv igjen eller bruk en gjenopprettingskode.",
+                        "Invalid verification code. Try again or use a recovery code.",
+                      )
+                  : t(
+                      "Ugyldig brukernavn eller passord.",
+                      "Invalid username or password.",
+                    )
+                : "";
 
   return (
     <AuthShell
@@ -1564,8 +1715,8 @@ export function LoginScreen({
                 "Enter an unused recovery code to sign in.",
               )
             : t(
-                "Åpne autentiseringsappen og skriv inn 6-sifret kode.",
-                "Open your authenticator app and enter the 6-digit code.",
+                "Skriv inn koden fra autentiseringsappen din.",
+                "Enter the code from your authenticator app.",
               )
           : t(
               "Logg inn med din lokale Kost-konto.",
@@ -1573,7 +1724,7 @@ export function LoginScreen({
             )
       }
     >
-      <form className="auth-form" onSubmit={submit}>
+      <form className="auth-form" onSubmit={submit} noValidate={needsTotp && !useRecovery}>
         {!needsTotp ? (
           <>
             <div className="auth-field">
@@ -1611,92 +1762,41 @@ export function LoginScreen({
               <span>{t("Husk denne enheten", "Remember this device")}</span>
             </label>
           </>
+        ) : !useRecovery ? (
+          <SixDigitCodeInput
+            id={totpId}
+            label={t("Tofaktorkode (6 siffer)", "Two-factor code (6 digits)")}
+            value={totpCode}
+            onChange={handleTotpChange}
+            invalid={errorKind.kind !== "none"}
+            disabled={busy}
+            autoFocus
+            inputRef={totpInputRef}
+          />
         ) : (
-          <div className="auth-step-fields">
-            {!useRecovery ? (
-              <div className="auth-field">
-                <label className="auth-field-label" htmlFor={totpId}>
-                  {t("Tofaktorkode (6 siffer)", "Two-factor code (6 digits)")}
-                </label>
-                <Input
-                  id={totpId}
-                  required
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  maxLength={12}
-                  placeholder="000 000"
-                  value={totpCode}
-                  onChange={(e) => {
-                    const digits = e.target.value.replace(/[^\d]/g, "").slice(0, 6);
-                    setTotpCode(digits);
-                  }}
-                  onPaste={(e) => {
-                    const text = e.clipboardData.getData("text");
-                    const digits = text.replace(/[^\d]/g, "").slice(0, 6);
-                    if (digits) {
-                      e.preventDefault();
-                      setTotpCode(digits);
-                    }
-                  }}
-                  className="auth-input auth-otp-input"
-                />
-              </div>
-            ) : (
-              <div className="auth-field">
-                <label className="auth-field-label" htmlFor={recoveryId}>
-                  {t("Gjenopprettingskode", "Recovery code")}
-                </label>
-                <Input
-                  id={recoveryId}
-                  required
-                  autoComplete="off"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  placeholder="XXXX-XXXX"
-                  value={recoveryCode}
-                  onChange={(e) => setRecoveryCode(e.target.value)}
-                  className="auth-input"
-                />
-              </div>
-            )}
-
-            <div className="auth-totp-links">
-              <Button
-                tone="ghost"
-                className="auth-secondary-link"
-                onClick={() => {
-                  setUseRecovery((v) => !v);
-                  setErrorKind({ kind: "none" });
-                }}
-              >
-                <KeyRound size={15} aria-hidden="true" />
-                {useRecovery
-                  ? t("Bruk tofaktorkode i stedet", "Use 2FA code instead")
-                  : t("Bruk gjenopprettingskode", "Use a recovery code")}
-              </Button>
-              <Button
-                tone="ghost"
-                className="auth-secondary-link"
-                onClick={() => {
-                  setNeedsTotp(false);
-                  setUseRecovery(false);
-                  setTotpCode("");
-                  setRecoveryCode("");
-                  setErrorKind({ kind: "none" });
-                }}
-              >
-                <ArrowLeft size={15} aria-hidden="true" />
-                {t("Endre konto", "Change account")}
-              </Button>
-            </div>
+          <div className="auth-field">
+            <label className="auth-field-label" htmlFor={recoveryId}>
+              {t("Gjenopprettingskode", "Recovery code")}
+            </label>
+            <Input
+              id={recoveryId}
+              required
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              placeholder="XXXX-XXXX"
+              value={recoveryCode}
+              onChange={(e) => {
+                setRecoveryCode(e.target.value);
+                if (errorKind.kind !== "none") setErrorKind({ kind: "none" });
+              }}
+              className="auth-input"
+            />
           </div>
         )}
 
         {renderedError && (
-          <div
-            className={`auth-alert${errorKind.kind === "totpPrompt" ? " is-info" : ""}`}
-            role="alert"
-          >
+          <div className="auth-alert" role="alert">
             <Shield size={16} aria-hidden="true" />
             <span>{renderedError}</span>
           </div>
@@ -1710,11 +1810,42 @@ export function LoginScreen({
         >
           <Lock size={16} aria-hidden="true" />
           {busy
-            ? t("Logger inn…", "Signing in…")
+            ? t("Bekrefter…", "Verifying…")
             : needsTotp
               ? t("Bekreft og logg inn", "Verify and sign in")
               : t("Logg inn", "Sign in")}
         </Button>
+
+        {needsTotp && (
+          <div className="auth-secondary-actions">
+            <Button
+              tone="ghost"
+              className="auth-secondary-action-btn"
+              disabled={busy}
+              onClick={handleSwitchAccount}
+            >
+              <ArrowLeftRight size={15} aria-hidden="true" />
+              <span>{t("Bytt konto", "Switch account")}</span>
+            </Button>
+            <Button
+              tone="ghost"
+              className="auth-secondary-action-btn"
+              disabled={busy}
+              onClick={() => {
+                lastAutoSubmittedCodeRef.current = null;
+                setUseRecovery((v) => !v);
+                setErrorKind({ kind: "none" });
+              }}
+            >
+              <KeyRound size={15} aria-hidden="true" />
+              <span>
+                {useRecovery
+                  ? t("Bruk tofaktorkode i stedet", "Use verification code")
+                  : t("Bruk gjenopprettingskode", "Use recovery code")}
+              </span>
+            </Button>
+          </div>
+        )}
       </form>
     </AuthShell>
   );
