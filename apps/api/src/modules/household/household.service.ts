@@ -1,7 +1,17 @@
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import { HttpStatus, Injectable } from "@nestjs/common";
 import type { AuthContext } from "../../common/decorators";
 import { DomainException, throwVersionConflict } from "../../common/errors";
+import {
+  AVATAR_IMAGE_LIMITS,
+  contentTypeForExt,
+  detectImageExtFromBuffer,
+  validateImageBase64,
+} from "../../common/image-validation";
 import { buildPaginatedResult, normalizePagination } from "../../common/pagination";
+import { getEnv } from "../../config/env";
 import { PrismaService } from "../../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { hashPassword, validatePasswordStrength } from "../auth/crypto.util";
@@ -26,6 +36,7 @@ import type {
   UpdatePreferencesDto,
   UpdateProfileDto,
   UpdateUserStatusDto,
+  UploadAvatarDto,
   UpsertGroupMemberDto,
 } from "./household.dto";
 
@@ -263,6 +274,144 @@ export class HouseholdService {
         participant: { select: { id: true, displayName: true } },
       },
     });
+  }
+
+  async getAvatar(auth: AuthContext): Promise<{
+    buffer: Buffer;
+    contentType: "image/png" | "image/jpeg" | "image/webp";
+  }> {
+    const prefs = await this.prisma.userPreferences.findUnique({
+      where: { userId: auth.userId },
+      select: { profileAvatarPath: true },
+    });
+    if (!prefs?.profileAvatarPath) {
+      throw new DomainException(HttpStatus.NOT_FOUND, "AVATAR_NOT_FOUND", "No profile avatar configured.");
+    }
+    const env = getEnv();
+    const avatarDir = join(env.UPLOAD_DIR, "avatars");
+    const safeFileName = basename(prefs.profileAvatarPath);
+    const fullPath = join(avatarDir, safeFileName);
+    if (!existsSync(fullPath)) {
+      throw new DomainException(HttpStatus.NOT_FOUND, "AVATAR_NOT_FOUND", "Profile avatar file not found.");
+    }
+    const buffer = readFileSync(fullPath);
+    const ext = detectImageExtFromBuffer(buffer);
+    if (!ext) {
+      throw new DomainException(HttpStatus.NOT_FOUND, "AVATAR_NOT_FOUND", "Stored profile avatar is invalid.");
+    }
+    return { buffer, contentType: contentTypeForExt(ext) };
+  }
+
+  async uploadAvatar(auth: AuthContext, dto: UploadAvatarDto) {
+    const validated = validateImageBase64(dto.imageBase64, AVATAR_IMAGE_LIMITS);
+
+    const env = getEnv();
+    const avatarDir = join(env.UPLOAD_DIR, "avatars");
+    mkdirSync(avatarDir, { recursive: true });
+    const fileName = `${auth.userId}-${randomUUID()}.${validated.ext}`;
+    const fullPath = join(avatarDir, fileName);
+
+    const existing = await this.prisma.userPreferences.findUnique({
+      where: { userId: auth.userId },
+      select: { profileAvatarPath: true },
+    });
+
+    writeFileSync(fullPath, validated.buffer);
+
+    let updatedVersion = 1;
+    try {
+      const updated = await this.prisma.userPreferences.upsert({
+        where: { userId: auth.userId },
+        create: {
+          userId: auth.userId,
+          profileAvatarPath: fileName,
+        },
+        update: {
+          profileAvatarPath: fileName,
+          version: { increment: 1 },
+        },
+        select: { version: true },
+      });
+      updatedVersion = updated.version;
+    } catch (err) {
+      if (existsSync(fullPath)) unlinkSync(fullPath);
+      throw err;
+    }
+
+    if (existing?.profileAvatarPath) {
+      const prevPath = join(avatarDir, basename(existing.profileAvatarPath));
+      if (prevPath !== fullPath && existsSync(prevPath)) {
+        try {
+          unlinkSync(prevPath);
+        } catch {
+          /* best-effort cleanup */
+        }
+      }
+    }
+
+    await this.audit.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      module: "profile",
+      entityType: "user_avatar",
+      entityId: auth.userId,
+      action: "UPDATE",
+      subject: "Profile avatar updated",
+      after: {
+        contentType: validated.contentType,
+        sizeBytes: validated.sizeBytes,
+        width: validated.width,
+        height: validated.height,
+      },
+    });
+
+    return {
+      avatarUrl: `/api/v1/me/avatar?v=${updatedVersion}`,
+      contentType: validated.contentType,
+      sizeBytes: validated.sizeBytes,
+      width: validated.width,
+      height: validated.height,
+      version: updatedVersion,
+    };
+  }
+
+  async deleteAvatar(auth: AuthContext) {
+    const existing = await this.prisma.userPreferences.findUnique({
+      where: { userId: auth.userId },
+      select: { profileAvatarPath: true },
+    });
+
+    if (existing?.profileAvatarPath) {
+      const env = getEnv();
+      const prevPath = join(env.UPLOAD_DIR, "avatars", basename(existing.profileAvatarPath));
+      if (existsSync(prevPath)) {
+        try {
+          unlinkSync(prevPath);
+        } catch {
+          /* best-effort cleanup */
+        }
+      }
+    }
+
+    await this.prisma.userPreferences.upsert({
+      where: { userId: auth.userId },
+      create: { userId: auth.userId, profileAvatarPath: null },
+      update: { profileAvatarPath: null, version: { increment: 1 } },
+    });
+
+    await this.audit.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      module: "profile",
+      entityType: "user_avatar",
+      entityId: auth.userId,
+      action: "DELETE",
+      subject: "Profile avatar removed",
+    });
+
+    return { removed: true };
   }
 
   // ---- PARTICIPANTS ----

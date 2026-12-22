@@ -679,6 +679,57 @@
         ]
       }
     },
+    "/api/v1/me/avatar": {
+      "get": {
+        "operationId": "HouseholdController_getAvatar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Fetch current user profile avatar image",
+        "tags": [
+          "household-and-access"
+        ]
+      },
+      "put": {
+        "operationId": "HouseholdController_uploadAvatar",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadAvatarDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Upload validated PNG/JPEG/WebP profile avatar (max 500 kB)",
+        "tags": [
+          "household-and-access"
+        ]
+      },
+      "delete": {
+        "operationId": "HouseholdController_deleteAvatar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Remove current user profile avatar",
+        "tags": [
+          "household-and-access"
+        ]
+      }
+    },
     "/api/v1/participants": {
       "get": {
         "operationId": "HouseholdController_listParticipants",
@@ -4282,6 +4333,18 @@
             "type": "string"
           }
         }
+      },
+      "UploadAvatarDto": {
+        "type": "object",
+        "properties": {
+          "imageBase64": {
+            "type": "string",
+            "description": "Base64-encoded (or data URL) optimized PNG, JPEG, or WebP profile image (hard max 500 kB, max 2048x2048)."
+          }
+        },
+        "required": [
+          "imageBase64"
+        ]
       },
       "CreateParticipantDto": {
         "type": "object",

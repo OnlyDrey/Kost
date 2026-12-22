@@ -10,8 +10,11 @@ import {
   Post,
   Put,
   Query,
+  Res,
 } from "@nestjs/common";
 import { ApiOperation, ApiTags } from "@nestjs/swagger";
+import { Throttle } from "@nestjs/throttler";
+import type { Response } from "express";
 import {
   CurrentAuth,
   RequireReauth,
@@ -37,6 +40,7 @@ import {
   UpdatePreferencesDto,
   UpdateProfileDto,
   UpdateUserStatusDto,
+  UploadAvatarDto,
   UpsertGroupMemberDto,
 } from "./household.dto";
 import { HouseholdService } from "./household.service";
@@ -95,6 +99,29 @@ export class HouseholdController {
   @ApiOperation({ summary: "Update current user display name or email" })
   updateProfile(@CurrentAuth() auth: AuthContext, @Body() dto: UpdateProfileDto) {
     return this.service.updateProfile(auth, dto);
+  }
+
+  @Get("me/avatar")
+  @ApiOperation({ summary: "Fetch current user profile avatar image" })
+  async getAvatar(@CurrentAuth() auth: AuthContext, @Res() res: Response) {
+    const avatar = await this.service.getAvatar(auth);
+    res.setHeader("Content-Type", avatar.contentType);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cache-Control", "private, no-cache");
+    res.send(avatar.buffer);
+  }
+
+  @Put("me/avatar")
+  @Throttle({ default: { limit: 20, ttl: 60000 } })
+  @ApiOperation({ summary: "Upload validated PNG/JPEG/WebP profile avatar (max 500 kB)" })
+  uploadAvatar(@CurrentAuth() auth: AuthContext, @Body() dto: UploadAvatarDto) {
+    return this.service.uploadAvatar(auth, dto);
+  }
+
+  @Delete("me/avatar")
+  @ApiOperation({ summary: "Remove current user profile avatar" })
+  deleteAvatar(@CurrentAuth() auth: AuthContext) {
+    return this.service.deleteAvatar(auth);
   }
 
   // ---- Participants ----

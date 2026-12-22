@@ -192,6 +192,16 @@ export class UpdateProfileDto {
   email?: string;
 }
 
+export class UploadAvatarDto {
+  @ApiProperty({
+    description:
+      "Base64-encoded (or data URL) optimized PNG, JPEG, or WebP profile image (hard max 500 kB, max 2048x2048).",
+  })
+  @IsString()
+  @MinLength(20)
+  imageBase64!: string;
+}
+
 export class CreateParticipantDto {
   @ApiProperty({ example: "Nora Solberg" })
   @IsString()
