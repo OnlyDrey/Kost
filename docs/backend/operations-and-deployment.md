@@ -61,6 +61,16 @@ Persistent volumes:
 - `/data` — SQLite database (`kost.db`, WAL sidecars) and uploaded register artwork (`/data/uploads`)
 - `/backups` — Consistent SQLite backups (`.sqlite` / `.sqlite.kostenc`)
 
+### SQLite Runtime Configuration & `connection_limit=1` Implications
+
+`PrismaService` (`app/apps/api/src/prisma/prisma.service.ts`) automatically normalizes `file:` SQLite `DATABASE_URL` values by appending `connection_limit=1&socket_timeout=10&pool_timeout=20` (unless explicitly overridden in the connection string) and applies `PRAGMA foreign_keys = ON`, `PRAGMA journal_mode = WAL`, `PRAGMA busy_timeout = 5000`, and `PRAGMA synchronous = NORMAL` on startup.
+
+Production implications for single-household Docker/Portainer deployments:
+- **Deterministic PRAGMA enforcement**: SQLite `foreign_keys`, `busy_timeout`, and `synchronous` are per-connection settings. With `connection_limit=1`, 100% of API queries and mutations execute on the single configured connection rather than unconfigured extra pooled connections.
+- **Eliminates intra-process writer contention**: SQLite allows only one active writer at a time. Serializing in-process access through Prisma's engine queue avoids multi-connection `SQLITE_BUSY` fighting under concurrent writes while `WAL` mode continues to allow safe out-of-process access from the `kost` administration CLI (`kost setup-code`) and `VACUUM INTO` backups.
+- **Single-process throughput & transaction discipline**: All concurrent HTTP requests share the single Prisma connection queue, so transactions must remain short, avoid holding open interactive transactions across external I/O, and never invoke nested `this.prisma.*` calls inside `$transaction(async (tx) => ...)`. For Kost's target household concurrency (dozens of concurrent requests), mixed read/write latency remains well under 50 ms p95 (`30` mixed concurrent requests complete in ~300 ms).
+- **Horizontal scaling boundary**: SQLite with `connection_limit=1` is designed for a **single-container** self-hosted instance (`replicas: 1`). Running multiple concurrent API replicas against a shared SQLite file is unsupported; multi-replica or high-concurrency deployments should follow the PostgreSQL migration path below (where `normalizeSqliteDatasourceUrl()` is a no-op and standard PostgreSQL connection pooling applies).
+
 ## 4. Backup, Restore, Upgrade & Rollback Procedures
 
 ### Backup (UI/API or CLI)

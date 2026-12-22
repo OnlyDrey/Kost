@@ -83,13 +83,42 @@ echo "$INIT_RESP" | grep -q '"householdId"'
 # 8. Confirm CLI refuses code generation after initialization
 ! docker compose -f deploy/docker-compose.yml exec -T kost kost setup-code
 
-# 9. Restart container and verify SQLite WAL persistence across restart
+# 9. Verify concurrent read/write WAL stability & transaction integrity inside container
+ACCESS_TOKEN="$(echo "$INIT_RESP" | node -e 'const d = JSON.parse(require("fs").readFileSync(0, "utf8")); process.stdout.write(d.accessToken || "");')"
+GROUP_ID="$(echo "$INIT_RESP" | node -e 'const d = JSON.parse(require("fs").readFileSync(0, "utf8")); process.stdout.write(d.sharedGroupId || "");')"
+node -e '
+  const base = "http://127.0.0.1:" + (process.env.KOST_PORT || "3001") + "/api/v1";
+  const token = process.argv[1], groupId = process.argv[2];
+  (async () => {
+    const reqs = Array.from({ length: 30 }, (_, i) =>
+      i % 5 === 0
+        ? fetch(base + "/expenses", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+            body: JSON.stringify({ name: "Docker Conc #" + i, groupId, dueDate: "2026-12-20", finalAmountMinor: "12500" }),
+          })
+        : fetch(base + (i % 2 === 0 ? "/expenses?periodKey=2026-12" : "/dashboard?periodKey=2026-12"), {
+            headers: { Authorization: "Bearer " + token },
+          })
+    );
+    const res = await Promise.all(reqs);
+    const bad = res.filter((r) => !r.ok).map((r) => r.status);
+    if (bad.length > 0) { console.error("Concurrent Docker requests failed:", bad); process.exit(1); }
+    const list = await (await fetch(base + "/expenses?periodKey=2026-12", { headers: { Authorization: "Bearer " + token } })).json();
+    const written = (list.items || []).filter((e) => String(e.name).startsWith("Docker Conc #")).length;
+    if (written !== 6) { console.error("Expected 6 persisted concurrent writes, got", written); process.exit(1); }
+    console.log("Docker 30-request mixed read/write WAL concurrency PASSED (6/6 writes persisted, 0 errors).");
+  })().catch((e) => { console.error(e); process.exit(1); });
+' "$ACCESS_TOKEN" "$GROUP_ID"
+
+# 10. Restart container and verify SQLite WAL persistence across restart
 docker compose -f deploy/docker-compose.yml restart kost
 sleep 3
 curl -fsS "http://127.0.0.1:${KOST_PORT}/api/v1/setup/status" | grep -q '"initialized":true'
 curl -fsS -b "$COOKIE_JAR" "http://127.0.0.1:${KOST_PORT}/api/v1/household" | grep -q "Docker Smoke Household"
+curl -fsS -H "Authorization: Bearer ${ACCESS_TOKEN}" "http://127.0.0.1:${KOST_PORT}/api/v1/expenses?periodKey=2026-12" | grep -q "Docker Conc #0"
 
-# 10. Verify graceful shutdown and cleanup
+# 11. Verify graceful shutdown and cleanup
 rm -f "$COOKIE_JAR"
 docker compose -f deploy/docker-compose.yml down -v
 echo "Docker Linux AMD64 runtime smoke test PASSED."
