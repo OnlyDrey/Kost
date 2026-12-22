@@ -73,7 +73,9 @@ export async function createTestApp(opts?: {
 
   const app = moduleRef.createNestApplication();
   configureApp(app, env);
-  await app.init();
+  // Bind to an ephemeral loopback port so concurrent supertest requests never
+  // race on supertest's implicit listen(0)/close() lifecycle.
+  await app.listen(0, "127.0.0.1");
 
   const prisma = app.get(PrismaService);
 
@@ -120,7 +122,9 @@ export async function createTestAppOnExistingDb(
 
   const app = moduleRef.createNestApplication();
   configureApp(app, env);
-  await app.init();
+  // Bind to an ephemeral loopback port so concurrent supertest requests never
+  // race on supertest's implicit listen(0)/close() lifecycle.
+  await app.listen(0, "127.0.0.1");
 
   const prisma = app.get(PrismaService);
   return {

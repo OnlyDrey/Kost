@@ -29,6 +29,19 @@ Push-Location app; pnpm dev; pnpm check; Pop-Location
 
 The app is served at `http://localhost:5173`. In mock mode, Settings → Data & system → Reset demo restores fictional fixtures.
 
+## CI-001: Linux SQLite concurrency & supertest server lifecycle stabilization (local on v3.0.0)
+
+Resolved the GitHub Actions Linux (`ubuntu-latest`) failure in `app/apps/api/test/performance.spec.ts` (`read ECONNRESET` → `PrismaClientUnknownRequestError: Response from the Engine was empty` → HTTP 500s across multiple Prisma models during the 30-request concurrent mixed read/write benchmark):
+
+- **Root cause**:
+  1. `createTestApp()` and `createTestAppOnExistingDb()` (`app/apps/api/test/test-app.ts`) only called `app.init()` without binding a loopback listener. Under `Promise.all` of 30 concurrent `supertest` calls, `supertest@7.1.4` (`lib/test.js`) implicitly called `app.listen(0)` on request `#0` and called `server.close()` the instant request `#0` completed — resetting/closing in-flight concurrent sockets (`read ECONNRESET`). That caused `Promise.all` to reject immediately while ~20–25 Express handlers were still mid-query, triggering Vitest `afterAll` → `app.close()` → `prisma.$disconnect()` and crashing every orphaned Prisma query with `Response from the Engine was empty`.
+  2. `PrismaService` (`app/apps/api/src/prisma/prisma.service.ts`) left SQLite `DATABASE_URL` without `connection_limit=1`, causing Prisma 6's Quaint pool to open multiple intra-process SQLite connections (`num_cpus * 2 + 1`) where per-connection PRAGMAs (`foreign_keys`, `busy_timeout`, `synchronous`) applied only to the first connection.
+- **Fix**:
+  - `app/apps/api/test/test-app.ts`: Bound test servers explicitly via `await app.listen(0, "127.0.0.1")` so `supertest` reuses a stable listener and never closes the server mid-concurrency, and `app.close()` drains HTTP requests before `$disconnect()`.
+  - `app/apps/api/src/prisma/prisma.service.ts`: Added `normalizeSqliteDatasourceUrl()` appending `connection_limit=1&socket_timeout=10&pool_timeout=20` for `file:` SQLite URLs (leaving PostgreSQL URLs untouched), ensuring all per-connection SQLite PRAGMAs apply uniformly and eliminating intra-process SQLite writer contention.
+  - `app/apps/api/test/performance.spec.ts`: Kept the full 30-request mixed concurrent read+write workload (24 reads, 6 writes) intact while using `Promise.allSettled` before assertions so all in-flight handlers always drain cleanly before `afterAll` cleanup and any failure reports exact status/reason.
+- **Validation**: `pnpm lint`, `pnpm typecheck`, `pnpm api:typecheck`, `pnpm build`, `pnpm api:build`, **3x consecutive `performance.spec.ts` runs** (`30MixedConc`: 324ms / 309ms / 375ms, `err=0`), **16/16 backend files (76/76 tests, `30MixedConc=270ms`, `err=0`, exercising `prisma migrate deploy` on isolated temp SQLite DBs)**, and **8/8 frontend/shared files (99/99 tests)** all **PASS**. `schema.prisma` is unchanged (running `prisma generate` locally was blocked only by the owner's live Kost instance holding `query_engine-windows.dll.node`, which was left undisturbed). Note: native Linux execution could not be run locally on this Windows host (WSL returns `Wsl/E_ACCESSDENIED` and Docker is not installed); live `ubuntu-latest` CI verification will run immediately upon approved push to `origin/v3.0.0`.
+
 ## Application workspace relocation & repository cleanup (REPO-001, local on v3.0.0)
 
 Relocated the complete pnpm application workspace into top-level `app/` using Git-aware moves (`git mv`, preserving history) and cleaned up the repository root from **21 tracked entries → 12 tracked entries**:

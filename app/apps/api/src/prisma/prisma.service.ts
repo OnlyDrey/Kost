@@ -2,6 +2,32 @@ import { Injectable, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { PrismaClient } from "@prisma/client";
 import { StructuredLogger } from "../common/logger";
 
+/**
+ * Ensures SQLite file URLs use a single serialized Prisma connection so
+ * per-connection PRAGMAs (foreign_keys, busy_timeout, synchronous) apply to
+ * every query and concurrent writes do not contend across multiple intra-process
+ * SQLite connections. Non-SQLite URLs (e.g. PostgreSQL) are returned unchanged.
+ */
+export function normalizeSqliteDatasourceUrl(
+  rawUrl: string | undefined,
+): string | undefined {
+  if (!rawUrl || !rawUrl.startsWith("file:")) {
+    return rawUrl;
+  }
+  const [base, existingQuery = ""] = rawUrl.split("?", 2);
+  const params = new URLSearchParams(existingQuery);
+  if (!params.has("connection_limit")) {
+    params.set("connection_limit", "1");
+  }
+  if (!params.has("socket_timeout")) {
+    params.set("socket_timeout", "10");
+  }
+  if (!params.has("pool_timeout")) {
+    params.set("pool_timeout", "20");
+  }
+  return `${base}?${params.toString()}`;
+}
+
 @Injectable()
 export class PrismaService
   extends PrismaClient
@@ -10,7 +36,13 @@ export class PrismaService
   private readonly logger = new StructuredLogger();
 
   constructor() {
+    const normalizedUrl = normalizeSqliteDatasourceUrl(
+      process.env["DATABASE_URL"],
+    );
     super({
+      ...(normalizedUrl
+        ? { datasources: { db: { url: normalizedUrl } } }
+        : {}),
       log:
         process.env["LOG_LEVEL"] === "debug"
           ? ["warn", "error"]

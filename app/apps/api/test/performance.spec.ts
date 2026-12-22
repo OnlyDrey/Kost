@@ -204,7 +204,7 @@ describe("QA-08 Performance, 36-Month Multi-Year History, Concurrency & Stabilit
 
     // 30 concurrent mixed read + write requests under SQLite WAL (24 reads + 6 writes)
     const tConc = performance.now();
-    const mixedResults = await Promise.all(
+    const settledResults = await Promise.allSettled(
       Array.from({ length: 30 }, (_, i) => {
         if (i % 5 === 0) {
           return request(ctx.app.getHttpServer())
@@ -224,8 +224,19 @@ describe("QA-08 Performance, 36-Month Multi-Year History, Concurrency & Stabilit
       }),
     );
     const concMs = Math.round((performance.now() - tConc) * 100) / 100;
-    const errorCount = mixedResults.filter((r) => r.status >= 400).length;
-    expect(errorCount).toBe(0);
+    const rejectedErrors = settledResults
+      .filter((r): r is PromiseRejectedResult => r.status === "rejected")
+      .map((r) => String(r.reason));
+    expect(rejectedErrors).toEqual([]);
+    const mixedResults = settledResults
+      .filter((r): r is PromiseFulfilledResult<request.Response> => r.status === "fulfilled")
+      .map((r) => r.value);
+    expect(mixedResults).toHaveLength(30);
+    const failedResponses = mixedResults
+      .filter((r) => r.status >= 400)
+      .map((r) => ({ status: r.status, body: r.body }));
+    const errorCount = failedResponses.length;
+    expect(failedResponses).toEqual([]);
 
     // Repeated background job execution (idempotency & stability)
     const tJob = performance.now();
