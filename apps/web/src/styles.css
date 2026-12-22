@@ -324,6 +324,8 @@ textarea {
   align-items: stretch;
   border-radius: 8px;
   min-width: 0;
+  overflow: hidden;
+  transition: background-color 150ms ease;
 }
 .sidebar .nav-row.has-submenu {
   grid-template-columns: minmax(0, 1fr) 40px;
@@ -331,11 +333,27 @@ textarea {
 .nav-row.active {
   background: var(--surface-muted);
 }
+@media (hover: hover) and (pointer: fine) {
+  .sidebar .nav-row:hover {
+    background: var(--surface-muted);
+  }
+  .sidebar .nav-row:hover > .nav-item {
+    color: var(--text);
+  }
+  .sidebar .nav-row:hover > .nav-chevron {
+    color: var(--text);
+  }
+  .sidebar .nav-row > .nav-chevron:hover {
+    color: var(--text);
+    background: color-mix(in srgb, var(--text) 11%, var(--surface-muted));
+  }
+}
 .nav-row > .nav-item {
   grid-column: 1;
   width: 100%;
   min-width: 0;
   min-height: 42px;
+  border-radius: 0;
 }
 .nav-row > .nav-item > svg {
   flex: none;
@@ -350,18 +368,20 @@ textarea {
   border: 0;
   background: transparent;
   color: var(--muted);
-  border-radius: 8px;
+  border-radius: 0;
   padding: 0;
+  transition: background-color 150ms ease, color 150ms ease;
 }
-.nav-chevron:hover {
-  color: var(--text);
-  background: var(--line);
+.nav-chevron > svg {
+  transition: transform 160ms ease;
 }
 .nav-chevron[aria-expanded="true"] > svg {
   transform: rotate(90deg);
 }
 .nav-chevron:focus-visible {
+  outline: 2px solid var(--accent);
   outline-offset: -3px;
+  border-radius: 6px;
 }
 .nav-item,
 .subnav button {
@@ -376,6 +396,12 @@ textarea {
   text-align: left;
   color: var(--muted);
   font-weight: 500;
+  transition: color 150ms ease, background-color 150ms ease;
+}
+.nav-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+  border-radius: 6px;
 }
 .nav-item span {
   flex: 1;
@@ -385,16 +411,29 @@ textarea {
 .nav-item.active,
 .subnav button.active {
   color: var(--text);
-  background: var(--surface-muted);
   font-weight: 650;
+}
+.subnav button.active {
+  background: var(--surface-muted);
 }
 .nav-item.active svg:first-child,
 .subnav button.active svg {
   color: var(--accent-ink);
 }
-.nav-item:hover,
-.subnav button:hover {
-  background: var(--surface-muted);
+@media (hover: hover) and (pointer: fine) {
+  .subnav button:hover {
+    color: var(--text);
+    background: var(--surface-muted);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sidebar .nav-row,
+  .nav-chevron,
+  .nav-chevron > svg,
+  .nav-item,
+  .subnav button {
+    transition: none;
+  }
 }
 .subnav {
   padding: 3px 0 7px 24px;
@@ -539,21 +578,23 @@ main {
   border: 0;
   border-bottom: 2px solid transparent;
   color: var(--muted);
-  background: none;
+  background: transparent;
   font-weight: 500;
   white-space: nowrap;
+  transition: color 170ms ease, border-color 170ms ease;
 }
 .tabs button.active {
   border-bottom-color: var(--accent-ink);
   color: var(--text);
   font-weight: 650;
 }
-.tabs button:hover {
-  color: var(--text);
-  border-bottom-color: var(--muted);
+.tabs button.active > svg {
+  color: var(--accent-ink);
 }
 .tabs button:focus-visible {
-  outline-offset: -3px;
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: 6px;
 }
 .section-head {
   display: flex;
@@ -1994,28 +2035,144 @@ th {
   }
 }
 
-/* Profile: a readable account overview, not a stack of unrelated controls. */
-.profile-layout {
+/* Shared responsive 3-column container-query layout (UI-002 Profile & UI-004 Data & System). */
+.three-col-shell {
+  container-type: inline-size;
+  width: 100%;
+  min-width: 0;
+}
+.three-col-cards {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   align-items: start;
 }
-.profile-layout > .profile-card:nth-child(-n + 2) {
-  align-self: stretch;
+@container (min-width: 640px) {
+  .three-col-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
+@container (min-width: 960px) {
+  .three-col-cards {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+/* Fallback for environments without container query support */
+@supports not (container-type: inline-size) {
+  @media (min-width: 780px) {
+    .three-col-cards {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @media (min-width: 1220px) {
+    .three-col-cards {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+}
+.three-col-cards > .card {
+  align-self: start;
+  min-width: 0;
+}
+
+/* Profile: compact top-aligned 3-card account overview (UI-002). */
 .profile-card {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
 }
 .profile-card .section-head {
   margin: 0;
 }
+.profile-identity-compact {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.profile-avatar-control {
+  position: relative;
+  flex: none;
+  width: 68px;
+  height: 68px;
+}
+.profile-avatar-control .avatar-large {
+  width: 68px;
+  height: 68px;
+  font-size: 24px;
+}
+.profile-avatar-camera-btn {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  border: 2px solid var(--surface);
+  background: var(--accent);
+  color: var(--accent-text);
+  display: grid;
+  place-items: center;
+  padding: 0;
+  cursor: pointer;
+  box-shadow: 0 2px 6px #0003;
+  transition: transform 140ms ease, background-color 140ms ease;
+}
+.profile-avatar-camera-btn:hover {
+  transform: scale(1.06);
+}
+.profile-avatar-camera-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.profile-avatar-remove-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 6px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.profile-avatar-remove-link:hover {
+  color: var(--danger);
+}
+.profile-account-security {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.profile-subsection-label {
+  font-size: 11.5px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.profile-logout-row {
+  display: flex;
+  justify-content: flex-start;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.profile-logout-btn.btn {
+  color: var(--muted);
+  padding-inline: 10px;
+  font-weight: 550;
+}
+.profile-logout-btn.btn:hover {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+}
 .profile-identity .avatar-large {
-  width: 80px;
-  height: 80px;
-  font-size: 28px;
+  width: 68px;
+  height: 68px;
+  font-size: 24px;
 }
 .profile-identity-info {
   flex: 1;
@@ -2110,12 +2267,9 @@ th {
   background: var(--surface-muted);
   border-color: var(--line);
 }
-.profile-card > .profile-link:not(.profile-preferences-link) {
-  margin-top: auto;
-}
 .profile-settings-list {
   display: grid;
-  gap: 4px;
+  gap: 2px;
 }
 .profile-security-row.btn:disabled {
   opacity: 1;
@@ -2126,17 +2280,18 @@ th {
 .profile-security-row + .profile-security-row {
   border-top: 1px solid var(--line);
 }
-@media (max-width: 1050px) {
-  .profile-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
 @media (max-width: 760px) {
+  .profile-avatar-control,
+  .profile-avatar-control .avatar-large,
   .profile-identity .avatar-large {
-    width: 64px;
-    height: 64px;
-    font-size: 23px;
+    width: 60px;
+    height: 60px;
+    font-size: 22px;
     align-self: start;
+  }
+  .profile-avatar-camera-btn {
+    width: 32px;
+    height: 32px;
   }
   .profile-identity {
     gap: 12px;
@@ -2840,7 +2995,7 @@ th {
   grid-column: 1 / -1;
 }
 .profile-layout > .profile-card {
-  align-self: stretch;
+  align-self: start;
 }
 
 /* The search field stays visible; only the options scroll. */
@@ -3278,9 +3433,9 @@ th {
 .tabs-shell[data-scroll-right="true"]::after {
   opacity: 1;
 }
-/* Prevent sticky hover underline on touch devices. */
+/* UI-003: Subtle underline on hover (Option B) — no rectangular background fill, touch-safe, zero layout shift. */
 .tabs button:hover {
-  border-bottom-color: transparent;
+  background: transparent;
 }
 .tabs button.active:hover {
   border-bottom-color: var(--accent-ink);
@@ -3288,8 +3443,13 @@ th {
 @media (hover: hover) and (pointer: fine) {
   .tabs button:hover:not(.active) {
     color: var(--text);
-    background: color-mix(in srgb, var(--surface-muted) 65%, transparent);
-    border-radius: 6px 6px 0 0;
+    background: transparent;
+    border-bottom-color: color-mix(in srgb, var(--accent-ink) 45%, var(--line));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tabs button {
+    transition: none;
   }
 }
 .tabs button:focus-visible {
@@ -4516,4 +4676,411 @@ th {
 .mode-pill.mode-real {
   background: var(--success-bg);
   color: var(--success);
+}
+
+/* ============================================================================
+   UI-001..UI-008 Refinement Styles (Modals, Toolbars, System, Period, Cropper)
+   ============================================================================ */
+
+/* UI-004: Data & System 3-column card details */
+.system-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.system-card .section-head {
+  margin: 0;
+}
+.system-card-desc,
+.system-card-note {
+  font-size: 13px;
+  line-height: 1.45;
+  margin: 0;
+}
+.system-data-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.system-data-actions > .btn,
+.system-data-actions > .file-action {
+  width: 100%;
+  justify-content: center;
+}
+.system-backup-list {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  gap: 4px;
+}
+.system-status-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* UI-006 & UI-007: Shared contextual PageActionToolbar */
+.page-action-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+  min-width: 0;
+}
+.page-action-toolbar-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.page-action-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  margin-left: auto;
+}
+.loans-toolbar-search {
+  width: 100%;
+  max-width: 460px;
+  margin-bottom: 0;
+}
+@media (max-width: 640px) {
+  .page-action-toolbar {
+    align-items: stretch;
+  }
+  .page-action-toolbar-left {
+    flex: 1 1 100%;
+  }
+  .page-action-toolbar-right {
+    width: 100%;
+    margin-left: 0;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+  }
+  .page-action-toolbar-right > .btn {
+    min-height: 44px;
+  }
+}
+
+/* UI-007: Period status indicator & close-period modal */
+.period-toolbar {
+  padding: 2px 0;
+}
+.period-status-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  min-width: 0;
+}
+.period-status-month {
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+.period-status-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--muted);
+}
+.period-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex: none;
+  background: var(--muted);
+}
+.period-status-indicator.is-open {
+  color: var(--text);
+}
+.period-status-indicator.is-open .period-status-dot {
+  background: var(--success);
+}
+.period-closed-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.close-period-modal-body {
+  gap: 14px;
+}
+.close-period-summary-banner {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-muted);
+  border: 1px solid var(--line);
+}
+.close-period-explain {
+  font-size: 13.5px;
+  line-height: 1.5;
+  margin: 0;
+}
+.close-period-metrics {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.close-period-warnings {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--warning) 10%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--warning) 35%, var(--line));
+  font-size: 13px;
+}
+.close-period-warnings-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--warning);
+}
+.close-period-warnings ul {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* UI-001: Dedicated centered Recovery Codes modal */
+.recovery-modal {
+  width: min(500px, calc(100vw - 24px));
+}
+.recovery-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.recovery-modal-title-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.recovery-modal-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface-muted));
+  color: var(--accent-ink);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.recovery-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.recovery-modal-intro {
+  font-size: 13.5px;
+  line-height: 1.5;
+  margin: 0;
+}
+.recovery-codes-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.recovery-code-item {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface-muted);
+}
+.recovery-code-item code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  user-select: all;
+}
+.recovery-modal-tools {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.recovery-feedback {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.recovery-feedback-ok {
+  background: var(--success-bg);
+  color: var(--success);
+}
+.recovery-feedback-warn {
+  background: color-mix(in srgb, var(--danger) 10%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--danger) 30%, var(--line));
+  color: var(--danger);
+}
+.recovery-confirm-check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  font-size: 13.5px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.recovery-confirm-check input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+  flex: none;
+}
+.recovery-dismiss-warning {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--warning) 10%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--warning) 40%, var(--line));
+}
+.recovery-dismiss-warning-text {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text);
+}
+.recovery-dismiss-warning-text svg {
+  color: var(--warning);
+  flex: none;
+  margin-top: 2px;
+}
+.recovery-dismiss-warning-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.recovery-modal-footer {
+  display: flex;
+  justify-content: flex-end;
+}
+@media (max-width: 360px) {
+  .recovery-codes-grid,
+  .recovery-modal-tools {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* UI-008: Interactive Image Cropping Modal */
+.image-crop-modal {
+  width: min(520px, calc(100vw - 24px));
+}
+.image-crop-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.image-crop-workspace {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+.image-crop-stage {
+  position: relative;
+  width: min(256px, calc(100vw - 72px));
+  aspect-ratio: 1;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  flex: none;
+}
+.image-crop-stage:active {
+  cursor: grabbing;
+}
+.image-crop-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.image-crop-circle-mask {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: 999px;
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.48), inset 0 0 0 2px rgba(255, 255, 255, 0.85);
+}
+.image-crop-preview-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  min-width: 120px;
+  text-align: center;
+}
+.image-crop-preview-label {
+  font-size: 12px;
+  font-weight: 600;
+}
+.image-crop-avatar-preview {
+  width: 76px;
+  height: 76px;
+  border-radius: 999px;
+  overflow: hidden;
+  border: 2px solid var(--line);
+  background: var(--surface-muted);
+}
+.image-crop-avatar-preview canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.image-crop-meta {
+  font-size: 11.5px;
+  line-height: 1.35;
+  max-width: 160px;
+}
+.image-crop-zoom-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.image-crop-slider {
+  flex: 1 1 120px;
+  accent-color: var(--accent);
+  min-height: 36px;
+}
+
+/* Ensure accent-color swatches wrap cleanly inside narrow 3-column cards (UI-002) */
+.swatches {
+  flex-wrap: wrap;
 }

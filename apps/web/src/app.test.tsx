@@ -142,9 +142,10 @@ describe("frontend shell", () => {
     );
     expect(screen.getByRole("heading", { name: "Min profil" })).toBeTruthy();
     expect(
-      screen.getByRole("heading", { name: "Personopplysninger" }),
+      screen.getByRole("heading", { name: "Min konto" }),
     ).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Min lønn" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Preferanser" })).toBeTruthy();
     expect(
       (
         screen.getByRole("button", {

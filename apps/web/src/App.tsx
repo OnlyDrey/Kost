@@ -20,6 +20,7 @@ import {
   Input,
   ListToolbar,
   MobileFilterDrawer,
+  PageActionToolbar,
   ResponsiveListItem,
   ResponsiveTabs,
   Select,
@@ -89,6 +90,17 @@ import {
   type UiLanguage,
   type UiTheme,
 } from "./auth/ui-preferences";
+import { ClosePeriodModal } from "./components/ClosePeriodModal";
+import { ImageCropModal } from "./components/ImageCropModal";
+import { RecoveryCodesModal } from "./components/RecoveryCodesModal";
+import {
+  getImageErrorMessage,
+  ImageProcessingError,
+  PROFILE_AVATAR_CONSTRAINTS,
+  validateAndDecodeImage,
+  type DecodedImageSource,
+  type ProcessedImageResult,
+} from "./lib/image-processor";
 const {
   LayoutDashboard,
   CalendarDays,
@@ -652,6 +664,17 @@ function AppWorkspace({
     );
   }
   const [toast, setToast] = useState("");
+  const [recoveryCodesModal, setRecoveryCodesModal] = useState<{
+    codes: string[];
+    generatedAt: string;
+  } | null>(null);
+  const [cropSource, setCropSource] = useState<DecodedImageSource | null>(null);
+  const [closePeriodOpen, setClosePeriodOpen] = useState(false);
+  useEffect(() => {
+    return () => {
+      cropSource?.cleanup();
+    };
+  }, [cropSource]);
   const [more, setMore] = useState(false);
   const [newOpen, setNewOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -1942,58 +1965,36 @@ function AppWorkspace({
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
   function closePeriod() {
-    setModal({
-      title: t("Avslutt periode", "Close period"),
-      body: (
-        <div className="stack">
-          <p>
-            {t(
-              "Kontroller perioden før den låses.",
-              "Review the period before locking it.",
-            )}
-          </p>
-          <Line
-            label={t("Ubetalte utgifter", "Unpaid expenses")}
-            value={
-              visibleExpenses.filter(
-                (e) => !["paid", "overpaid", "cancelled"].includes(statusOf(e)),
-              ).length
-            }
-          />
-          <Line
-            label={t("Ukjente beløp", "Unknown amounts")}
-            value={visibleExpenses.filter((e) => e.amount === null).length}
-          />
-          <Line
-            label={t("Manglende bidrag", "Missing contributions")}
-            value={money(
-              Object.values(shared.balances).reduce(
-                (s, a) => s + Math.max(0, -a),
-                0,
-              ),
-            )}
-          />
-          <p className="muted">
-            {t(
-              "Demo: videreføring og historisk korrigering krever ferdig domenemotor.",
-              "Demo: carry-forward and historical corrections require the production domain engine.",
-            )}
-          </p>
-        </div>
-      ),
-      footer: (
-        <>
-          <Button onClick={() => setModal(null)}>
-            <X size={17} />
-            {t("Avbryt", "Cancel")}
-          </Button>
-          <Button tone="warning" onClick={() => run({ type: "close", period })}>
-            <Icons.Lock size={17} />
-            {t("Avslutt periode", "Close period")}
-          </Button>
-        </>
-      ),
-    });
+    setClosePeriodOpen(true);
+  }
+  function reopenPeriodDialog() {
+    if (!isRealMode || !realClient) return;
+    edit(
+      t("Gjenåpne periode", "Reopen period"),
+      [
+        field("password", t("Passord (bekreft identitet)", "Password (confirm identity)")),
+        field("reason", t("Begrunnelse", "Reason")),
+      ],
+      { password: "", reason: "" },
+      (f) => {
+        const reason = val(f, "reason");
+        if (reason.length < 3) {
+          setToast(t("Oppgi en begrunnelse (min. 3 tegn)", "Enter a reason (min. 3 chars)"));
+          return;
+        }
+        void realClient
+          .reauthenticate(val(f, "password"))
+          .then(() => realClient.reopenPeriod(period, reason))
+          .then(async () => {
+            await onReloadWorkspace?.(period);
+            setModal(null);
+            setToast(t("Periode gjenåpnet", "Period reopened"));
+          })
+          .catch((err) =>
+            setToast(err instanceof Error ? err.message : String(err)),
+          );
+      },
+    );
   }
   const head = (title: string, action?: ReactNode) => (
     <div className="section-head">
@@ -3759,463 +3760,498 @@ function AppWorkspace({
         <ChevronRight className="profile-chevron" size={17} />
       </button>
     );
+  const handleProfileImageSelected = async (file: File) => {
+    try {
+      const decoded = await validateAndDecodeImage(
+        file,
+        PROFILE_AVATAR_CONSTRAINTS,
+      );
+      setCropSource((prev) => {
+        prev?.cleanup();
+        return decoded;
+      });
+    } catch (err) {
+      if (err instanceof ImageProcessingError) {
+        setToast(
+          getImageErrorMessage(err.code, en, PROFILE_AVATAR_CONSTRAINTS),
+        );
+      } else {
+        setToast(t("Kunne ikke lese bildet", "Could not read image"));
+      }
+    }
+  };
+  const handleSaveCroppedAvatar = async (processed: ProcessedImageResult) => {
+    if (isRealMode && realClient) {
+      await realClient.uploadProfileAvatar(processed.dataUrl);
+      await onReloadWorkspace?.(period);
+      setCropSource((prev) => {
+        prev?.cleanup();
+        return null;
+      });
+      setToast(t("Profilbilde oppdatert", "Profile picture updated"));
+      return;
+    }
+    run(
+      {
+        type: "preferences",
+        value: {
+          ...api.read().preferences,
+          profileAvatar: processed.dataUrl,
+        },
+      },
+      false,
+    );
+    setCropSource((prev) => {
+      prev?.cleanup();
+      return null;
+    });
+    setToast(t("Profilbilde oppdatert", "Profile picture updated"));
+  };
+  const handleRemoveAvatar = () => {
+    if (isRealMode && realClient) {
+      void realClient
+        .deleteProfileAvatar()
+        .then(() => onReloadWorkspace?.(period))
+        .then(() => setToast(t("Profilbilde fjernet", "Profile picture removed")))
+        .catch((err) =>
+          setToast(err instanceof Error ? err.message : String(err)),
+        );
+      return;
+    }
+    prefs({ profileAvatar: "" });
+  };
   const profileView = () =>
     !profile ? (
       empty(t("Ingen demoprofil", "No demo profile"))
     ) : (
-      <div className="profile-layout">
-        <Card className="profile-card">
-          {head(
-            t("Personopplysninger", "Personal details"),
-            editButton(() => editProfile(profile)),
-          )}
-          <div className="profile-identity">
-            <ProfileAvatar
-              name={profile.name}
-              image={data.preferences.profileAvatar}
-              large
-            />
-            <div className="profile-identity-info">
-              <h3>{profile.name}</h3>
-              <div className="profile-identity-meta">
-                <small>@{profile.username}</small>
-                <Chip>{roleLabel(profile.role)}</Chip>
-              </div>
-              <div className="profile-avatar-actions">
-                <Button onClick={() => profileFile.current?.click()}>
-                  <Image size={17} />
-                  {data.preferences.profileAvatar
-                    ? t("Endre bilde", "Change image")
-                    : t("Velg bilde", "Choose image")}
-                </Button>
-                {data.preferences.profileAvatar && (
-                  <Button
-                    tone="danger"
-                    className="icon-btn"
-                    aria-label={t("Fjern bilde", "Remove image")}
-                    title={t("Fjern bilde", "Remove image")}
-                    onClick={() => prefs({ profileAvatar: "" })}
-                  >
-                    <Trash2 size={17} />
-                  </Button>
-                )}
-                <input
-                  ref={profileFile}
-                  hidden
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  onChange={(event) => {
-                    const file = event.target.files?.[0];
-                    event.target.value = "";
-                    if (!file) return;
-                    if (
-                      !["image/png", "image/jpeg", "image/webp"].includes(
-                        file.type,
-                      ) ||
-                      file.size > 500000
-                    ) {
-                      setToast(
-                        t(
-                          "Bruk PNG, JPEG eller WebP, maks 500 kB",
-                          "Use PNG, JPEG or WebP, max 500 kB",
-                        ),
-                      );
-                      return;
-                    }
-                    const reader = new FileReader();
-                    reader.onload = () =>
-                      run(
-                        {
-                          type: "preferences",
-                          value: {
-                            ...api.read().preferences,
-                            profileAvatar: String(reader.result),
-                          },
-                        },
-                        false,
-                      );
-                    reader.onerror = () =>
-                      setToast(
-                        t("Kunne ikke lese bildet", "Could not read image"),
-                      );
-                    reader.readAsDataURL(file);
-                  }}
+      <div className="three-col-shell profile-layout-shell">
+        <div className="three-col-cards profile-layout">
+          <Card className="profile-card profile-account-card">
+            {head(
+              t("Min konto", "My account"),
+              editButton(() => editProfile(profile)),
+            )}
+            <div className="profile-identity profile-identity-compact">
+              <div className="profile-avatar-control">
+                <ProfileAvatar
+                  name={profile.name}
+                  image={data.preferences.profileAvatar}
+                  large
                 />
-              </div>
-            </div>
-          </div>
-          <dl className="profile-facts">
-            <div>
-              <dt>{t("E-post", "Email")}</dt>
-              <dd>{profile.email || t("Ikke registrert", "Not set")}</dd>
-            </div>
-          </dl>
-          {!isRealMode && (
-            <small className="profile-note">
-              {t(
-                "Bruk kun fiktive profilopplysninger i demoen.",
-                "Use fictional profile details only in the demo.",
-              )}
-            </small>
-          )}
-        </Card>
-        <Card className="profile-card">
-          {head(
-            t("Min lønn", "My salary"),
-            editButton(() => editSalary(profile)),
-          )}
-          <div className="profile-salary">
-            <span className="muted">
-              {t("Forventet netto per måned", "Expected monthly net")}
-            </span>
-            <strong>{money(expectedNet(profile))}</strong>
-          </div>
-          <dl className="profile-facts profile-salary-facts">
-            <div>
-              <dt>{t("Brutto årslønn", "Gross annual salary")}</dt>
-              <dd>{money(profile.salary)}</dd>
-            </div>
-            <div>
-              <dt>{t("Fast skatt", "Fixed tax")}</dt>
-              <dd>{profile.tax}%</dd>
-            </div>
-          </dl>
-          <Button
-            tone="ghost"
-            className="profile-link"
-            onClick={() => navigate("income", "salary")}
-          >
-            <Wallet size={18} />
-            <span>{t("Se lønn", "View salary")}</span>
-            <ChevronRight size={17} />
-          </Button>
-        </Card>
-        <Card className="profile-card profile-security">
-          {head(t("Sikkerhet", "Security"))}
-          {isRealMode && realClient && realMeta ? (
-            <>
-              <div className="profile-settings-list">
-                <Button
-                  tone="ghost"
-                  className="profile-link profile-security-row"
-                  aria-label={t("Endre passord", "Change password")}
-                  onClick={() =>
-                    edit(
-                      t("Endre passord", "Change password"),
-                      [
-                        field(
-                          "currentPassword",
-                          t("Nåværende passord", "Current password"),
-                        ),
-                        field(
-                          "newPassword",
-                          realMeta.me.totpEnabled
-                            ? t("Nytt passord (min. 8 tegn)", "New password (min. 8 chars)")
-                            : t("Nytt passord (min. 15 tegn)", "New password (min. 15 chars)"),
-                        ),
-                      ],
-                      { currentPassword: "", newPassword: "" },
-                      (f) => {
-                        void realClient
-                          .reauthenticate(val(f, "currentPassword"))
-                          .then(() =>
-                            realClient.changePassword(
-                              val(f, "currentPassword"),
-                              val(f, "newPassword"),
-                            ),
-                          )
-                          .then(() => {
-                            setModal(null);
-                            setToast(t("Passord oppdatert", "Password updated"));
-                          })
-                          .catch((err) =>
-                            setToast(err instanceof Error ? err.message : String(err)),
-                          );
-                      },
-                    )
+                <button
+                  type="button"
+                  className="profile-avatar-camera-btn"
+                  aria-label={
+                    data.preferences.profileAvatar
+                      ? t("Endre bilde", "Change image")
+                      : t("Velg bilde", "Choose image")
                   }
+                  title={
+                    data.preferences.profileAvatar
+                      ? t("Endre profilbilde", "Change profile picture")
+                      : t("Velg profilbilde", "Choose profile picture")
+                  }
+                  onClick={() => profileFile.current?.click()}
                 >
-                  <Icons.KeyRound size={18} />
-                  <span>{t("Endre passord", "Change password")}</span>
-                  <ChevronRight size={16} aria-hidden="true" />
-                </Button>
-                <Button
-                  tone="ghost"
-                  className="profile-link profile-security-row"
-                  aria-label={t(
-                    "Tofaktorautentisering (2FA)",
-                    "Two-factor authentication (2FA)",
-                  )}
-                  onClick={() => {
-                    if (realMeta.me.totpEnabled) {
-                      edit(
-                        t("Deaktiver 2FA", "Disable 2FA"),
-                        [
-                          field("password", t("Passord", "Password")),
-                          field("code", t("Tofaktorkode", "2FA code")),
-                          field(
-                            "newPassword",
-                            t(
-                              "Nytt passord (påkrevd hvis < 15 tegn)",
-                              "New password (required if < 15 chars)",
+                  <Icons.Camera size={15} aria-hidden="true" />
+                </button>
+              </div>
+              <div className="profile-identity-info">
+                <h3>{profile.name}</h3>
+                <div className="profile-identity-meta">
+                  <small>@{profile.username}</small>
+                  <Chip>{roleLabel(profile.role)}</Chip>
+                </div>
+                {data.preferences.profileAvatar && (
+                  <button
+                    type="button"
+                    className="profile-avatar-remove-link"
+                    aria-label={t("Fjern bilde", "Remove image")}
+                    onClick={handleRemoveAvatar}
+                  >
+                    <Trash2 size={13} aria-hidden="true" />
+                    <span>{t("Fjern bilde", "Remove image")}</span>
+                  </button>
+                )}
+              </div>
+              <input
+                ref={profileFile}
+                hidden
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/heic,image/heif"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = "";
+                  if (!file) return;
+                  void handleProfileImageSelected(file);
+                }}
+              />
+            </div>
+
+            <dl className="profile-facts">
+              <div>
+                <dt>{t("E-post", "Email")}</dt>
+                <dd>{profile.email || t("Ikke registrert", "Not set")}</dd>
+              </div>
+            </dl>
+
+            <div className="profile-account-security">
+              <span className="profile-subsection-label">
+                {t("Sikkerhet", "Security")}
+              </span>
+              {isRealMode && realClient && realMeta ? (
+                <>
+                  <div className="profile-settings-list">
+                    <Button
+                      tone="ghost"
+                      className="profile-link profile-security-row"
+                      aria-label={t("Endre passord", "Change password")}
+                      onClick={() =>
+                        edit(
+                          t("Endre passord", "Change password"),
+                          [
+                            field(
+                              "currentPassword",
+                              t("Nåværende passord", "Current password"),
                             ),
-                          ),
-                        ],
-                        { password: "", code: "", newPassword: "" },
-                        (f) => {
-                          void realClient
-                            .reauthenticate(val(f, "password"), val(f, "code"))
-                            .then(() =>
-                              realClient.disableTotp(
-                                val(f, "code"),
-                                val(f, "newPassword") || undefined,
-                              ),
-                            )
-                            .then(async () => {
-                              await onReloadWorkspace?.(period);
-                              setModal(null);
-                              setToast(t("2FA deaktivert", "2FA disabled"));
-                            })
-                            .catch((err) =>
-                              setToast(err instanceof Error ? err.message : String(err)),
-                            );
-                        },
-                      );
-                    } else {
-                      void realClient
-                        .setupTotp()
-                        .then(({ secret }) => {
+                            field(
+                              "newPassword",
+                              realMeta.me.totpEnabled
+                                ? t("Nytt passord (min. 8 tegn)", "New password (min. 8 chars)")
+                                : t("Nytt passord (min. 15 tegn)", "New password (min. 15 chars)"),
+                            ),
+                          ],
+                          { currentPassword: "", newPassword: "" },
+                          (f) => {
+                            void realClient
+                              .reauthenticate(val(f, "currentPassword"))
+                              .then(() =>
+                                realClient.changePassword(
+                                  val(f, "currentPassword"),
+                                  val(f, "newPassword"),
+                                ),
+                              )
+                              .then(() => {
+                                setModal(null);
+                                setToast(t("Passord oppdatert", "Password updated"));
+                              })
+                              .catch((err) =>
+                                setToast(err instanceof Error ? err.message : String(err)),
+                              );
+                          },
+                        )
+                      }
+                    >
+                      <Icons.KeyRound size={17} />
+                      <span>{t("Endre passord", "Change password")}</span>
+                      <ChevronRight size={16} aria-hidden="true" />
+                    </Button>
+                    <Button
+                      tone="ghost"
+                      className="profile-link profile-security-row"
+                      aria-label={t(
+                        "Tofaktorautentisering (2FA)",
+                        "Two-factor authentication (2FA)",
+                      )}
+                      onClick={() => {
+                        if (realMeta.me.totpEnabled) {
                           edit(
-                            t("Aktiver 2FA (TOTP)", "Enable 2FA (TOTP)"),
-                            [field("code", t("6-sifret kode fra app", "6-digit authenticator code"))],
-                            { code: "" },
+                            t("Deaktiver 2FA", "Disable 2FA"),
+                            [
+                              field("password", t("Passord", "Password")),
+                              field("code", t("Tofaktorkode", "2FA code")),
+                              field(
+                                "newPassword",
+                                t(
+                                  "Nytt passord (påkrevd hvis < 15 tegn)",
+                                  "New password (required if < 15 chars)",
+                                ),
+                              ),
+                            ],
+                            { password: "", code: "", newPassword: "" },
                             (f) => {
                               void realClient
-                                .enableTotp(val(f, "code"))
-                                .then(async ({ recoveryCodes }) => {
+                                .reauthenticate(val(f, "password"), val(f, "code"))
+                                .then(() =>
+                                  realClient.disableTotp(
+                                    val(f, "code"),
+                                    val(f, "newPassword") || undefined,
+                                  ),
+                                )
+                                .then(async () => {
                                   await onReloadWorkspace?.(period);
-                                  setModal({
-                                    title: t("Gjenopprettingskoder", "Recovery codes"),
-                                    body: (
-                                      <div className="stack">
-                                        <p className="muted">
-                                          {t(
-                                            "Lagre disse engangskodene trygt. De vises kun én gang.",
-                                            "Store these single-use codes safely. They are shown only once.",
-                                          )}
-                                        </p>
-                                        <pre>{recoveryCodes.join("\n")}</pre>
-                                      </div>
-                                    ),
-                                  });
+                                  setModal(null);
+                                  setToast(t("2FA deaktivert", "2FA disabled"));
                                 })
                                 .catch((err) =>
                                   setToast(err instanceof Error ? err.message : String(err)),
                                 );
                             },
-                            <div className="stack">
-                              <small className="muted">
-                                {t("TOTP-hemmelighet", "TOTP secret")}
-                              </small>
-                              <code>{secret}</code>
-                            </div>,
                           );
-                        })
-                        .catch((err) =>
-                          setToast(err instanceof Error ? err.message : String(err)),
-                        );
-                    }
-                  }}
-                >
-                  <Shield size={18} />
-                  <span>
-                    {t(
-                      "Tofaktorautentisering (2FA)",
-                      "Two-factor authentication (2FA)",
-                    )}
-                    <small>
-                      {realMeta.me.totpEnabled
-                        ? t("Aktivert", "Enabled")
-                        : t("Ikke aktivert", "Not enabled")}
-                    </small>
-                  </span>
-                  <ChevronRight size={16} aria-hidden="true" />
-                </Button>
-                <Button
-                  tone="ghost"
-                  className="profile-link profile-security-row"
-                  aria-label={t("Aktive økter", "Active sessions")}
-                  onClick={() =>
-                    setModal({
-                      title: t("Aktive økter", "Active sessions"),
-                      body: (
-                        <div className="stack">
-                          {realMeta.sessions.map((s) => (
-                            <div className="row" key={s.id}>
-                              <div className="grow">
-                                <strong>
-                                  {s.deviceLabel || t("Nettleserøkt", "Browser session")}
-                                </strong>
-                                <small className="muted">
-                                  {s.ipAddress || "—"} ·{" "}
-                                  {displayTimestamp(s.lastSeenAt, data.systemSettings.timeZone)}
-                                </small>
-                              </div>
-                              {!s.isCurrent && (
-                                <Button
-                                  tone="danger"
-                                  onClick={() => {
-                                    void realClient
-                                      .revokeSession(s.id)
-                                      .then(() => onReloadWorkspace?.(period))
-                                      .then(() => {
-                                        setModal(null);
-                                        setToast(t("Økt avsluttet", "Session revoked"));
-                                      })
-                                      .catch((err) =>
-                                        setToast(
-                                          err instanceof Error ? err.message : String(err),
-                                        ),
-                                      );
-                                  }}
-                                >
-                                  {t("Avslutt", "Revoke")}
-                                </Button>
-                              )}
+                        } else {
+                          void realClient
+                            .setupTotp()
+                            .then(({ secret }) => {
+                              edit(
+                                t("Aktiver 2FA (TOTP)", "Enable 2FA (TOTP)"),
+                                [field("code", t("6-sifret kode fra app", "6-digit authenticator code"))],
+                                { code: "" },
+                                (f) => {
+                                  void realClient
+                                    .enableTotp(val(f, "code"))
+                                    .then(async ({ recoveryCodes }) => {
+                                      await onReloadWorkspace?.(period);
+                                      setModal(null);
+                                      setRecoveryCodesModal({
+                                        codes: recoveryCodes,
+                                        generatedAt: new Date().toISOString(),
+                                      });
+                                    })
+                                    .catch((err) =>
+                                      setToast(err instanceof Error ? err.message : String(err)),
+                                    );
+                                },
+                                <div className="stack">
+                                  <small className="muted">
+                                    {t("TOTP-hemmelighet", "TOTP secret")}
+                                  </small>
+                                  <code>{secret}</code>
+                                </div>,
+                              );
+                            })
+                            .catch((err) =>
+                              setToast(err instanceof Error ? err.message : String(err)),
+                            );
+                        }
+                      }}
+                    >
+                      <Shield size={17} />
+                      <span>
+                        {t(
+                          "Tofaktorautentisering (2FA)",
+                          "Two-factor authentication (2FA)",
+                        )}
+                        <small>
+                          {realMeta.me.totpEnabled
+                            ? t("Aktivert", "Enabled")
+                            : t("Ikke aktivert", "Not enabled")}
+                        </small>
+                      </span>
+                      <ChevronRight size={16} aria-hidden="true" />
+                    </Button>
+                    <Button
+                      tone="ghost"
+                      className="profile-link profile-security-row"
+                      aria-label={t("Aktive økter", "Active sessions")}
+                      onClick={() =>
+                        setModal({
+                          title: t("Aktive økter", "Active sessions"),
+                          body: (
+                            <div className="stack">
+                              {realMeta.sessions.map((s) => (
+                                <div className="row" key={s.id}>
+                                  <div className="grow">
+                                    <strong>
+                                      {s.deviceLabel || t("Nettleserøkt", "Browser session")}
+                                    </strong>
+                                    <small className="muted">
+                                      {s.ipAddress || "—"} ·{" "}
+                                      {displayTimestamp(s.lastSeenAt, data.systemSettings.timeZone)}
+                                    </small>
+                                  </div>
+                                  {!s.isCurrent && (
+                                    <Button
+                                      tone="danger"
+                                      onClick={() => {
+                                        void realClient
+                                          .revokeSession(s.id)
+                                          .then(() => onReloadWorkspace?.(period))
+                                          .then(() => {
+                                            setModal(null);
+                                            setToast(t("Økt avsluttet", "Session revoked"));
+                                          })
+                                          .catch((err) =>
+                                            setToast(
+                                              err instanceof Error ? err.message : String(err),
+                                            ),
+                                          );
+                                      }}
+                                    >
+                                      {t("Avslutt", "Revoke")}
+                                    </Button>
+                                  )}
+                                </div>
+                              ))}
+                              <Button
+                                tone="danger"
+                                onClick={() => {
+                                  void realClient
+                                    .logoutAll()
+                                    .then(() => {
+                                      setModal(null);
+                                      onSignedOut?.();
+                                    })
+                                    .catch((err) =>
+                                      setToast(err instanceof Error ? err.message : String(err)),
+                                    );
+                                }}
+                              >
+                                {t("Logg ut alle økter", "Sign out all sessions")}
+                              </Button>
                             </div>
-                          ))}
-                          <Button
-                            tone="danger"
-                            onClick={() => {
-                              void realClient
-                                .logoutAll()
-                                .then(() => {
-                                  setModal(null);
-                                  onSignedOut?.();
-                                })
-                                .catch((err) =>
-                                  setToast(err instanceof Error ? err.message : String(err)),
-                                );
-                            }}
-                          >
-                            {t("Logg ut alle økter", "Sign out all sessions")}
-                          </Button>
-                        </div>
-                      ),
-                    })
-                  }
-                >
-                  <Monitor size={18} />
-                  <span>
-                    {t("Aktive økter", "Active sessions")} ({realMeta.sessions.length})
-                  </span>
-                  <ChevronRight size={16} aria-hidden="true" />
-                </Button>
+                          ),
+                        })
+                      }
+                    >
+                      <Monitor size={17} />
+                      <span>
+                        {t("Aktive økter", "Active sessions")} ({realMeta.sessions.length})
+                      </span>
+                      <ChevronRight size={16} aria-hidden="true" />
+                    </Button>
+                  </div>
+                  <div className="profile-logout-row">
+                    <Button
+                      tone="ghost"
+                      className="profile-logout-btn"
+                      onClick={() => {
+                        void realClient
+                          .logout()
+                          .then(() => onSignedOut?.())
+                          .catch((err) =>
+                            setToast(err instanceof Error ? err.message : String(err)),
+                          );
+                      }}
+                    >
+                      <Icons.LogOut size={16} aria-hidden="true" />
+                      {t("Logg ut", "Sign out")}
+                    </Button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="profile-settings-list">
+                    {(
+                      [
+                        [Icons.KeyRound, t("Endre passord", "Change password")],
+                        [
+                          Shield,
+                          t(
+                            "Tofaktorautentisering (2FA)",
+                            "Two-factor authentication (2FA)",
+                          ),
+                        ],
+                        [Monitor, t("Aktive økter", "Active sessions")],
+                      ] as const
+                    ).map(([Icon, label]) => (
+                      <Button
+                        key={label}
+                        disabled
+                        tone="ghost"
+                        className="profile-link profile-security-row"
+                        aria-label={label}
+                      >
+                        <Icon size={17} />
+                        <span>{label}</span>
+                        <Icons.LockKeyhole size={15} aria-hidden="true" />
+                      </Button>
+                    ))}
+                  </div>
+                  <small className="profile-note">
+                    {t(
+                      "Passord, 2FA og økter krever ekte innlogging og er ikke tilgjengelig i demoen.",
+                      "Passwords, 2FA and sessions require real sign-in and are unavailable in the demo.",
+                    )}
+                  </small>
+                </>
+              )}
+            </div>
+          </Card>
+
+          <Card className="profile-card">
+            {head(
+              t("Min lønn", "My salary"),
+              editButton(() => editSalary(profile)),
+            )}
+            <div className="profile-salary">
+              <span className="muted">
+                {t("Forventet netto per måned", "Expected monthly net")}
+              </span>
+              <strong>{money(expectedNet(profile))}</strong>
+            </div>
+            <dl className="profile-facts profile-salary-facts">
+              <div>
+                <dt>{t("Brutto årslønn", "Gross annual salary")}</dt>
+                <dd>{money(profile.salary)}</dd>
               </div>
-              <Button
-                tone="danger"
-                onClick={() => {
-                  void realClient
-                    .logout()
-                    .then(() => onSignedOut?.())
-                    .catch((err) =>
-                      setToast(err instanceof Error ? err.message : String(err)),
-                    );
-                }}
-              >
-                <Icons.LogOut size={16} aria-hidden="true" />
-                {t("Logg ut", "Sign out")}
-              </Button>
-            </>
-          ) : (
-            <>
-              <div className="profile-settings-list">
+              <div>
+                <dt>{t("Fast skatt", "Fixed tax")}</dt>
+                <dd>{profile.tax}%</dd>
+              </div>
+            </dl>
+            <Button
+              tone="ghost"
+              className="profile-link"
+              onClick={() => navigate("income", "salary")}
+            >
+              <Wallet size={18} />
+              <span>{t("Se lønn", "View salary")}</span>
+              <ChevronRight size={17} />
+            </Button>
+          </Card>
+
+          <Card className="profile-card">
+            {head(t("Preferanser", "Preferences"))}
+            <Field label={t("Tema", "Theme")}>
+              <div className="segmented">
                 {(
                   [
-                    [Icons.KeyRound, t("Endre passord", "Change password")],
-                    [
-                      Shield,
-                      t(
-                        "Tofaktorautentisering (2FA)",
-                        "Two-factor authentication (2FA)",
-                      ),
-                    ],
-                    [Monitor, t("Aktive økter", "Active sessions")],
+                    ["system", Monitor, t("System", "System")],
+                    ["light", Sun, t("Lys", "Light")],
+                    ["dark", Moon, t("Mørk", "Dark")],
                   ] as const
-                ).map(([Icon, label]) => (
-                  <Button
-                    key={label}
-                    disabled
-                    tone="ghost"
-                    className="profile-link profile-security-row"
-                    aria-label={label}
+                ).map(([id, Icon, label]) => (
+                  <button
+                    key={id}
+                    aria-pressed={data.preferences.theme === id}
+                    onClick={() => prefs({ theme: id })}
                   >
                     <Icon size={18} />
-                    <span>{label}</span>
-                    <Icons.LockKeyhole size={16} aria-hidden="true" />
-                  </Button>
+                    {label}
+                  </button>
                 ))}
               </div>
-              <small className="profile-note">
-                {t(
-                  "Passord, 2FA og økter krever ekte innlogging og er ikke tilgjengelig i demoen.",
-                  "Passwords, 2FA and sessions require real sign-in and are unavailable in the demo.",
-                )}
-              </small>
-            </>
-          )}
-        </Card>
-        <Card className="profile-card">
-          {head(t("Personlige innstillinger", "Personal preferences"))}
-          <Field label={t("Tema", "Theme")}>
-            <div className="segmented">
-              {(
-                [
-                  ["system", Monitor, t("System", "System")],
-                  ["light", Sun, t("Lys", "Light")],
-                  ["dark", Moon, t("Mørk", "Dark")],
-                ] as const
-              ).map(([id, Icon, label]) => (
-                <button
-                  key={id}
-                  aria-pressed={data.preferences.theme === id}
-                  onClick={() => prefs({ theme: id })}
-                >
-                  <Icon size={18} />
-                  {label}
-                </button>
-              ))}
-            </div>
-          </Field>
-          <Field label={t("Aksentfarge", "Accent color")}>
-            <div className="swatches">
-              {palette.map((c) => (
-                <button
-                  key={c}
-                  aria-label={c}
-                  aria-pressed={data.preferences.accent === c}
-                  style={{ background: c }}
-                  onClick={() => prefs({ accent: c })}
-                >
-                  {data.preferences.accent === c && <Check size={20} />}
-                </button>
-              ))}
-            </div>
-          </Field>
-          <Field label={t("Språk", "Language")}>
-            <Select
-              label={t("Språk", "Language")}
-              value={data.preferences.language}
-              onChange={(v) =>
-                prefs({ language: v as Preferences["language"] })
-              }
-              options={[
-                { value: "nb", label: "Norsk bokmål" },
-                { value: "en", label: "English" },
-              ]}
-            />
-          </Field>
-        </Card>
+            </Field>
+            <Field label={t("Aksentfarge", "Accent color")}>
+              <div className="swatches">
+                {palette.map((c) => (
+                  <button
+                    key={c}
+                    aria-label={c}
+                    aria-pressed={data.preferences.accent === c}
+                    style={{ background: c }}
+                    onClick={() => prefs({ accent: c })}
+                  >
+                    {data.preferences.accent === c && <Check size={20} />}
+                  </button>
+                ))}
+              </div>
+            </Field>
+            <Field label={t("Språk", "Language")}>
+              <Select
+                label={t("Språk", "Language")}
+                value={data.preferences.language}
+                onChange={(v) =>
+                  prefs({ language: v as Preferences["language"] })
+                }
+                options={[
+                  { value: "nb", label: "Norsk bokmål" },
+                  { value: "en", label: "English" },
+                ]}
+              />
+            </Field>
+          </Card>
+        </div>
       </div>
     );
   const salaryView = () => (
@@ -4289,63 +4325,71 @@ function AppWorkspace({
         : [];
     return (
       <>
-        {(scopedLoans.length > 1 || query || loanChips.length > 0) && (
-          <Card className="compact-card">
-            <ListToolbar
-              searchValue={query}
-              onSearchChange={setQuery}
-              searchPlaceholder={t("Søk lån…", "Search loans…")}
-              searchLabel={t("Søk lån", "Search loans")}
-              clearSearchLabel={t("Tøm søk", "Clear search")}
-              filterLabel={t("Filter", "Filter")}
-              activeFilterCount={loanChips.length}
-              onOpenFilters={() => {
-                setLoanDraft({ status: loanStatus });
-                setLoanDrawerOpen(true);
-              }}
-            />
-            <MobileFilterDrawer
-              open={loanDrawerOpen}
-              title={t("Filtrer lån", "Filter loans")}
-              activeCount={loanDraft.status !== "all" ? 1 : 0}
-              resetLabel={t("Nullstill", "Reset")}
-              applyLabel={t("Bruk", "Apply")}
-              closeLabel={t("Lukk filter", "Close filters")}
-              onReset={() => {
-                setLoanDraft({ status: "all" });
-                setLoanStatus("all");
-              }}
-              onApply={() => {
-                setLoanStatus(loanDraft.status);
-                setLoanDrawerOpen(false);
-              }}
-              onClose={() => setLoanDrawerOpen(false)}
-            >
-              <Field label={t("Status", "Status")}>
-                <Select
-                  label={t("Status", "Status")}
-                  value={loanDraft.status}
-                  onChange={(value) => setLoanDraft({ status: value })}
-                  options={[
-                    { value: "all", label: t("Alle statuser", "All statuses") },
-                    { value: "active", label: t("Aktivt", "Active") },
-                    { value: "ended", label: t("Avsluttet", "Ended") },
-                  ]}
-                />
-              </Field>
-            </MobileFilterDrawer>
-            {(loanChips.length > 0 || query) && (
-              <ActiveFilterChips
-                chips={loanChips}
-                countText={`${filteredLoans.length} ${t("av", "of")} ${scopedLoans.length}`}
-                clearLabel={t("Nullstill filtre", "Clear filters")}
-                onClearAll={() => {
-                  setQuery("");
-                  setLoanStatus("all");
+        <PageActionToolbar
+          left={
+            scopedLoans.length > 0 || query || loanChips.length > 0 ? (
+              <ListToolbar
+                className="loans-toolbar-search"
+                searchValue={query}
+                onSearchChange={setQuery}
+                searchPlaceholder={t("Søk lån…", "Search loans…")}
+                searchLabel={t("Søk lån", "Search loans")}
+                clearSearchLabel={t("Tøm søk", "Clear search")}
+                filterLabel={t("Filter", "Filter")}
+                activeFilterCount={loanChips.length}
+                onOpenFilters={() => {
+                  setLoanDraft({ status: loanStatus });
+                  setLoanDrawerOpen(true);
                 }}
               />
-            )}
-          </Card>
+            ) : (
+              <span className="muted">
+                {t("Oversikt over aktive og avsluttede lån", "Overview of active and closed loans")}
+              </span>
+            )
+          }
+          right={newButton(t("Nytt lån", "New loan"), () => editLoan())}
+        />
+        <MobileFilterDrawer
+          open={loanDrawerOpen}
+          title={t("Filtrer lån", "Filter loans")}
+          activeCount={loanDraft.status !== "all" ? 1 : 0}
+          resetLabel={t("Nullstill", "Reset")}
+          applyLabel={t("Bruk", "Apply")}
+          closeLabel={t("Lukk filter", "Close filters")}
+          onReset={() => {
+            setLoanDraft({ status: "all" });
+            setLoanStatus("all");
+          }}
+          onApply={() => {
+            setLoanStatus(loanDraft.status);
+            setLoanDrawerOpen(false);
+          }}
+          onClose={() => setLoanDrawerOpen(false)}
+        >
+          <Field label={t("Status", "Status")}>
+            <Select
+              label={t("Status", "Status")}
+              value={loanDraft.status}
+              onChange={(value) => setLoanDraft({ status: value })}
+              options={[
+                { value: "all", label: t("Alle statuser", "All statuses") },
+                { value: "active", label: t("Aktivt", "Active") },
+                { value: "ended", label: t("Avsluttet", "Ended") },
+              ]}
+            />
+          </Field>
+        </MobileFilterDrawer>
+        {(loanChips.length > 0 || query) && (
+          <ActiveFilterChips
+            chips={loanChips}
+            countText={`${filteredLoans.length} ${t("av", "of")} ${scopedLoans.length}`}
+            clearLabel={t("Nullstill filtre", "Clear filters")}
+            onClearAll={() => {
+              setQuery("");
+              setLoanStatus("all");
+            }}
+          />
         )}
         <div className="two-col">
           {filteredLoans.map((l) => (
@@ -4514,36 +4558,43 @@ function AppWorkspace({
     tab === "private" ? (
       privateView()
     ) : tab === "cards" ? (
-      <Card className="compact-card">
-        {head(
-          t("Kredittkort", "Credit cards"),
-          newButton(t("Nytt kort", "New card"), () => editCard()),
-        )}
-        {data.cards.map((c) => (
-          <ResponsiveListItem
-            key={c.id}
-            leading={
-              <div className="tile">
-                <CreditCard size={18} />
-              </div>
-            }
-            title={c.name}
-            amount={
-              <FinancialAmount tone={c.balance > 0 ? "warning" : "default"}>
-                {money(c.balance)}
-              </FinancialAmount>
-            }
-            subtitle={`${t("Videreført gjeld", "Carried debt")} · ${person(c.person)}`}
-            meta={
-              c.limit > 0
-                ? `${t("Grense", "Limit")}: ${money(c.limit, 0)}`
-                : undefined
-            }
-            actions={editButton(() => editCard(c))}
-          />
-        ))}
-        {!data.cards.length && empty(t("Ingen kredittkort", "No credit cards"))}
-      </Card>
+      <>
+        <PageActionToolbar
+          left={
+            <span className="muted">
+              {t("Kredittkort og videreført saldo", "Credit cards and carried balances")}
+            </span>
+          }
+          right={newButton(t("Nytt kort", "New card"), () => editCard())}
+        />
+        <Card className="compact-card">
+          {head(t("Kredittkort", "Credit cards"))}
+          {data.cards.map((c) => (
+            <ResponsiveListItem
+              key={c.id}
+              leading={
+                <div className="tile">
+                  <CreditCard size={18} />
+                </div>
+              }
+              title={c.name}
+              amount={
+                <FinancialAmount tone={c.balance > 0 ? "warning" : "default"}>
+                  {money(c.balance)}
+                </FinancialAmount>
+              }
+              subtitle={`${t("Videreført gjeld", "Carried debt")} · ${person(c.person)}`}
+              meta={
+                c.limit > 0
+                  ? `${t("Grense", "Limit")}: ${money(c.limit, 0)}`
+                  : undefined
+              }
+              actions={editButton(() => editCard(c))}
+            />
+          ))}
+          {!data.cards.length && empty(t("Ingen kredittkort", "No credit cards"))}
+        </Card>
+      </>
     ) : tab === "refinance" ? (
       <Refinance
         t={t}
@@ -4770,196 +4821,202 @@ function AppWorkspace({
         </Card>
       </div>
     ) : tab === "system" ? (
-      <div className="two-col aligned-cards">
-        <Card>
-          {isRealMode && realClient && realMeta ? (
-            <>
-              {head(t("Data og sikkerhetskopi", "Data & backups"))}
-              <p className="muted">
-                {t(
-                  "Eksporter husholdningsdata eller opprett en transaksjonelt konsistent SQLite-sikkerhetskopi.",
-                  "Export household data or create a transactionally consistent SQLite backup.",
-                )}
-              </p>
-              <div className="demo-data-actions">
-                <Button
-                  onClick={() => {
-                    void realClient
-                      .exportData()
-                      .then((payload) =>
-                        download(
-                          `kost-export-${period}.json`,
-                          JSON.stringify(payload, null, 2),
-                        ),
-                      )
-                      .catch((err) =>
-                        setToast(err instanceof Error ? err.message : String(err)),
-                      );
-                  }}
-                >
-                  <Download size={17} />
-                  {t("Eksporter data", "Export data")}
-                </Button>
-                <Button
-                  tone="primary"
-                  onClick={() => {
-                    void realClient
-                      .createBackup()
-                      .then(async () => {
-                        await onReloadWorkspace?.(period);
-                        setToast(t("Sikkerhetskopi opprettet", "Backup created"));
-                      })
-                      .catch((err) =>
-                        setToast(err instanceof Error ? err.message : String(err)),
-                      );
-                  }}
-                >
-                  <Shield size={17} />
-                  {t("Opprett sikkerhetskopi", "Create backup")}
-                </Button>
-              </div>
-              {realMeta.backups.length > 0 && (
-                <div className="stack">
-                  {realMeta.backups.slice(0, 5).map((b) => (
-                    <Line
-                      key={b.id}
-                      label={b.fileName}
-                      value={`${Math.max(1, Math.round(b.sizeBytes / 1024))} KB`}
-                    />
-                  ))}
+      <div className="three-col-shell system-layout-shell">
+        <div className="three-col-cards system-layout">
+          <Card className="system-card">
+            {isRealMode && realClient && realMeta ? (
+              <>
+                {head(t("Data og sikkerhetskopi", "Data & backups"))}
+                <p className="muted system-card-desc">
+                  {t(
+                    "Eksporter husholdningsdata eller opprett en sikkerhetskopi.",
+                    "Export household data or create a backup.",
+                  )}
+                </p>
+                <div className="system-data-actions">
+                  <Button
+                    tone="primary"
+                    onClick={() => {
+                      void realClient
+                        .createBackup()
+                        .then(async () => {
+                          await onReloadWorkspace?.(period);
+                          setToast(t("Sikkerhetskopi opprettet", "Backup created"));
+                        })
+                        .catch((err) =>
+                          setToast(err instanceof Error ? err.message : String(err)),
+                        );
+                    }}
+                  >
+                    <Shield size={17} />
+                    {t("Opprett sikkerhetskopi", "Create backup")}
+                  </Button>
+                  <Button
+                    tone="secondary"
+                    onClick={() => {
+                      void realClient
+                        .exportData()
+                        .then((payload) =>
+                          download(
+                            `kost-export-${period}.json`,
+                            JSON.stringify(payload, null, 2),
+                          ),
+                        )
+                        .catch((err) =>
+                          setToast(err instanceof Error ? err.message : String(err)),
+                        );
+                    }}
+                  >
+                    <Download size={17} />
+                    {t("Eksporter data", "Export data")}
+                  </Button>
                 </div>
-              )}
-            </>
-          ) : (
-            <>
-              {head(t("Demodata", "Demo data"))}
-              <p className="muted">
-                {t(
-                  "Eksporter eller importer fiktive data fra demoen.",
-                  "Export or import fictional demo data.",
+                {realMeta.backups.length > 0 && (
+                  <div className="stack system-backup-list">
+                    {realMeta.backups.slice(0, 5).map((b) => (
+                      <Line
+                        key={b.id}
+                        label={b.fileName}
+                        value={`${Math.max(1, Math.round(b.sizeBytes / 1024))} KB`}
+                      />
+                    ))}
+                  </div>
                 )}
-              </p>
-              <div className="demo-data-actions">
-                <Button
-                  onClick={() =>
-                    download(
-                      "kost-demo.json",
-                      JSON.stringify({ format: "kost-demo-v1", data }, null, 2),
-                    )
-                  }
-                >
-                  <Download size={17} />
-                  {t("Eksporter demo", "Export demo")}
-                </Button>
-                <label className="btn btn-secondary file-action">
-                  <Upload size={17} />
-                  {t("Importer demo", "Import demo")}
-                  <input
-                    aria-label={t("Importer demo", "Import demo")}
-                    type="file"
-                    accept=".json"
-                    onChange={async (e) => {
-                      try {
-                        const f = e.target.files?.[0];
-                        if (!f) return;
-                        e.target.value = "";
-                        const v = JSON.parse(await f.text());
-                        if (v.format !== "kost-demo-v1")
-                          throw Error("Invalid format");
-                        run({ type: "restore", data: v.data });
-                      } catch {
-                        setToast(t("Ugyldig demofil", "Invalid demo file"));
+              </>
+            ) : (
+              <>
+                {head(t("Demodata", "Demo data"))}
+                <p className="muted system-card-desc">
+                  {t(
+                    "Eksporter eller importer fiktive data fra demoen.",
+                    "Export or import fictional demo data.",
+                  )}
+                </p>
+                <div className="system-data-actions">
+                  <Button
+                    tone="secondary"
+                    onClick={() =>
+                      download(
+                        "kost-demo.json",
+                        JSON.stringify({ format: "kost-demo-v1", data }, null, 2),
+                      )
+                    }
+                  >
+                    <Download size={17} />
+                    {t("Eksporter demo", "Export demo")}
+                  </Button>
+                  <label className="btn btn-secondary file-action">
+                    <Upload size={17} />
+                    {t("Importer demo", "Import demo")}
+                    <input
+                      aria-label={t("Importer demo", "Import demo")}
+                      type="file"
+                      accept=".json"
+                      onChange={async (e) => {
+                        try {
+                          const f = e.target.files?.[0];
+                          if (!f) return;
+                          e.target.value = "";
+                          const v = JSON.parse(await f.text());
+                          if (v.format !== "kost-demo-v1")
+                            throw Error("Invalid format");
+                          run({ type: "restore", data: v.data });
+                        } catch {
+                          setToast(t("Ugyldig demofil", "Invalid demo file"));
+                        }
+                      }}
+                    />
+                  </label>
+                  <Button
+                    className="demo-reset"
+                    tone="danger"
+                    onClick={() => {
+                      if (
+                        confirm(
+                          t("Nullstill alle demodata?", "Reset all demo data?"),
+                        )
+                      ) {
+                        run({ type: "reset" });
+                        setPeriod("2026-12");
+                        setScope("mine");
                       }
                     }}
-                  />
-                </label>
-                <Button
-                  className="demo-reset"
-                  tone="danger"
-                  onClick={() => {
-                    if (
-                      confirm(
-                        t("Nullstill alle demodata?", "Reset all demo data?"),
-                      )
-                    ) {
-                      run({ type: "reset" });
-                      setPeriod("2026-12");
-                      setScope("mine");
-                    }
-                  }}
-                >
-                  <Trash2 size={17} />
-                  {t("Nullstill demo", "Reset demo")}
-                </Button>
-              </div>
-            </>
-          )}
-        </Card>
-        <Card>
-          {head(t("Systeminnstillinger", "System settings"))}
-          <Field label={t("Tidssone", "Time zone")}>
-            <Select
-              label={t("Tidssone", "Time zone")}
-              value={data.systemSettings.timeZone}
-              search={{
-                placeholder: t("Søk tidssone…", "Search time zone…"),
-                emptyLabel: t("Ingen tidssoner funnet", "No time zones found"),
-              }}
-              onChange={(timeZone) => systemPrefs({ timeZone })}
-              options={Array.from(
-                new Set([...timeZones, data.systemSettings.timeZone]),
-              )
-                .sort()
-                .map((value) => ({ value, label: value }))}
-            />
-          </Field>
-          <Field label={t("Valutasymbol", "Currency symbol")}>
-            <Select
-              label={t("Valutasymbol", "Currency symbol")}
-              value={data.systemSettings.currency}
-              onChange={(currency) => systemPrefs({ currency })}
-              options={["kr", "€", "$", "£"].map((value) => ({
-                value,
-                label: value,
-              }))}
-            />
-          </Field>
-          <p className="muted">
-            {t(
-              "Endrer kun visningen, ingen valutakonvertering.",
-              "Display only, no currency conversion.",
+                  >
+                    <Trash2 size={17} />
+                    {t("Nullstill demo", "Reset demo")}
+                  </Button>
+                </div>
+              </>
             )}
-          </p>
-        </Card>
-        <Card>
-          {head(t("Systemstatus", "System status"))}
-          <Line
-            label={t("Versjon", "Version")}
-            value={realMeta?.systemStatus?.version ?? "3.0.0-alpha.1"}
-          />
-          <Line
-            label="API"
-            value={
-              isRealMode ? (
-                <Chip tone="success">{t("Backend API (v1)", "Backend API (v1)")}</Chip>
-              ) : (
-                <Chip>{t("Demo", "Demo")}</Chip>
-              )
-            }
-          />
-          <Line
-            label={t("Database", "Database")}
-            value={
-              isRealMode ? (
-                <Chip tone="success">
-                  {realMeta?.systemStatus?.database ?? t("SQLite (tilkoblet)", "SQLite (connected)")}
-                </Chip>
-              ) : (
-                <Chip>{t("Ikke tilkoblet", "Not connected")}</Chip>
-              )
-            }
-          />
-        </Card>
+          </Card>
+          <Card className="system-card">
+            {head(t("Systeminnstillinger", "System settings"))}
+            <Field label={t("Tidssone", "Time zone")}>
+              <Select
+                label={t("Tidssone", "Time zone")}
+                value={data.systemSettings.timeZone}
+                search={{
+                  placeholder: t("Søk tidssone…", "Search time zone…"),
+                  emptyLabel: t("Ingen tidssoner funnet", "No time zones found"),
+                }}
+                onChange={(timeZone) => systemPrefs({ timeZone })}
+                options={Array.from(
+                  new Set([...timeZones, data.systemSettings.timeZone]),
+                )
+                  .sort()
+                  .map((value) => ({ value, label: value }))}
+              />
+            </Field>
+            <Field label={t("Valutasymbol", "Currency symbol")}>
+              <Select
+                label={t("Valutasymbol", "Currency symbol")}
+                value={data.systemSettings.currency}
+                onChange={(currency) => systemPrefs({ currency })}
+                options={["kr", "€", "$", "£"].map((value) => ({
+                  value,
+                  label: value,
+                }))}
+              />
+            </Field>
+            <p className="muted system-card-note">
+              {t(
+                "Endrer kun visningen, ingen valutakonvertering.",
+                "Display only, no currency conversion.",
+              )}
+            </p>
+          </Card>
+          <Card className="system-card">
+            {head(t("Systemstatus", "System status"))}
+            <div className="system-status-rows">
+              <Line
+                label={t("Versjon", "Version")}
+                value={realMeta?.systemStatus?.version ?? "3.0.0-alpha.1"}
+              />
+              <Line
+                label="API"
+                value={
+                  isRealMode ? (
+                    <Chip tone="success">{t("Backend API (v1)", "Backend API (v1)")}</Chip>
+                  ) : (
+                    <Chip>{t("Demo", "Demo")}</Chip>
+                  )
+                }
+              />
+              <Line
+                label={t("Database", "Database")}
+                value={
+                  isRealMode ? (
+                    <Chip tone="success">
+                      {realMeta?.systemStatus?.database ?? t("SQLite (tilkoblet)", "SQLite (connected)")}
+                    </Chip>
+                  ) : (
+                    <Chip>{t("Ikke tilkoblet", "Not connected")}</Chip>
+                  )
+                }
+              />
+            </div>
+          </Card>
+        </div>
       </div>
     ) : null;
   const reportsView = () =>
@@ -5417,28 +5474,6 @@ function AppWorkspace({
         <main>
           <div className="page-heading">
             <h1>{en ? page.en : page.nb}</h1>
-            {route.page === "month" && (
-              <div className="period-heading-actions">
-                <Chip tone={open ? "success" : "neutral"}>
-                  {open ? t("Åpen", "Open") : t("Lukket", "Closed")}
-                </Chip>
-                {tab === "overview" &&
-                  (open ? (
-                    <Button tone="warning" onClick={closePeriod}>
-                      {t("Avslutt periode", "Close period")}
-                      <ChevronRight size={15} />
-                    </Button>
-                  ) : (
-                    newButton(t("Neste måned", "Next month"), () => {
-                      const next = nextPeriod(period);
-                      if (run({ type: "open", period: next })) setPeriod(next);
-                    })
-                  ))}
-              </div>
-            )}
-            {route.page === "loans" &&
-              tab === "loans" &&
-              newButton(t("Nytt lån", "New loan"), () => editLoan())}
           </div>
           {pageTabs.length > 1 &&
             (route.page !== "settings" || canAccessSettings) && (
@@ -5453,6 +5488,59 @@ function AppWorkspace({
                 onChange={(v) => navigate(page.id, v)}
               />
             )}
+          {route.page === "month" && (
+            <PageActionToolbar
+              className="period-toolbar"
+              left={
+                <div className="period-status-summary">
+                  <strong className="period-status-month">
+                    {formatPeriodLabel(period, en, "long")}
+                  </strong>
+                  <span
+                    className={
+                      "period-status-indicator " + (open ? "is-open" : "is-closed")
+                    }
+                  >
+                    <span className="period-status-dot" aria-hidden="true" />
+                    <span>
+                      {open
+                        ? t("Åpen periode", "Open period")
+                        : t("Lukket periode", "Closed period")}
+                    </span>
+                  </span>
+                </div>
+              }
+              right={
+                open ? (
+                  <Button
+                    tone="secondary"
+                    className="period-lifecycle-btn"
+                    onClick={closePeriod}
+                  >
+                    <Icons.Lock size={15} aria-hidden="true" />
+                    {t("Avslutt periode", "Close period")}
+                  </Button>
+                ) : (
+                  <div className="period-closed-actions">
+                    {isRealMode && isAdmin && realClient && (
+                      <Button
+                        tone="secondary"
+                        className="period-lifecycle-btn"
+                        onClick={reopenPeriodDialog}
+                      >
+                        <Icons.LockOpen size={15} aria-hidden="true" />
+                        {t("Gjenåpne periode", "Reopen period")}
+                      </Button>
+                    )}
+                    {newButton(t("Neste måned", "Next month"), () => {
+                      const next = nextPeriod(period);
+                      if (run({ type: "open", period: next })) setPeriod(next);
+                    })}
+                  </div>
+                )
+              }
+            />
+          )}
           <div className="page-content">{content}</div>
           <footer className="app-footer">
             Kost 3.0.0-alpha.1 ·{" "}
@@ -5466,17 +5554,19 @@ function AppWorkspace({
           </footer>
         </main>
       </div>
-      <Button
-        tone="primary"
-        className="desktop-new-fab"
-        aria-label={t("Ny registrering", "New record")}
-        title={t("Ny registrering", "New record")}
-        aria-haspopup="dialog"
-        aria-expanded={newOpen}
-        onClick={() => setNewOpen(!newOpen)}
-      >
-        <Plus size={26} />
-      </Button>
+      {route.page !== "profile" && (
+        <Button
+          tone="primary"
+          className="desktop-new-fab"
+          aria-label={t("Ny registrering", "New record")}
+          title={t("Ny registrering", "New record")}
+          aria-haspopup="dialog"
+          aria-expanded={newOpen}
+          onClick={() => setNewOpen(!newOpen)}
+        >
+          <Plus size={26} />
+        </Button>
+      )}
       <nav className="bottom-nav">
         {[
           ["home", LayoutDashboard, t("Hjem", "Home")],
@@ -5607,6 +5697,72 @@ function AppWorkspace({
         >
           {modal.body}
         </Dialog>
+      )}
+      {recoveryCodesModal && (
+        <RecoveryCodesModal
+          codes={recoveryCodesModal.codes}
+          generatedAt={recoveryCodesModal.generatedAt}
+          en={en}
+          onComplete={() => setRecoveryCodesModal(null)}
+        />
+      )}
+      {cropSource && (
+        <ImageCropModal
+          decoded={cropSource}
+          en={en}
+          constraints={PROFILE_AVATAR_CONSTRAINTS}
+          onCancel={() =>
+            setCropSource((prev) => {
+              prev?.cleanup();
+              return null;
+            })
+          }
+          onSave={handleSaveCroppedAvatar}
+        />
+      )}
+      {closePeriodOpen && (
+        <ClosePeriodModal
+          periodKey={period}
+          periodLabel={formatPeriodLabel(period, en, "long")}
+          en={en}
+          isRealMode={isRealMode}
+          localMetrics={{
+            unpaidCount: visibleExpenses.filter(
+              (e) => !["paid", "overpaid", "cancelled"].includes(statusOf(e)),
+            ).length,
+            unknownAmountCount: visibleExpenses.filter((e) => e.amount === null)
+              .length,
+            missingContributionsLabel: money(
+              Object.values(shared.balances).reduce(
+                (s, a) => s + Math.max(0, -a),
+                0,
+              ),
+            ),
+          }}
+          loadChecklist={
+            isRealMode && realClient
+              ? () => realClient.getPeriodCloseChecklist(period)
+              : undefined
+          }
+          onConfirm={async () => {
+            if (isRealMode && realClient && realMeta) {
+              await realClient.executeCommand(
+                { type: "close", period },
+                data,
+                realMeta,
+                period,
+              );
+              await onReloadWorkspace?.(period);
+              setClosePeriodOpen(false);
+              setToast(t("Periode avsluttet", "Period closed"));
+              return;
+            }
+            if (run({ type: "close", period })) {
+              setClosePeriodOpen(false);
+            }
+          }}
+          onClose={() => setClosePeriodOpen(false)}
+        />
       )}
       {toast && (
         <div role="status" className="toast">

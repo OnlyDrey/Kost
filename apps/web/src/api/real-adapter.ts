@@ -312,6 +312,49 @@ export class RealBackendClient {
     });
   }
 
+  async uploadProfileAvatar(imageBase64: string): Promise<{
+    avatarUrl: string;
+    contentType: string;
+    sizeBytes: number;
+    width: number;
+    height: number;
+    version: number;
+  }> {
+    return this.http.request("PUT", "/me/avatar", {
+      body: { imageBase64 },
+    });
+  }
+
+  async deleteProfileAvatar(): Promise<void> {
+    await this.http.request("DELETE", "/me/avatar");
+  }
+
+  async getPeriodCloseChecklist(periodKey: string): Promise<{
+    periodKey: string;
+    status: string;
+    warningCount: number;
+    warnings: Array<{
+      code: string;
+      message: string;
+      entityId?: string;
+      groupId?: string;
+    }>;
+    canCloseWithConfirmation: boolean;
+  }> {
+    return this.http.request(
+      "GET",
+      `/periods/${encodeURIComponent(periodKey)}/close-checklist`,
+    );
+  }
+
+  async reopenPeriod(periodKey: string, reason: string): Promise<void> {
+    await this.http.request(
+      "POST",
+      `/periods/${encodeURIComponent(periodKey)}/reopen`,
+      { body: { reason } },
+    );
+  }
+
   async revokeSession(sessionId: string): Promise<void> {
     await this.http.request("DELETE", `/sessions/${encodeURIComponent(sessionId)}`);
   }
@@ -784,6 +827,11 @@ export class RealBackendClient {
       language: String(prefsRaw.language ?? "nb") === "en" ? "en" : "nb",
       accent: String(prefsRaw.accentColor ?? "#356953"),
       widgets: parsedWidgets,
+      profileAvatar:
+        typeof prefsRaw.profileAvatarPath === "string" &&
+        prefsRaw.profileAvatarPath.trim()
+          ? `/api/v1/me/avatar?v=${String(prefsRaw.version ?? 1)}`
+          : "",
     };
 
     recordVersion("householdSettings", "singleton", settingsRaw.version);

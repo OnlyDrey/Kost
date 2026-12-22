@@ -188,7 +188,7 @@ describe("local demo registration workflows on insecure LAN HTTP", () => {
       within(
         screen.getByRole("heading", { name }).closest(".card") as HTMLElement,
       );
-    click("Rediger", card("Personopplysninger"));
+    click("Rediger", card("Min konto"));
     fill("Visningsnavn", "Fictional Demo");
     fill("E-post", "demo@example.invalid");
     save();
@@ -207,41 +207,76 @@ describe("local demo registration workflows on insecure LAN HTTP", () => {
   it("updates the profile portrait and opens the personal preferences", async () => {
     const api = start("profile");
     const card = screen
-      .getByRole("heading", { name: "Personopplysninger" })
+      .getByRole("heading", { name: "Min konto" })
       .closest(".card") as HTMLElement;
     expect(within(card).getByText("@emma")).toBeTruthy();
     const input = card.querySelector('input[type="file"]') as HTMLInputElement;
     const picker = vi.spyOn(input, "click");
     click("Velg bilde", within(card));
     expect(picker).toHaveBeenCalledOnce();
-    const image = new File(["fictional test picture"], "demo.png", {
-      type: "image/png",
-    });
-    fireEvent.change(input, { target: { files: [image] } });
-    await waitFor(() =>
-      expect(api.read().preferences.profileAvatar).toMatch(
-        /^data:image\/png;base64,/,
-      ),
-    );
-    expect(
-      within(card).getByRole("button", { name: "Endre bilde" }),
-    ).toBeTruthy();
-    click("Fjern bilde", within(card));
-    expect(api.read().preferences.profileAvatar).toBe("");
-    expect(
-      within(card).getByRole("button", { name: "Velg bilde" }),
-    ).toBeTruthy();
-    expect(screen.getByText("Forventet netto per måned")).toBeTruthy();
-    expect(
-      (
-        screen.getByRole("button", {
-          name: "Aktive økter",
-        }) as HTMLButtonElement
-      ).disabled,
-    ).toBe(true);
-    expect(screen.getByRole("combobox", { name: "Språk" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Mørk" })).toBeTruthy();
-    expect(location.hash).toBe("#/profile");
+
+    // Stub createImageBitmap & canvas encoding for jsdom image crop pipeline
+    const fakeBitmap = { width: 120, height: 120, close: vi.fn() };
+    const origCreateBitmap = globalThis.createImageBitmap;
+    const origGetContext = HTMLCanvasElement.prototype.getContext;
+    const origToBlob = HTMLCanvasElement.prototype.toBlob;
+    (globalThis as unknown as { createImageBitmap: unknown }).createImageBitmap =
+      vi.fn().mockResolvedValue(fakeBitmap);
+    HTMLCanvasElement.prototype.getContext = vi.fn().mockReturnValue({
+      clearRect: vi.fn(),
+      drawImage: vi.fn(),
+      getImageData: vi.fn().mockReturnValue({ data: new Uint8ClampedArray(16).fill(255) }),
+      imageSmoothingEnabled: true,
+      imageSmoothingQuality: "high",
+    }) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.toBlob = function (cb, type) {
+      cb(new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4])], { type: type || "image/webp" }));
+    };
+
+    try {
+      const pngBytes = new Uint8Array([
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 73, 72,
+        68, 82, 0, 0, 0, 120, 0, 0, 0, 120,
+      ]);
+      const image = new File([pngBytes], "demo.png", { type: "image/png" });
+      fireEvent.change(input, { target: { files: [image] } });
+      await waitFor(() =>
+        expect(
+          screen.getByRole("dialog", { name: "Tilpass profilbilde" }),
+        ).toBeTruthy(),
+      );
+      click("Lagre bilde", dialog());
+      await waitFor(() =>
+        expect(api.read().preferences.profileAvatar).toMatch(
+          /^data:image\/(webp|png|jpeg);base64,/,
+        ),
+      );
+      expect(
+        within(card).getByRole("button", { name: "Endre bilde" }),
+      ).toBeTruthy();
+      click("Fjern bilde", within(card));
+      expect(api.read().preferences.profileAvatar).toBe("");
+      expect(
+        within(card).getByRole("button", { name: "Velg bilde" }),
+      ).toBeTruthy();
+      expect(screen.getByText("Forventet netto per måned")).toBeTruthy();
+      expect(
+        (
+          screen.getByRole("button", {
+            name: "Aktive økter",
+          }) as HTMLButtonElement
+        ).disabled,
+      ).toBe(true);
+      expect(screen.getByRole("heading", { name: "Preferanser" })).toBeTruthy();
+      expect(screen.getByRole("combobox", { name: "Språk" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Mørk" })).toBeTruthy();
+      expect(location.hash).toBe("#/profile");
+    } finally {
+      (globalThis as unknown as { createImageBitmap: unknown }).createImageBitmap =
+        origCreateBitmap;
+      HTMLCanvasElement.prototype.getContext = origGetContext;
+      HTMLCanvasElement.prototype.toBlob = origToBlob;
+    }
   });
 
   it("opens a separate refinancing loan and preserves the original loans", () => {

@@ -525,6 +525,24 @@ export function ListToolbar({
   );
 }
 
+export function PageActionToolbar({
+  left,
+  right,
+  className,
+}: {
+  left?: ReactNode;
+  right?: ReactNode;
+  className?: string;
+}) {
+  if (!left && !right) return null;
+  return (
+    <div className={cn("page-action-toolbar", className)}>
+      <div className="page-action-toolbar-left">{left}</div>
+      {right && <div className="page-action-toolbar-right">{right}</div>}
+    </div>
+  );
+}
+
 export function CompactMetricCard({
   label,
   value,
