@@ -116,10 +116,17 @@ function Read-RuntimeState {
   try {
     $raw = [System.IO.File]::ReadAllText($StateFile, [System.Text.Encoding]::UTF8)
     if (-not $raw.Trim()) { return $null }
-    return ($raw | ConvertFrom-Json)
+    $parsed = $raw | ConvertFrom-Json
+    if ($null -eq $parsed -or -not ($parsed -is [PSCustomObject])) { return $null }
+    return $parsed
   } catch {
     return $null
   }
+}
+
+function Test-RuntimeStateCorrupted {
+  if (-not (Test-Path $StateFile)) { return $false }
+  return ($null -eq (Read-RuntimeState))
 }
 
 function Save-RuntimeState($StateObj) {
@@ -138,18 +145,29 @@ function Remove-RuntimeState {
 
 function Get-TrackedProcessState($Record) {
   if ($null -eq $Record -or $null -eq $Record.pid) { return "Stopped" }
-  $targetPid = [int]$Record.pid
+  $targetPid = 0
+  try {
+    $targetPid = [int]$Record.pid
+  } catch {
+    return "Stopped"
+  }
+  if ($targetPid -le 0) { return "Stopped" }
   $proc = Get-Process -Id $targetPid -ErrorAction SilentlyContinue
   if ($null -eq $proc) { return "Stopped" }
   if ($Record.startTimeTicks) {
+    $expectedTicks = [int64]0
+    try { $expectedTicks = [int64]$Record.startTimeTicks } catch { return "PidReused" }
     try {
-      if ($proc.StartTime.ToUniversalTime().Ticks -ne [int64]$Record.startTimeTicks) {
+      if ($proc.StartTime.ToUniversalTime().Ticks -ne $expectedTicks) {
         return "PidReused"
       }
     } catch {
       # Reading StartTime on a process started in an elevated session throws Access Denied.
       # Never misclassify an elevated live process as stopped.
-      $portOwner = if ($Record.port) { Get-ListeningPortOwner -Port ([int]$Record.port) } else { $null }
+      $portOwner = $null
+      if ($Record.port) {
+        try { $portOwner = Get-ListeningPortOwner -Port ([int]$Record.port) } catch { $portOwner = $null }
+      }
       if ($portOwner -eq $targetPid -or $proc.ProcessName -eq "node") {
         return "AccessDenied"
       }
@@ -384,6 +402,12 @@ function Resolve-SqliteDbPath([string]$DbUrl) {
 }
 
 function Invoke-StopManaged {
+  if (Test-RuntimeStateCorrupted) {
+    Write-Host "Warning: .kost-runtime\state.json is corrupted or unreadable. Refusing to terminate any process automatically." -ForegroundColor Yellow
+    Remove-RuntimeState
+    Write-Host "Removed corrupted state file (.kost-runtime\state.json)." -ForegroundColor Yellow
+    return $true
+  }
   $state = Read-RuntimeState
   if ($null -eq $state) {
     Write-Host "No managed Kost processes are currently tracked (.kost-runtime\state.json not found)." -ForegroundColor Yellow
@@ -447,6 +471,10 @@ function Invoke-StartManaged {
   }
 
   # 2. Prevent duplicate managed instances
+  if (Test-RuntimeStateCorrupted) {
+    Write-Host "Warning: .kost-runtime\state.json was corrupted; removed unreadable state file before port checks." -ForegroundColor Yellow
+    Remove-RuntimeState
+  }
   $existingState = Read-RuntimeState
   if ($null -ne $existingState) {
     $beUp = Test-TrackedProcessRunning $existingState.backend

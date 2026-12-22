@@ -1,36 +1,79 @@
-# Dependency Vulnerability Assessment (QA-07)
+# Dependency Vulnerability Assessment (QA-07 & Security Hardening)
 
-**Date:** 2026-12-21  
-**Workspace Package:** `@kost/api` (`apps/api/package.json`, `pnpm-lock.yaml`)  
-**Tooling:** `pnpm audit` + direct lockfile dependency graph verification
+**Date:** 2026-12-22  
+**Scope:** Monorepo production & dev dependencies (`apps/web/package.json`, `apps/api/package.json`, `pnpm-lock.yaml`)  
+**Tooling:** `pnpm audit --prod`, `pnpm audit`, and `pnpm why -r` lockfile verification
 
-## 1. Executive Summary
+---
 
-Production runtime dependencies of `@kost/api` (`@nestjs/*`, `express`, `decimal.js`, `otpauth`, `zod`, `helmet`, `cookie-parser`, `class-validator`, `@prisma/client` query engine) have **0 critical vulnerabilities** and **0 reachable runtime high vulnerabilities**.
+## 1. Before-and-After Summary (`pnpm audit --prod`)
 
-Three **high-severity** advisories remain in `pnpm audit` for `@kost/api`, all strictly inside the **build/migration-time Prisma CLI** transitive subtree (`prisma@6.19.1` → `@prisma/config@6.19.1`):
+| Metric | Before (`vite@7.2.2`, `prisma@6.19.1`) | After (`vite@7.3.8`, `prisma@6.19.3`) | Delta |
+|---|---:|---:|---:|
+| **Critical** | 1 | **0** | **−1 (100% resolved)** |
+| **High** | 6 | **2** | **−4** |
+| **Moderate** | 6 | **0** | **−6 (100% resolved)** |
+| **Low** | 1 | **0** | **−1 (100% resolved)** |
+| **Total (`--prod`)** | **14** | **2** | **−12** |
 
-| # | Affected Package | Installed Version | Patched Version | Advisory Summary | Dependency Path | Reachable in Production HTTP Runtime? |
+- **All 11 Vite advisories** (1 critical, 3 high, 6 moderate, 1 low) are **resolved** by upgrading `vite` from `7.2.2` → `7.3.8` (single resolved version across `@kost/web`, `@tailwindcss/vite@4.1.17`, `@vitejs/plugin-react@5.1.1`, and `vitest@3.2.4`).
+- **1 of 3 Prisma CLI advisories** (`GHSA-38f7-945m-qr2g` — `effect < 3.20.0` `AsyncLocalStorage` context leak) is **resolved** via the official non-major patch upgrade `prisma@6.19.1` / `@prisma/client@6.19.1` → `6.19.3` (which updates `@prisma/config@6.19.3` → `effect@3.21.0`).
+- **2 high-severity advisories remain** in `pnpm audit --prod`, both strictly inside the build/migration-time Prisma CLI subtree (`prisma@6.19.3` → `@prisma/config@6.19.3`) and unreachable in the production NestJS HTTP runtime.
+
+---
+
+## 2. Resolved Vite Advisories (`7.2.2` → `7.3.8`)
+
+Because the local integration server is externally accessible behind `https://kost.akio.no`, upgrading Vite to `7.3.8` (the latest security-patched Vite 7.x release, satisfying all patched ranges) was mandatory:
+
+| # | Advisory ID | Severity | Vulnerable Range | Patched Version | Summary | Status |
 |---|---|---|---|---|---|---|
-| 1 | `effect` | `3.18.4` | `>= 3.20.0` (AsyncLocalStorage) / `> 3.22.0` (ReDoS) | AsyncLocalStorage context leak across concurrent fibers (`< 3.20.0`) | `@kost/api` → `prisma@6.19.1` → `@prisma/config@6.19.1` → `effect@3.18.4` | **No** — `@prisma/config` is loaded solely by the `prisma` CLI during build (`prisma generate`) and startup migration (`prisma migrate deploy`). Never imported by `dist/main.js`. |
-| 2 | `effect` | `3.18.4` | `> 3.22.0` | Regular expression denial of service (ReDoS) in specific `effect` string/schema utilities (`<= 3.22.0`) | `@kost/api` → `prisma@6.19.1` → `@prisma/config@6.19.1` → `effect@3.18.4` | **No** — CLI-only, operates strictly on local operator-controlled `prisma/schema.prisma`, never on untrusted HTTP input. |
-| 3 | `deepmerge-ts` | `7.1.5` | `>= 8.0.0` | Stack exhaustion via deeply nested untrusted objects (`< 8.0.0`) | `@kost/api` → `prisma@6.19.1` → `@prisma/config@6.19.1` → `deepmerge-ts@7.1.5` | **No** — CLI-only (`@prisma/config` config merging), never exposed to external HTTP payloads. |
+| 1 | `GHSA-p4f5-76q4-ffq7` | **Critical** | `>=7.0.0 <7.3.8` | `>=7.3.8` | Network-exposed Vite dev server permits remote code execution | **Resolved (`7.3.8`)** |
+| 2 | `GHSA-v2wj-q39q-566r` | High | `>=7.1.0 <=7.3.1` | `>=7.3.2` | `server.fs.deny` bypassed with queries | **Resolved (`7.3.8`)** |
+| 3 | `GHSA-p9ff-h696-f583` | High | `>=7.0.0 <=7.3.1` | `>=7.3.2` | Arbitrary file read via Vite dev server WebSocket | **Resolved (`7.3.8`)** |
+| 4 | `GHSA-587h-7wmj-h5pm` | High | `>=7.0.0 <=7.3.6` | `>=7.3.7` | `launch-editor`: `fs.existsSync()` bypass on Windows | **Resolved (`7.3.8`)** |
+| 5 | `GHSA-4w7w-66w2-5vf9` | Moderate | `>=7.0.0 <=7.3.1` | `>=7.3.2` | Path traversal in optimized deps `.map` handling | **Resolved (`7.3.8`)** |
+| 6 | `GHSA-v6wh-96g9-6wx3` | Moderate | `>=7.0.0 <=7.3.4` | `>=7.3.5` | `launch-editor`: NTLMv2 hash disclosure via UNC path on Windows | **Resolved (`7.3.8`)** |
+| 7 | `GHSA-fx2h-pf6j-xcff` | Moderate | `>=7.0.0 <=7.3.4` | `>=7.3.5` | `server.fs.deny` bypass on Windows alternate paths | **Resolved (`7.3.8`)** |
+| 8 | `GHSA-698v-4r3x-3vcv` | Moderate | `>=7.0.0 <=7.3.6` | `>=7.3.7` | `launch-editor`: `escapeCmdArgs()` omits `%` escaping on Windows | **Resolved (`7.3.8`)** |
+| 9 | `GHSA-r825-w8mm-5pxw` | Moderate | `>=7.0.0 <=7.3.6` | `>=7.3.7` | `launch-editor`: editor CLI flag misinterpretation / command execution | **Resolved (`7.3.8`)** |
+| 10 | `GHSA-rq7h-c2jc-7f22` | Moderate | `>=7.0.0 <=7.3.6` | `>=7.3.7` | Files outside `server.fs.allow` served when paths match system paths | **Resolved (`7.3.8`)** |
+| 11 | `GHSA-9jrq-w75r-8gcw` | Low | `>=7.0.0 <=7.3.6` | `>=7.3.7` | Cross-origin script execution through Vite custom middleware | **Resolved (`7.3.8`)** |
 
-## 2. Upgrade & Remediation Analysis
+**Security controls preserved on `vite@7.3.8`**:
+- `server.allowedHosts` remains strictly enforced (verified live: `Host: kost.akio.no` → `HTTP 200`; `Host: evil.example.com` → `HTTP 403`).
+- Same-origin `/api` proxy (`xfwd: true`, `changeOrigin: false`) and default Vite filesystem restrictions remain intact.
+- Production Docker Compose and Portainer deployments serve static built files from NestJS (`STATIC_WEB_DIR=/app/public`) and **do not run Vite at runtime**.
 
-1. **Checked latest Prisma 6.x release**: `prisma@6.19.1` / `@prisma/client@6.19.1` is the latest stable 6.x version available on npm (only `6.20.0-integration-*` prereleases exist in 6.x).
-2. **Checked Prisma 7.x**: Prisma 7 is a breaking major release requiring driver adapters (`@prisma/adapter-better-sqlite3`), new `prisma.config.ts` configuration format, and altered generated client architecture. Upgrading blindly during stabilization violates controlled dependency risk management.
-3. **Why blind `pnpm.overrides` was NOT forced**:
-   - Overriding `deepmerge-ts` from `7.1.5` to `8.x` crosses a major breaking boundary (`deepmerge-ts` v8 drops legacy exports/signatures expected by `@prisma/config@6.19.1`).
-   - Overriding `effect` across minor/major versions inside `@prisma/config@6.19.1` is an unsupported upstream combination and risks breaking `prisma migrate deploy` in production containers.
-4. **Already remediated runtime advisories**: During Phase 1, vulnerable runtime transitive packages (`minimatch`, `glob`, `tar`, `path-to-regexp`, `qs`, etc.) were kept on patched versions in `pnpm-lock.yaml`, and `@kost/api` uses native Node.js `crypto.scrypt`, `crypto.createCipheriv("aes-256-gcm")`, and `otpauth` rather than unmaintained crypto packages.
+---
 
-## 3. Recommended Mitigation & Owner Decision
+## 3. Prisma Dependency Security (`prisma@6.19.3` / `@prisma/client@6.19.3`)
 
-- **Current risk rating for production HTTP runtime**: **Low (Non-Reachable CLI-Only)**. Neither `effect` nor `deepmerge-ts` is imported by `@kost/api`'s NestJS HTTP server (`node dist/main.js`).
-- **Operational hardening already in place**:
-  - `apps/api/docker-entrypoint.sh` executes `prisma migrate deploy` once at startup against bundled read-only `prisma/migrations` before exec-ing `node dist/main.js`.
-  - No untrusted user input ever reaches `prisma` CLI commands.
-- **Supported remediation path (for release / post-alpha milestone)**:
-  - Track Prisma `6.20.x` stable release (if published with updated `@prisma/config`) or schedule a dedicated, tested Prisma 7.x migration work package prior to final `v3.0.0` stable release (`NFR-09` high-advisory release gate).
-- **Owner decision needed before final `v3.0.0` stable tag**: Approve either (a) upgrading to Prisma 7.x in a dedicated pre-release WP, or (b) documenting a temporary CI audit exception strictly scoped to build-time `@prisma/config` until Prisma ships a patched 6.x/7.x target.
+### Resolved in this pass
+- **`GHSA-38f7-945m-qr2g`** (`effect < 3.20.0`, High — `AsyncLocalStorage` context leak): **Resolved** by upgrading `prisma` and `@prisma/client` from `6.19.1` → `6.19.3`, which officially updates `@prisma/config@6.19.3` → `effect@3.21.0`.
+
+### Remaining Unresolved Production Advisories (2 High, CLI-Only / Non-Reachable)
+
+| # | Affected Package | Installed Version | Patched Version | Advisory ID | Dependency Path | Reachable in Production HTTP Runtime? |
+|---|---|---|---|---|---|---|
+| 1 | `effect` | `3.21.0` | `>=3.22.1` | `GHSA-7589-6fvf-x4pw` | `@kost/api` → `@prisma/client@6.19.3` / `prisma@6.19.3` → `@prisma/config@6.19.3` → `effect@3.21.0` | **No** — `@prisma/config` is invoked exclusively by the `prisma` CLI during build (`prisma generate`) and startup migration (`prisma migrate deploy`). Never imported by `dist/main.js` or `dist/cli/kost.js`. |
+| 2 | `deepmerge-ts` | `7.1.5` | `>=8.0.0` | `GHSA-ggr8-5vv4-36mx` | `@kost/api` → `@prisma/client@6.19.3` / `prisma@6.19.3` → `@prisma/config@6.19.3` → `deepmerge-ts@7.1.5` | **No** — CLI-only config merging in `@prisma/config` operating strictly on local operator-controlled `prisma/schema.prisma`, never on untrusted HTTP input. |
+
+### Why unsupported overrides or Prisma 7.x were NOT forced
+1. **`prisma@6.19.3` is the latest stable 6.x release** on npm (`6.19.3` pins exact `"effect": "3.21.0"` and `"deepmerge-ts": "7.1.5"` inside `@prisma/config@6.19.3`).
+2. **Unsupported `pnpm.overrides` rejected**:
+   - Forcing `deepmerge-ts@8.x` crosses a breaking major boundary expected to break `@prisma/config@6.19.3` exports/signatures.
+   - Forcing `effect@>=3.22.1` inside `@prisma/config@6.19.3` is an untested upstream override that risks breaking `prisma migrate deploy` during production container startup.
+3. **Prisma 7.x major upgrade deferred**: Prisma 7 introduces breaking changes (driver adapters such as `@prisma/adapter-better-sqlite3`, new `prisma.config.ts` configuration, changed client runtime architecture) and should be scheduled as a dedicated, fully tested pre-release work package rather than bundled into a security patch pass.
+
+### Mitigations & Recommended Remediation
+- **Actual exposure**: **Low (Non-Reachable CLI-Only)**. Neither `effect` nor `deepmerge-ts` is loaded by NestJS (`dist/main.js`) or exposed to network payloads; `apps/api/docker-entrypoint.sh` executes `prisma migrate deploy` strictly against bundled read-only migrations before `exec node dist/main.js`.
+- **Recommended remediation**: Track a future Prisma `6.19.x`/`6.20.x` patch updating `@prisma/config`, or execute a dedicated Prisma 7.x migration work package before tagging `v3.0.0` stable.
+
+---
+
+## 4. Dev-Only Advisories (`pnpm audit` including `devDependencies`)
+
+For completeness, running full `pnpm audit` (including test/dev tooling not shipped in production containers) reports 9 additional dev-only advisories alongside the 2 Prisma CLI advisories (11 total, down from 23 before the Vite & Prisma upgrades):
+- `vitest@3.2.4` / `@vitest/mocker@3.2.4` / `tinypool` (test runner devDependency only; patched in Vitest 3.2.6 / 4.1.x major — not included in production builds or container runtime).
+- `minimatch` / `glob` (ESLint / TypeScript dev tooling only).
