@@ -14,6 +14,8 @@ import {
   Card,
   Chip,
   CompactMetricCard,
+  CurrencyInput,
+  DateField,
   Dialog,
   Field,
   FinancialAmount,
@@ -24,7 +26,12 @@ import {
   ResponsiveListItem,
   ResponsiveTabs,
   Select,
+  formatLocalizedDate,
+  formatMoneyInputValue,
+  parseFlexibleDateInput,
+  parseMoneyInput,
   type ActiveFilterChip,
+  type UiLocale,
 } from "@kost/ui";
 import { createMockApi, uid, fixtures } from "@kost/mock-api";
 import {
@@ -329,6 +336,8 @@ type FormField = {
   options?: { value: string; label: string }[];
   pair?: string;
   placeholder?: string;
+  helper?: string;
+  pairHelper?: string;
 };
 type Modal = {
   title: string;
@@ -1038,7 +1047,10 @@ function AppWorkspace({
     ],
     person: opts(data.people.filter((p) => p.active)),
   };
-  const moneyInput = (v: number | null) => (v === null ? "" : String(v / 100));
+  const uiLocale: UiLocale = en ? "en" : "nb";
+  const currencySymbol = data.systemSettings.currency;
+  const moneyInput = (v: number | null) =>
+    v === null ? "" : formatMoneyInputValue(v, uiLocale);
   function edit(
     title: string,
     fields: FormField[],
@@ -1063,6 +1075,8 @@ function AppWorkspace({
           )}
           save={save}
           close={() => setModal(null)}
+          currency={currencySymbol}
+          locale={uiLocale}
           t={t}
         />
       ),
@@ -1071,7 +1085,7 @@ function AppWorkspace({
   const val = (f: Record<string, string | boolean>, key: string) =>
     String(f[key] ?? "");
   const cent = (f: Record<string, string | boolean>, key: string) =>
-    parseMoneyInput(val(f, key));
+    parseMoneyInput(val(f, key), uiLocale);
   const field = (
     key: string,
     label: string,
@@ -1126,7 +1140,14 @@ function AppWorkspace({
             ...field("amount", t("Endelig beløp", "Final amount"), "amount"),
             placeholder: t("Ukjent", "Unknown"),
           },
-          field("expected", t("Forventet beløp", "Expected amount"), "amount"),
+          {
+            ...field("expected", t("Forventet beløp", "Expected amount"), "amount"),
+            placeholder: formatMoneyInputValue(0, uiLocale),
+            pairHelper: t(
+              "Forventet beløp brukes frem til endelig beløp er registrert.",
+              "The expected amount is used until the final amount is recorded.",
+            ),
+          },
         ),
         field("due", t("Forfall", "Due date"), "date"),
         commonFields[1]!,
@@ -2107,13 +2128,13 @@ function AppWorkspace({
       sensitivity: "base",
     });
     const term = query.trim().toLocaleLowerCase();
-    const from = parseDisplayDate(expenseFilters.from);
-    const to = parseDisplayDate(expenseFilters.to);
+    const from = parseFlexibleDateInput(expenseFilters.from);
+    const to = parseFlexibleDateInput(expenseFilters.to);
     const min = expenseFilters.min.trim()
-      ? parseMoneyInput(expenseFilters.min)
+      ? parseMoneyInput(expenseFilters.min, uiLocale)
       : undefined;
     const max = expenseFilters.max.trim()
-      ? parseMoneyInput(expenseFilters.max)
+      ? parseMoneyInput(expenseFilters.max, uiLocale)
       : undefined;
     const invalid = !!(
       (expenseFilters.from && !from) ||
@@ -2188,14 +2209,25 @@ function AppWorkspace({
       label: string,
       date = false,
     ) => (
-      <Field label={label}>
-        <Input
-          aria-label={label}
-          value={expenseFilters[key]}
-          placeholder={date ? "dd.MM.yyyy" : undefined}
-          inputMode={date ? "text" : "decimal"}
-          onChange={(e) => changeFilter(key, e.target.value)}
-        />
+      <Field label={label} group={date}>
+        {date ? (
+          <DateField
+            label={label}
+            locale={uiLocale}
+            required={false}
+            value={parseFlexibleDateInput(expenseFilters[key])}
+            onChange={(iso) => changeFilter(key, iso)}
+          />
+        ) : (
+          <CurrencyInput
+            aria-label={label}
+            currency={currencySymbol}
+            locale={uiLocale}
+            placeholder={formatMoneyInputValue(0, uiLocale)}
+            value={expenseFilters[key]}
+            onChange={(value) => changeFilter(key, value)}
+          />
+        )}
       </Field>
     );
     const closeColumnFilter = () => {
@@ -2314,9 +2346,11 @@ function AppWorkspace({
       });
     }
     if (expenseFilters.from || expenseFilters.to) {
+      const fromText = from ? formatLocalizedDate(from, uiLocale) : expenseFilters.from || "…";
+      const toText = to ? formatLocalizedDate(to, uiLocale) : expenseFilters.to || "…";
       activeExpenseChips.push({
         id: "due",
-        label: `${t("Forfall", "Due")}: ${expenseFilters.from || "…"}–${expenseFilters.to || "…"}`,
+        label: `${t("Forfall", "Due")}: ${fromText}–${toText}`,
         removeLabel: t("Fjern datofilter", "Remove date filter"),
         onRemove: () =>
           setExpenseFilters((old) => ({ ...old, from: "", to: "" })),
@@ -2325,7 +2359,7 @@ function AppWorkspace({
     if (expenseFilters.min || expenseFilters.max) {
       activeExpenseChips.push({
         id: "amount",
-        label: `${t("Beløp", "Amount")}: ${expenseFilters.min || "0"}–${expenseFilters.max || "∞"}`,
+        label: `${t("Beløp", "Amount")}: ${expenseFilters.min || formatMoneyInputValue(0, uiLocale)}–${expenseFilters.max || "∞"} ${currencySymbol}`,
         removeLabel: t("Fjern beløpsfilter", "Remove amount filter"),
         onRemove: () =>
           setExpenseFilters((old) => ({ ...old, min: "", max: "" })),
@@ -2551,28 +2585,32 @@ function AppWorkspace({
                       />
                     </Field>
                     <div className="drawer-field-pair">
-                      <Field label={t("Fra dato", "From date")}>
-                        <Input
-                          aria-label={t("Fra dato", "From date")}
-                          placeholder="dd.MM.yyyy"
-                          value={expenseDraft.from}
-                          onChange={(e) =>
+                      <Field label={t("Fra dato", "From date")} group>
+                        <DateField
+                          label={t("Fra dato", "From date")}
+                          locale={uiLocale}
+                          required={false}
+                          value={parseFlexibleDateInput(expenseDraft.from)}
+                          max={parseFlexibleDateInput(expenseDraft.to) || undefined}
+                          onChange={(iso) =>
                             setExpenseDraft((old) => ({
                               ...old,
-                              from: e.target.value,
+                              from: iso,
                             }))
                           }
                         />
                       </Field>
-                      <Field label={t("Til dato", "To date")}>
-                        <Input
-                          aria-label={t("Til dato", "To date")}
-                          placeholder="dd.MM.yyyy"
-                          value={expenseDraft.to}
-                          onChange={(e) =>
+                      <Field label={t("Til dato", "To date")} group>
+                        <DateField
+                          label={t("Til dato", "To date")}
+                          locale={uiLocale}
+                          required={false}
+                          value={parseFlexibleDateInput(expenseDraft.to)}
+                          min={parseFlexibleDateInput(expenseDraft.from) || undefined}
+                          onChange={(iso) =>
                             setExpenseDraft((old) => ({
                               ...old,
-                              to: e.target.value,
+                              to: iso,
                             }))
                           }
                         />
@@ -2580,27 +2618,31 @@ function AppWorkspace({
                     </div>
                     <div className="drawer-field-pair">
                       <Field label={t("Minste beløp", "Minimum amount")}>
-                        <Input
+                        <CurrencyInput
                           aria-label={t("Minste beløp", "Minimum amount")}
-                          inputMode="decimal"
+                          currency={currencySymbol}
+                          locale={uiLocale}
+                          placeholder={formatMoneyInputValue(0, uiLocale)}
                           value={expenseDraft.min}
-                          onChange={(e) =>
+                          onChange={(value) =>
                             setExpenseDraft((old) => ({
                               ...old,
-                              min: e.target.value,
+                              min: value,
                             }))
                           }
                         />
                       </Field>
                       <Field label={t("Største beløp", "Maximum amount")}>
-                        <Input
+                        <CurrencyInput
                           aria-label={t("Største beløp", "Maximum amount")}
-                          inputMode="decimal"
+                          currency={currencySymbol}
+                          locale={uiLocale}
+                          placeholder={formatMoneyInputValue(0, uiLocale)}
                           value={expenseDraft.max}
-                          onChange={(e) =>
+                          onChange={(value) =>
                             setExpenseDraft((old) => ({
                               ...old,
-                              max: e.target.value,
+                              max: value,
                             }))
                           }
                         />
@@ -4599,6 +4641,8 @@ function AppWorkspace({
       <Refinance
         t={t}
         money={money}
+        currency={currencySymbol}
+        locale={uiLocale}
         create={(a, b, c) =>
           editLoan({
             id: uid(),
@@ -6211,6 +6255,8 @@ function Editor({
   intro,
   save,
   close,
+  currency,
+  locale,
   t,
 }: {
   fields: FormField[];
@@ -6218,6 +6264,8 @@ function Editor({
   intro?: ReactNode;
   save: (v: Record<string, string | boolean>) => void;
   close: () => void;
+  currency: string;
+  locale: UiLocale;
   t: Translate;
 }) {
   const [form, setForm] = useState(initial);
@@ -6233,9 +6281,9 @@ function Editor({
           const value = String(form[field.key] ?? "");
           if (
             (field.key === "name" && !value.trim()) ||
-            (field.type === "date" && !parseDisplayDate(displayDate(value))) ||
+            (field.type === "date" && !parseFlexibleDateInput(value)) ||
             (field.type === "amount" &&
-              !Number.isSafeInteger(parseMoneyInput(value))) ||
+              !Number.isSafeInteger(parseMoneyInput(value, locale))) ||
             (field.type === "number" &&
               (!value.trim() ||
                 !Number.isFinite(Number(value)) ||
@@ -6270,56 +6318,68 @@ function Editor({
               <span>{f.label}</span>
             </label>
           ) : (
-            <div
-              className={
-                f.pair &&
-                (fields[i - 1]?.pair === f.pair ||
-                  fields[i + 1]?.pair === f.pair)
-                  ? "form-half" +
-                    (f.type === "select" ? " form-select-pair" : "")
-                  : "form-wide"
-              }
-              key={f.key}
-            >
-              <Field label={f.label} group={f.type === "date"}>
-                {f.type === "select" ? (
-                  <Select
-                    label={f.label}
-                    value={String(form[f.key] ?? "")}
-                    onChange={(v) => set(f.key, v)}
-                    options={f.options ?? []}
-                  />
-                ) : f.type === "date" ? (
-                  <DateField
-                    value={String(form[f.key] ?? "")}
-                    onChange={(v) => set(f.key, v)}
-                    label={f.label}
-                    t={t}
-                  />
-                ) : f.type === "textarea" ? (
-                  <textarea
-                    value={String(form[f.key] ?? "")}
-                    onChange={(e) => set(f.key, e.target.value)}
-                  />
-                ) : (
-                  <Input
-                    required={f.key === "name"}
-                    placeholder={f.placeholder}
-                    type={f.type === "number" ? "number" : "text"}
-                    min={
-                      f.type === "number" || f.type === "amount" ? 0 : undefined
-                    }
-                    step={
-                      f.type === "number" || f.type === "amount"
-                        ? "any"
-                        : undefined
-                    }
-                    inputMode={f.type === "amount" ? "decimal" : undefined}
-                    value={String(form[f.key] ?? "")}
-                    onChange={(e) => set(f.key, e.target.value)}
-                  />
-                )}
-              </Field>
+            <div className="form-item-fragment" key={f.key} style={{ display: "contents" }}>
+              <div
+                className={
+                  f.pair &&
+                  (fields[i - 1]?.pair === f.pair ||
+                    fields[i + 1]?.pair === f.pair)
+                    ? "form-half" +
+                      (f.type === "select" ? " form-select-pair" : "")
+                    : "form-wide"
+                }
+              >
+                <Field label={f.label} group={f.type === "date"} helper={f.helper}>
+                  {f.type === "select" ? (
+                    <Select
+                      label={f.label}
+                      value={String(form[f.key] ?? "")}
+                      onChange={(v) => set(f.key, v)}
+                      options={f.options ?? []}
+                    />
+                  ) : f.type === "date" ? (
+                    <DateField
+                      value={String(form[f.key] ?? "")}
+                      onChange={(v) => set(f.key, v)}
+                      label={f.label}
+                      locale={locale}
+                      calendarLabel={t("Kalender", "Calendar")}
+                      invalidMessage={t(
+                        "Skriv inn en gyldig dato",
+                        "Enter a valid date",
+                      )}
+                    />
+                  ) : f.type === "amount" ? (
+                    <CurrencyInput
+                      placeholder={f.placeholder ?? formatMoneyInputValue(0, locale)}
+                      currency={currency}
+                      locale={locale}
+                      value={String(form[f.key] ?? "")}
+                      onChange={(v) => set(f.key, v)}
+                    />
+                  ) : f.type === "textarea" ? (
+                    <textarea
+                      value={String(form[f.key] ?? "")}
+                      onChange={(e) => set(f.key, e.target.value)}
+                    />
+                  ) : (
+                    <Input
+                      required={f.key === "name"}
+                      placeholder={f.placeholder}
+                      type={f.type === "number" ? "number" : "text"}
+                      min={f.type === "number" ? 0 : undefined}
+                      step={f.type === "number" ? "any" : undefined}
+                      value={String(form[f.key] ?? "")}
+                      onChange={(e) => set(f.key, e.target.value)}
+                    />
+                  )}
+                </Field>
+              </div>
+              {f.pairHelper && (
+                <p className="field-help form-wide form-pair-helper">
+                  {f.pairHelper}
+                </p>
+              )}
             </div>
           ),
         )}
@@ -6340,85 +6400,6 @@ function Editor({
         </Button>
       </div>
     </form>
-  );
-}
-function parseMoneyInput(input: string): number {
-  const value = input.trim();
-  if (!value) return 0;
-  const match = /^(\d+)(?:[.,](\d{1,2}))?$/.exec(value);
-  if (!match) return NaN;
-  const minor = Number(match[1] + (match[2] ?? "").padEnd(2, "0"));
-  return Number.isSafeInteger(minor) ? minor : NaN;
-}
-function parseDisplayDate(input: string) {
-  const match = /^(\d{2})\.(\d{2})\.(\d{4})$/.exec(input);
-  if (!match) return "";
-  const iso = match[3] + "-" + match[2] + "-" + match[1];
-  const date = new Date(iso + "T00:00:00Z");
-  return Number.isFinite(date.getTime()) &&
-    date.toISOString().slice(0, 10) === iso
-    ? iso
-    : "";
-}
-function DateField({
-  value,
-  onChange,
-  label,
-  t,
-}: {
-  value: string;
-  onChange: (v: string) => void;
-  label: string;
-  t: Translate;
-}) {
-  const [draft, setDraft] = useState(() => (value ? displayDate(value) : ""));
-  const input = useRef<HTMLInputElement>(null);
-  const valid = parseDisplayDate(draft);
-  const update = (next: string) => {
-    setDraft(next);
-    const iso = parseDisplayDate(next);
-    input.current?.setCustomValidity(
-      next && !iso
-        ? t(
-            "Skriv en gyldig dato (dd.MM.yyyy)",
-            "Enter a valid date (dd.MM.yyyy)",
-          )
-        : "",
-    );
-    onChange(iso);
-  };
-  return (
-    <div className="date-field">
-      <input
-        ref={input}
-        className="input"
-        required
-        aria-label={label}
-        pattern="[0-9]{2}[.][0-9]{2}[.][0-9]{4}"
-        placeholder="dd.MM.yyyy"
-        value={draft}
-        onChange={(e) => {
-          const entered = e.target.value;
-          update(
-            /^\d{4}-\d{2}-\d{2}$/.test(entered)
-              ? displayDate(entered)
-              : entered,
-          );
-        }}
-      />
-      <div className="date-picker-button" title={t("Kalender", "Calendar")}>
-        <CalendarDays size={18} />
-        <input
-          type="date"
-          aria-label={t("Kalender", "Calendar") + " – " + label}
-          tabIndex={0}
-          value={valid}
-          onChange={(e) =>
-            update(e.target.value ? displayDate(e.target.value) : "")
-          }
-        />
-      </div>
-    </div>
   );
 }
 function SearchList<T extends { id: string; name: string }>({
@@ -6904,20 +6885,22 @@ function WidgetEditor({
 function Refinance({
   t,
   money,
+  currency,
+  locale,
   create,
 }: {
   t: Translate;
   money: (v: number) => string;
+  currency: string;
+  locale: UiLocale;
   create: (a: number, b: number, c: number) => void;
 }) {
-  const [a, setA] = useState("100000");
-  const [b, setB] = useState("40000");
-  const [c, setC] = useState("60000");
-  const [shared, emma, jon] = [a, b, c].map(parseMoneyInput) as [
-    number,
-    number,
-    number,
-  ];
+  const [a, setA] = useState(() => formatMoneyInputValue(10000000, locale));
+  const [b, setB] = useState(() => formatMoneyInputValue(4000000, locale));
+  const [c, setC] = useState(() => formatMoneyInputValue(6000000, locale));
+  const [shared, emma, jon] = [a, b, c].map((v) =>
+    parseMoneyInput(v, locale),
+  ) as [number, number, number];
   const total = shared + emma + jon;
   const valid =
     [shared, emma, jon, total].every(Number.isSafeInteger) && total > 0;
@@ -6937,11 +6920,11 @@ function Refinance({
           ["Jon", c, setC],
         ].map(([label, v, set]) => (
           <Field key={String(label)} label={String(label)}>
-            <Input
-              type="text"
-              inputMode="decimal"
+            <CurrencyInput
+              currency={currency}
+              locale={locale}
               value={String(v)}
-              onChange={(e) => (set as (x: string) => void)(e.target.value)}
+              onChange={(val) => (set as (x: string) => void)(val)}
             />
           </Field>
         ))}

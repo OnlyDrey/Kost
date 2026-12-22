@@ -10,6 +10,7 @@ import { clsx } from "clsx";
 import { twMerge } from "tailwind-merge";
 import { cva } from "class-variance-authority";
 import {
+  CalendarDays,
   Check,
   ChevronDown,
   ChevronRight,
@@ -64,10 +65,12 @@ export function Card({
 export function Field({
   label,
   group = false,
+  helper,
   children,
 }: {
   label: string;
   group?: boolean;
+  helper?: ReactNode;
   children: ReactNode;
 }) {
   if (group)
@@ -75,18 +78,413 @@ export function Field({
       <div className="field">
         <span>{label}</span>
         {children}
+        {helper && <small className="field-help">{helper}</small>}
       </div>
     );
   return (
     <label className="field">
       <span>{label}</span>
       {children}
+      {helper && <small className="field-help">{helper}</small>}
     </label>
   );
 }
 
 export function Input(props: InputHTMLAttributes<HTMLInputElement>) {
   return <input {...props} className={cn("input", props.className)} />;
+}
+
+export type UiLocale = "nb" | "en";
+
+/**
+ * Parses a localized currency/amount string into exact integer minor units.
+ * Returns 0 for empty strings (callers supporting nullable/unknown amounts
+ * should check `raw.trim() === ""` before calling) and NaN for malformed inputs.
+ */
+export function parseMoneyInput(
+  input: string,
+  locale: UiLocale = "nb",
+): number {
+  const cleaned = input
+    .replace(/kr/gi, "")
+    .replace(/[€$£]/g, "")
+    .replace(/[\s\u00A0\u202F]+/g, "")
+    .trim();
+  if (!cleaned) return 0;
+
+  let normalized = cleaned;
+  if (locale === "en" && /^\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?$/.test(cleaned)) {
+    normalized = cleaned.replaceAll(",", "");
+  }
+
+  const match = /^(\d+)(?:[.,](\d{1,2}))?$/.exec(normalized);
+  if (!match) return NaN;
+  const minor = Number(match[1] + (match[2] ?? "").padEnd(2, "0"));
+  return Number.isSafeInteger(minor) ? minor : NaN;
+}
+
+/**
+ * Formats integer minor units into a readable localized editable amount string
+ * (e.g. "1 250,50" for nb, "1,250.50" for en) without floating-point rounding drift.
+ */
+export function formatMoneyInputValue(
+  minor: number,
+  locale: UiLocale = "nb",
+): string {
+  if (!Number.isSafeInteger(minor)) return "";
+  const sign = minor < 0 ? "-" : "";
+  const abs = Math.abs(minor);
+  const whole = Math.trunc(abs / 100);
+  const frac = String(abs % 100).padStart(2, "0");
+  const intFormatted = new Intl.NumberFormat(
+    locale === "en" ? "en-US" : "nb-NO",
+    { maximumFractionDigits: 0 },
+  )
+    .format(whole)
+    .replace(/[\u00A0\u202F]/g, " ");
+  const decimalSep = locale === "en" ? "." : ",";
+  return `${sign}${intFormatted}${decimalSep}${frac}`;
+}
+
+export function CurrencyInput({
+  value,
+  onChange,
+  currency,
+  locale = "nb",
+  placeholder,
+  className,
+  onBlur,
+  onFocus,
+  onPaste,
+  ...rest
+}: Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "onChange" | "type"> & {
+  value: string;
+  onChange: (value: string) => void;
+  currency: string;
+  locale?: UiLocale;
+}) {
+  const focusedRef = useRef(false);
+  const lastLocaleRef = useRef(locale);
+
+  useEffect(() => {
+    if (lastLocaleRef.current === locale) return;
+    lastLocaleRef.current = locale;
+    if (focusedRef.current || !value.trim()) return;
+    const prevLocale: UiLocale = locale === "en" ? "nb" : "en";
+    const parsed = parseMoneyInput(value, prevLocale);
+    if (Number.isSafeInteger(parsed)) {
+      onChange(formatMoneyInputValue(parsed, locale));
+    }
+  }, [locale, value, onChange]);
+
+  return (
+    <div className={cn("currency-input-wrap", className)}>
+      <input
+        {...rest}
+        type="text"
+        inputMode="decimal"
+        placeholder={placeholder}
+        value={value}
+        className="input currency-input"
+        onFocus={(event) => {
+          focusedRef.current = true;
+          onFocus?.(event);
+        }}
+        onChange={(event) => onChange(event.target.value)}
+        onPaste={(event) => {
+          onPaste?.(event);
+          if (event.defaultPrevented) return;
+          const pasted = event.clipboardData?.getData("text") ?? "";
+          if (!pasted) return;
+          const sanitized = pasted
+            .replace(/kr/gi, "")
+            .replace(/[€$£]/g, "")
+            .trim();
+          const parsed = parseMoneyInput(sanitized, locale);
+          if (sanitized && Number.isSafeInteger(parsed)) {
+            event.preventDefault();
+            onChange(formatMoneyInputValue(parsed, locale));
+          }
+        }}
+        onBlur={(event) => {
+          focusedRef.current = false;
+          const trimmed = value.trim();
+          if (trimmed) {
+            const parsed = parseMoneyInput(trimmed, locale);
+            if (Number.isSafeInteger(parsed)) {
+              const formatted = formatMoneyInputValue(parsed, locale);
+              if (formatted !== value) {
+                onChange(formatted);
+              }
+            }
+          }
+          onBlur?.(event);
+        }}
+      />
+      <span
+        className="currency-adornment"
+        data-currency={currency}
+        aria-hidden="true"
+      />
+    </div>
+  );
+}
+
+export function isValidIsoDate(iso: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  return (
+    Number.isFinite(dt.getTime()) &&
+    dt.getUTCFullYear() === year &&
+    dt.getUTCMonth() === month - 1 &&
+    dt.getUTCDate() === day
+  );
+}
+
+export function formatLocalizedDate(iso: string, locale: UiLocale = "nb"): string {
+  if (!isValidIsoDate(iso)) return "";
+  const [y, m, d] = iso.split("-").map(Number) as [number, number, number];
+  return new Intl.DateTimeFormat(locale === "en" ? "en-US" : "nb-NO", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(Date.UTC(y, m - 1, d)));
+}
+
+function getMonthNameMap(): Map<string, number> {
+  const map = new Map<string, number>();
+  for (const tag of ["nb-NO", "en-US"]) {
+    const shortFmt = new Intl.DateTimeFormat(tag, {
+      month: "short",
+      timeZone: "UTC",
+    });
+    const longFmt = new Intl.DateTimeFormat(tag, {
+      month: "long",
+      timeZone: "UTC",
+    });
+    for (let m = 1; m <= 12; m++) {
+      const sample = new Date(Date.UTC(2026, m - 1, 15));
+      for (const fmt of [shortFmt, longFmt]) {
+        const key = fmt
+          .format(sample)
+          .toLocaleLowerCase()
+          .replace(/\./g, "")
+          .trim();
+        if (key) map.set(key, m);
+      }
+    }
+  }
+  return map;
+}
+
+const MONTH_NAME_MAP = getMonthNameMap();
+
+export function parseFlexibleDateInput(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+
+  if (isValidIsoDate(trimmed)) return trimmed;
+
+  const dmy = /^(\d{1,2})[./-](\d{1,2})[./-](\d{4})$/.exec(trimmed);
+  if (dmy) {
+    const iso = `${dmy[3]}-${dmy[2]!.padStart(2, "0")}-${dmy[1]!.padStart(2, "0")}`;
+    return isValidIsoDate(iso) ? iso : "";
+  }
+
+  // Norwegian localized display e.g. "22. des. 2026" or "1. januar 2027"
+  const nbLocalized = /^(\d{1,2})\.?\s+([\p{L}]+)\.?\s+(\d{4})$/u.exec(trimmed);
+  if (nbLocalized) {
+    const month = MONTH_NAME_MAP.get(nbLocalized[2]!.toLocaleLowerCase());
+    if (month) {
+      const iso = `${nbLocalized[3]}-${String(month).padStart(2, "0")}-${nbLocalized[1]!.padStart(2, "0")}`;
+      return isValidIsoDate(iso) ? iso : "";
+    }
+  }
+
+  // English localized display e.g. "Dec 22, 2026" or "Jan 1, 2027"
+  const enLocalized = /^([\p{L}]+)\.?\s+(\d{1,2}),?\s+(\d{4})$/u.exec(trimmed);
+  if (enLocalized) {
+    const month = MONTH_NAME_MAP.get(enLocalized[1]!.toLocaleLowerCase());
+    if (month) {
+      const iso = `${enLocalized[3]}-${String(month).padStart(2, "0")}-${enLocalized[2]!.padStart(2, "0")}`;
+      return isValidIsoDate(iso) ? iso : "";
+    }
+  }
+
+  return "";
+}
+
+export function DateField({
+  value,
+  onChange,
+  label,
+  locale = "nb",
+  required = true,
+  min,
+  max,
+  placeholder,
+  calendarLabel,
+  clearLabel,
+  invalidMessage,
+  className,
+}: {
+  value: string;
+  onChange: (iso: string) => void;
+  label: string;
+  locale?: UiLocale;
+  required?: boolean;
+  min?: string;
+  max?: string;
+  placeholder?: string;
+  calendarLabel?: string;
+  clearLabel?: string;
+  invalidMessage?: string;
+  className?: string;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const pickerRef = useRef<HTMLInputElement>(null);
+  const editingRef = useRef(false);
+  const [draft, setDraft] = useState(() =>
+    value && isValidIsoDate(value) ? formatLocalizedDate(value, locale) : "",
+  );
+
+  const resolvedPlaceholder =
+    placeholder ?? (locale === "en" ? "Select date" : "Velg dato");
+  const resolvedCalendarLabel =
+    calendarLabel ?? (locale === "en" ? "Calendar" : "Kalender");
+  const resolvedClearLabel =
+    clearLabel ?? (locale === "en" ? `Clear ${label}` : `Tøm ${label}`);
+  const resolvedInvalidMessage =
+    invalidMessage ??
+    (locale === "en" ? "Enter a valid date" : "Skriv inn en gyldig dato");
+
+  useEffect(() => {
+    if (editingRef.current) return;
+    if (value && isValidIsoDate(value)) {
+      setDraft(formatLocalizedDate(value, locale));
+      inputRef.current?.setCustomValidity("");
+    } else if (!value) {
+      setDraft("");
+      inputRef.current?.setCustomValidity("");
+    }
+  }, [value, locale]);
+
+  const validIso = parseFlexibleDateInput(draft);
+
+  const applyValue = (nextText: string, formatValidImmediately = false) => {
+    const iso = parseFlexibleDateInput(nextText);
+    const trimmed = nextText.trim();
+    const outOfRange =
+      Boolean(iso) &&
+      ((Boolean(min) && iso < min!) || (Boolean(max) && iso > max!));
+    const isInvalid = Boolean(trimmed) && (!iso || outOfRange);
+    inputRef.current?.setCustomValidity(isInvalid ? resolvedInvalidMessage : "");
+    setDraft(
+      formatValidImmediately && iso && !outOfRange
+        ? formatLocalizedDate(iso, locale)
+        : nextText,
+    );
+    onChange(outOfRange ? "" : iso);
+  };
+
+  const openNativePicker = () => {
+    const picker = pickerRef.current;
+    if (!picker) return;
+    if (typeof picker.showPicker === "function") {
+      try {
+        picker.showPicker();
+        return;
+      } catch {
+        // Fallback below if showPicker is restricted
+      }
+    }
+    picker.focus();
+    picker.click();
+  };
+
+  const showClear = !required && Boolean(draft || value);
+
+  return (
+    <div
+      className={cn(
+        "date-field",
+        showClear && "has-clear",
+        !draft && "is-empty",
+        className,
+      )}
+    >
+      <input
+        ref={inputRef}
+        type="text"
+        className="input date-field-input"
+        required={required}
+        aria-label={label}
+        placeholder={resolvedPlaceholder}
+        value={draft}
+        onFocus={() => {
+          editingRef.current = true;
+        }}
+        onClick={() => {
+          if (
+            typeof window !== "undefined" &&
+            window.matchMedia?.("(hover: none) and (pointer: coarse)")?.matches
+          ) {
+            openNativePicker();
+          }
+        }}
+        onChange={(event) => {
+          const entered = event.target.value;
+          applyValue(entered, false);
+        }}
+        onBlur={() => {
+          editingRef.current = false;
+          const iso = parseFlexibleDateInput(draft);
+          if (iso && (!min || iso >= min) && (!max || iso <= max)) {
+            setDraft(formatLocalizedDate(iso, locale));
+            inputRef.current?.setCustomValidity("");
+          }
+        }}
+      />
+      {showClear && (
+        <button
+          type="button"
+          className="date-clear-btn"
+          aria-label={resolvedClearLabel}
+          onClick={() => {
+            editingRef.current = false;
+            setDraft("");
+            inputRef.current?.setCustomValidity("");
+            onChange("");
+            inputRef.current?.focus({ preventScroll: true });
+          }}
+        >
+          <X size={15} aria-hidden="true" />
+        </button>
+      )}
+      <div className="date-picker-button" title={resolvedCalendarLabel}>
+        <CalendarDays size={18} aria-hidden="true" />
+        <input
+          ref={pickerRef}
+          type="date"
+          aria-label={`${resolvedCalendarLabel} – ${label}`}
+          tabIndex={0}
+          min={min}
+          max={max}
+          value={validIso}
+          onChange={(event) => {
+            editingRef.current = false;
+            const picked = event.target.value;
+            applyValue(picked, true);
+          }}
+        />
+      </div>
+    </div>
+  );
 }
 
 export type SelectOption = {
@@ -148,17 +546,27 @@ export function Select({
   const place = () => {
     const rect = trigger.current?.getBoundingClientRect();
     if (!rect) return;
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
+    const vv = typeof window !== "undefined" ? window.visualViewport : null;
+    const vw = vv?.width ?? window.innerWidth;
+    const vh = vv?.height ?? window.innerHeight;
     const isCompact = vw <= 760;
-    const rowHeight = isCompact ? 48 : 40;
-    const chromeHeight = 16 + (search ? 52 : 0);
-    const estimated = Math.min(320, Math.max(64, options.length * rowHeight + chromeHeight));
+    const rowHeight = isCompact ? 50 : 42;
+    const optionGap = 6;
+    const chromeHeight = 20 + (search ? 52 : 0);
+    const estimated = Math.min(
+      320,
+      Math.max(
+        64,
+        options.length * rowHeight +
+          Math.max(0, options.length - 1) * optionGap +
+          chromeHeight,
+      ),
+    );
     const below = Math.max(0, vh - rect.bottom - 12);
     const above = Math.max(0, rect.top - 12);
     const upward = below < estimated && above > below;
     const available = upward ? above : below;
-    const maxHeight = Math.max(64, Math.min(320, available));
+    const maxHeight = Math.max(72, Math.min(320, available));
     const desiredWidth = Math.max(rect.width, minPopoverWidth ?? 168);
     const width = Math.min(vw - 16, desiredWidth);
     // Align with right edge of trigger when aligning left would overflow the viewport.
@@ -876,6 +1284,9 @@ export function MobileFilterDrawer({
           }
         }}
       >
+        <div className="sheet-handle" aria-hidden="true">
+          <span />
+        </div>
         <header className="drawer-header">
           <div className="drawer-title">
             <h2>{title}</h2>

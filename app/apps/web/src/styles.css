@@ -19,6 +19,10 @@
   --warning: #865514;
   --warning-bg: #fff0d6;
   --shadow: 0 8px 32px #142a1b18;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
   color-scheme: light;
 }
 :root[data-theme="dark"] {
@@ -246,9 +250,19 @@ textarea {
 .field {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 6px;
   min-width: 0;
   font-weight: 550;
+}
+.field-help {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+  font-weight: 400;
+  margin: 0;
+}
+.form-pair-helper {
+  margin-top: -4px;
 }
 .field + .field,
 .card > .field + .stack {
@@ -1355,18 +1369,25 @@ th {
   .dialog {
     width: 100%;
     height: auto;
-    max-height: 90dvh;
+    max-height: min(90dvh, calc(100dvh - max(16px, var(--safe-top))));
     border-radius: 18px 18px 0 0;
-    padding-bottom: env(safe-area-inset-bottom);
+    padding-bottom: 0;
+  }
+  .dialog:not(.dialog-form):not(.dialog-center):not(:has(> footer)) {
+    padding-bottom: var(--safe-bottom);
   }
   .dialog > header {
-    padding: 12px 16px;
+    padding: 12px max(16px, var(--safe-right)) 12px max(16px, var(--safe-left));
   }
   .dialog-body {
-    padding: 16px;
+    padding: 14px max(16px, var(--safe-right)) 14px max(16px, var(--safe-left));
     flex: 0 1 auto;
+    scroll-padding-bottom: 24px;
   }
   .dialog > footer {
+    padding: 12px max(16px, var(--safe-right)) max(12px, var(--safe-bottom)) max(16px, var(--safe-left));
+  }
+  .dialog-center > footer {
     padding: 12px 16px;
   }
   .toast {
@@ -1414,27 +1435,58 @@ th {
 }
 .date-field {
   display: flex;
+  align-items: center;
   position: relative;
   width: 100%;
   min-width: 0;
   max-width: 100%;
 }
-.date-field > .input {
-  padding-inline: 44px;
-  text-align: center;
+.date-field > .input,
+.date-field > .date-field-input {
+  padding: 9px 40px 9px 12px;
+  text-align: left;
   font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+}
+.date-field.has-clear > .input,
+.date-field.has-clear > .date-field-input {
+  padding-right: 70px;
+}
+.date-clear-btn {
+  position: absolute;
+  right: 38px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  padding: 0;
+  cursor: pointer;
+}
+.date-clear-btn:hover {
+  background: var(--surface-muted);
+  color: var(--text);
 }
 .date-picker-button {
   position: absolute;
   right: 0;
   top: 0;
   bottom: 0;
-  width: 44px;
+  width: 40px;
   overflow: hidden;
   display: grid;
   place-items: center;
   color: var(--muted);
   cursor: pointer;
+  border-radius: 0 8px 8px 0;
+}
+.date-picker-button:hover {
+  color: var(--text);
 }
 .date-picker-button input {
   position: absolute;
@@ -1462,6 +1514,35 @@ th {
   width: 100%;
   height: 100%;
   cursor: pointer;
+}
+
+/* Shared currency input with trailing localized symbol adornment (UI-014) */
+.currency-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+.currency-input-wrap > .currency-input {
+  padding-right: 42px;
+  font-variant-numeric: tabular-nums;
+}
+.currency-adornment {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  pointer-events: none;
+  user-select: none;
+  line-height: 1;
+}
+.currency-adornment::after {
+  content: attr(data-currency);
 }
 
 /* Form panels have a single scroll region, with actions outside it. */
@@ -1609,7 +1690,7 @@ th {
   }
   .dialog-form {
     width: 100%;
-    max-height: 92dvh;
+    max-height: min(92dvh, calc(100dvh - max(16px, var(--safe-top))));
     border-radius: 18px 18px 0 0;
     padding-bottom: 0;
   }
@@ -1619,14 +1700,39 @@ th {
     border-radius: 0;
   }
   .dialog-form.dialog-full > header {
-    padding-top: calc(12px + env(safe-area-inset-top));
+    padding-top: calc(8px + var(--safe-top));
   }
   .dialog-form > .dialog-body {
     flex: 1;
   }
   .registration-fields {
-    padding: 16px;
+    padding: 14px max(16px, var(--safe-right)) 14px max(16px, var(--safe-left));
     gap: 12px 10px;
+    scroll-padding-bottom: 24px;
+  }
+  .registration-fields textarea {
+    min-height: 68px;
+  }
+  .registration-fields .input,
+  .registration-fields textarea,
+  .drawer-body .input {
+    font-size: 16px;
+  }
+  .date-picker-button {
+    width: 44px;
+  }
+  .date-field > .input,
+  .date-field > .date-field-input {
+    padding-right: 44px;
+  }
+  .date-field.has-clear > .input,
+  .date-field.has-clear > .date-field-input {
+    padding-right: 76px;
+  }
+  .date-clear-btn {
+    right: 42px;
+    width: 32px;
+    height: 32px;
   }
   .form-checkbox {
     min-height: 44px;
@@ -1634,7 +1740,7 @@ th {
   .registration-form > .form-actions {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+    padding: 12px max(16px, var(--safe-right)) max(12px, var(--safe-bottom)) max(16px, var(--safe-left));
   }
   .registration-form > .form-actions > .btn {
     min-width: 0;
@@ -2584,15 +2690,26 @@ th {
 }
 .select-popover {
   position: fixed;
-  z-index: 75;
-  padding: 5px;
+  z-index: 80;
+  padding: 8px;
   background: var(--surface);
   color: var(--text);
   border: 1px solid var(--line);
   border-radius: 10px;
   box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow: hidden;
+}
+.select-options {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   overflow-y: auto;
   overscroll-behavior: contain;
+  min-height: 0;
+  flex: 1 1 auto;
 }
 .select-option {
   display: flex;
@@ -2601,10 +2718,11 @@ th {
   align-items: center;
   justify-content: space-between;
   padding: 8px 10px;
-  border: 1px solid transparent;
-  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+  border-radius: 7px;
   cursor: pointer;
   overflow-wrap: anywhere;
+  flex: none;
 }
 .select-option > svg {
   flex: none;
@@ -2613,11 +2731,18 @@ th {
 .select-option[aria-selected="true"] {
   font-weight: 650;
   color: var(--accent-ink);
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--line));
 }
 .select-option[data-active="true"],
 .select-option:hover {
   background: var(--surface-muted);
   border-color: var(--line);
+}
+.select-option[aria-selected="true"][data-active="true"],
+.select-option[aria-selected="true"]:hover {
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
 }
 .scope .select-control {
   min-width: 190px;
@@ -3319,7 +3444,7 @@ th {
   font-size: 12px;
 }
 
-/* Slide-in mobile filter drawer (no persistent transform so fixed Select popovers stay anchored). */
+/* Responsive filter panel: right sidebar on desktop, bottom sheet on mobile (UI-010, UI-013). */
 .overlay-drawer {
   align-items: stretch;
   justify-content: flex-end;
@@ -3334,6 +3459,19 @@ th {
     opacity: 1;
     transform: none;
   }
+}
+@keyframes sheet-slide-up {
+  from {
+    opacity: 0.5;
+    transform: translateY(24px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.sheet-handle {
+  display: none;
 }
 .drawer {
   width: min(360px, 92vw);
@@ -3357,7 +3495,7 @@ th {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: calc(12px + env(safe-area-inset-top)) 16px 12px;
+  padding: 14px 16px 12px;
   border-bottom: 1px solid var(--line);
   flex: none;
 }
@@ -3373,10 +3511,11 @@ th {
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
-  padding: 16px;
+  scroll-padding-bottom: 24px;
+  padding: 14px 16px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
 }
 .drawer-body .field + .field {
   margin-top: 0;
@@ -3390,10 +3529,48 @@ th {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
-  padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+  padding: 12px 16px max(12px, var(--safe-bottom));
   border-top: 1px solid var(--line);
   background: var(--surface);
   flex: none;
+}
+@media (max-width: 760px) {
+  .overlay-drawer {
+    align-items: flex-end;
+    justify-content: center;
+  }
+  .sheet-handle {
+    display: flex;
+    justify-content: center;
+    padding: 8px 0 2px;
+    flex: none;
+    pointer-events: none;
+  }
+  .sheet-handle > span {
+    width: 36px;
+    height: 4px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--muted) 34%, transparent);
+  }
+  .drawer {
+    width: 100%;
+    height: auto;
+    max-height: min(86dvh, calc(100dvh - max(16px, var(--safe-top))));
+    border-left: 0;
+    border-top: 1px solid var(--line);
+    border-radius: 18px 18px 0 0;
+    animation: sheet-slide-up 0.18s ease-out;
+  }
+  .drawer-header {
+    padding: 6px max(16px, var(--safe-right)) 10px max(16px, var(--safe-left));
+  }
+  .drawer-body {
+    flex: 0 1 auto;
+    padding: 12px max(16px, var(--safe-right)) 14px max(16px, var(--safe-left));
+  }
+  .drawer-footer {
+    padding: 12px max(16px, var(--safe-right)) max(12px, var(--safe-bottom)) max(16px, var(--safe-left));
+  }
 }
 
 /* Responsive horizontal scrollable tab navigation with edge fades & touch-safe hover. */
@@ -3791,7 +3968,7 @@ th {
     box-shadow: 0 2px 10px color-mix(in srgb, var(--accent) 35%, transparent);
   }
   main {
-    padding: 12px 12px calc(84px + env(safe-area-inset-bottom));
+    padding: 12px 12px calc(96px + var(--safe-bottom));
   }
   .toast {
     bottom: calc(74px + env(safe-area-inset-bottom));
@@ -3981,15 +4158,15 @@ th {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  min-height: 44px;
-  min-width: 44px;
-  padding: 0 11px;
-  border-radius: 10px;
+  gap: 5px;
+  min-height: 36px;
+  min-width: 36px;
+  padding: 0 9px;
+  border-radius: 9px;
   border: 1px solid var(--line);
   background: var(--surface);
   color: var(--text);
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 550;
   line-height: 1;
   transition: background-color 140ms ease, border-color 140ms ease;
@@ -4470,6 +4647,37 @@ th {
 .activation-code-group.is-invalid .activation-slot {
   border-color: var(--danger);
 }
+.activation-code-group.is-disabled {
+  opacity: 0.65;
+  pointer-events: none;
+}
+
+/* UI-009: Equal-weight secondary auth actions below primary CTA */
+.auth-secondary-actions {
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.auth-secondary-action-btn.btn {
+  flex: 1 1 150px;
+  min-height: 44px;
+  padding: 0 10px;
+  justify-content: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  background: transparent;
+  white-space: nowrap;
+}
+.auth-secondary-action-btn.btn:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--surface-muted);
+  border-color: color-mix(in srgb, var(--muted) 40%, var(--line));
+}
 
 .activation-help {
   border-top: 1px solid var(--line);
@@ -4627,15 +4835,21 @@ th {
 /* Mobile & narrow viewport refinements (320px–600px, iOS PWA safe areas) */
 @media (max-width: 600px) {
   .auth-topbar-inner {
-    min-height: 52px;
-    padding-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right));
+    min-height: 50px;
+    padding: 4px max(12px, var(--safe-right)) 4px max(12px, var(--safe-left));
+  }
+  .auth-header-btn {
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0 8px;
+    gap: 4px;
   }
   .auth-header-theme-text {
     display: none;
   }
   .auth-main {
     justify-content: flex-start;
-    padding: 14px max(12px, env(safe-area-inset-right)) 16px max(12px, env(safe-area-inset-left));
+    padding: 14px max(12px, var(--safe-right)) 16px max(12px, var(--safe-left));
   }
   .auth-card {
     padding: 18px 16px;
@@ -4648,6 +4862,11 @@ th {
   .auth-card .select-control {
     min-height: 44px;
     font-size: 16px;
+  }
+  .auth-secondary-action-btn.btn {
+    flex: 1 1 132px;
+    font-size: 12.5px;
+    white-space: normal;
   }
 }
 @media (max-width: 350px) {

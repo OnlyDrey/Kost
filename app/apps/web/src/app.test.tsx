@@ -561,7 +561,7 @@ describe("frontend shell", () => {
           name: "Beløp",
         }) as HTMLInputElement
       ).value,
-    ).toBe("749");
+    ).toBe("749,00");
     fireEvent.click(within(form).getByRole("button", { name: "Avbryt" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Varsler" }));
