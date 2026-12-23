@@ -512,7 +512,11 @@ export class AuthorizationService {
   ): Promise<void> {
     const participant = await this.prisma.participant.findUnique({
       where: { id: targetParticipantId },
-      select: { id: true, householdId: true },
+      select: {
+        id: true,
+        householdId: true,
+        user: { select: { id: true } },
+      },
     });
     if (!participant || participant.householdId !== auth.householdId) {
       throw new DomainException(
@@ -520,6 +524,13 @@ export class AuthorizationService {
         "PARTICIPANT_NOT_FOUND",
         "Participant not found.",
       );
+    }
+
+    // Administrators may manage salary records for non-login participants and pre-account members
+    // so income-based allocation rules work accurately before an account exists.
+    // Once a participant holds an active login account, strict PD-07 private-data rules apply.
+    if (module === "salaries" && auth.isAdmin && !participant.user) {
+      return;
     }
 
     await this.assertPermission(auth, {

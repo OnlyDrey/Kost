@@ -3910,6 +3910,7 @@ th {
     grid-template-rows: 44px auto;
     padding: calc(6px + env(safe-area-inset-top)) 12px 8px;
     gap: 6px 8px;
+    overflow-anchor: none;
     transition: padding 0.16s ease;
   }
   .topbar.topbar-compact {
@@ -5102,6 +5103,31 @@ th {
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+.list-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.confirm-callout {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--warning) 40%, var(--line));
+  background: color-mix(in srgb, var(--warning) 10%, var(--surface));
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+.confirm-callout p {
+  margin: 0;
+  font-size: 13px;
+}
+.server-notice-item.is-read {
+  opacity: 0.68;
 }
 
 /* UI-001: Dedicated centered Recovery Codes modal */

@@ -2,6 +2,7 @@ import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { Type } from "class-transformer";
 import {
   IsArray,
+  IsBoolean,
   IsIn,
   IsInt,
   IsOptional,
@@ -79,6 +80,14 @@ export class CreateSalaryVersionDto {
   @IsOptional()
   @IsString()
   reason?: string;
+
+  @ApiPropertyOptional({
+    description:
+      "Explicit administrator confirmation required when an administrator modifies a member's salary.",
+  })
+  @IsOptional()
+  @IsBoolean()
+  adminConfirmed?: boolean;
 
   @ApiPropertyOptional({ type: [SalaryComponentDto] })
   @IsOptional()

@@ -116,6 +116,10 @@ export function fixtures(): Data {
       {
         id: "emma",
         name: "Emma Solberg",
+        firstName: "Emma",
+        middleName: "",
+        lastName: "Solberg",
+        hasAccount: true,
         username: "emma",
         email: "emma@example.test",
         role: "Administrator",
@@ -127,6 +131,10 @@ export function fixtures(): Data {
       {
         id: "jon",
         name: "Jon Solberg",
+        firstName: "Jon",
+        middleName: "",
+        lastName: "Solberg",
+        hasAccount: true,
         username: "jon",
         role: "Member",
         salary: 58000000,
@@ -137,6 +145,10 @@ export function fixtures(): Data {
       {
         id: "nora",
         name: "Nora Solberg",
+        firstName: "Nora",
+        middleName: "",
+        lastName: "Solberg",
+        hasAccount: false,
         username: "",
         role: "Participant",
         salary: 0,
@@ -147,6 +159,10 @@ export function fixtures(): Data {
       {
         id: "leo",
         name: "Leo Solberg",
+        firstName: "Leo",
+        middleName: "",
+        lastName: "Solberg",
+        hasAccount: false,
         username: "",
         role: "Participant",
         salary: 0,

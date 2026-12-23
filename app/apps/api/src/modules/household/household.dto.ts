@@ -183,7 +183,22 @@ export class UpdateProfileDto {
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
-  @MinLength(2)
+  @MinLength(1)
+  firstName?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  middleName?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  lastName?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
   displayName?: string;
 
   @ApiPropertyOptional()
@@ -203,17 +218,64 @@ export class UploadAvatarDto {
 }
 
 export class CreateParticipantDto {
-  @ApiProperty({ example: "Nora Solberg" })
+  @ApiPropertyOptional({ example: "Nora" })
+  @IsOptional()
   @IsString()
-  @MinLength(2)
-  displayName!: string;
+  @MinLength(1)
+  firstName?: string;
+
+  @ApiPropertyOptional({ example: "" })
+  @IsOptional()
+  @IsString()
+  middleName?: string;
+
+  @ApiPropertyOptional({ example: "Solberg" })
+  @IsOptional()
+  @IsString()
+  lastName?: string;
+
+  @ApiPropertyOptional({ example: "Nora Solberg" })
+  @IsOptional()
+  @IsString()
+  displayName?: string;
+
+  @ApiPropertyOptional({
+    enum: ["participant", "member", "viewer", "group_manager", "admin"],
+    default: "participant",
+  })
+  @IsOptional()
+  @IsIn(["participant", "member", "viewer", "group_manager", "admin"])
+  designatedRoleKey?: "participant" | "member" | "viewer" | "group_manager" | "admin";
 }
 
 export class UpdateParticipantDto {
-  @ApiProperty()
+  @ApiPropertyOptional()
+  @IsOptional()
   @IsString()
-  @MinLength(2)
-  displayName!: string;
+  @MinLength(1)
+  firstName?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  middleName?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  lastName?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  displayName?: string;
+
+  @ApiPropertyOptional({
+    enum: ["participant", "member", "viewer", "group_manager", "admin"],
+  })
+  @IsOptional()
+  @IsIn(["participant", "member", "viewer", "group_manager", "admin"])
+  designatedRoleKey?: "participant" | "member" | "viewer" | "group_manager" | "admin";
 
   @ApiProperty()
   @IsInt()
@@ -222,9 +284,25 @@ export class UpdateParticipantDto {
 }
 
 export class AdminCreateUserDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  firstName?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  middleName?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  lastName?: string;
+
   @ApiProperty()
   @IsString()
-  @MinLength(2)
+  @MinLength(1)
   displayName!: string;
 
   @ApiProperty()

@@ -29,8 +29,24 @@ export class SetupInitializeDto {
 
   @ApiProperty({ example: "Emma Solberg" })
   @IsString()
-  @MinLength(2)
+  @MinLength(1)
   adminDisplayName!: string;
+
+  @ApiPropertyOptional({ example: "Emma" })
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  adminFirstName?: string;
+
+  @ApiPropertyOptional({ example: "" })
+  @IsOptional()
+  @IsString()
+  adminMiddleName?: string;
+
+  @ApiPropertyOptional({ example: "Solberg" })
+  @IsOptional()
+  @IsString()
+  adminLastName?: string;
 
   @ApiProperty({ example: "emma" })
   @IsString()

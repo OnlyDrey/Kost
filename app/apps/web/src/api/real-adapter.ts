@@ -41,10 +41,23 @@ export interface RealUserIdentity {
   username: string;
   email: string | null;
   displayName: string;
+  firstName: string;
+  middleName: string;
+  lastName: string;
   isAdmin: boolean;
   roles: string[];
   totpEnabled: boolean;
   mustChangePassword?: boolean;
+}
+
+export interface RealNotificationItem {
+  id: string;
+  type: string;
+  titleKey: string;
+  params: Record<string, string>;
+  deepLink: string;
+  readAt: string | null;
+  createdAt: string;
 }
 
 export interface RealSessionSummary {
@@ -101,6 +114,7 @@ export interface RealWorkspaceMeta {
   } | null;
   backups: RealBackupSummary[];
   sessions: RealSessionSummary[];
+  notifications: RealNotificationItem[];
   templateToSubscriptionId: Record<string, string>;
 }
 
@@ -129,6 +143,40 @@ const roleDisplayFromKeys = (keys: string[]): string => {
   if (keys.includes("viewer")) return "Viewer";
   if (keys.includes("member")) return "Member";
   return "Participant";
+};
+
+const uiRoleToKey = (
+  role: string,
+): "admin" | "group_manager" | "viewer" | "member" | "participant" => {
+  if (role === "Administrator") return "admin";
+  if (role === "Group Manager") return "group_manager";
+  if (role === "Viewer") return "viewer";
+  if (role === "Member") return "member";
+  return "participant";
+};
+
+const extractRoleKeys = (
+  userObj: Record<string, unknown> | undefined,
+  designatedRoleKey?: unknown,
+): string[] => {
+  if (userObj) {
+    if (Array.isArray(userObj.userRoles)) {
+      const keys = (userObj.userRoles as { role?: { key?: string } }[])
+        .map((ur) => String(ur.role?.key ?? ""))
+        .filter(Boolean);
+      if (keys.length) return keys;
+    }
+    if (Array.isArray(userObj.roles)) {
+      const keys = (userObj.roles as ({ key?: string } | string)[])
+        .map((r) => (typeof r === "string" ? r : String(r.key ?? "")))
+        .filter(Boolean);
+      if (keys.length) return keys;
+    }
+  }
+  if (typeof designatedRoleKey === "string" && designatedRoleKey.trim()) {
+    return [designatedRoleKey.trim()];
+  }
+  return [];
 };
 
 const ruleMethodToUi = (method: string): Rule["mode"] => {
@@ -412,6 +460,9 @@ export class RealBackendClient {
       username: String(user.username ?? ""),
       email: user.email ? String(user.email) : null,
       displayName: String(user.displayName ?? user.username ?? ""),
+      firstName: String(user.firstName ?? ""),
+      middleName: String(user.middleName ?? ""),
+      lastName: String(user.lastName ?? ""),
       isAdmin: Boolean(raw.isAdmin ?? roles.includes("admin")),
       roles,
       totpEnabled: Boolean(user.totpEnabled),
@@ -450,6 +501,7 @@ export class RealBackendClient {
       privateLoansRaw,
       auditRaw,
       sessionsRaw,
+      notificationsRaw,
       systemStatusRaw,
       backupsRaw,
     ] = await Promise.all([
@@ -475,6 +527,7 @@ export class RealBackendClient {
       optionalGet(() => this.http.request<unknown>("GET", "/private-loans"), []),
       optionalGet(() => this.http.request<unknown>("GET", "/audit?pageSize=100"), []),
       optionalGet(() => this.http.request<unknown>("GET", "/sessions"), []),
+      optionalGet(() => this.http.request<unknown>("GET", "/notifications"), []),
       optionalGet(() => this.http.request<Record<string, unknown> | null>("GET", "/system/status"), null),
       optionalGet(() => this.http.request<unknown>("GET", "/backups"), []),
     ]);
@@ -540,32 +593,77 @@ export class RealBackendClient {
       (ownSalaryRaw.currentVersion as Record<string, unknown> | null | undefined) ??
       ownSalaryVersions[0];
 
-    const people: Person[] = safeArray<Record<string, unknown>>(participantsRaw).map((p) => {
+    const participantList = safeArray<Record<string, unknown>>(participantsRaw);
+    const managedSalaryByParticipant = new Map<string, Record<string, unknown>>();
+    if (me.isAdmin) {
+      const preAccountIds = participantList
+        .filter((p) => {
+          const id = String(p.id);
+          const embeddedUser = p.user as Record<string, unknown> | null | undefined;
+          return id !== me.participantId && !embeddedUser && !usersByParticipant.has(id);
+        })
+        .map((p) => String(p.id));
+      await Promise.all(
+        preAccountIds.map(async (pid) => {
+          const salRaw = await optionalGet(
+            () =>
+              this.http.request<Record<string, unknown>>(
+                "GET",
+                `/salaries/${encodeURIComponent(pid)}${salaryAsOfQuery}`,
+              ),
+            {},
+          );
+          const profileRec = salRaw.profile as Record<string, unknown> | null | undefined;
+          const salVersions = safeArray<Record<string, unknown>>(
+            profileRec?.versions ?? salRaw.versions,
+          );
+          const activeSal =
+            (salRaw.effectiveVersion as Record<string, unknown> | null | undefined) ??
+            salVersions[0];
+          if (activeSal) {
+            managedSalaryByParticipant.set(pid, activeSal);
+          }
+        }),
+      );
+    }
+
+    const people: Person[] = participantList.map((p) => {
       const id = String(p.id);
       recordVersion("participant", id, p.version);
-      const user = usersByParticipant.get(id);
+      const embeddedUser = (p.user as Record<string, unknown> | null | undefined) ?? undefined;
+      const user = usersByParticipant.get(id) ?? embeddedUser;
       const isMe = id === me.participantId;
+      const hasAccount = isMe || Boolean(user);
       const roleKeys = isMe
         ? me.roles
-        : Array.isArray(user?.roles)
-          ? (user.roles as { key?: string }[]).map((r) => (typeof r === "string" ? r : String(r.key ?? "")))
-          : [];
-      const grossAnnual = isMe && ownActiveSalary
-        ? minorToNum(ownActiveSalary.grossAnnualMinor as string)
+        : extractRoleKeys(user, p.designatedRoleKey);
+      const activeSal = isMe
+        ? ownActiveSalary
+        : managedSalaryByParticipant.get(id);
+      const grossAnnual = activeSal
+        ? minorToNum(activeSal.grossAnnualMinor as string)
         : 0;
-      const taxPct = isMe && ownActiveSalary
-        ? Math.round(Number(ownActiveSalary.taxPercentBps ?? 0)) / 100
+      const taxPct = activeSal
+        ? Math.round(Number(activeSal.taxPercentBps ?? 0)) / 100
         : 0;
+      const displayName = String(p.displayName ?? p.name ?? "");
+      const firstName = String(p.firstName ?? (isMe ? me.firstName : "") ?? "");
+      const middleName = String(p.middleName ?? (isMe ? me.middleName : "") ?? "");
+      const lastName = String(p.lastName ?? (isMe ? me.lastName : "") ?? "");
       return {
         id,
-        name: String(p.displayName ?? p.name ?? ""),
+        name: displayName,
+        firstName: firstName || displayName,
+        middleName,
+        lastName,
+        hasAccount,
         role: roleDisplayFromKeys(roleKeys),
         username: isMe ? me.username : String(user?.username ?? ""),
         email: isMe ? (me.email ?? undefined) : user?.email ? String(user.email) : undefined,
         salary: grossAnnual,
         tax: taxPct,
         components: [],
-        active: String(p.status ?? "ACTIVE").toUpperCase() === "ACTIVE",
+        active: !p.isArchived && String(p.status ?? "ACTIVE").toUpperCase() === "ACTIVE",
       };
     });
 
@@ -908,10 +1006,65 @@ export class RealBackendClient {
         : null,
       backups: safeArray<RealBackupSummary>(backupsRaw),
       sessions: safeArray<RealSessionSummary>(sessionsRaw),
+      notifications: safeArray<Record<string, unknown>>(notificationsRaw).map((n) => {
+        let params: Record<string, string> = {};
+        if (typeof n.paramsJson === "string" && n.paramsJson) {
+          try {
+            const parsed = JSON.parse(n.paramsJson) as Record<string, unknown>;
+            params = Object.fromEntries(
+              Object.entries(parsed).map(([k, v]) => [k, String(v ?? "")]),
+            );
+          } catch {
+            params = {};
+          }
+        }
+        return {
+          id: String(n.id),
+          type: String(n.type ?? "SYSTEM"),
+          titleKey: String(n.titleKey ?? ""),
+          params,
+          deepLink: String(n.deepLink ?? "/"),
+          readAt: n.readAt ? String(n.readAt) : null,
+          createdAt: String(n.createdAt ?? ""),
+        };
+      }),
       templateToSubscriptionId,
     };
 
     return { data, meta, activePeriodKey };
+  }
+
+  async saveParticipantSalary(
+    participantId: string,
+    payload: {
+      validFrom: string;
+      salaryMinor: number;
+      taxPercent: number;
+      adminConfirmed?: boolean;
+      reason?: string;
+    },
+  ): Promise<void> {
+    await this.http.request(
+      "POST",
+      `/salaries/${encodeURIComponent(participantId)}/versions`,
+      {
+        body: {
+          validFrom: payload.validFrom,
+          inputBasis: "ANNUAL",
+          inputAmountMinor: numToMinor(payload.salaryMinor),
+          taxPercentBps: Math.round(payload.taxPercent * 100),
+          ...(payload.adminConfirmed ? { adminConfirmed: true } : {}),
+          ...(payload.reason?.trim() ? { reason: payload.reason.trim() } : {}),
+        },
+      },
+    );
+  }
+
+  async markNotificationRead(notificationId: string): Promise<void> {
+    await this.http.request(
+      "POST",
+      `/notifications/${encodeURIComponent(notificationId)}/read`,
+    );
   }
 
   async executeCommand(
@@ -1260,38 +1413,50 @@ export class RealBackendClient {
       const existing = currentData.people.find((p) => p.id === item.id);
       if (!existing) {
         await this.http.request("POST", "/participants", {
-          body: { displayName: item.name },
+          body: {
+            firstName: item.firstName?.trim() || item.name.trim(),
+            middleName: item.middleName?.trim() ?? "",
+            lastName: item.lastName?.trim() ?? "",
+            displayName: item.name.trim() || item.firstName?.trim() || "",
+            designatedRoleKey: uiRoleToKey(item.role),
+          },
         });
         return;
       }
       if (item.id === meta.me.participantId) {
-        if (item.name !== existing.name || item.email !== existing.email) {
+        const profileChanged =
+          item.name !== existing.name ||
+          (item.firstName ?? "") !== (existing.firstName ?? "") ||
+          (item.middleName ?? "") !== (existing.middleName ?? "") ||
+          (item.lastName ?? "") !== (existing.lastName ?? "") ||
+          item.email !== existing.email;
+        if (profileChanged) {
           await this.http.request("PATCH", "/me/profile", {
             body: {
-              displayName: item.name,
+              firstName: item.firstName?.trim() || item.name.trim(),
+              middleName: item.middleName?.trim() ?? "",
+              lastName: item.lastName?.trim() ?? "",
+              displayName: item.name.trim() || item.firstName?.trim() || "",
               ...(item.email ? { email: item.email } : {}),
             },
           });
         }
         if (item.salary !== existing.salary || item.tax !== existing.tax) {
-          await this.http.request(
-            "POST",
-            `/salaries/${encodeURIComponent(item.id)}/versions`,
-            {
-              body: {
-                validFrom: `${activePeriod}-01`,
-                inputBasis: "ANNUAL",
-                inputAmountMinor: numToMinor(item.salary),
-                taxPercentBps: Math.round(item.tax * 100),
-              },
-            },
-          );
+          await this.saveParticipantSalary(item.id, {
+            validFrom: `${activePeriod}-01`,
+            salaryMinor: item.salary,
+            taxPercent: item.tax,
+          });
         }
         return;
       }
       await this.http.request("PATCH", `/participants/${encodeURIComponent(item.id)}`, {
         body: {
-          displayName: item.name,
+          firstName: item.firstName?.trim() || item.name.trim(),
+          middleName: item.middleName?.trim() ?? "",
+          lastName: item.lastName?.trim() ?? "",
+          displayName: item.name.trim() || item.firstName?.trim() || "",
+          designatedRoleKey: uiRoleToKey(item.role),
           version: meta.versions[`participant:${item.id}`] ?? 1,
         },
       });

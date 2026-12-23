@@ -763,4 +763,257 @@ describe("dual-mode real backend & redesigned auth/onboarding experience", () =>
       expect(screen.getByRole("heading", { name: "Logg inn" })).toBeTruthy(),
     );
   });
+
+  it("persists designated member role, segregated names (displayName in app, structured on profile), and admin salary confirmation for pre-account members", async () => {
+    const participants: Array<Record<string, unknown>> = [
+      {
+        id: "p-nora",
+        displayName: "Nora",
+        firstName: "Nora",
+        middleName: "Marie",
+        lastName: "Nord",
+        designatedRoleKey: "admin",
+        isArchived: false,
+        version: 1,
+        user: {
+          id: "u-nora",
+          username: "nora",
+          email: "nora@example.test",
+          userRoles: [{ role: { key: "admin" } }],
+        },
+      },
+    ];
+    const salariesByPid: Record<string, { grossAnnualMinor: string; taxPercentBps: number }> = {
+      "p-nora": { grossAnnualMinor: "70000000", taxPercentBps: 3000 },
+    };
+    const capturedSalaryPosts: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const capturedParticipantPosts: Array<Record<string, unknown>> = [];
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.includes("/setup/status")) {
+        return jsonResponse({ initialized: true, state: "INITIALIZED" });
+      }
+      if (url.includes("/auth/me")) {
+        return jsonResponse({
+          id: "u-nora",
+          participantId: "p-nora",
+          householdId: "h-1",
+          username: "nora",
+          email: "nora@example.test",
+          displayName: "Nora",
+          firstName: "Nora",
+          middleName: "Marie",
+          lastName: "Nord",
+          roles: [{ key: "admin" }],
+          totpEnabled: false,
+        });
+      }
+      if (url.includes("/household/settings")) {
+        return jsonResponse({ currencySymbol: "kr", timeZone: "Europe/Oslo", version: 1 });
+      }
+      if (url.includes("/household")) {
+        return jsonResponse({ id: "h-1", name: "Nord Household" });
+      }
+      if (url.includes("/me/preferences")) {
+        return jsonResponse({ language: "nb", theme: "light", accentColor: "#356953" });
+      }
+      if (url.includes("/participants") && method === "POST") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        capturedParticipantPosts.push(body);
+        const created = {
+          id: "p-kari",
+          displayName: String(body.displayName || body.firstName || ""),
+          firstName: String(body.firstName || ""),
+          middleName: String(body.middleName || ""),
+          lastName: String(body.lastName || ""),
+          designatedRoleKey: String(body.designatedRoleKey || "participant"),
+          isArchived: false,
+          version: 1,
+          user: null,
+        };
+        participants.push(created);
+        return jsonResponse(created, 201);
+      }
+      if (url.includes("/participants")) {
+        return jsonResponse({ items: participants });
+      }
+      if (url.includes("/salaries/") && url.includes("/versions") && method === "POST") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        capturedSalaryPosts.push({ url, body });
+        const match = url.match(/\/salaries\/([^/]+)\/versions/);
+        if (match?.[1]) {
+          salariesByPid[match[1]] = {
+            grossAnnualMinor: String(body.inputAmountMinor ?? "0"),
+            taxPercentBps: Number(body.taxPercentBps ?? 0),
+          };
+        }
+        return jsonResponse({ version: { id: "sv-1" }, notificationQueued: true }, 201);
+      }
+      if (url.includes("/salaries/me")) {
+        const sal = salariesByPid["p-nora"];
+        return jsonResponse({
+          participantId: "p-nora",
+          effectiveVersion: sal ?? null,
+          profile: { versions: sal ? [sal] : [] },
+        });
+      }
+      if (url.includes("/salaries/")) {
+        const match = url.match(/\/salaries\/([^/?]+)/);
+        const pid = match?.[1] ?? "";
+        const sal = salariesByPid[pid];
+        return jsonResponse({
+          participantId: pid,
+          effectiveVersion: sal ?? null,
+          profile: { versions: sal ? [sal] : [] },
+        });
+      }
+      if (url.includes("/notifications")) {
+        return jsonResponse({
+          items: [
+            {
+              id: "n-1",
+              type: "SALARY_CHANGED_BY_ADMIN",
+              titleKey: "notifications.salaryChangedByAdmin",
+              paramsJson: JSON.stringify({ actorName: "Nora", validFrom: "2026-12-01" }),
+              deepLink: "/income/salary",
+              readAt: null,
+              createdAt: "2026-12-23T06:00:00Z",
+            },
+          ],
+          unreadCount: 1,
+        });
+      }
+      if (url.includes("/groups")) {
+        return jsonResponse([
+          {
+            id: "g-shared",
+            name: "Felles",
+            type: "SHARED",
+            version: 1,
+            memberships: [{ participantId: "p-nora", status: "ACTIVE" }],
+          },
+        ]);
+      }
+      if (url.includes("/periods")) {
+        return jsonResponse([{ periodKey: "2026-12", status: "OPEN" }]);
+      }
+      return jsonResponse([]);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<App mode="real" baseUrl="/api/v1" />);
+
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "Oversikt, Nora" })).toBeTruthy(),
+    );
+
+    // 1. Notifications dialog displays admin salary change notification
+    fireEvent.click(screen.getByRole("button", { name: "Varsler" }));
+    await waitFor(() =>
+      expect(screen.getByText("Nora endret lønnen din")).toBeTruthy(),
+    );
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    // 2. Profile page shows segregated first/middle/last names + displayName
+    fireEvent.click(screen.getByRole("button", { name: "Åpne min profil" }));
+    await waitFor(() => expect(screen.getByText("Fornavn")).toBeTruthy());
+    expect(screen.getByText("Mellomnavn")).toBeTruthy();
+    expect(screen.getByText("Marie")).toBeTruthy();
+    expect(screen.getByText("Etternavn")).toBeTruthy();
+    expect(screen.getByText("Nord")).toBeTruthy();
+
+    // 3. Settings -> Household -> Add pre-account Member (only firstName required)
+    location.hash = "#/settings/household";
+    fireEvent(window, new HashChangeEvent("hashchange"));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Ny deltaker" })).toBeTruthy(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Ny deltaker" }));
+    fireEvent.change(screen.getByLabelText("Fornavn *"), {
+      target: { value: "Kari" },
+    });
+    fireEvent.click(screen.getByRole("combobox", { name: "Rolle" }));
+    fireEvent.click(screen.getByRole("option", { name: "Medlem" }));
+    fireEvent.click(screen.getByRole("button", { name: "Lagre" }));
+
+    await waitFor(() => expect(capturedParticipantPosts.length).toBe(1));
+    expect(capturedParticipantPosts[0]?.firstName).toBe("Kari");
+    expect(capturedParticipantPosts[0]?.displayName).toBe("Kari");
+    expect(capturedParticipantPosts[0]?.designatedRoleKey).toBe("member");
+
+    // Kari renders as "Medlem" (NOT "Deltaker") and has the admin "Definer lønn" button
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Definer lønn for Kari" })).toBeTruthy(),
+    );
+    expect(screen.getByText("Medlem")).toBeTruthy();
+
+    // 4. Setting salary for Member opens explicit confirmation modal before posting adminConfirmed: true
+    fireEvent.click(screen.getByRole("button", { name: "Definer lønn for Kari" }));
+    fireEvent.change(screen.getByLabelText("Brutto årslønn"), {
+      target: { value: "500000" },
+    });
+    fireEvent.change(screen.getByLabelText("Skatteprosent"), {
+      target: { value: "28" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Lagre" }));
+
+    // Confirmation dialog must appear and no salary POST has been sent yet!
+    await waitFor(() =>
+      expect(
+        screen.getByRole("heading", { name: "Bekreft lønnsendring for medlem" }),
+      ).toBeTruthy(),
+    );
+    expect(capturedSalaryPosts.length).toBe(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "Bekreft og lagre" }));
+
+    await waitFor(() => expect(capturedSalaryPosts.length).toBe(1));
+    expect(capturedSalaryPosts[0]?.body.adminConfirmed).toBe(true);
+    expect(capturedSalaryPosts[0]?.body.inputAmountMinor).toBe("50000000");
+  });
+
+  it("does not oscillate mobile compact header on short Settings pages (scroll spasm regression)", async () => {
+    const originalMatchMedia = window.matchMedia;
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((query: string) => ({
+        matches: query.includes("max-width: 760px"),
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    );
+    const origScrollHeight = Object.getOwnPropertyDescriptor(
+      document.documentElement,
+      "scrollHeight",
+    );
+    Object.defineProperty(document.documentElement, "scrollHeight", {
+      configurable: true,
+      get: () => window.innerHeight + 90, // Barely taller than viewport (previously caused spasm!)
+    });
+
+    try {
+      const { container } = render(<App mode="mock" />);
+      location.hash = "#/settings/household";
+      fireEvent(window, new HashChangeEvent("hashchange"));
+
+      Object.defineProperty(window, "scrollY", { configurable: true, value: 80 });
+      fireEvent.scroll(window);
+
+      const topbar = container.querySelector(".topbar");
+      expect(topbar?.classList.contains("topbar-compact")).toBe(false);
+    } finally {
+      vi.stubGlobal("matchMedia", originalMatchMedia);
+      if (origScrollHeight) {
+        Object.defineProperty(document.documentElement, "scrollHeight", origScrollHeight);
+      }
+      Object.defineProperty(window, "scrollY", { configurable: true, value: 0 });
+    }
+  });
 });

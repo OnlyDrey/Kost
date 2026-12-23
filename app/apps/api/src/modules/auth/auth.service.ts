@@ -3,6 +3,10 @@ import { Prisma } from "@prisma/client";
 import * as OTPAuth from "otpauth";
 import type { AuthContext } from "../../common/decorators";
 import { DomainException, throwVersionConflict } from "../../common/errors";
+import {
+  deliverPendingParticipantNotifications,
+  normalizeParticipantNames,
+} from "../../common/names";
 import { getEnv } from "../../config/env";
 import { PrismaService } from "../../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
@@ -344,10 +348,21 @@ export class AuthService {
         roleMap.set(roleSeed.key, role.id);
       }
 
+      const adminNames = normalizeParticipantNames({
+        firstName: dto.adminFirstName,
+        middleName: dto.adminMiddleName,
+        lastName: dto.adminLastName,
+        displayName: dto.adminDisplayName,
+      });
+
       const participant = await tx.participant.create({
         data: {
           householdId: household.id,
-          displayName: dto.adminDisplayName.trim(),
+          displayName: adminNames.displayName,
+          firstName: adminNames.firstName,
+          middleName: adminNames.middleName,
+          lastName: adminNames.lastName,
+          designatedRoleKey: "admin",
         },
       });
 
@@ -845,6 +860,9 @@ export class AuthService {
       username: user.username,
       email: user.email,
       displayName: user.participant.displayName,
+      firstName: user.participant.firstName,
+      middleName: user.participant.middleName,
+      lastName: user.participant.lastName,
       roles: user.userRoles.map((ur) => ur.role),
       totpEnabled: Boolean(user.totpSecret?.isEnabled),
       preferences: user.preferences,
@@ -1514,12 +1532,22 @@ export class AuthService {
     const language = invitation.household.settings?.defaultLanguage ?? "nb";
 
     const created = await this.prisma.$transaction(async (tx) => {
+      const invitedNames = normalizeParticipantNames({
+        displayName: invitation.displayName,
+      });
       const participant = invitation.participantId
-        ? await tx.participant.findUniqueOrThrow({ where: { id: invitation.participantId } })
+        ? await tx.participant.update({
+            where: { id: invitation.participantId },
+            data: { designatedRoleKey: invitation.role.key },
+          })
         : await tx.participant.create({
             data: {
               householdId: invitation.householdId,
-              displayName: invitation.displayName,
+              displayName: invitedNames.displayName,
+              firstName: invitedNames.firstName,
+              middleName: invitedNames.middleName,
+              lastName: invitedNames.lastName,
+              designatedRoleKey: invitation.role.key,
             },
           });
 
@@ -1550,6 +1578,8 @@ export class AuthService {
           assignedByUserId: invitation.createdByUserId,
         },
       });
+
+      await deliverPendingParticipantNotifications(tx, participant.id, user.id);
 
       // Automatically provision the user's private financial group
       await tx.financialGroup.create({

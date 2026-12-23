@@ -734,16 +734,46 @@ function AppWorkspace({
       return;
     }
     let lastY = window.scrollY;
+    let compactState = false;
+    let ignoreUntil = 0;
     const onScroll = () => {
-      const y = window.scrollY;
-      if (y <= 24) setHeaderCompact(false);
-      else if (y > 64 && y > lastY + 8) setHeaderCompact(true);
-      else if (y < lastY - 8) setHeaderCompact(false);
+      const now = performance.now();
+      const y = Math.max(0, window.scrollY);
+      const docHeight = document.documentElement.scrollHeight;
+      const scrollableRange =
+        docHeight > 0 ? Math.max(0, docHeight - window.innerHeight) : 400;
+      if (y <= 16) {
+        if (compactState) {
+          compactState = false;
+          ignoreUntil = now + 260;
+          setHeaderCompact(false);
+        }
+        lastY = y;
+        return;
+      }
+      if (now < ignoreUntil) {
+        lastY = y;
+        return;
+      }
+      let nextCompact = compactState;
+      if (!compactState && scrollableRange < 200) {
+        nextCompact = false;
+      } else if (!compactState && scrollableRange >= 200 && y >= 96 && y > lastY + 14) {
+        nextCompact = true;
+      } else if (compactState && y < lastY - 18) {
+        nextCompact = false;
+      }
+      if (nextCompact !== compactState) {
+        compactState = nextCompact;
+        // Ignore browser scroll-clamping events caused by the sticky topbar height change.
+        ignoreUntil = now + 260;
+        setHeaderCompact(nextCompact);
+      }
       lastY = y;
     };
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
-  }, [isMobile, searchOpen]);
+  }, [isMobile, searchOpen, route.page, route.tab]);
   const [timeZones] = useState(availableTimeZones);
   const [reg, setReg] = useState<RegistryType>("categories");
   const [wideRegistry, setWideRegistry] = useState(
@@ -1057,6 +1087,7 @@ function AppWorkspace({
     initial: Record<string, unknown>,
     save: (form: Record<string, string | boolean>) => void,
     intro?: ReactNode,
+    submitLabel?: string,
   ) {
     setModal({
       title,
@@ -1065,6 +1096,7 @@ function AppWorkspace({
         <Editor
           fields={fields}
           intro={intro}
+          submitLabel={submitLabel}
           initial={Object.fromEntries(
             fields.map((f) => [
               f.key,
@@ -1614,21 +1646,105 @@ function AppWorkspace({
     );
   }
   function editSalary(p: Person) {
+    const isOtherPerson = p.id !== currentParticipantId;
+    const requiresMemberConfirmation = isOtherPerson && p.role !== "Participant";
+    const persistSalary = (
+      salaryMinor: number,
+      taxPercent: number,
+      opts?: { adminConfirmed?: boolean; reason?: string },
+    ) => {
+      if (isRealMode && realClient && isOtherPerson) {
+        void realClient
+          .saveParticipantSalary(p.id, {
+            validFrom: `${period}-01`,
+            salaryMinor,
+            taxPercent,
+            adminConfirmed: opts?.adminConfirmed,
+            reason: opts?.reason,
+          })
+          .then(async () => {
+            await onReloadWorkspace?.(period);
+            setModal(null);
+            setToast(
+              requiresMemberConfirmation
+                ? t(
+                    "Lønn oppdatert, loggført og varsel sendt",
+                    "Salary updated, logged and notification sent",
+                  )
+                : t("Lønn oppdatert", "Salary updated"),
+            );
+          })
+          .catch((err) =>
+            setToast(err instanceof Error ? err.message : String(err)),
+          );
+        return;
+      }
+      run({
+        type: "save",
+        collection: "people",
+        item: { ...p, salary: salaryMinor, tax: taxPercent },
+      });
+      if (requiresMemberConfirmation) {
+        setToast(
+          t(
+            "Lønn oppdatert, loggført og varsel sendt",
+            "Salary updated, logged and notification sent",
+          ),
+        );
+      }
+    };
+
     edit(
-      t("Registrer lønn", "Record salary"),
+      isOtherPerson
+        ? t(`Definer lønn · ${p.name}`, `Set salary · ${p.name}`)
+        : t("Registrer lønn", "Record salary"),
       [
         field("salary", t("Brutto årslønn", "Gross annual salary"), "amount"),
         field("tax", t("Skatteprosent", "Tax percentage"), "number"),
       ],
       { salary: moneyInput(p.salary), tax: String(p.tax) },
       (f) => {
-        if (Number(f.tax) < 0 || Number(f.tax) > 100)
-          return setToast(t("Ugyldig skatt", "Invalid tax"));
-        run({
-          type: "save",
-          collection: "people",
-          item: { ...p, salary: cent(f, "salary"), tax: Number(f.tax) },
-        });
+        const taxNum = Number(f.tax);
+        if (!Number.isFinite(taxNum) || taxNum < 0 || taxNum > 100) {
+          setToast(t("Ugyldig skatt", "Invalid tax"));
+          return;
+        }
+        const salaryMinor = cent(f, "salary");
+        if (requiresMemberConfirmation) {
+          edit(
+            t("Bekreft lønnsendring for medlem", "Confirm member salary change"),
+            [
+              field(
+                "reason",
+                t("Begrunnelse (valgfritt)", "Reason (optional)"),
+              ),
+            ],
+            { reason: "" },
+            (confirmForm) => {
+              persistSalary(salaryMinor, taxNum, {
+                adminConfirmed: true,
+                reason: val(confirmForm, "reason").trim() || undefined,
+              });
+            },
+            <div className="confirm-callout" role="alert">
+              <strong>
+                {t(
+                  `Du er i ferd med å endre lønn for ${p.name} (${roleLabel(p.role)}).`,
+                  `You are about to change salary for ${p.name} (${roleLabel(p.role)}).`,
+                )}
+              </strong>
+              <p className="muted">
+                {t(
+                  `Ny brutto årslønn: ${money(salaryMinor)} · Skatt: ${taxNum}%. Endringen blir loggført i endringsloggen, og brukeren vil få et varsel om at en administrator har endret lønnen.`,
+                  `New gross annual salary: ${money(salaryMinor)} · Tax: ${taxNum}%. This change will be recorded in the audit log, and the user will be notified that an administrator changed their salary.`,
+                )}
+              </p>
+            </div>,
+            t("Bekreft og lagre", "Confirm and save"),
+          );
+          return;
+        }
+        persistSalary(salaryMinor, taxNum);
       },
     );
   }
@@ -1878,6 +1994,10 @@ function AppWorkspace({
     const a = p ?? {
       id: uid(),
       name: "",
+      firstName: "",
+      middleName: "",
+      lastName: "",
+      hasAccount: false,
       role: "Participant",
       username: "",
       salary: 0,
@@ -1885,11 +2005,19 @@ function AppWorkspace({
       components: [],
       active: true,
     };
+    const initialFirst = a.firstName?.trim() || a.name.trim().split(/\s+/)[0] || "";
+    const initialMiddle = a.middleName ?? "";
+    const initialLast = a.lastName ?? "";
     edit(
-      t("Deltaker", "Participant"),
+      p ? t("Rediger deltaker", "Edit participant") : t("Ny deltaker", "New participant"),
       [
-        field("name", t("Navn", "Name")),
-        field("username", t("Brukernavn", "Username")),
+        field("firstName", t("Fornavn *", "First name *")),
+        ...pair(
+          "person-extra-names",
+          field("middleName", t("Mellomnavn", "Middle name")),
+          field("lastName", t("Etternavn", "Last name")),
+        ),
+        field("name", t("Visningsnavn (valgfritt)", "Display name (optional)")),
         field(
           "role",
           t("Rolle", "Role"),
@@ -1904,19 +2032,37 @@ function AppWorkspace({
         ),
         field("active", t("Aktiv", "Active"), "checkbox"),
       ],
-      { ...a },
-      (f) =>
+      {
+        firstName: initialFirst,
+        middleName: initialMiddle,
+        lastName: initialLast,
+        name: a.name,
+        role: a.role,
+        active: a.active,
+      },
+      (f) => {
+        const firstName = val(f, "firstName").trim();
+        const middleName = val(f, "middleName").trim();
+        const lastName = val(f, "lastName").trim();
+        const displayName = val(f, "name").trim() || firstName;
+        if (!firstName) {
+          setToast(t("Fornavn er påkrevd", "First name is required"));
+          return;
+        }
         run({
           type: "save",
           collection: "people",
           item: {
             ...a,
-            name: val(f, "name"),
-            username: val(f, "username"),
+            firstName,
+            middleName,
+            lastName,
+            name: displayName,
             role: val(f, "role"),
             active: Boolean(f.active),
           },
-        }),
+        });
+      },
     );
   }
   function editGroup(g?: Group) {
@@ -3761,24 +3907,46 @@ function AppWorkspace({
     </Card>
   );
   function editProfile(p: Person) {
+    const initialFirst = p.firstName?.trim() || p.name.trim().split(/\s+/)[0] || "";
+    const initialMiddle = p.middleName ?? "";
+    const initialLast = p.lastName ?? "";
     edit(
       t("Rediger profil", "Edit profile"),
       [
+        field("firstName", t("Fornavn *", "First name *")),
+        ...pair(
+          "profile-extra-names",
+          field("middleName", t("Mellomnavn", "Middle name")),
+          field("lastName", t("Etternavn", "Last name")),
+        ),
         field("name", t("Visningsnavn", "Display name")),
         field("email", t("E-post", "Email")),
       ],
-      { name: p.name, email: p.email ?? "" },
+      {
+        firstName: initialFirst,
+        middleName: initialMiddle,
+        lastName: initialLast,
+        name: p.name,
+        email: p.email ?? "",
+      },
       (f) => {
-        const name = val(f, "name").trim();
+        const firstName = val(f, "firstName").trim();
+        const middleName = val(f, "middleName").trim();
+        const lastName = val(f, "lastName").trim();
+        const name = val(f, "name").trim() || firstName;
         const email = val(f, "email").trim();
-        if (!name || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
-          setToast(t("Kontroller navn og e-post", "Check name and email"));
+        if (!firstName || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
+          setToast(
+            !firstName
+              ? t("Fornavn er påkrevd", "First name is required")
+              : t("Kontroller e-postadressen", "Check email address"),
+          );
           return;
         }
         run({
           type: "save",
           collection: "people",
-          item: { ...p, name, email },
+          item: { ...p, firstName, middleName, lastName, name, email },
         });
       },
     );
@@ -3931,6 +4099,26 @@ function AppWorkspace({
             </div>
 
             <dl className="profile-facts">
+              <div>
+                <dt>{t("Fornavn", "First name")}</dt>
+                <dd>{profile.firstName?.trim() || profile.name}</dd>
+              </div>
+              {profile.middleName?.trim() && (
+                <div>
+                  <dt>{t("Mellomnavn", "Middle name")}</dt>
+                  <dd>{profile.middleName}</dd>
+                </div>
+              )}
+              {profile.lastName?.trim() && (
+                <div>
+                  <dt>{t("Etternavn", "Last name")}</dt>
+                  <dd>{profile.lastName}</dd>
+                </div>
+              )}
+              <div>
+                <dt>{t("Visningsnavn", "Display name")}</dt>
+                <dd>{profile.name}</dd>
+              </div>
               <div>
                 <dt>{t("E-post", "Email")}</dt>
                 <dd>{profile.email || t("Ikke registrert", "Not set")}</dd>
@@ -4811,23 +4999,49 @@ function AppWorkspace({
                   )
             }
             placeholder={t("Søk deltakere…", "Search participants…")}
-            render={(p) => (
-              <div className="list-row" key={p.id}>
-                <ProfileAvatar
-                  name={p.name}
-                  image={
-                    p.id === profile?.id
-                      ? data.preferences.profileAvatar
-                      : undefined
-                  }
-                />
-                <div className="grow">
-                  <strong>{p.name}</strong>
-                  <small>{roleLabel(p.role)}</small>
+            render={(p) => {
+              const canAdminSetSalary =
+                isAdmin &&
+                p.id !== currentParticipantId &&
+                (isRealMode ? !p.hasAccount : !p.username);
+              return (
+                <div className="list-row" key={p.id}>
+                  <ProfileAvatar
+                    name={p.name}
+                    image={
+                      p.id === profile?.id
+                        ? data.preferences.profileAvatar
+                        : undefined
+                    }
+                  />
+                  <div className="grow">
+                    <strong>{p.name}</strong>
+                    <small>
+                      {roleLabel(p.role)}
+                      {canAdminSetSalary && p.salary > 0
+                        ? ` · ${money(p.salary)}`
+                        : ""}
+                    </small>
+                  </div>
+                  {isAdmin && (
+                    <div className="list-row-actions">
+                      {canAdminSetSalary && (
+                        <Button
+                          tone="ghost"
+                          className="icon-btn"
+                          aria-label={t(`Definer lønn for ${p.name}`, `Set salary for ${p.name}`)}
+                          title={t("Definer lønn", "Set salary")}
+                          onClick={() => editSalary(p)}
+                        >
+                          <Wallet size={17} />
+                        </Button>
+                      )}
+                      {editButton(() => editPerson(p))}
+                    </div>
+                  )}
                 </div>
-                {isAdmin && editButton(() => editPerson(p))}
-              </div>
-            )}
+              );
+            }}
           />
         </Card>
         <Card>
@@ -5468,7 +5682,8 @@ function AppWorkspace({
               onClick={() => setNotice(true)}
             >
               <Bell size={20} />
-              {notifications.length > 0 && (
+              {(notifications.length > 0 ||
+                (realMeta?.notifications.some((n) => !n.readAt) ?? false)) && (
                 <span className="bell-dot" aria-hidden="true" />
               )}
             </Button>
@@ -5714,6 +5929,57 @@ function AppWorkspace({
           onClose={() => setNotice(false)}
         >
           <div className="expense-list">
+            {(realMeta?.notifications ?? []).map((n) => {
+              const title =
+                n.titleKey === "notifications.salaryChangedByAdmin"
+                  ? t(
+                      `${n.params.actorName || "Administrator"} endret lønnen din`,
+                      `${n.params.actorName || "Administrator"} updated your salary`,
+                    )
+                  : n.type;
+              const subtitle =
+                n.titleKey === "notifications.salaryChangedByAdmin" &&
+                n.params.validFrom
+                  ? t(
+                      `Gyldig fra ${n.params.validFrom}`,
+                      `Effective ${n.params.validFrom}`,
+                    )
+                  : displayTimestamp(n.createdAt, data.systemSettings.timeZone);
+              return (
+                <button
+                  type="button"
+                  key={n.id}
+                  className={
+                    "rlist-item rlist-actionable server-notice-item" +
+                    (n.readAt ? " is-read" : "")
+                  }
+                  onClick={() => {
+                    setNotice(false);
+                    setMore(false);
+                    if (isRealMode && realClient && !n.readAt) {
+                      void realClient
+                        .markNotificationRead(n.id)
+                        .then(() => onReloadWorkspace?.(period))
+                        .catch(() => undefined);
+                    }
+                    if (n.deepLink.startsWith("/income")) {
+                      navigate("income", "salary");
+                    }
+                  }}
+                >
+                  <div className="tile">
+                    <Wallet size={17} />
+                  </div>
+                  <div className="grow">
+                    <strong>{title}</strong>
+                    <small className="muted">{subtitle}</small>
+                  </div>
+                  {!n.readAt && (
+                    <Chip tone="warning">{t("Ny", "New")}</Chip>
+                  )}
+                </button>
+              );
+            })}
             {notifications.map((e) =>
               expenseRow(
                 e,
@@ -5726,6 +5992,7 @@ function AppWorkspace({
               ),
             )}
             {!notifications.length &&
+              !(realMeta?.notifications.length ?? 0) &&
               empty(t("Ingen varsler", "No notifications"))}
           </div>
         </Dialog>
@@ -6253,6 +6520,7 @@ function Editor({
   fields,
   initial,
   intro,
+  submitLabel,
   save,
   close,
   currency,
@@ -6262,6 +6530,7 @@ function Editor({
   fields: FormField[];
   initial: Record<string, string | boolean>;
   intro?: ReactNode;
+  submitLabel?: string;
   save: (v: Record<string, string | boolean>) => void;
   close: () => void;
   currency: string;
@@ -6270,6 +6539,7 @@ function Editor({
 }) {
   const [form, setForm] = useState(initial);
   const [error, setError] = useState("");
+  const hasFirstNameField = fields.some((f) => f.key === "firstName");
   const set = (k: string, v: string | boolean) =>
     setForm((f) => ({ ...f, [k]: v }));
   return (
@@ -6280,7 +6550,8 @@ function Editor({
         for (const field of fields) {
           const value = String(form[field.key] ?? "");
           if (
-            (field.key === "name" && !value.trim()) ||
+            (field.key === "firstName" && !value.trim()) ||
+            (field.key === "name" && !hasFirstNameField && !value.trim()) ||
             (field.type === "date" && !parseFlexibleDateInput(value)) ||
             (field.type === "amount" &&
               !Number.isSafeInteger(parseMoneyInput(value, locale))) ||
@@ -6364,7 +6635,10 @@ function Editor({
                     />
                   ) : (
                     <Input
-                      required={f.key === "name"}
+                      required={
+                        f.key === "firstName" ||
+                        (f.key === "name" && !hasFirstNameField)
+                      }
                       placeholder={f.placeholder}
                       type={f.type === "number" ? "number" : "text"}
                       min={f.type === "number" ? 0 : undefined}
@@ -6396,7 +6670,7 @@ function Editor({
         </Button>
         <Button tone="primary" type="submit">
           <Check size={17} />
-          {t("Lagre", "Save")}
+          {submitLabel ?? t("Lagre", "Save")}
         </Button>
       </div>
     </form>

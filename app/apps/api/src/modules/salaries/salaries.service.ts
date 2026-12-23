@@ -17,6 +17,7 @@ import {
 import { PrismaService } from "../../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { AuthorizationService } from "../authorization/authorization.service";
+import { SecurityEventsService } from "../security/security-events.service";
 import type {
   ConfirmExpiredSalaryBasisDto,
   CreateSalaryVersionDto,
@@ -43,6 +44,7 @@ export class SalariesService {
     private readonly prisma: PrismaService,
     private readonly authz: AuthorizationService,
     private readonly audit: AuditService,
+    private readonly securityEvents: SecurityEventsService,
   ) {}
 
   /**
@@ -239,6 +241,27 @@ export class SalariesService {
     await this.authz.assertParticipantPrivateAccess(auth, participantId, "salaries", "write");
     assertValidIsoDate(dto.validFrom, "validFrom");
 
+    const targetParticipant = await this.prisma.participant.findUniqueOrThrow({
+      where: { id: participantId },
+      select: {
+        id: true,
+        displayName: true,
+        designatedRoleKey: true,
+        user: { select: { id: true } },
+      },
+    });
+    const isActingOnOther = participantId !== auth.participantId;
+    const isMemberTarget =
+      targetParticipant.designatedRoleKey !== "participant" || Boolean(targetParticipant.user);
+
+    if (isActingOnOther && auth.isAdmin && isMemberTarget && !dto.adminConfirmed) {
+      throw new DomainException(
+        HttpStatus.BAD_REQUEST,
+        "ADMIN_CONFIRMATION_REQUIRED",
+        "Explicit administrator confirmation is required before changing a member's salary.",
+      );
+    }
+
     const inputAmountMinor = parseMinorUnits(dto.inputAmountMinor, "inputAmountMinor");
     const grossAnnualMinor = normalizeGrossAnnualMinor(dto.inputBasis, inputAmountMinor);
 
@@ -311,22 +334,78 @@ export class SalariesService {
       module: "salaries",
       entityType: "salary_version",
       entityId: created.id,
-      action: "CREATE",
-      subject: `Salary change effective ${dto.validFrom}`,
+      action: isActingOnOther ? "ADMIN_UPDATE" : "CREATE",
+      subject: isActingOnOther
+        ? `Admin updated salary for ${targetParticipant.displayName} effective ${dto.validFrom}`
+        : `Salary change effective ${dto.validFrom}`,
       reason: dto.reason ?? null,
       metadata: {
         participantId,
         percentChangeBps,
         validFrom: dto.validFrom,
         recalculatedExpenseCount: recalculation.recalculatedExpenses.length,
+        adminManaged: isActingOnOther,
+        adminConfirmed: Boolean(dto.adminConfirmed),
+        targetRoleKey: targetParticipant.designatedRoleKey,
       },
     });
+
+    let notificationQueued = false;
+    if (isActingOnOther && isMemberTarget) {
+      await this.securityEvents.record({
+        householdId: auth.householdId,
+        actorUserId: auth.userId,
+        actorName: auth.displayName,
+        targetUserId: targetParticipant.user?.id ?? null,
+        eventType: "ADMIN_MODIFIED_MEMBER_SALARY",
+        severity: "WARN",
+        metadata: {
+          targetParticipantId: participantId,
+          targetDisplayName: targetParticipant.displayName,
+          targetRoleKey: targetParticipant.designatedRoleKey,
+          validFrom: dto.validFrom,
+          adminConfirmed: Boolean(dto.adminConfirmed),
+        },
+      });
+
+      // FR-064 / NFR-06: NEVER include monetary amounts in notification payloads.
+      const notificationParams = JSON.stringify({
+        actorName: auth.displayName,
+        validFrom: dto.validFrom,
+      });
+
+      if (targetParticipant.user) {
+        await this.prisma.notification.create({
+          data: {
+            householdId: auth.householdId,
+            userId: targetParticipant.user.id,
+            type: "SALARY_CHANGED_BY_ADMIN",
+            titleKey: "notifications.salaryChangedByAdmin",
+            paramsJson: notificationParams,
+            deepLink: "/income/salary",
+          },
+        });
+      } else {
+        await this.prisma.pendingParticipantNotification.create({
+          data: {
+            householdId: auth.householdId,
+            participantId: targetParticipant.id,
+            type: "SALARY_CHANGED_BY_ADMIN",
+            titleKey: "notifications.salaryChangedByAdmin",
+            paramsJson: notificationParams,
+            deepLink: "/income/salary",
+          },
+        });
+      }
+      notificationQueued = true;
+    }
 
     return {
       version: created,
       expectedNetBreakdown: expectedNet,
       recalculatedExpenses: recalculation.recalculatedExpenses,
       recalculationWarnings: recalculation.warnings,
+      notificationQueued,
     };
   }
 

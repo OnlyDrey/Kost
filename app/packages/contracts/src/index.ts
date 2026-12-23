@@ -17,6 +17,10 @@ export interface RegistryItem {
 export interface Person {
   id: Id;
   name: string;
+  firstName?: string;
+  middleName?: string;
+  lastName?: string;
+  hasAccount?: boolean;
   role: string;
   username: string;
   email?: string;
