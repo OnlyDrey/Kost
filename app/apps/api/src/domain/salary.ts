@@ -132,13 +132,19 @@ export function calculateExpectedMonthlyNet(input: {
 /**
  * Resolves the effective salary version on a given calendar date (YYYY-MM-DD).
  * Per FR-011, the first recorded salary applies backward before its effective date.
+ * When multiple versions share the same validFrom date, the most recently created version wins.
  */
-export function resolveEffectiveSalaryVersion<T extends { validFrom: string }>(
-  versions: T[],
-  asOfDate: string,
-): T | null {
+export function resolveEffectiveSalaryVersion<
+  T extends { validFrom: string; createdAt?: Date | string },
+>(versions: T[], asOfDate: string): T | null {
   if (!versions.length) return null;
-  const sorted = [...versions].sort((a, b) => a.validFrom.localeCompare(b.validFrom));
+  const sorted = [...versions].sort((a, b) => {
+    const byDate = a.validFrom.localeCompare(b.validFrom);
+    if (byDate !== 0) return byDate;
+    const aTime = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+    const bTime = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+    return aTime - bTime;
+  });
   let matched: T | null = null;
   for (const v of sorted) {
     if (v.validFrom <= asOfDate) {
@@ -147,6 +153,16 @@ export function resolveEffectiveSalaryVersion<T extends { validFrom: string }>(
       break;
     }
   }
-  // FR-011 backward rule: if asOfDate precedes the earliest version, return earliest version
-  return matched ?? sorted[0]!;
+  if (matched) return matched;
+  // FR-011 backward rule: if asOfDate precedes the earliest version, return the latest entry for that earliest validFrom
+  const earliestDate = sorted[0]!.validFrom;
+  let earliest = sorted[0]!;
+  for (const v of sorted) {
+    if (v.validFrom === earliestDate) {
+      earliest = v;
+    } else {
+      break;
+    }
+  }
+  return earliest;
 }

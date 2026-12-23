@@ -407,6 +407,10 @@ export function DateField({
     picker.click();
   };
 
+  const isCoarsePointer =
+    typeof window !== "undefined" &&
+    Boolean(window.matchMedia?.("(hover: none) and (pointer: coarse)")?.matches);
+
   const showClear = !required && Boolean(draft || value);
 
   return (
@@ -414,6 +418,7 @@ export function DateField({
       className={cn(
         "date-field",
         showClear && "has-clear",
+        isCoarsePointer && "is-touch",
         !draft && "is-empty",
         className,
       )}
@@ -423,17 +428,16 @@ export function DateField({
         type="text"
         className="input date-field-input"
         required={required}
+        readOnly={isCoarsePointer}
+        inputMode={isCoarsePointer ? "none" : undefined}
         aria-label={label}
         placeholder={resolvedPlaceholder}
         value={draft}
         onFocus={() => {
-          editingRef.current = true;
+          if (!isCoarsePointer) editingRef.current = true;
         }}
         onClick={() => {
-          if (
-            typeof window !== "undefined" &&
-            window.matchMedia?.("(hover: none) and (pointer: coarse)")?.matches
-          ) {
+          if (isCoarsePointer) {
             openNativePicker();
           }
         }}
@@ -1212,6 +1216,54 @@ export function ResponsiveTabs({
   );
 }
 
+function useVisualViewportOverlay(active: boolean): {
+  style: CSSProperties | undefined;
+  keyboardOpen: boolean;
+} {
+  const [state, setState] = useState<{
+    style: CSSProperties | undefined;
+    keyboardOpen: boolean;
+  }>({ style: undefined, keyboardOpen: false });
+
+  useEffect(() => {
+    if (!active || typeof window === "undefined") {
+      setState({ style: undefined, keyboardOpen: false });
+      return;
+    }
+    const vv = window.visualViewport;
+    if (!vv) return;
+
+    let rafId: number | null = null;
+    const sync = () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        const height = Math.round(vv.height);
+        const top = Math.max(0, Math.round(vv.offsetTop));
+        const keyboardOpen = height < window.innerHeight - 100;
+        setState({
+          style: {
+            "--vv-height": `${height}px`,
+            "--vv-top": `${top}px`,
+          } as CSSProperties,
+          keyboardOpen,
+        });
+      });
+    };
+
+    sync();
+    vv.addEventListener("resize", sync);
+    vv.addEventListener("scroll", sync);
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      vv.removeEventListener("resize", sync);
+      vv.removeEventListener("scroll", sync);
+    };
+  }, [active]);
+
+  return state;
+}
+
 export function MobileFilterDrawer({
   open,
   title,
@@ -1236,6 +1288,7 @@ export function MobileFilterDrawer({
   children: ReactNode;
 }) {
   const ref = useRef<HTMLElement>(null);
+  const vv = useVisualViewportOverlay(open);
 
   useEffect(() => {
     if (!open) return;
@@ -1251,6 +1304,8 @@ export function MobileFilterDrawer({
   return createPortal(
     <div
       className="overlay overlay-drawer"
+      style={vv.style}
+      data-keyboard-open={vv.keyboardOpen ? "true" : undefined}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -1341,6 +1396,7 @@ export function Dialog({
   onClose: () => void;
 }) {
   const ref = useRef<HTMLElement>(null);
+  const vv = useVisualViewportOverlay(true);
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     const node = ref.current;
@@ -1351,6 +1407,8 @@ export function Dialog({
   }, []);
   return (
     <div
+      style={vv.style}
+      data-keyboard-open={vv.keyboardOpen ? "true" : undefined}
       className={
         (layout === "quick"
           ? "overlay overlay-quick"

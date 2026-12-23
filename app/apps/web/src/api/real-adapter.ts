@@ -112,6 +112,17 @@ const minorToNum = (v: string | number | null | undefined): number => {
 
 const numToMinor = (v: number): string => String(Math.max(0, Math.round(v)));
 
+const endOfPeriodIso = (periodKey: string): string => {
+  const [yStr, mStr] = periodKey.split("-");
+  const y = Number(yStr);
+  const m = Number(mStr);
+  if (!Number.isInteger(y) || !Number.isInteger(m) || m < 1 || m > 12) {
+    return `${periodKey}-28`;
+  }
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return `${yStr}-${mStr}-${String(lastDay).padStart(2, "0")}`;
+};
+
 const roleDisplayFromKeys = (keys: string[]): string => {
   if (keys.includes("admin")) return "Administrator";
   if (keys.includes("group_manager")) return "Group Manager";
@@ -415,6 +426,10 @@ export class RealBackendClient {
   }> {
     const me = await this.getMe();
 
+    const salaryAsOfQuery =
+      requestedPeriod && /^\d{4}-\d{2}$/.test(requestedPeriod)
+        ? `?asOf=${encodeURIComponent(endOfPeriodIso(requestedPeriod))}`
+        : "";
     const [
       householdRaw,
       settingsRaw,
@@ -448,7 +463,10 @@ export class RealBackendClient {
       optionalGet(() => this.http.request<unknown>("GET", "/registers/vendors?pageSize=100"), []),
       optionalGet(() => this.http.request<unknown>("GET", "/registers/methods?pageSize=100"), []),
       optionalGet(() => this.http.request<unknown>("GET", "/allocation-rules"), []),
-      optionalGet(() => this.http.request<Record<string, unknown>>("GET", "/salaries/me"), {}),
+      optionalGet(
+        () => this.http.request<Record<string, unknown>>("GET", `/salaries/me${salaryAsOfQuery}`),
+        {},
+      ),
       optionalGet(() => this.http.request<unknown>("GET", "/periods"), []),
       optionalGet(() => this.http.request<unknown>("GET", "/recurring-templates"), []),
       optionalGet(() => this.http.request<unknown>("GET", "/subscriptions"), []),
@@ -513,9 +531,14 @@ export class RealBackendClient {
       if (u.participantId) usersByParticipant.set(String(u.participantId), u);
     }
 
+    const ownProfileRecord = ownSalaryRaw.profile as Record<string, unknown> | null | undefined;
+    const ownSalaryVersions = safeArray<Record<string, unknown>>(
+      ownProfileRecord?.versions ?? ownSalaryRaw.versions,
+    );
     const ownActiveSalary =
-      (ownSalaryRaw.currentVersion as Record<string, unknown> | undefined) ??
-      safeArray<Record<string, unknown>>(ownSalaryRaw.versions)[0];
+      (ownSalaryRaw.effectiveVersion as Record<string, unknown> | null | undefined) ??
+      (ownSalaryRaw.currentVersion as Record<string, unknown> | null | undefined) ??
+      ownSalaryVersions[0];
 
     const people: Person[] = safeArray<Record<string, unknown>>(participantsRaw).map((p) => {
       const id = String(p.id);

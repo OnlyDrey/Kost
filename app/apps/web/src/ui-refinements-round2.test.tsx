@@ -532,5 +532,98 @@ describe("UI-009 through UI-015 Round 2 Mobile & Form Refinements", () => {
     expect(css).toMatch(/\.select-popover\s*\{[\s\S]*?padding:\s*8px;/);
     expect(css).toContain("animation: sheet-slide-up");
     expect(css).toContain("scroll-padding-bottom: 24px;");
+    expect(css).toContain("height: var(--vv-height, 100dvh);");
+    expect(css).toContain('.overlay[data-keyboard-open="true"]');
+  });
+
+  it("Real-backend salary hydration & persistence: reads effectiveVersion/profile.versions from GET /salaries/me and saves via POST /salaries/:id/versions", async () => {
+    let storedGross = "0";
+    let storedTaxBps = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      const json = (body: unknown, status = 200) =>
+        new Response(JSON.stringify(body), {
+          status,
+          headers: { "Content-Type": "application/json" },
+        });
+      if (url.includes("/auth/me")) {
+        return json({
+          userId: "u1",
+          participantId: "p1",
+          householdId: "h1",
+          username: "nora",
+          displayName: "Nora",
+          roles: ["admin"],
+          totpEnabled: false,
+        });
+      }
+      if (url.includes("/participants")) {
+        return json({ items: [{ id: "p1", displayName: "Nora", status: "ACTIVE", version: 1 }] });
+      }
+      if (url.includes("/periods")) {
+        return json([{ id: "per1", periodKey: "2026-12", status: "OPEN" }]);
+      }
+      if (url.includes("/salaries/me")) {
+        return json({
+          participantId: "p1",
+          profile: {
+            id: "sp1",
+            versions:
+              storedGross !== "0"
+                ? [{ id: "sv1", validFrom: "2026-12-01", grossAnnualMinor: storedGross, taxPercentBps: storedTaxBps }]
+                : [],
+          },
+          effectiveVersion:
+            storedGross !== "0"
+              ? { id: "sv1", validFrom: "2026-12-01", grossAnnualMinor: storedGross, taxPercentBps: storedTaxBps }
+              : null,
+        });
+      }
+      if (url.includes("/salaries/p1/versions") && method === "POST") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          inputAmountMinor: string;
+          taxPercentBps: number;
+        };
+        storedGross = body.inputAmountMinor;
+        storedTaxBps = body.taxPercentBps;
+        return json({ version: { id: "sv1", grossAnnualMinor: storedGross, taxPercentBps: storedTaxBps } }, 201);
+      }
+      if (url.includes("/household/settings")) {
+        return json({ currencySymbol: "kr", timeZone: "Europe/Oslo", language: "nb" });
+      }
+      if (url.includes("/household")) {
+        return json({ id: "h1", name: "Test" });
+      }
+      return json([]);
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const { RealBackendClient } = await import("./api/real-adapter");
+      const client = new RealBackendClient("/api/v1");
+
+      const before = await client.loadWorkspace("2026-12");
+      expect(before.data.people[0]!.salary).toBe(0);
+
+      await client.executeCommand(
+        {
+          type: "save",
+          collection: "people",
+          item: { ...before.data.people[0]!, salary: 72000000, tax: 31.5 },
+        },
+        before.data,
+        before.meta,
+        "2026-12",
+      );
+
+      const after = await client.loadWorkspace("2026-12");
+      expect(storedGross).toBe("72000000");
+      expect(storedTaxBps).toBe(3150);
+      expect(after.data.people[0]!.salary).toBe(72000000);
+      expect(after.data.people[0]!.tax).toBe(31.5);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

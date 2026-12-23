@@ -84,12 +84,20 @@ describe("WP-04 Pure Financial Domain Engines & Invariants", () => {
       expect(net.expectedNetMonthlyMinor).toBe(4080000n);
 
       const versions = [
-        { validFrom: "2026-05-01", gross: 72000000n },
-        { validFrom: "2026-10-01", gross: 75000000n },
+        { validFrom: "2026-05-01", createdAt: "2026-05-01T10:00:00.000Z", gross: 72000000n },
+        { validFrom: "2026-10-01", createdAt: "2026-10-01T10:00:00.000Z", gross: 75000000n },
       ];
       expect(resolveEffectiveSalaryVersion(versions, "2025-01-01")?.gross).toBe(72000000n);
       expect(resolveEffectiveSalaryVersion(versions, "2026-09-30")?.gross).toBe(72000000n);
       expect(resolveEffectiveSalaryVersion(versions, "2026-10-01")?.gross).toBe(75000000n);
+
+      // Same validFrom date (ordered desc by createdAt as returned by Prisma): latest createdAt must win
+      const sameDayDesc = [
+        { validFrom: "2026-12-01", createdAt: "2026-12-23T03:20:00.000Z", gross: 81000000n },
+        { validFrom: "2026-12-01", createdAt: "2026-12-23T03:10:00.000Z", gross: 65000000n },
+      ];
+      expect(resolveEffectiveSalaryVersion(sameDayDesc, "2026-12-23")?.gross).toBe(81000000n);
+      expect(resolveEffectiveSalaryVersion(sameDayDesc, "2026-01-01")?.gross).toBe(81000000n);
     });
   });
 
