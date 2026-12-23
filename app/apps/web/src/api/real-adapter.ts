@@ -647,13 +647,14 @@ export class RealBackendClient {
         ? Math.round(Number(activeSal.taxPercentBps ?? 0)) / 100
         : 0;
       const displayName = String(p.displayName ?? p.name ?? "");
-      const firstName = String(p.firstName ?? (isMe ? me.firstName : "") ?? "");
-      const middleName = String(p.middleName ?? (isMe ? me.middleName : "") ?? "");
-      const lastName = String(p.lastName ?? (isMe ? me.lastName : "") ?? "");
+      const firstName = String(p.firstName ?? (isMe ? me.firstName : "") ?? "").trim();
+      const middleName = String(p.middleName ?? (isMe ? me.middleName : "") ?? "").trim();
+      const lastName = String(p.lastName ?? (isMe ? me.lastName : "") ?? "").trim();
+      const effectiveDisplayName = firstName || displayName;
       return {
         id,
-        name: displayName,
-        firstName: firstName || displayName,
+        name: effectiveDisplayName,
+        firstName: effectiveDisplayName,
         middleName,
         lastName,
         hasAccount,
@@ -1411,13 +1412,16 @@ export class RealBackendClient {
     if (command.collection === "people") {
       const item = command.item;
       const existing = currentData.people.find((p) => p.id === item.id);
+      const firstName = item.firstName?.trim() || item.name.trim();
+      const middleName = item.middleName?.trim() ?? "";
+      const lastName = item.lastName?.trim() ?? "";
       if (!existing) {
         await this.http.request("POST", "/participants", {
           body: {
-            firstName: item.firstName?.trim() || item.name.trim(),
-            middleName: item.middleName?.trim() ?? "",
-            lastName: item.lastName?.trim() ?? "",
-            displayName: item.name.trim() || item.firstName?.trim() || "",
+            firstName,
+            middleName,
+            lastName,
+            displayName: firstName,
             designatedRoleKey: uiRoleToKey(item.role),
           },
         });
@@ -1425,18 +1429,17 @@ export class RealBackendClient {
       }
       if (item.id === meta.me.participantId) {
         const profileChanged =
-          item.name !== existing.name ||
-          (item.firstName ?? "") !== (existing.firstName ?? "") ||
-          (item.middleName ?? "") !== (existing.middleName ?? "") ||
-          (item.lastName ?? "") !== (existing.lastName ?? "") ||
+          firstName !== (existing.firstName ?? existing.name) ||
+          middleName !== (existing.middleName ?? "") ||
+          lastName !== (existing.lastName ?? "") ||
           item.email !== existing.email;
         if (profileChanged) {
           await this.http.request("PATCH", "/me/profile", {
             body: {
-              firstName: item.firstName?.trim() || item.name.trim(),
-              middleName: item.middleName?.trim() ?? "",
-              lastName: item.lastName?.trim() ?? "",
-              displayName: item.name.trim() || item.firstName?.trim() || "",
+              firstName,
+              middleName,
+              lastName,
+              displayName: firstName,
               ...(item.email ? { email: item.email } : {}),
             },
           });
@@ -1452,10 +1455,10 @@ export class RealBackendClient {
       }
       await this.http.request("PATCH", `/participants/${encodeURIComponent(item.id)}`, {
         body: {
-          firstName: item.firstName?.trim() || item.name.trim(),
-          middleName: item.middleName?.trim() ?? "",
-          lastName: item.lastName?.trim() ?? "",
-          displayName: item.name.trim() || item.firstName?.trim() || "",
+          firstName,
+          middleName,
+          lastName,
+          displayName: firstName,
           designatedRoleKey: uiRoleToKey(item.role),
           version: meta.versions[`participant:${item.id}`] ?? 1,
         },

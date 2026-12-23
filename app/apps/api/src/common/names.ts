@@ -55,7 +55,9 @@ export function normalizeParticipantNames(input: {
     : (input.fallback?.lastName ?? "");
   let displayName = hasExplicitDisplay
     ? (input.displayName ?? "").trim()
-    : (input.fallback?.displayName ?? "");
+    : hasExplicitFirst
+      ? firstName
+      : (input.fallback?.displayName ?? "");
 
   if (hasExplicitFirst && !firstName) {
     throw new DomainException(

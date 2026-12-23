@@ -140,20 +140,22 @@ describe("UI-001 through UI-008 Refinements", () => {
     }
   });
 
-  it("UI-002: Profile page renders 3 compact cards (Min konto, Min lønn, Preferanser) and hides global FAB", () => {
+  it("UI-002: Profile page renders 4 equal-height tiles (Min konto, Sikkerhet, Min lønn, Preferanser) and hides global FAB", () => {
     location.hash = "#/profile";
     const api = createMockApi();
     render(<App api={api} />);
 
     expect(screen.getByRole("heading", { name: "Min konto" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Sikkerhet" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Min lønn" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Preferanser" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Personopplysninger" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Personlige innstillinger" })).toBeNull();
+    expect(screen.queryByText("Visningsnavn")).toBeNull();
 
-    // 3 cards in container-query grid
+    // 4 equal-height tiles in responsive 2x2 container-query grid
     const cards = document.querySelectorAll(".profile-layout > .profile-card");
-    expect(cards).toHaveLength(3);
+    expect(cards).toHaveLength(4);
 
     // Accessible avatar camera trigger exists
     expect(screen.getByRole("button", { name: "Velg bilde" })).toBeTruthy();

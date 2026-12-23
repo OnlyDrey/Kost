@@ -2017,7 +2017,6 @@ function AppWorkspace({
           field("middleName", t("Mellomnavn", "Middle name")),
           field("lastName", t("Etternavn", "Last name")),
         ),
-        field("name", t("Visningsnavn (valgfritt)", "Display name (optional)")),
         field(
           "role",
           t("Rolle", "Role"),
@@ -2036,7 +2035,6 @@ function AppWorkspace({
         firstName: initialFirst,
         middleName: initialMiddle,
         lastName: initialLast,
-        name: a.name,
         role: a.role,
         active: a.active,
       },
@@ -2044,7 +2042,6 @@ function AppWorkspace({
         const firstName = val(f, "firstName").trim();
         const middleName = val(f, "middleName").trim();
         const lastName = val(f, "lastName").trim();
-        const displayName = val(f, "name").trim() || firstName;
         if (!firstName) {
           setToast(t("Fornavn er påkrevd", "First name is required"));
           return;
@@ -2057,7 +2054,7 @@ function AppWorkspace({
             firstName,
             middleName,
             lastName,
-            name: displayName,
+            name: firstName,
             role: val(f, "role"),
             active: Boolean(f.active),
           },
@@ -3919,21 +3916,18 @@ function AppWorkspace({
           field("middleName", t("Mellomnavn", "Middle name")),
           field("lastName", t("Etternavn", "Last name")),
         ),
-        field("name", t("Visningsnavn", "Display name")),
         field("email", t("E-post", "Email")),
       ],
       {
         firstName: initialFirst,
         middleName: initialMiddle,
         lastName: initialLast,
-        name: p.name,
         email: p.email ?? "",
       },
       (f) => {
         const firstName = val(f, "firstName").trim();
         const middleName = val(f, "middleName").trim();
         const lastName = val(f, "lastName").trim();
-        const name = val(f, "name").trim() || firstName;
         const email = val(f, "email").trim();
         if (!firstName || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
           setToast(
@@ -3946,7 +3940,7 @@ function AppWorkspace({
         run({
           type: "save",
           collection: "people",
-          item: { ...p, firstName, middleName, lastName, name, email },
+          item: { ...p, firstName, middleName, lastName, name: firstName, email },
         });
       },
     );
@@ -4035,7 +4029,7 @@ function AppWorkspace({
       empty(t("Ingen demoprofil", "No demo profile"))
     ) : (
       <div className="three-col-shell profile-layout-shell">
-        <div className="three-col-cards profile-layout">
+        <div className="profile-layout">
           <Card className="profile-card profile-account-card">
             {head(
               t("Min konto", "My account"),
@@ -4116,19 +4110,15 @@ function AppWorkspace({
                 </div>
               )}
               <div>
-                <dt>{t("Visningsnavn", "Display name")}</dt>
-                <dd>{profile.name}</dd>
-              </div>
-              <div>
                 <dt>{t("E-post", "Email")}</dt>
                 <dd>{profile.email || t("Ikke registrert", "Not set")}</dd>
               </div>
             </dl>
+          </Card>
 
-            <div className="profile-account-security">
-              <span className="profile-subsection-label">
-                {t("Sikkerhet", "Security")}
-              </span>
+          <Card className="profile-card profile-security-card">
+            {head(t("Sikkerhet", "Security"))}
+            <div className="profile-security-body">
               {isRealMode && realClient && realMeta ? (
                 <>
                   <div className="profile-settings-list">
@@ -4398,7 +4388,7 @@ function AppWorkspace({
             </div>
           </Card>
 
-          <Card className="profile-card">
+          <Card className="profile-card profile-salary-card">
             {head(
               t("Min lønn", "My salary"),
               editButton(() => editSalary(profile)),

@@ -268,21 +268,71 @@ textarea {
 .card > .field + .stack {
   margin-top: 12px;
 }
-.field > input[type="checkbox"] {
-  appearance: auto;
+/* Nordic Finance themed checkboxes across light, dark & custom accent themes */
+input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  display: inline-grid;
+  place-items: center;
   width: 20px;
   height: 20px;
-  accent-color: var(--accent);
+  min-width: 20px;
+  min-height: 20px;
+  margin: 0;
+  flex: none;
+  border-radius: 6px;
+  border: 1.5px solid var(--line-strong, var(--line));
+  background: var(--surface-muted);
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    box-shadow 0.14s ease,
+    transform 0.1s ease;
+}
+input[type="checkbox"]:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface-muted));
+}
+input[type="checkbox"]:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+input[type="checkbox"]:checked::after {
+  content: "";
+  width: 5px;
+  height: 9px;
+  margin-top: -2px;
+  border-right: 2px solid var(--accent-text, #ffffff);
+  border-bottom: 2px solid var(--accent-text, #ffffff);
+  transform: rotate(42deg);
+}
+input[type="checkbox"]:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent);
+  border-color: var(--accent);
+}
+input[type="checkbox"]:active:not(:disabled) {
+  transform: scale(0.95);
+}
+input[type="checkbox"]:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.field > input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
 }
 .inline-check {
   display: flex;
   align-items: center;
   gap: 12px;
+  cursor: pointer;
 }
-.inline-check input {
-  accent-color: var(--accent);
-  width: 18px;
-  height: 18px;
+.inline-check input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
 }
 .shell {
   display: grid;
@@ -2179,7 +2229,7 @@ th {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 16px;
-  align-items: start;
+  align-items: stretch;
 }
 @container (min-width: 640px) {
   .three-col-cards {
@@ -2205,15 +2255,50 @@ th {
   }
 }
 .three-col-cards > .card {
-  align-self: start;
+  align-self: stretch;
   min-width: 0;
+  height: 100%;
 }
 
-/* Profile: compact top-aligned 3-card account overview (UI-002). */
+/* Profile: equal-height 2x2 tile grid on tablet/desktop (Min konto, Sikkerhet, Min lønn, Preferanser). */
+.profile-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: stretch;
+}
+@container (min-width: 640px) {
+  .profile-layout {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: 1fr;
+  }
+}
+@supports not (container-type: inline-size) {
+  @media (min-width: 780px) {
+    .profile-layout {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-auto-rows: 1fr;
+    }
+  }
+}
 .profile-card {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  height: 100%;
+  min-width: 0;
+}
+.profile-security-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: 1;
+}
+.profile-security-card .profile-logout-row {
+  margin-top: auto;
+}
+.profile-salary-card > .profile-link {
+  margin-top: auto;
 }
 .profile-card .section-head {
   margin: 0;
@@ -3148,7 +3233,7 @@ th {
   grid-column: 1 / -1;
 }
 .profile-layout > .profile-card {
-  align-self: start;
+  align-self: stretch;
 }
 
 /* The search field stays visible; only the options scroll. */
@@ -5108,7 +5193,7 @@ th {
 .list-row-actions {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 8px;
   flex: none;
 }
 .confirm-callout {

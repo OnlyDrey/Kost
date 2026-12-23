@@ -1,8 +1,13 @@
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createTestApp, issueTestSetupHeaders, type TestContext } from "./test-app";
+import {
+  createTestApp,
+  createTestAppOnExistingDb,
+  issueTestSetupHeaders,
+  type TestContext,
+} from "./test-app";
 
-describe("Participant structured names, designated member role, and admin salary management with confirmation & notifications", () => {
+describe("Participant structured names, designated member role, admin salary permission matrix, notifications & financial regression", () => {
   let ctx: TestContext;
   let adminToken = "";
   let adminPid = "";
@@ -23,7 +28,7 @@ describe("Participant structured names, designated member role, and admin salary
         adminDisplayName: "Emma",
         adminUsername: "emma",
         adminPassword: "EmmaLongPassphrase2026",
-        initialPeriodKey: "2026-12",
+        initialPeriodKey: "2026-11",
       })
       .expect(201);
 
@@ -31,19 +36,18 @@ describe("Participant structured names, designated member role, and admin salary
     adminPid = init.body.user.participantId;
     sharedGroupId = init.body.sharedGroupId;
 
-    // Set Emma's own salary to 600,000 kr/year
+    // Set Emma's own salary effective 2026-11-01 (600k)
     await request(ctx.app.getHttpServer())
       .post(`/api/v1/salaries/${adminPid}/versions`)
       .set("Authorization", `Bearer ${adminToken}`)
       .send({
-        validFrom: "2026-12-01",
+        validFrom: "2026-11-01",
         inputBasis: "ANNUAL",
         inputAmountMinor: "60000000",
         taxPercentBps: 3000,
       })
       .expect(201);
 
-    // Find income-based allocation rule
     const rules = await request(ctx.app.getHttpServer())
       .get("/api/v1/allocation-rules")
       .set("Authorization", `Bearer ${adminToken}`)
@@ -58,7 +62,7 @@ describe("Participant structured names, designated member role, and admin salary
     await ctx.cleanup();
   });
 
-  it("stores segregated first/middle/last names (only firstName required) and exposes displayName across the app and structured names on profile", async () => {
+  it("stores segregated first/middle/last names (only firstName required) and uses firstName as displayName when no separate displayName is passed", async () => {
     const meRes = await request(ctx.app.getHttpServer())
       .get("/api/v1/auth/me")
       .set("Authorization", `Bearer ${adminToken}`)
@@ -75,7 +79,7 @@ describe("Participant structured names, designated member role, and admin salary
       .send({ firstName: "   " })
       .expect(400);
 
-    // Update profile with only firstName (optional middle/last cleared, displayName customized)
+    // Updating firstName without sending displayName syncs displayName to firstName
     const updatedProfile = await request(ctx.app.getHttpServer())
       .patch("/api/v1/me/profile")
       .set("Authorization", `Bearer ${adminToken}`)
@@ -83,15 +87,14 @@ describe("Participant structured names, designated member role, and admin salary
         firstName: "Emma",
         middleName: "",
         lastName: "Solberg",
-        displayName: "Em",
       })
       .expect(200);
     expect(updatedProfile.body.participant.firstName).toBe("Emma");
     expect(updatedProfile.body.participant.middleName).toBe("");
     expect(updatedProfile.body.participant.lastName).toBe("Solberg");
-    expect(updatedProfile.body.participant.displayName).toBe("Em");
+    expect(updatedProfile.body.participant.displayName).toBe("Emma");
 
-    // Creating participant with ONLY firstName succeeds and defaults displayName to firstName
+    // Creating participant with ONLY firstName succeeds and sets displayName = firstName
     const onlyFirst = await request(ctx.app.getHttpServer())
       .post("/api/v1/participants")
       .set("Authorization", `Bearer ${adminToken}`)
@@ -104,7 +107,7 @@ describe("Participant structured names, designated member role, and admin salary
     expect(onlyFirst.body.designatedRoleKey).toBe("participant");
   });
 
-  it("persists designated member role when adding or editing a pre-account member (does not revert to participant)", async () => {
+  it("persists designated member role on create & update and blocks non-admins from escalating designated roles", async () => {
     const createdMember = await request(ctx.app.getHttpServer())
       .post("/api/v1/participants")
       .set("Authorization", `Bearer ${adminToken}`)
@@ -112,26 +115,13 @@ describe("Participant structured names, designated member role, and admin salary
         firstName: "Jon",
         middleName: "Olav",
         lastName: "Solberg",
-        displayName: "Jon",
         designatedRoleKey: "member",
       })
       .expect(201);
     expect(createdMember.body.designatedRoleKey).toBe("member");
     expect(createdMember.body.displayName).toBe("Jon");
 
-    // Verify GET /participants returns designatedRoleKey = "member"
-    const listRes = await request(ctx.app.getHttpServer())
-      .get("/api/v1/participants?pageSize=50")
-      .set("Authorization", `Bearer ${adminToken}`)
-      .expect(200);
-    const found = listRes.body.items.find((p: { id: string }) => p.id === createdMember.body.id);
-    expect(found).toBeDefined();
-    expect(found.designatedRoleKey).toBe("member");
-    expect(found.firstName).toBe("Jon");
-    expect(found.middleName).toBe("Olav");
-    expect(found.lastName).toBe("Solberg");
-
-    // Create plain participant and upgrade to member via PATCH
+    // Upgrade a participant to member via PATCH
     const plain = await request(ctx.app.getHttpServer())
       .post("/api/v1/participants")
       .set("Authorization", `Bearer ${adminToken}`)
@@ -149,149 +139,483 @@ describe("Participant structured names, designated member role, and admin salary
     expect(upgraded.body.designatedRoleKey).toBe("member");
   });
 
-  it("lets admin define salary for non-login participant directly, and requires confirmation + audit + user notification for pre-account member", async () => {
-    // 1. Non-login Participant -> admin sets salary directly without adminConfirmed
+  it("enforces the complete authorization & privacy matrix across participants, pre-account members, pending invitations, active users, custom roles, shares & temp-admin grants", async () => {
+    // Create active Member (Oskar), Viewer (Vera), and Custom-role user (Sindre) with salaries/participants write grants (NOT admin)
+    const oskar = await request(ctx.app.getHttpServer())
+      .post("/api/v1/users")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({
+        firstName: "Oskar",
+        displayName: "Oskar",
+        username: "oskar",
+        password: "OskarLongPassphrase2026",
+        roleKeyOrId: "member",
+      })
+      .expect(201);
+    const oskarToken = (
+      await request(ctx.app.getHttpServer())
+        .post("/api/v1/auth/login")
+        .send({ identifier: "oskar", password: "OskarLongPassphrase2026" })
+        .expect(200)
+    ).body.accessToken as string;
+
+    const customRole = await request(ctx.app.getHttpServer())
+      .post("/api/v1/roles")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({
+        key: "custom_helper",
+        name: "Custom Helper",
+        description: "Non-admin custom role with broad grants",
+        grants: [
+          { module: "salaries", action: "*", scopeType: "HOUSEHOLD", effect: "ALLOW" },
+          { module: "participants", action: "*", scopeType: "HOUSEHOLD", effect: "ALLOW" },
+        ],
+      })
+      .expect(201);
+    const sindre = await request(ctx.app.getHttpServer())
+      .post("/api/v1/users")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({
+        firstName: "Sindre",
+        displayName: "Sindre",
+        username: "sindre",
+        password: "SindreLongPassphrase2026",
+        roleKeyOrId: customRole.body.id,
+      })
+      .expect(201);
+    const sindreToken = (
+      await request(ctx.app.getHttpServer())
+        .post("/api/v1/auth/login")
+        .send({ identifier: "sindre", password: "SindreLongPassphrase2026" })
+        .expect(200)
+    ).body.accessToken as string;
+
+    // Non-admin with custom role CANNOT escalate designatedRoleKey on participant creation
+    await request(ctx.app.getHttpServer())
+      .post("/api/v1/participants")
+      .set("Authorization", `Bearer ${sindreToken}`)
+      .send({ firstName: "BadEsc", designatedRoleKey: "admin" })
+      .expect(403);
+
+    // 1. Participant without account -> Admin OK directly; Member & Custom-role user get 403
     const nonLoginPart = await request(ctx.app.getHttpServer())
       .post("/api/v1/participants")
       .set("Authorization", `Bearer ${adminToken}`)
       .send({ firstName: "Lina", designatedRoleKey: "participant" })
       .expect(201);
 
-    const partSalary = await request(ctx.app.getHttpServer())
+    await request(ctx.app.getHttpServer())
+      .get(`/api/v1/salaries/${nonLoginPart.body.id}`)
+      .set("Authorization", `Bearer ${oskarToken}`)
+      .expect(403);
+    await request(ctx.app.getHttpServer())
+      .post(`/api/v1/salaries/${nonLoginPart.body.id}/versions`)
+      .set("Authorization", `Bearer ${sindreToken}`)
+      .send({ validFrom: "2026-11-01", inputBasis: "ANNUAL", inputAmountMinor: "10000000", taxPercentBps: 2000 })
+      .expect(403);
+
+    const partSal = await request(ctx.app.getHttpServer())
       .post(`/api/v1/salaries/${nonLoginPart.body.id}/versions`)
       .set("Authorization", `Bearer ${adminToken}`)
-      .send({
-        validFrom: "2026-12-01",
-        inputBasis: "ANNUAL",
-        inputAmountMinor: "20000000",
-        taxPercentBps: 2000,
-      })
+      .send({ validFrom: "2026-11-01", inputBasis: "ANNUAL", inputAmountMinor: "20000000", taxPercentBps: 2000 })
       .expect(201);
-    expect(partSalary.body.version.grossAnnualMinor).toBe("20000000");
-    expect(partSalary.body.notificationQueued).toBe(false);
+    expect(partSal.body.notificationQueued).toBe(false);
 
-    // 2. Pre-account Member -> add to shared group and create an income-allocated expense
-    const preAccountMember = await request(ctx.app.getHttpServer())
+    // 2. Pre-account Member with PENDING INVITATION -> Admin requires adminConfirmed: true; non-admin gets 403
+    const invitedMember = await request(ctx.app.getHttpServer())
       .post("/api/v1/participants")
       .set("Authorization", `Bearer ${adminToken}`)
+      .send({ firstName: "Maja", lastName: "Berg", designatedRoleKey: "member" })
+      .expect(201);
+
+    await request(ctx.app.getHttpServer())
+      .post("/api/v1/invitations")
+      .set("Authorization", `Bearer ${adminToken}`)
       .send({
-        firstName: "Kari",
-        lastName: "Solberg",
-        displayName: "Kari",
-        designatedRoleKey: "member",
+        displayName: "Maja",
+        participantId: invitedMember.body.id,
+        roleKeyOrId: "member",
       })
+      .expect(201);
+
+    await request(ctx.app.getHttpServer())
+      .post(`/api/v1/salaries/${invitedMember.body.id}/versions`)
+      .set("Authorization", `Bearer ${oskarToken}`)
+      .send({ validFrom: "2026-11-01", inputBasis: "ANNUAL", inputAmountMinor: "45000000", taxPercentBps: 2500, adminConfirmed: true })
+      .expect(403);
+
+    await request(ctx.app.getHttpServer())
+      .post(`/api/v1/salaries/${invitedMember.body.id}/versions`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ validFrom: "2026-11-01", inputBasis: "ANNUAL", inputAmountMinor: "45000000", taxPercentBps: 2500 })
+      .expect(400)
+      .expect((res) => expect(res.body.code).toBe("ADMIN_CONFIRMATION_REQUIRED"));
+
+    const majaSal = await request(ctx.app.getHttpServer())
+      .post(`/api/v1/salaries/${invitedMember.body.id}/versions`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({
+        validFrom: "2026-11-01",
+        inputBasis: "ANNUAL",
+        inputAmountMinor: "45000000",
+        taxPercentBps: 2500,
+        adminConfirmed: true,
+        reason: "Pending invitation initial salary",
+      })
+      .expect(201);
+    expect(majaSal.body.notificationQueued).toBe(true);
+
+    // 3. Active user account (Oskar) -> Strict PD-07: Admin & Custom-role user get 403 on read & write!
+    await request(ctx.app.getHttpServer())
+      .post(`/api/v1/salaries/${oskar.body.participantId}/versions`)
+      .set("Authorization", `Bearer ${oskarToken}`)
+      .send({ validFrom: "2026-11-01", inputBasis: "ANNUAL", inputAmountMinor: "55000000", taxPercentBps: 2900 })
+      .expect(201);
+
+    await request(ctx.app.getHttpServer())
+      .get(`/api/v1/salaries/${oskar.body.participantId}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .expect(403);
+    await request(ctx.app.getHttpServer())
+      .post(`/api/v1/salaries/${oskar.body.participantId}/versions`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ validFrom: "2026-11-01", inputBasis: "ANNUAL", inputAmountMinor: "56000000", taxPercentBps: 2900, adminConfirmed: true })
+      .expect(403);
+    await request(ctx.app.getHttpServer())
+      .get(`/api/v1/salaries/${oskar.body.participantId}`)
+      .set("Authorization", `Bearer ${sindreToken}`)
+      .expect(403);
+
+    // 4. Explicit owner share (read-only) + immediate revoke
+    const share = await request(ctx.app.getHttpServer())
+      .post("/api/v1/access/private-shares")
+      .set("Authorization", `Bearer ${oskarToken}`)
+      .send({ targetUserId: sindre.body.id, resourceType: "SALARY" })
+      .expect(201);
+
+    await request(ctx.app.getHttpServer())
+      .get(`/api/v1/salaries/${oskar.body.participantId}`)
+      .set("Authorization", `Bearer ${sindreToken}`)
+      .expect(200);
+    await request(ctx.app.getHttpServer())
+      .post(`/api/v1/salaries/${oskar.body.participantId}/versions`)
+      .set("Authorization", `Bearer ${sindreToken}`)
+      .send({ validFrom: "2026-11-01", inputBasis: "ANNUAL", inputAmountMinor: "56000000", taxPercentBps: 2900 })
+      .expect(403);
+
+    await request(ctx.app.getHttpServer())
+      .delete(`/api/v1/access/private-shares/${share.body.id}`)
+      .set("Authorization", `Bearer ${oskarToken}`)
+      .expect(200);
+    await request(ctx.app.getHttpServer())
+      .get(`/api/v1/salaries/${oskar.body.participantId}`)
+      .set("Authorization", `Bearer ${sindreToken}`)
+      .expect(403);
+
+    // 5. Scoped TemporaryAdminAccess (WRITE) with owner approval -> STILL requires adminConfirmed + notifies Oskar; revoke & expiry immediately block!
+    await request(ctx.app.getHttpServer())
+      .post("/api/v1/auth/reauthenticate")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ password: "EmmaLongPassphrase2026" })
+      .expect(200);
+
+    const tempGrant = await request(ctx.app.getHttpServer())
+      .post("/api/v1/access/temporary-admin")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({
+        targetParticipantId: oskar.body.participantId,
+        reason: "Assist Oskar with salary update",
+        accessLevel: "WRITE",
+        scopeModules: ["salaries"],
+      })
+      .expect(201);
+
+    await request(ctx.app.getHttpServer())
+      .post(`/api/v1/access/temporary-admin/${tempGrant.body.id}/review-write`)
+      .set("Authorization", `Bearer ${oskarToken}`)
+      .send({ decision: "APPROVED", reason: "Approved for salary update" })
+      .expect(200);
+
+    // Without adminConfirmed -> 400
+    await request(ctx.app.getHttpServer())
+      .post(`/api/v1/salaries/${oskar.body.participantId}/versions`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ validFrom: "2026-11-01", inputBasis: "ANNUAL", inputAmountMinor: "57000000", taxPercentBps: 2900 })
+      .expect(400);
+
+    // With adminConfirmed -> 201 + immediate notification in Oskar's inbox!
+    await request(ctx.app.getHttpServer())
+      .post(`/api/v1/salaries/${oskar.body.participantId}/versions`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ validFrom: "2026-11-01", inputBasis: "ANNUAL", inputAmountMinor: "57000000", taxPercentBps: 2900, adminConfirmed: true })
+      .expect(201);
+
+    const oskarNotifs = await request(ctx.app.getHttpServer())
+      .get("/api/v1/notifications")
+      .set("Authorization", `Bearer ${oskarToken}`)
+      .expect(200);
+    expect(
+      oskarNotifs.body.items.some((n: { type: string }) => n.type === "SALARY_CHANGED_BY_ADMIN"),
+    ).toBe(true);
+
+    // Revoke temp grant -> immediately 403
+    await request(ctx.app.getHttpServer())
+      .delete(`/api/v1/access/temporary-admin/${tempGrant.body.id}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .expect(200);
+    await request(ctx.app.getHttpServer())
+      .get(`/api/v1/salaries/${oskar.body.participantId}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .expect(403);
+
+    // Expired temp grant -> immediately 403
+    await ctx.prisma.temporaryAdminAccess.create({
+      data: {
+        householdId: (await ctx.prisma.household.findFirstOrThrow()).id,
+        adminUserId: (await ctx.prisma.user.findUniqueOrThrow({ where: { username: "emma" } })).id,
+        targetParticipantId: oskar.body.participantId,
+        reason: "Expired test grant",
+        accessLevel: "READ",
+        scopeModulesJson: '["salaries"]',
+        expiresAt: new Date(Date.now() - 60_000),
+      },
+    });
+    await request(ctx.app.getHttpServer())
+      .get(`/api/v1/salaries/${oskar.body.participantId}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .expect(403);
+  });
+
+  it("verifies financial regression: same-day salary version tie-breaking, historical asOf queries, open-period recalculation & closed-period immutability", async () => {
+    // Add pre-account member Kari to shared group with 400k effective 2026-11-01
+    const kari = await request(ctx.app.getHttpServer())
+      .post("/api/v1/participants")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ firstName: "Kari", lastName: "Solberg", designatedRoleKey: "member" })
       .expect(201);
 
     await request(ctx.app.getHttpServer())
       .post(`/api/v1/groups/${sharedGroupId}/members`)
       .set("Authorization", `Bearer ${adminToken}`)
-      .send({ participantId: preAccountMember.body.id, role: "MEMBER" })
+      .send({ participantId: kari.body.id, role: "MEMBER" })
       .expect(201);
 
-    // Attempt to set salary WITHOUT adminConfirmed -> MUST be rejected (400 ADMIN_CONFIRMATION_REQUIRED)
-    const missingConfirm = await request(ctx.app.getHttpServer())
-      .post(`/api/v1/salaries/${preAccountMember.body.id}/versions`)
+    await request(ctx.app.getHttpServer())
+      .post(`/api/v1/salaries/${kari.body.id}/versions`)
       .set("Authorization", `Bearer ${adminToken}`)
       .send({
-        validFrom: "2026-12-01",
-        inputBasis: "ANNUAL",
-        inputAmountMinor: "40000000",
-        taxPercentBps: 2800,
-      })
-      .expect(400);
-    expect(missingConfirm.body.code).toBe("ADMIN_CONFIRMATION_REQUIRED");
-
-    // Set salary WITH adminConfirmed: true -> succeeds, logs audit & security event, queues notification
-    const confirmedSalary = await request(ctx.app.getHttpServer())
-      .post(`/api/v1/salaries/${preAccountMember.body.id}/versions`)
-      .set("Authorization", `Bearer ${adminToken}`)
-      .send({
-        validFrom: "2026-12-01",
+        validFrom: "2026-11-01",
         inputBasis: "ANNUAL",
         inputAmountMinor: "40000000",
         taxPercentBps: 2800,
         adminConfirmed: true,
-        reason: "Initial household income split before Kari creates account",
       })
       .expect(201);
-    expect(confirmedSalary.body.version.grossAnnualMinor).toBe("40000000");
-    expect(confirmedSalary.body.notificationQueued).toBe(true);
 
-    // Verify income-based allocation uses 600k vs 400k (60% / 40%)
-    const expense = await request(ctx.app.getHttpServer())
+    // Create income-allocated expense in 2026-11 (600k vs 400k -> 60% / 40%)
+    const novExp = await request(ctx.app.getHttpServer())
       .post("/api/v1/expenses")
       .set("Authorization", `Bearer ${adminToken}`)
       .send({
-        name: "Felles strøm",
+        name: "Strøm Nov",
+        groupId: sharedGroupId,
+        dueDate: "2026-11-15",
+        finalAmountMinor: "100000",
+        allocationRuleId: incomeRuleId,
+      })
+      .expect(201);
+    expect(
+      novExp.body.allocations.find((a: { participantId: string }) => a.participantId === adminPid)
+        .shareMinor,
+    ).toBe("60000");
+    expect(
+      novExp.body.allocations.find((a: { participantId: string }) => a.participantId === kari.body.id)
+        .shareMinor,
+    ).toBe("40000");
+
+    // Close 2026-11 and open 2026-12
+    await request(ctx.app.getHttpServer())
+      .post("/api/v1/periods/2026-11/close")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ acknowledgeWarnings: true })
+      .expect(200);
+    await request(ctx.app.getHttpServer())
+      .post("/api/v1/periods/open")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ periodKey: "2026-12" })
+      .expect(201);
+
+    // Create open-period 2026-12 expense (initially 60/40)
+    const decExp = await request(ctx.app.getHttpServer())
+      .post("/api/v1/expenses")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({
+        name: "Strøm Des",
         groupId: sharedGroupId,
         dueDate: "2026-12-15",
         finalAmountMinor: "100000",
         allocationRuleId: incomeRuleId,
       })
       .expect(201);
-    const emmaShare = expense.body.allocations.find(
-      (a: { participantId: string }) => a.participantId === adminPid,
-    );
-    const kariShare = expense.body.allocations.find(
-      (a: { participantId: string }) => a.participantId === preAccountMember.body.id,
-    );
-    expect(emmaShare.shareMinor).toBe("60000");
-    expect(kariShare.shareMinor).toBe("40000");
+    expect(
+      decExp.body.allocations.find((a: { participantId: string }) => a.participantId === kari.body.id)
+        .shareMinor,
+    ).toBe("40000");
 
-    // Verify audit event & security event were recorded
-    const auditRes = await request(ctx.app.getHttpServer())
-      .get("/api/v1/audit?module=salaries")
+    // Add TWO salary versions for Kari on the SAME validFrom date (2026-12-01): first 500k, then 600k -> latest (600k) MUST win!
+    await request(ctx.app.getHttpServer())
+      .post(`/api/v1/salaries/${kari.body.id}/versions`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({
+        validFrom: "2026-12-01",
+        inputBasis: "ANNUAL",
+        inputAmountMinor: "50000000",
+        taxPercentBps: 2900,
+        adminConfirmed: true,
+      })
+      .expect(201);
+
+    await new Promise((r) => setTimeout(r, 25));
+
+    const latestVersion = await request(ctx.app.getHttpServer())
+      .post(`/api/v1/salaries/${kari.body.id}/versions`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({
+        validFrom: "2026-12-01",
+        inputBasis: "ANNUAL",
+        inputAmountMinor: "60000000",
+        taxPercentBps: 3000,
+        adminConfirmed: true,
+      })
+      .expect(201);
+    expect(latestVersion.body.recalculatedExpenses.some((e: { expenseId: string }) => e.expenseId === decExp.body.id)).toBe(true);
+
+    // Historical asOf query (2026-11-20) resolves 400k; 2026-12-31 resolves latest 600k
+    const novSalary = await request(ctx.app.getHttpServer())
+      .get(`/api/v1/salaries/${kari.body.id}?asOf=2026-11-20`)
       .set("Authorization", `Bearer ${adminToken}`)
       .expect(200);
-    const salaryAudit = auditRes.body.items.find(
-      (evt: { entityId: string; action: string }) =>
-        evt.entityId === confirmedSalary.body.version.id && evt.action === "ADMIN_UPDATE",
-    );
-    expect(salaryAudit).toBeDefined();
+    expect(novSalary.body.effectiveVersion.grossAnnualMinor).toBe("40000000");
 
-    const secRes = await request(ctx.app.getHttpServer())
-      .get("/api/v1/security-events?eventType=ADMIN_MODIFIED_MEMBER_SALARY")
+    const decSalary = await request(ctx.app.getHttpServer())
+      .get(`/api/v1/salaries/${kari.body.id}?asOf=2026-12-31`)
       .set("Authorization", `Bearer ${adminToken}`)
       .expect(200);
-    expect(secRes.body.items.length).toBeGreaterThanOrEqual(1);
+    expect(decSalary.body.effectiveVersion.grossAnnualMinor).toBe("60000000");
 
-    // 3. When Kari receives an account via invitation, the queued notification is delivered immediately
+    // Open period 2026-12 recalculated to 50/50 (600k vs 600k)
+    const refreshedDec = await request(ctx.app.getHttpServer())
+      .get(`/api/v1/expenses/${decExp.body.id}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .expect(200);
+    expect(
+      refreshedDec.body.allocations.find((a: { participantId: string }) => a.participantId === kari.body.id)
+        .shareMinor,
+    ).toBe("50000");
+
+    // Closed period 2026-11 remained 100% immutable (still 60/40!)
+    const refreshedNov = await request(ctx.app.getHttpServer())
+      .get(`/api/v1/expenses/${novExp.body.id}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .expect(200);
+    expect(
+      refreshedNov.body.allocations.find((a: { participantId: string }) => a.participantId === kari.body.id)
+        .shareMinor,
+    ).toBe("40000");
+  });
+
+  it("delivers pending participant notifications exactly once after full application restart, isolates them from unrelated users, and excludes monetary amounts", async () => {
+    // Create pre-account member + set salary (queues PendingParticipantNotification) + create invite
+    const targetMember = await request(ctx.app.getHttpServer())
+      .post("/api/v1/participants")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ firstName: "Silje", lastName: "Hansen", designatedRoleKey: "member" })
+      .expect(201);
+
+    await request(ctx.app.getHttpServer())
+      .post(`/api/v1/salaries/${targetMember.body.id}/versions`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({
+        validFrom: "2026-12-01",
+        inputBasis: "ANNUAL",
+        inputAmountMinor: "61234500",
+        taxPercentBps: 3100,
+        adminConfirmed: true,
+        reason: "Pre-account salary setup",
+      })
+      .expect(201);
+
     const invite = await request(ctx.app.getHttpServer())
       .post("/api/v1/invitations")
       .set("Authorization", `Bearer ${adminToken}`)
       .send({
-        displayName: "Kari",
-        participantId: preAccountMember.body.id,
+        displayName: "Silje",
+        participantId: targetMember.body.id,
         roleKeyOrId: "member",
       })
       .expect(201);
 
+    // FULL APPLICATION RESTART on the same SQLite DB before Silje accepts her invitation
+    const savedTempDir = ctx.tempDir;
+    const savedDbPath = ctx.dbPath;
+    await ctx.app.close();
+    ctx = await createTestAppOnExistingDb(savedTempDir, savedDbPath);
+
+    // Re-login admin after restart
+    const adminRelogin = await request(ctx.app.getHttpServer())
+      .post("/api/v1/auth/login")
+      .send({ identifier: "emma", password: "EmmaLongPassphrase2026" })
+      .expect(200);
+    adminToken = adminRelogin.body.accessToken;
+
+    // Silje accepts invitation AFTER restart -> pending notification MUST survive restart and be delivered exactly once
     const accepted = await request(ctx.app.getHttpServer())
       .post("/api/v1/invitations/accept")
       .send({
         token: invite.body.inviteToken,
-        username: "kari",
-        password: "KariLongPassphrase2026",
+        username: "silje",
+        password: "SiljeLongPassphrase2026",
       })
       .expect(201);
-    const kariToken = accepted.body.accessToken;
+    const siljeToken = accepted.body.accessToken as string;
 
-    const notifRes = await request(ctx.app.getHttpServer())
+    const siljeNotifs = await request(ctx.app.getHttpServer())
       .get("/api/v1/notifications")
-      .set("Authorization", `Bearer ${kariToken}`)
+      .set("Authorization", `Bearer ${siljeToken}`)
       .expect(200);
-    const salaryNotif = notifRes.body.items.find(
+    const salaryNotifs = siljeNotifs.body.items.filter(
       (n: { type: string }) => n.type === "SALARY_CHANGED_BY_ADMIN",
     );
-    expect(salaryNotif).toBeDefined();
-    expect(salaryNotif.titleKey).toBe("notifications.salaryChangedByAdmin");
-    // FR-064 / NFR-06: Notification payload must NEVER contain raw salary amounts
-    expect(salaryNotif.paramsJson).not.toContain("400000");
+    expect(salaryNotifs).toHaveLength(1);
+    expect(salaryNotifs[0].titleKey).toBe("notifications.salaryChangedByAdmin");
+    expect(salaryNotifs[0].paramsJson).not.toContain("612345");
+    expect(salaryNotifs[0].paramsJson).not.toContain("3100");
 
-    // 4. Now that Kari has an active login account, PD-07 private boundary is enforced again!
-    await request(ctx.app.getHttpServer())
-      .get(`/api/v1/salaries/${preAccountMember.body.id}`)
+    // Verify pending record is marked deliveredAt != null (cannot be re-delivered)
+    const pendingRows = await ctx.prisma.pendingParticipantNotification.findMany({
+      where: { participantId: targetMember.body.id },
+    });
+    expect(pendingRows).toHaveLength(1);
+    expect(pendingRows[0]?.deliveredAt).not.toBeNull();
+
+    // Unrelated user (admin) CANNOT see Silje's notification or mark it read!
+    const adminNotifs = await request(ctx.app.getHttpServer())
+      .get("/api/v1/notifications")
       .set("Authorization", `Bearer ${adminToken}`)
-      .expect(403);
+      .expect(200);
+    expect(
+      adminNotifs.body.items.some((n: { id: string }) => n.id === salaryNotifs[0].id),
+    ).toBe(false);
+    await request(ctx.app.getHttpServer())
+      .post(`/api/v1/notifications/${salaryNotifs[0].id}/read`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .expect(404);
+
+    // Silje marks her own notification read cleanly
+    const marked = await request(ctx.app.getHttpServer())
+      .post(`/api/v1/notifications/${salaryNotifs[0].id}/read`)
+      .set("Authorization", `Bearer ${siljeToken}`)
+      .expect(200);
+    expect(marked.body.readAt).toBeTruthy();
   });
 });

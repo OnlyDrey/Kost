@@ -189,11 +189,14 @@ describe("local demo registration workflows on insecure LAN HTTP", () => {
         screen.getByRole("heading", { name }).closest(".card") as HTMLElement,
       );
     click("Rediger", card("Min konto"));
-    fill("Visningsnavn", "Fictional Demo");
+    fill("Fornavn *", "Fictional");
     fill("E-post", "demo@example.invalid");
     save();
     expect(api.read().people.find((p) => p.id === "emma")?.name).toBe(
-      "Fictional Demo",
+      "Fictional",
+    );
+    expect(api.read().people.find((p) => p.id === "emma")?.firstName).toBe(
+      "Fictional",
     );
     click("Rediger", card("Min lønn"));
     fill("Brutto årslønn", "600000");
@@ -330,7 +333,7 @@ describe("local demo registration workflows on insecure LAN HTTP", () => {
     const api = start(route);
     const name = "Test " + collection;
     click(button);
-    fill("Navn", name);
+    fill(collection === "people" ? "Fornavn *" : "Navn", name);
     if (collection === "loans") {
       fill("Opprinnelig gjeld", "12000");
       fill("Restgjeld", "12000");

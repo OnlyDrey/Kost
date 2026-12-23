@@ -916,13 +916,16 @@ describe("dual-mode real backend & redesigned auth/onboarding experience", () =>
     );
     fireEvent.keyDown(window, { key: "Escape" });
 
-    // 2. Profile page shows segregated first/middle/last names + displayName
+    // 2. Profile page shows segregated first/middle/last names WITHOUT a separate Visningsnavn row,
+    //    uses firstName as display name across the app, and renders Sikkerhet as its own tile
     fireEvent.click(screen.getByRole("button", { name: "Åpne min profil" }));
     await waitFor(() => expect(screen.getByText("Fornavn")).toBeTruthy());
     expect(screen.getByText("Mellomnavn")).toBeTruthy();
     expect(screen.getByText("Marie")).toBeTruthy();
     expect(screen.getByText("Etternavn")).toBeTruthy();
     expect(screen.getByText("Nord")).toBeTruthy();
+    expect(screen.queryByText("Visningsnavn")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Sikkerhet" })).toBeTruthy();
 
     // 3. Settings -> Household -> Add pre-account Member (only firstName required)
     location.hash = "#/settings/household";
