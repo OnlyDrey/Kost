@@ -59,13 +59,14 @@ export function TransactionCorrectionDialog({
   }, [client, periodKey, reload]);
 
   const selected = items?.find((item) => item.id === selectedId);
+  // The fields are filled once per chosen transaction. A reload must not replace what was typed.
+  const filledFor = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (!selected) return;
+    if (!selected || filledFor.current === selected.id) return;
+    filledFor.current = selected.id;
     setAmount(formatMoneyInputValue(selected.currentAmountMinor, locale));
     setDate(selected.date);
-    // Only when another transaction is chosen or the server reports a new amount.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected?.id, selected?.currentAmountMinor]);
+  }, [selected, locale]);
 
   const changed = () => {
     setPreview(undefined);
@@ -166,7 +167,7 @@ export function TransactionCorrectionDialog({
             <Field label={t("Måned", "Month")}>
               <Select label={t("Måned", "Month")} value={periodKey}
                 options={periods.map((p) => ({ value: p.id, label: periodLabel(p.id) }))}
-                onChange={(value) => { setPeriodKey(value); setSelectedId(undefined); changed(); }} />
+                onChange={(value) => { setPeriodKey(value); setSelectedId(undefined); filledFor.current = undefined; changed(); }} />
             </Field>
             {items && items.length === 0 && (
               <p className="muted form-wide">{t("Ingen betalinger eller oppgjør i denne måneden.", "No payments or settlements in this month.")}</p>
@@ -181,7 +182,7 @@ export function TransactionCorrectionDialog({
                       label: `${kind(item.type)} · ${item.label} · ${money(item.currentAmountMinor)} · ${formatLocalizedDate(item.date, locale)}`,
                     })),
                   ]}
-                  onChange={(value) => { setSelectedId(value || undefined); setPrincipal(""); setNeedsPrincipal(false); changed(); }} />
+                  onChange={(value) => { setSelectedId(value || undefined); filledFor.current = undefined; setPrincipal(""); setNeedsPrincipal(false); changed(); }} />
               </Field>
             )}
           </>

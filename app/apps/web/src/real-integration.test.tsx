@@ -1200,7 +1200,8 @@ describe("real mode transaction correction", () => {
       .toContain("Gjeldende etter korreksjon"));
     expect((within(dialog).getByRole("textbox", { name: "Begrunnelse" }) as HTMLInputElement).value).toBe("Synthetic reason");
     expect(within(dialog).queryByRole("button", { name: "Registrer korreksjon" })).toBeNull();
-    fireEvent.change(within(dialog).getByRole("textbox", { name: "Korrigert beløp" }), { target: { value: "80" } });
+    // The typed amount survives the reload; the server value does not replace it.
+    expect((within(dialog).getByRole("textbox", { name: "Korrigert beløp" }) as HTMLInputElement).value).toBe("80");
     fireEvent.click(within(dialog).getByRole("button", { name: "Kontroller" }));
     fireEvent.click(await within(dialog).findByRole("button", { name: "Registrer korreksjon" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Korriger transaksjon" })).toBeNull());
