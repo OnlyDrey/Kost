@@ -133,6 +133,14 @@ Owner decision, 25 December 2026: corrections start from the original payment or
 
 Interpretation for owner review: PD-06 does not say how a payment without a linked contribution reaches the open month. It is added to that month's paid total, which affects unmatched funding and no personal balance.
 
+## Edit conflicts (UX-04-05)
+
+Owner decision, 25 December 2026: a concurrent change must not force the user to close the form or lose the draft. A save refused with `VERSION_CONFLICT` now loads the latest authorized workspace and opens a comparison of the differing fields. A field changed on both sides needs an explicit choice. Reapplying only refills the form, so the user validates and saves again against the new version; dismissing the dialog keeps the draft, and saving it unchanged is refused again. A record that is no longer visible is reported without discarding the draft. The server's version check is unchanged.
+
+Covered: expenses, templates, loans, cards, participants, groups and the three registers. Household settings and cancellation reload the current values and ask the user to try again, because they hold no draft. Editing one's own name uses an endpoint without a version check, so two sessions of the same user can still overwrite each other there.
+
+The same work found that the transaction correction dialog replaced the typed amount with the server value after "the transaction changed". Fixed, and the test now requires the typed value to survive.
+
 ## Final verification, 2026-12-25
 
 Candidate `f812242`. New results on this source: API 157 passed including the opt-in Chromium test; web and shared 176; both typechecks, ESLint and both builds; OpenAPI regenerated with no difference (140 paths); all seven synthetic upgrade and rollback scenarios passed; production dependency audit clean, two moderate advisories in lint tooling. Lockfile SHA-256 starts `e022140bbba54f3a`, OpenAPI `9a9ccac9b556b638`. Gaps and external gates are listed in the [handover](HANDOVER.md#candidate-checkpoint-2026-12-25-latest).
