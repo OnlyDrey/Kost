@@ -1148,6 +1148,68 @@ describe("real mode closed statement", () => {
   });
 });
 
+describe("real mode transaction correction", () => {
+  const transaction = {
+    type: "PAYMENT", id: "pay-1", date: "2026-12-11", label: "Synthetic paid bill",
+    originalAmountMinor: "10000", currentAmountMinor: "10000",
+  };
+  it("lets the user pick a transaction, review server figures, and records only after a current review", async () => {
+    const base = makeWorkspaceFetch({ initialized: true, authenticated: true }).fetchMock;
+    const applied: Array<Record<string, string>> = [];
+    let current = "10000";
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/transactions")) return jsonResponse({ items: [{ ...transaction, currentAmountMinor: current }] });
+      if (url.endsWith("/transaction-corrections/preview")) return jsonResponse({
+        mode: "REPLACE", currentAmountMinor: current, correctedAmountMinor: "8000",
+        differenceMinor: String(8000 - Number(current)), originalDate: "2026-12-11", correctedDate: "2026-12-11",
+        affectedPeriodKey: "2026-12", loanInstallment: false,
+        effects: [{ code: "GROUP_PAID_TOTAL", deltaMinor: String(8000 - Number(current)) }],
+      });
+      if (url.endsWith("/transaction-corrections")) {
+        const body = JSON.parse(String(init?.body)) as Record<string, string>;
+        applied.push(body);
+        if (body.expectedCurrentAmountMinor === "10000") {
+          current = "9000";
+          return jsonResponse({ code: "TRANSACTION_CHANGED", message: "Changed." }, 409);
+        }
+        return jsonResponse({ replayed: false, appliedToPeriodKey: "2026-12" }, 201);
+      }
+      return base(input, init);
+    }));
+    render(<App mode="real" baseUrl="/api/v1" />);
+    await waitFor(() => expect(screen.getByRole("heading", { name: /Oversikt/ })).toBeTruthy());
+    location.hash = "#/settlements";
+    fireEvent(window, new HashChangeEvent("hashchange"));
+    fireEvent.click(await screen.findByRole("button", { name: "Korriger transaksjon" }));
+    const dialog = screen.getByRole("dialog", { name: "Korriger transaksjon" });
+    fireEvent.click(await within(dialog).findByRole("combobox", { name: "Transaksjon" }));
+    fireEvent.click(await screen.findByRole("option", { name: /Synthetic paid bill/ }));
+
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Korrigert beløp" }), { target: { value: "80" } });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Begrunnelse" }), { target: { value: "Synthetic reason" } });
+    expect(within(dialog).queryByRole("button", { name: "Registrer korreksjon" })).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Kontroller" }));
+    const review = await within(dialog).findByRole("region", { name: "Kontroll før lagring" });
+    expect(review.textContent!.replace(/\s/g, " ")).toContain("−20,00 kr");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Registrer korreksjon" }));
+
+    // The record changed meanwhile: keep the draft, show the new value, require another review.
+    expect((await within(dialog).findByRole("alert")).textContent).toContain("endret etter kontrollen");
+    await waitFor(() => expect(within(dialog).getByRole("region", { name: "Opprinnelig transaksjon" }).textContent)
+      .toContain("Gjeldende etter korreksjon"));
+    expect((within(dialog).getByRole("textbox", { name: "Begrunnelse" }) as HTMLInputElement).value).toBe("Synthetic reason");
+    expect(within(dialog).queryByRole("button", { name: "Registrer korreksjon" })).toBeNull();
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Korrigert beløp" }), { target: { value: "80" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Kontroller" }));
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Registrer korreksjon" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Korriger transaksjon" })).toBeNull());
+    expect(applied.map((body) => [body.expectedCurrentAmountMinor, body.correctedAmountMinor]))
+      .toEqual([["10000", "8000"], ["9000", "8000"]]);
+    expect(applied[0]!.idempotencyKey).not.toBe(applied[1]!.idempotencyKey);
+  });
+});
+
 describe("real mode save failures", () => {
   it("keeps the form and its values, and explains the failure in the user's language inside it", async () => {
     const base = makeWorkspaceFetch({ initialized: true, authenticated: true }).fetchMock;

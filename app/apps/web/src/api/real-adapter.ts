@@ -286,6 +286,38 @@ export interface PeriodStatement {
   corrections: Array<{ id: string; description: string; deltaMinor: number }>;
 }
 
+export interface CorrectableTransaction {
+  type: "PAYMENT" | "SETTLEMENT";
+  id: string;
+  date: string;
+  label: string;
+  originalAmountMinor: number;
+  currentAmountMinor: number;
+}
+
+export interface CorrectionPreview {
+  mode: "REPLACE" | "ADJUST";
+  currentAmountMinor: number;
+  correctedAmountMinor: number;
+  differenceMinor: number;
+  originalDate: string;
+  correctedDate: string;
+  affectedPeriodKey: string;
+  loanInstallment: boolean;
+  effects: Array<{
+    code: "PEER_SETTLEMENT" | "GROUP_PAID_TOTAL" | "CONTRIBUTION" | "LOAN_PRINCIPAL";
+    deltaMinor: number; participantId?: string; fromParticipantId?: string; toParticipantId?: string;
+  }>;
+}
+
+export interface TransactionCorrectionInput {
+  type: CorrectableTransaction["type"];
+  transactionId: string;
+  correctedMinor: number;
+  correctedDate?: string;
+  principalMinor?: number;
+}
+
 export class RealBackendClient {
   private async loadPages(path: string, signal?: AbortSignal, onCapability?: (canWrite: boolean) => void): Promise<unknown[]> {
     const result: unknown[] = [];
@@ -517,6 +549,55 @@ export class RealBackendClient {
       })),
       corrections: detail.sourceCorrections.map((x) => ({ id: x.id, description: x.description, deltaMinor: Number(x.deltaMinor) })),
     };
+  }
+
+  async listCorrectableTransactions(periodKey: string): Promise<CorrectableTransaction[]> {
+    const result = await this.http.request<{
+      items: Array<Omit<CorrectableTransaction, "originalAmountMinor" | "currentAmountMinor"> &
+        { originalAmountMinor: string; currentAmountMinor: string }>;
+    }>("GET", `/periods/${encodeURIComponent(periodKey)}/transactions`);
+    return result.items.map((item) => ({
+      ...item,
+      originalAmountMinor: Number(item.originalAmountMinor),
+      currentAmountMinor: Number(item.currentAmountMinor),
+    }));
+  }
+
+  private correctionBody(input: TransactionCorrectionInput) {
+    return {
+      type: input.type,
+      transactionId: input.transactionId,
+      correctedAmountMinor: numToMinor(input.correctedMinor),
+      ...(input.correctedDate ? { correctedDate: input.correctedDate } : {}),
+      ...(input.principalMinor !== undefined ? { loanPrincipalMinor: numToMinor(input.principalMinor) } : {}),
+    };
+  }
+
+  async previewTransactionCorrection(input: TransactionCorrectionInput): Promise<CorrectionPreview> {
+    const raw = await this.http.request<CorrectionPreview>("POST", "/transaction-corrections/preview", {
+      body: this.correctionBody(input),
+    });
+    return {
+      ...raw,
+      currentAmountMinor: Number(raw.currentAmountMinor),
+      correctedAmountMinor: Number(raw.correctedAmountMinor),
+      differenceMinor: Number(raw.differenceMinor),
+      effects: raw.effects.map((effect) => ({ ...effect, deltaMinor: Number(effect.deltaMinor) })),
+    };
+  }
+
+  async applyTransactionCorrection(input: TransactionCorrectionInput & {
+    expectedCurrentMinor: number; reason: string; idempotencyKey: string;
+  }): Promise<{ appliedToPeriod: string | null }> {
+    const result = await this.http.request<{ appliedToPeriodKey?: string }>("POST", "/transaction-corrections", {
+      body: {
+        ...this.correctionBody(input),
+        expectedCurrentAmountMinor: numToMinor(input.expectedCurrentMinor),
+        reason: input.reason,
+        idempotencyKey: input.idempotencyKey,
+      },
+    });
+    return { appliedToPeriod: result.appliedToPeriodKey ?? null };
   }
 
   /** PD-06: the closed month stays unchanged; the difference lands in the open month. */
@@ -874,7 +955,7 @@ export class RealBackendClient {
         : openPeriod;
 
     // Fetch period-scoped expenses, contributions, and settlements
-    const [expensesRaw, contributionsRaw, settlementsRaw] = await Promise.all([
+    const [expensesRaw, contributionsRaw, settlementsRaw, transactionsRaw] = await Promise.all([
       optionalGet(
         () =>
           this.loadPages(`/expenses?periodKey=${encodeURIComponent(activePeriodKey)}&pageSize=200`, signal),
@@ -896,7 +977,19 @@ export class RealBackendClient {
           ),
         [],
       ),
+      optionalGet(
+        () => read<{ items: Array<{ id: string; originalAmountMinor: string; currentAmountMinor: string }> }>(
+          "GET", `/periods/${encodeURIComponent(activePeriodKey)}/transactions`),
+        { items: [] },
+      ),
     ]);
+    const currentAmounts = new Map(
+      safeArray<Record<string, unknown>>(transactionsRaw).map((item) => [String(item.id), Number(item.currentAmountMinor)]),
+    );
+    const corrected = (id: string, recorded: number) => {
+      const current = currentAmounts.get(id);
+      return current === undefined || current === recorded ? {} : { correctedAmount: current };
+    };
 
     const versions: Record<string, number> = {};
     const recordVersion = (prefix: string, id: string, v: unknown) => {
@@ -1193,6 +1286,7 @@ export class RealBackendClient {
           date: String(p.paymentDate ?? ""),
           payer: String(p.payerParticipantId ?? ""),
           reversed: p.isReversed === true,
+          ...corrected(String(p.id), minorToNum(p.amountMinor as string)),
         })),
         lines: safeArray<Record<string, unknown>>(e.lines).map((l) => ({
           name: String(l.name ?? ""),
@@ -1252,6 +1346,7 @@ export class RealBackendClient {
     const settlements: Settlement[] = safeArray<Record<string, unknown>>(settlementsRaw).map(
       (s) => ({
         id: String(s.id),
+        ...corrected(String(s.id), minorToNum(s.amountMinor as string)),
         from: String(s.fromParticipantId ?? ""),
         to: String(s.toParticipantId ?? ""),
         group: String(s.groupId ?? ""),

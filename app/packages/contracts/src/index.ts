@@ -72,6 +72,8 @@ export interface Payment {
   date: string;
   payer: Id;
   reversed?: boolean;
+  /** What the amount should have been, when a correction has been recorded. */
+  correctedAmount?: Money;
   creditAsContribution?: boolean;
   loanPrincipal?: Money;
 }
@@ -132,6 +134,7 @@ export interface Settlement {
   date: string;
   description: string;
   approved: boolean;
+  correctedAmount?: Money;
 }
 export interface Loan {
   id: Id;

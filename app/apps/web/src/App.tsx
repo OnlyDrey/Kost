@@ -140,6 +140,7 @@ import {
 import { incompatibleWith, WEB_VERSION } from "./api/compatibility";
 import { ReauthDialog } from "./components/ReauthDialog";
 import { ClosedStatement } from "./components/ClosedStatement";
+import { TransactionCorrectionDialog } from "./components/TransactionCorrectionDialog";
 const {
   LayoutDashboard,
   CalendarDays,
@@ -823,6 +824,7 @@ function AppWorkspace({
   // Shown inside the open form until the next attempt; the toast alone disappears.
   const [saveError, setSaveError] = useState("");
   const clearSaveError = useCallback(() => setSaveError(""), []);
+  const [correcting, setCorrecting] = useState<{ period: string; transactionId?: string }>();
   const [reauthNeeded, setReauthNeeded] = useState(false);
   const askForReauth = (err: unknown) => {
     if (isRealMode && err instanceof ApiError && err.code === "REAUTH_REQUIRED") setReauthNeeded(true);
@@ -1622,8 +1624,21 @@ function AppWorkspace({
                 <div className="muted">
                   {displayDate(p.date)} · {person(p.payer)}{" "}
                   {p.reversed && t("· Reversert", "· Reversed")}
+                  {p.correctedAmount !== undefined &&
+                    `· ${t("Korrigert til", "Corrected to")} ${money(p.correctedAmount)}`}
                 </div>
               </div>
+              {isRealMode && realClient && !p.reversed && (
+                <Button
+                  onClick={() => {
+                    setModal(null);
+                    setCorrecting({ period: e.period, transactionId: p.id });
+                  }}
+                >
+                  <Pencil size={16} />
+                  {t("Korriger betaling", "Correct payment")}
+                </Button>
+              )}
               {!p.reversed && open && (
                 <Button
                   tone="danger"
@@ -3328,7 +3343,14 @@ function AppWorkspace({
   );
   const recordedSettlements = () => (
     <Card>
-      {head(t("Registrerte oppgjør", "Recorded settlements"))}
+      {head(
+        t("Registrerte oppgjør", "Recorded settlements"),
+        isRealMode && realClient ? (
+          <Button onClick={() => setCorrecting({ period })}>
+            {t("Korriger transaksjon", "Correct transaction")}
+          </Button>
+        ) : undefined,
+      )}
       {!data.settlements.some(
         (s) => s.period === period && groups.includes(s.group),
       ) && empty(t("Ingen registrerte oppgjør", "No recorded settlements"))}
@@ -3341,8 +3363,20 @@ function AppWorkspace({
                 {person(s.from)} → {person(s.to)}
               </strong>
               <small className="date-value">{displayDate(s.date)}</small>
+              {s.correctedAmount !== undefined && (
+                <small>{t("Korrigert til", "Corrected to")} {money(s.correctedAmount)}</small>
+              )}
             </div>
             <strong>{money(s.amount)}</strong>
+            {isRealMode && realClient && s.approved && (isAdmin || s.to === realMeta?.me.participantId) && (
+              <Button
+                className="icon-btn"
+                aria-label={t("Korriger oppgjør", "Correct settlement")}
+                onClick={() => setCorrecting({ period: s.period, transactionId: s.id })}
+              >
+                <Pencil size={16} />
+              </Button>
+            )}
             <Chip tone={s.approved ? "success" : "warning"}>
               {s.approved ? t("Godkjent", "Approved") : t("Venter", "Pending")}
             </Chip>
@@ -6774,6 +6808,27 @@ function AppWorkspace({
             {modal.body}
           </SaveError.Provider>
         </Dialog>
+      )}
+      {correcting && realClient && (
+        <TransactionCorrectionDialog
+          client={realClient}
+          t={t}
+          locale={uiLocale}
+          currency={currencySymbol}
+          money={(minor) => money(minor)}
+          personName={personFullName}
+          periodLabel={(key) => formatPeriodLabel(key, en, "long")}
+          periods={data.periods.map((p) => ({ id: p.id, open: p.status === "open" }))}
+          initialPeriod={correcting.period}
+          transactionId={correcting.transactionId}
+          onClose={() => setCorrecting(undefined)}
+          onCorrected={(appliedTo) => {
+            setCorrecting(undefined);
+            setToast(t("Korreksjon registrert", "Correction recorded") +
+              (appliedTo ? " · " + formatPeriodLabel(appliedTo, en, "long") : ""));
+            void onReloadWorkspace?.(period).then((loaded) => setData(loaded.data)).catch(fail);
+          }}
+        />
       )}
       {reauthNeeded && realClient && (
         <ReauthDialog
