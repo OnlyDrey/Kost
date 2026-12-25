@@ -139,6 +139,7 @@ import {
 } from "./lib/image-processor";
 import { incompatibleWith, WEB_VERSION } from "./api/compatibility";
 import { ReauthDialog } from "./components/ReauthDialog";
+import { FeatureBoundary, PageContent } from "./components/FeatureBoundary";
 import { notificationTitle } from "./components/notificationText";
 import { EditConflictDialog } from "./components/EditConflictDialog";
 import { conflictRows, reapplyDraft, type ConflictChoices, type ConflictField, type ConflictRow } from "./components/editConflict";
@@ -6218,7 +6219,7 @@ function AppWorkspace({
         {categoryChart()}
       </div>
     );
-  const content =
+  const content = () =>
     route.page === "settings" &&
     (!canAccessSettings || (route.tab === "system" && !isAdmin))
       ? empty(
@@ -6758,7 +6759,11 @@ function AppWorkspace({
               }
             />
           )}
-          <div className="page-content">{content}</div>
+          <div className="page-content">
+            <FeatureBoundary key={`${route.page}/${tab}/${period}`} t={t}>
+              <PageContent render={content} />
+            </FeatureBoundary>
+          </div>
           <footer className="app-footer" data-api-mode={isRealMode ? "real" : "mock"}>
             Kost {WEB_VERSION}
             {!isRealMode && ` · ${t("Fiktive demodata", "Fictional demo data")}`}
