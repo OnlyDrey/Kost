@@ -20,13 +20,38 @@ import {
   CreateRepaymentPlanDto,
   CreateSettlementDto,
   ReversePaymentDto,
+  TransactionCorrectionDto,
+  TransactionCorrectionPreviewDto,
 } from "./payments.dto";
+import { TransactionCorrectionsService } from "./transaction-corrections.service";
 import { PaymentsService } from "./payments.service";
 
 @ApiTags("payments-contributions-settlements")
 @Controller()
 export class PaymentsController {
-  constructor(private readonly service: PaymentsService) {}
+  constructor(
+    private readonly service: PaymentsService,
+    private readonly corrections: TransactionCorrectionsService,
+  ) {}
+
+  @Get("periods/:periodKey/transactions")
+  @ApiOperation({ summary: "List a month's payments and confirmed settlements that can be corrected" })
+  listTransactions(@CurrentAuth() auth: AuthContext, @Param("periodKey") periodKey: string) {
+    return this.corrections.listTransactions(auth, periodKey);
+  }
+
+  @Post("transaction-corrections/preview")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "Show what correcting a payment or settlement would change, without changing it" })
+  previewCorrection(@CurrentAuth() auth: AuthContext, @Body() dto: TransactionCorrectionPreviewDto) {
+    return this.corrections.preview(auth, dto);
+  }
+
+  @Post("transaction-corrections")
+  @ApiOperation({ summary: "Correct a payment or settlement, preserving the original" })
+  applyCorrection(@CurrentAuth() auth: AuthContext, @Body() dto: TransactionCorrectionDto) {
+    return this.corrections.apply(auth, dto);
+  }
 
   @Post("expenses/:id/payments")
   @ApiOperation({ summary: "Register an actual payment on an expense (idempotent, posts loan principal if loan-linked)" })

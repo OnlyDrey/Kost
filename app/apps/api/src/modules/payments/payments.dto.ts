@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import {
   IsBoolean,
+  IsIn,
   IsOptional,
   IsString,
   Matches,
@@ -243,4 +244,49 @@ export class CreateRepaymentPlanDto {
   @IsOptional()
   @IsString()
   description?: string;
+}
+
+export type TransactionType = "PAYMENT" | "SETTLEMENT";
+
+export class TransactionCorrectionPreviewDto {
+  @ApiProperty({ enum: ["PAYMENT", "SETTLEMENT"] })
+  @IsIn(["PAYMENT", "SETTLEMENT"])
+  type!: TransactionType;
+
+  @ApiProperty()
+  @IsString()
+  transactionId!: string;
+
+  @ApiProperty({ description: "The amount the transaction should have had; 0 if it never happened" })
+  @IsString()
+  @Matches(/^\d+$/)
+  correctedAmountMinor!: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  correctedDate?: string;
+
+  @ApiPropertyOptional({ description: "Principal part of a corrected loan installment payment (PD-03)" })
+  @IsOptional()
+  @Matches(/^\d+$/)
+  loanPrincipalMinor?: string;
+}
+
+export class TransactionCorrectionDto extends TransactionCorrectionPreviewDto {
+  @ApiProperty({ description: "Amount shown in the reviewed preview; a later change is refused" })
+  @IsString()
+  @Matches(/^\d+$/)
+  expectedCurrentAmountMinor!: string;
+
+  @ApiProperty({ minLength: 5 })
+  @IsString()
+  @MinLength(5)
+  reason!: string;
+
+  @ApiProperty()
+  @IsString()
+  @MinLength(8)
+  idempotencyKey!: string;
 }

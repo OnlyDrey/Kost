@@ -18,6 +18,12 @@ import type {
   CreateSettlementDto,
   ReversePaymentDto,
 } from "./payments.dto";
+import {
+  isTransactionCorrection,
+  PAYMENT_CORRECTION,
+  SETTLEMENT_CORRECTION,
+  transactionCorrectionDetails,
+} from "./transaction-corrections";
 
 export interface ExpensePaymentPosting {
   expense: {
@@ -445,6 +451,14 @@ export class PaymentsService {
         HttpStatus.CONFLICT,
         "PERIOD_CLOSED",
         "Cannot directly reverse a payment in a closed period.",
+      );
+    }
+    // A reversal on top of a correction would count the difference twice.
+    if (await this.prisma.periodCorrection.findFirst({ where: { referenceType: PAYMENT_CORRECTION, referenceId: paymentId } })) {
+      throw new DomainException(
+        HttpStatus.CONFLICT,
+        "PAYMENT_HAS_CORRECTIONS",
+        "This payment has been corrected. Correct it again instead of reversing it.",
       );
     }
     if (payment.isReversed || payment.reversal) {
@@ -1181,7 +1195,25 @@ export class PaymentsService {
 
     // PD-06: Apply persisted post-close correction participant deltas once to this period's reconciliation.
     const correctionsByParticipant: Record<string, bigint> = {};
+    const settlementCorrections: Array<{ fromParticipantId: string; toParticipantId: string; amountMinor: bigint }> = [];
+    const contributionCorrections: Array<{ participantId: string; amountMinor: bigint }> = [];
     for (const corr of appliedCorrections) {
+      if (isTransactionCorrection(corr.referenceType)) {
+        const details = transactionCorrectionDetails(corr);
+        if (corr.referenceType === SETTLEMENT_CORRECTION) {
+          settlementCorrections.push({
+            fromParticipantId: details.fromParticipantId!,
+            toParticipantId: details.toParticipantId!,
+            amountMinor: corr.deltaMinor,
+          });
+        } else {
+          totalExpensesPaidMinor += corr.deltaMinor;
+          if (details.contributionParticipantId) {
+            contributionCorrections.push({ participantId: details.contributionParticipantId, amountMinor: corr.deltaMinor });
+          }
+        }
+        continue;
+      }
       if (corr.allocationSharesJson) {
         try {
           const shares = JSON.parse(corr.allocationSharesJson) as Array<{
@@ -1204,7 +1236,7 @@ export class PaymentsService {
     }
 
     const contributionsByParticipant: Record<string, bigint> = {};
-    for (const c of contributions) {
+    for (const c of [...contributions, ...contributionCorrections]) {
       participantSet.add(c.participantId);
       contributionsByParticipant[c.participantId] =
         (contributionsByParticipant[c.participantId] ?? 0n) + c.amountMinor;
@@ -1231,7 +1263,7 @@ export class PaymentsService {
         coveredForParticipantId: c.coveredForParticipantId,
         amountMinor: c.amountMinor,
       })),
-      confirmedSettlements: settlements.map((s) => ({
+      confirmedSettlements: [...settlements, ...settlementCorrections].map((s) => ({
         fromParticipantId: s.fromParticipantId,
         toParticipantId: s.toParticipantId,
         amountMinor: s.amountMinor,

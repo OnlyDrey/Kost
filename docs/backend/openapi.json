@@ -3186,6 +3186,80 @@
         ]
       }
     },
+    "/api/v1/periods/{periodKey}/transactions": {
+      "get": {
+        "operationId": "PaymentsController_listTransactions",
+        "parameters": [
+          {
+            "name": "periodKey",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List a month's payments and confirmed settlements that can be corrected",
+        "tags": [
+          "payments-contributions-settlements"
+        ]
+      }
+    },
+    "/api/v1/transaction-corrections/preview": {
+      "post": {
+        "operationId": "PaymentsController_previewCorrection",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransactionCorrectionPreviewDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Show what correcting a payment or settlement would change, without changing it",
+        "tags": [
+          "payments-contributions-settlements"
+        ]
+      }
+    },
+    "/api/v1/transaction-corrections": {
+      "post": {
+        "operationId": "PaymentsController_applyCorrection",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransactionCorrectionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Correct a payment or settlement, preserving the original",
+        "tags": [
+          "payments-contributions-settlements"
+        ]
+      }
+    },
     "/api/v1/expenses/{id}/payments": {
       "post": {
         "operationId": "PaymentsController_recordPayment",
@@ -6743,6 +6817,82 @@
         "required": [
           "amountMinor",
           "paymentDate"
+        ]
+      },
+      "TransactionCorrectionPreviewDto": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "PAYMENT",
+              "SETTLEMENT"
+            ]
+          },
+          "transactionId": {
+            "type": "string"
+          },
+          "correctedAmountMinor": {
+            "type": "string",
+            "description": "The amount the transaction should have had; 0 if it never happened"
+          },
+          "correctedDate": {
+            "type": "string"
+          },
+          "loanPrincipalMinor": {
+            "type": "string",
+            "description": "Principal part of a corrected loan installment payment (PD-03)"
+          }
+        },
+        "required": [
+          "type",
+          "transactionId",
+          "correctedAmountMinor"
+        ]
+      },
+      "TransactionCorrectionDto": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "PAYMENT",
+              "SETTLEMENT"
+            ]
+          },
+          "transactionId": {
+            "type": "string"
+          },
+          "correctedAmountMinor": {
+            "type": "string",
+            "description": "The amount the transaction should have had; 0 if it never happened"
+          },
+          "correctedDate": {
+            "type": "string"
+          },
+          "loanPrincipalMinor": {
+            "type": "string",
+            "description": "Principal part of a corrected loan installment payment (PD-03)"
+          },
+          "expectedCurrentAmountMinor": {
+            "type": "string",
+            "description": "Amount shown in the reviewed preview; a later change is refused"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 5
+          },
+          "idempotencyKey": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "transactionId",
+          "correctedAmountMinor",
+          "expectedCurrentAmountMinor",
+          "reason",
+          "idempotencyKey"
         ]
       },
       "CreateExpensePaymentDto": {

@@ -15,6 +15,7 @@ import { AllocationRulesService } from "../allocation/allocation.service";
 import { AuditService } from "../audit/audit.service";
 import { AuthorizationService } from "../authorization/authorization.service";
 import { PaymentsService } from "../payments/payments.service";
+import { isTransactionCorrection } from "../payments/transaction-corrections";
 import { SecurityEventsService } from "../security/security-events.service";
 import type {
   ClosePeriodDto,
@@ -887,6 +888,13 @@ export class PeriodsService {
           HttpStatus.CONFLICT,
           "CORRECTION_ALREADY_REVERSED",
           "This correction has already been reversed.",
+        );
+      }
+      if (isTransactionCorrection(orig.referenceType)) {
+        throw new DomainException(
+          HttpStatus.CONFLICT,
+          "CORRECT_TRANSACTION_AGAIN",
+          "A payment or settlement correction is undone by correcting the transaction again.",
         );
       }
       deltaMinor = -orig.deltaMinor;

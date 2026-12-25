@@ -122,6 +122,17 @@ The new test failed before the fix. It also reads 31 other endpoints as an admin
 
 Reports for a closed month now show the stored revision as the server lets the reader see it: per group the expenses, payments, contributions, each participant's share and closing balance, the corrections recorded afterwards, and earlier revisions of a reopened month. Nothing is recalculated in the browser.
 
+## Payment and settlement corrections (PARITY-05-10)
+
+Owner decision, 25 December 2026: corrections start from the original payment or settlement, or from a general pick list. `GET /periods/:periodKey/transactions`, `POST /transaction-corrections/preview` and `POST /transaction-corrections` compute every figure on the server.
+
+- A settlement correction changes the debt between the two people by the difference, in the open month. Only those who may confirm the settlement may correct it (FR-042).
+- A payment in the open month is replaced through the normal reversal and posting paths.
+- A payment in a closed month adds the difference to the open month's paid total and, where the payment was credited as a contribution, to the payer's contributions. Loan installments also adjust principal and status (PD-03). The original record and closed revisions are not edited.
+- Each correction is refused if the amount changed after it was reviewed, is idempotent, and is audited with the original as its subject. A corrected payment can no longer be reversed; it is corrected again.
+
+Interpretation for owner review: PD-06 does not say how a payment without a linked contribution reaches the open month. It is added to that month's paid total, which affects unmatched funding and no personal balance.
+
 ## Final verification, 2026-12-25
 
 Candidate `f812242`. New results on this source: API 157 passed including the opt-in Chromium test; web and shared 176; both typechecks, ESLint and both builds; OpenAPI regenerated with no difference (140 paths); all seven synthetic upgrade and rollback scenarios passed; production dependency audit clean, two moderate advisories in lint tooling. Lockfile SHA-256 starts `e022140bbba54f3a`, OpenAPI `9a9ccac9b556b638`. Gaps and external gates are listed in the [handover](HANDOVER.md#candidate-checkpoint-2026-12-25-latest).
