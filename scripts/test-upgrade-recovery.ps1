@@ -1,0 +1,274 @@
+<#
+.SYNOPSIS
+  Isolated synthetic verification suite for Kost v3.0.0 automated local upgrade, backup-list & rollback.
+  Never touches the owner's actual .env, database, or running Kost instance.
+#>
+$ErrorActionPreference = "Stop"
+$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$ScriptPath = Join-Path $RepoRoot "scripts\kost-local.ps1"
+$ApiDir = Join-Path $RepoRoot "app\apps\api"
+$PrismaBin = Join-Path $ApiDir "node_modules\.bin\prisma.cmd"
+
+$TestRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("kost-upgrade-synth-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
+$SynthData = Join-Path $TestRoot "data"
+$SynthUploads = Join-Path $SynthData "uploads"
+$SynthBackups = Join-Path $SynthData "backups"
+$SynthRuntime = Join-Path $TestRoot "runtime"
+$SynthDb = Join-Path $SynthData "kost-synth.db"
+$SynthApiEnv = Join-Path $TestRoot "api.env"
+$SynthWebEnv = Join-Path $TestRoot "web.env.local"
+$RollbackWt = Join-Path $TestRoot "wt-rollback"
+$CreatedRollbackBranches = @()
+
+$TestApiPort = 3191
+$TestWebPort = 5191
+
+function Assert-True([bool]$Cond, [string]$Message) {
+  if (-not $Cond) {
+    throw "ASSERTION FAILED: $Message"
+  }
+  Write-Host "  [PASS] $Message" -ForegroundColor Green
+}
+
+function Invoke-ScriptCapture([string[]]$ArgsList) {
+  $prevEap = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"
+  try {
+    $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $ScriptPath @ArgsList 2>&1
+    $code = $LASTEXITCODE
+  } finally {
+    $ErrorActionPreference = $prevEap
+  }
+  return [PSCustomObject]@{ ExitCode = $code; Output = ($out -join "`n") }
+}
+
+function Seed-PreUpgradeDb([string]$TargetDb) {
+  $preDir = Join-Path $TestRoot ("pre-prisma-" + [guid]::NewGuid().ToString("N").Substring(0, 6))
+  $preMig = Join-Path $preDir "migrations"
+  New-Item -ItemType Directory -Path $preMig -Force | Out-Null
+  Copy-Item (Join-Path $ApiDir "prisma\migrations\migration_lock.toml") (Join-Path $preMig "migration_lock.toml")
+  foreach ($m in @("20261221120000_init", "20261221150000_pd_owner_decisions", "20261221223000_setup_activation")) {
+    Copy-Item (Join-Path $ApiDir "prisma\migrations\$m") (Join-Path $preMig $m) -Recurse
+  }
+  Copy-Item (Join-Path $ApiDir "prisma\schema.prisma") (Join-Path $preDir "schema.prisma")
+  $savedDb = $env:DATABASE_URL
+  $env:DATABASE_URL = "file:" + ($TargetDb -replace '\\', '/')
+  try {
+    & $PrismaBin migrate deploy --schema (Join-Path $preDir "schema.prisma") | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Failed to deploy pre-upgrade migrations to $TargetDb" }
+  } finally {
+    $env:DATABASE_URL = $savedDb
+  }
+}
+
+try {
+  New-Item -ItemType Directory -Path $SynthUploads, $SynthBackups, $SynthRuntime -Force | Out-Null
+  Set-Content -Path (Join-Path $SynthUploads "avatar-test.txt") -Value "synthetic-upload-content" -Encoding UTF8
+
+  Seed-PreUpgradeDb $SynthDb
+
+  $dbUrlForward = "file:" + ($SynthDb -replace '\\', '/')
+  $encKey = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  @"
+NODE_ENV=development
+PORT=$TestApiPort
+HOST=127.0.0.1
+DATABASE_URL="$dbUrlForward"
+DATA_DIR="$($SynthData -replace '\\', '/')"
+BACKUP_DIR="$($SynthBackups -replace '\\', '/')"
+UPLOAD_DIR="$($SynthUploads -replace '\\', '/')"
+APP_ENCRYPTION_KEY="$encKey"
+KOST_SETUP_MODE="interactive"
+CORS_ORIGINS="http://localhost:$TestWebPort"
+COOKIE_SECURE=false
+COOKIE_SAME_SITE="lax"
+TRUST_PROXY=true
+LOG_LEVEL="info"
+SCHEDULER_ENABLED=false
+"@ | Set-Content -Path $SynthApiEnv -Encoding UTF8
+  @"
+VITE_KOST_API_MODE=real
+VITE_KOST_API_BASE_URL=/api/v1
+"@ | Set-Content -Path $SynthWebEnv -Encoding UTF8
+
+  $commonArgs = @{
+    ApiPort           = $TestApiPort
+    WebPort           = $TestWebPort
+    DatabaseUrl       = $dbUrlForward
+    RuntimeDirPath    = $SynthRuntime
+    BackupDirOverride = $SynthBackups
+    ApiEnvOverride    = $SynthApiEnv
+    WebEnvOverride    = $SynthWebEnv
+  }
+
+  # 1. Dry-run upgrade (zero changes)
+  Write-Host "`n[1/7] Testing upgrade -DryRun..." -ForegroundColor Cyan
+  $preHash = (Get-FileHash -Path $SynthDb -Algorithm SHA256).Hash
+  & $ScriptPath upgrade -DryRun @commonArgs
+  Assert-True ($LASTEXITCODE -eq 0) "upgrade -DryRun exited 0"
+  Assert-True (((Get-FileHash -Path $SynthDb -Algorithm SHA256).Hash) -eq $preHash) "upgrade -DryRun did not modify DB"
+  Assert-True ((Get-ChildItem $SynthBackups -Directory -ErrorAction SilentlyContinue | Measure-Object).Count -eq 0) "upgrade -DryRun created zero backups"
+
+  # 2. Full successful upgrade (ce95478 schema -> c4df78f schema + live start + health/ready/proxy)
+  Write-Host "`n[2/7] Testing full upgrade + live startup + backup-list + NTFS ACLs..." -ForegroundColor Cyan
+  & $ScriptPath upgrade -SkipGenerate @commonArgs
+  Assert-True ($LASTEXITCODE -eq 0) "Full upgrade succeeded and started Kost on isolated ports $TestApiPort/$TestWebPort"
+
+  $h = Invoke-RestMethod "http://127.0.0.1:$TestApiPort/api/v1/health"
+  $r = Invoke-RestMethod "http://127.0.0.1:$TestApiPort/api/v1/ready"
+  $p = Invoke-RestMethod "http://127.0.0.1:$TestWebPort/api/v1/ready"
+  Assert-True ($h.status -eq "ok" -and $r.status -eq "ready" -and $r.database -eq "ok" -and $p.status -eq "ready") "Backend health, readiness and Vite API proxy all verified OK"
+
+  # Check backup-list & NTFS ACLs
+  $listOut = (& $ScriptPath backup-list @commonArgs 6>&1) -join "`n"
+  Assert-True ($LASTEXITCODE -eq 0 -and $listOut -match "VERIFIED") "backup-list reports VERIFIED backup"
+  $bundleDir = (Get-ChildItem $SynthBackups -Directory -Filter "upgrade-*" | Sort-Object Name -Descending | Select-Object -First 1).FullName
+  $backupId = Split-Path -Leaf $bundleDir
+  $acl = Get-Acl $bundleDir
+  Assert-True ($acl.AreAccessRulesProtected) "Backup directory disables broad inherited NTFS permissions"
+
+  # Stop synthetic instance cleanly
+  & $ScriptPath stop @commonArgs
+  Assert-True ($LASTEXITCODE -eq 0) "Synthetic upgraded instance stopped cleanly"
+
+  # 3. Failed backup scenario (corrupt source DB -> aborts cleanly before migrate/start)
+  Write-Host "`n[3/7] Testing failed backup scenario..." -ForegroundColor Cyan
+  $badDb = Join-Path $TestRoot "corrupt-source.db"
+  Set-Content -Path $badDb -Value "corrupt-not-sqlite" -Encoding ASCII
+  $r3 = Invoke-ScriptCapture @(
+    "upgrade", "-SkipGenerate", "-NoStart",
+    "-ApiPort", "$TestApiPort", "-WebPort", "$TestWebPort",
+    "-DatabaseUrl", ("file:" + ($badDb -replace '\\', '/')),
+    "-RuntimeDirPath", $SynthRuntime, "-BackupDirOverride", $SynthBackups,
+    "-ApiEnvOverride", $SynthApiEnv, "-WebEnvOverride", $SynthWebEnv
+  )
+  Assert-True ($r3.ExitCode -ne 0) "Upgrade aborted cleanly on corrupt source DB"
+
+  # 4. Failed migration scenario (pre-existing conflicting column -> backup preserved, migration fails, app NOT started!)
+  Write-Host "`n[4/7] Testing failed migration scenario (never starts app)..." -ForegroundColor Cyan
+  $failMigDb = Join-Path $TestRoot "fail-mig.db"
+  Seed-PreUpgradeDb $failMigDb
+  # Inject duplicate column first_name so 20261223070000 ALTER TABLE fails cleanly
+  $savedDb = $env:DATABASE_URL
+  $env:DATABASE_URL = "file:" + ($failMigDb -replace '\\', '/')
+  try {
+    'ALTER TABLE "participants" ADD COLUMN "first_name" TEXT NOT NULL DEFAULT '''';' | & $PrismaBin db execute --stdin --schema (Join-Path $ApiDir "prisma\schema.prisma") | Out-Null
+  } finally {
+    $env:DATABASE_URL = $savedDb
+  }
+  $r4 = Invoke-ScriptCapture @(
+    "upgrade", "-SkipGenerate",
+    "-ApiPort", "$TestApiPort", "-WebPort", "$TestWebPort",
+    "-DatabaseUrl", ("file:" + ($failMigDb -replace '\\', '/')),
+    "-RuntimeDirPath", $SynthRuntime, "-BackupDirOverride", $SynthBackups,
+    "-ApiEnvOverride", $SynthApiEnv, "-WebEnvOverride", $SynthWebEnv
+  )
+  Assert-True ($r4.ExitCode -ne 0 -and $r4.Output -match "Application was NOT started") "Upgrade aborted on failed migration with clear recovery instructions"
+  $portStillClosed = ($null -eq (Get-NetTCPConnection -LocalPort $TestApiPort -State Listen -ErrorAction SilentlyContinue))
+  Assert-True $portStillClosed "Application was NEVER started after failed migration"
+
+  # 5. Failed startup scenario (port conflict on TestApiPort -> upgrade aborts & preserves backup)
+  Write-Host "`n[5/7] Testing failed startup (port conflict)..." -ForegroundColor Cyan
+  $blocker = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $TestApiPort)
+  $blocker.Start()
+  try {
+    $r5 = Invoke-ScriptCapture @(
+      "upgrade", "-SkipGenerate",
+      "-ApiPort", "$TestApiPort", "-WebPort", "$TestWebPort",
+      "-DatabaseUrl", $dbUrlForward,
+      "-RuntimeDirPath", $SynthRuntime, "-BackupDirOverride", $SynthBackups,
+      "-ApiEnvOverride", $SynthApiEnv, "-WebEnvOverride", $SynthWebEnv
+    )
+    Assert-True ($r5.ExitCode -ne 0) "Upgrade aborted cleanly when startup port is occupied"
+  } finally {
+    $blocker.Stop()
+  }
+
+  # 6. Invalid backup checksum scenario (tampered backup strictly rejected before modifying active DB)
+  Write-Host "`n[6/7] Testing invalid backup checksum rejection..." -ForegroundColor Cyan
+  $tamperDir = Join-Path $SynthBackups "upgrade-tampered-test"
+  Copy-Item -Path $bundleDir -Destination $tamperDir -Recurse -Force
+  $tamperManifestPath = Join-Path $tamperDir "manifest.json"
+  $tm = Get-Content $tamperManifestPath -Raw | ConvertFrom-Json
+  $tm.backupId = "upgrade-tampered-test"
+  $tm | ConvertTo-Json -Depth 6 | Set-Content -Path $tamperManifestPath -Encoding UTF8
+  Add-Content -Path (Join-Path $tamperDir "kost-vacuum.sqlite") -Value "TAMPER"
+  $dbHashBeforeTamperRollback = (Get-FileHash -Path $SynthDb -Algorithm SHA256).Hash
+  $r6 = Invoke-ScriptCapture @(
+    "rollback", "-BackupId", "upgrade-tampered-test", "-ConfirmRollback",
+    "-RollbackWorktree", $RollbackWt, "-NoStart",
+    "-ApiPort", "$TestApiPort", "-WebPort", "$TestWebPort",
+    "-DatabaseUrl", $dbUrlForward,
+    "-RuntimeDirPath", $SynthRuntime, "-BackupDirOverride", $SynthBackups,
+    "-ApiEnvOverride", $SynthApiEnv, "-WebEnvOverride", $SynthWebEnv
+  )
+  Assert-True ($r6.ExitCode -ne 0 -and $r6.Output -match "checksum mismatch") "Rollback rejected tampered backup checksum"
+  Assert-True (((Get-FileHash -Path $SynthDb -Algorithm SHA256).Hash) -eq $dbHashBeforeTamperRollback) "Active DB remained untouched after checksum rejection"
+
+  # 7. Existing invalid rollback worktree rejection + valid worktree rollback + worktree reuse!
+  Write-Host "`n[7/7] Testing rollback worktree validation, full recovery & worktree reuse..." -ForegroundColor Cyan
+  $badWt = Join-Path $TestRoot "not-a-worktree"
+  New-Item -ItemType Directory -Path $badWt -Force | Out-Null
+  $r7bad = Invoke-ScriptCapture @(
+    "rollback", "-BackupId", $backupId, "-ConfirmRollback",
+    "-RollbackWorktree", $badWt, "-NoStart",
+    "-ApiPort", "$TestApiPort", "-WebPort", "$TestWebPort",
+    "-DatabaseUrl", $dbUrlForward,
+    "-RuntimeDirPath", $SynthRuntime, "-BackupDirOverride", $SynthBackups,
+    "-ApiEnvOverride", $SynthApiEnv, "-WebEnvOverride", $SynthWebEnv
+  )
+  Assert-True ($r7bad.ExitCode -ne 0 -and $r7bad.Output -match "NOT a registered Git worktree") "Rollback refused invalid non-worktree existing directory"
+
+  # Now perform real rollback using verified backup (creates validated worktree at 600d23f, preserves failed DB, restores 3-migration DB, generates client & boots!)
+  # Do not capture a live startup through a child PowerShell pipe: the two
+  # long-lived servers inherit its handles and prevent end-of-stream on Windows.
+  & $ScriptPath rollback -BackupId $backupId -ConfirmRollback -RollbackWorktree $RollbackWt @commonArgs
+  Assert-True ($LASTEXITCODE -eq 0) "Rollback succeeded non-destructively using validated Git worktree and started 600d23f"
+  $rbHealth = Invoke-RestMethod "http://127.0.0.1:$TestApiPort/api/v1/health"
+  $rbReady = Invoke-RestMethod "http://127.0.0.1:$TestApiPort/api/v1/ready"
+  $rbProxy = Invoke-RestMethod "http://127.0.0.1:$TestWebPort/api/v1/ready"
+  Assert-True ($rbHealth.status -eq "ok" -and $rbReady.status -eq "ready" -and $rbReady.database -eq "ok" -and $rbProxy.status -eq "ready") "Rolled-back 600d23f instance passes health, readiness and API proxy checks"
+  $failedCopies = @(Get-ChildItem $SynthBackups -Directory -Filter "failed-upgrade-*")
+  Assert-True ($failedCopies.Count -ge 1) "Failed upgraded database was preserved in failed-upgrade-* before restore"
+  $wtHead = (& git -C $RollbackWt rev-parse --short HEAD).Trim()
+  Assert-True ($wtHead -eq "600d23f") "Rollback worktree checked out exact compatible commit 600d23f (HEAD on v3.0.0 untouched)"
+  $wtBranch = (& git -C $RollbackWt rev-parse --abbrev-ref HEAD).Trim()
+  if ($wtBranch -and $wtBranch.StartsWith("rollback/")) { $CreatedRollbackBranches += $wtBranch }
+
+  # Stop rolled-back instance cleanly, then verify second rollback reuses the validated existing worktree!
+  & $ScriptPath stop -RuntimeDirPath $SynthRuntime
+  Assert-True ($LASTEXITCODE -eq 0) "Rolled-back instance stopped cleanly"
+  $r7reuse = Invoke-ScriptCapture @(
+    "rollback", "-BackupId", $backupId, "-ConfirmRollback",
+    "-RollbackWorktree", $RollbackWt, "-SkipGenerate", "-NoStart",
+    "-ApiPort", "$TestApiPort", "-WebPort", "$TestWebPort",
+    "-DatabaseUrl", $dbUrlForward,
+    "-RuntimeDirPath", $SynthRuntime, "-BackupDirOverride", $SynthBackups,
+    "-ApiEnvOverride", $SynthApiEnv, "-WebEnvOverride", $SynthWebEnv
+  )
+  Assert-True ($r7reuse.ExitCode -eq 0 -and $r7reuse.Output -match "Reusing validated rollback worktree") "Rollback safely reused existing validated clean rollback worktree"
+
+  Write-Host "`nALL 7 SYNTHETIC UPGRADE & ROLLBACK SCENARIOS PASSED!" -ForegroundColor Green
+} finally {
+  $ErrorActionPreference = "Continue"
+  # Clean up synthetic instance, worktree, branch & temp directory (never touches main v3.0.0 or owner's DB)
+  & $ScriptPath stop -RuntimeDirPath $SynthRuntime 2>&1 | Out-Null
+  if (Test-Path $TestRoot) {
+    $resolved = (Resolve-Path -LiteralPath $TestRoot).Path
+    if ((Split-Path -Parent $resolved) -ne [IO.Path]::GetTempPath().TrimEnd('\') -or (Split-Path -Leaf $resolved) -notmatch '^kost-upgrade-synth-[0-9a-f]{8}$') {throw "Unexpected test directory"}
+    if (Test-Path -LiteralPath $RollbackWt) {
+      $owned = (Resolve-Path -LiteralPath $RollbackWt).Path
+      if ($owned -ne (Join-Path $resolved 'wt-rollback')) {throw "Unexpected rollback path"}
+      & git -c core.longpaths=true worktree remove --force $owned
+    }
+    Remove-Item -LiteralPath $resolved -Recurse -Force
+  }
+  Push-Location $RepoRoot
+  try {
+    foreach ($br in ($CreatedRollbackBranches | Select-Object -Unique)) {
+      & git branch -D $br 2>&1 | Out-Null
+    }
+  } finally {
+    Pop-Location
+  }
+}

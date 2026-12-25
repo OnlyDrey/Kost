@@ -17,13 +17,18 @@
     - start-api      : Run backend in foreground watch mode (tsc + node --watch)
     - start-web-real : Run real-mode frontend in foreground
     - backup         : Create WAL-safe SQLite backup via CLI
+    - backup-list    : List available upgrade recovery backups and verify integrity/checksums
+    - upgrade        : Safe local upgrade (stop -> VACUUM INTO backup -> verify -> migrate -> start -> verify; supports -DryRun)
+    - rollback       : Safe confirmed rollback from a verified backup (preserves failed DB, validates worktree if older schema)
     - test-all       : Run lint, typecheck, production builds, and full web/package/API test suites
 
 .EXAMPLE
   .\scripts\kost-local.ps1 start
   .\scripts\kost-local.ps1 status
-  .\scripts\kost-local.ps1 logs -Service backend -Tail 60
-  .\scripts\kost-local.ps1 restart
+  .\scripts\kost-local.ps1 upgrade -DryRun
+  .\scripts\kost-local.ps1 upgrade
+  .\scripts\kost-local.ps1 backup-list
+  .\scripts\kost-local.ps1 rollback
   .\scripts\kost-local.ps1 stop
 #>
 param(
@@ -42,6 +47,9 @@ param(
     "start-api",
     "start-web-real",
     "backup",
+    "backup-list",
+    "upgrade",
+    "rollback",
     "test-all"
   )]
   [string]$Action = "status",
@@ -59,7 +67,15 @@ param(
   [switch]$DryRun,
   [string]$SourceRoot = "",
   [string]$TargetAppRoot = "",
-  [string]$RuntimeDirPath = ""
+  [string]$RuntimeDirPath = "",
+  [string]$BackupId = "",
+  [switch]$ConfirmRollback,
+  [string]$RollbackWorktree = "",
+  [string]$BackupDirOverride = "",
+  [string]$ApiEnvOverride = "",
+  [string]$WebEnvOverride = "",
+  [switch]$SkipGenerate,
+  [switch]$NoStart
 )
 
 $ErrorActionPreference = "Stop"
@@ -68,8 +84,8 @@ $AppRoot = Join-Path $RepoRoot "app"
 $ApiDir = Join-Path $AppRoot "apps\api"
 $WebDir = Join-Path $AppRoot "apps\web"
 $DataDir = Join-Path $ApiDir "data"
-$ApiEnvPath = Join-Path $ApiDir ".env"
-$WebEnvPath = Join-Path $WebDir ".env.local"
+$ApiEnvPath = if ($ApiEnvOverride) { $ApiEnvOverride } else { Join-Path $ApiDir ".env" }
+$WebEnvPath = if ($WebEnvOverride) { $WebEnvOverride } else { Join-Path $WebDir ".env.local" }
 $LegacyApiEnvPath = Join-Path $RepoRoot "apps\api\.env"
 $LegacyWebEnvPath = Join-Path $RepoRoot "apps\web\.env.local"
 $LegacyDataDir = Join-Path $RepoRoot "apps\api\data"
@@ -83,11 +99,14 @@ $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
 function Invoke-PnpmInApp {
   param([string[]]$Arguments)
+  $prevEap = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"
   Push-Location $AppRoot
   try {
     & pnpm @Arguments
   } finally {
     Pop-Location
+    $ErrorActionPreference = $prevEap
   }
 }
 
@@ -936,6 +955,907 @@ function Invoke-MigrateLocal {
   }
 }
 
+# ============================================================================
+# AUTOMATED LOCAL UPGRADE, BACKUP VERIFICATION & NON-DESTRUCTIVE ROLLBACK
+# ============================================================================
+
+function Protect-PrivateDirectory([string]$DirPath) {
+  if (-not (Test-Path $DirPath)) {
+    New-Item -ItemType Directory -Path $DirPath -Force | Out-Null
+  }
+  try {
+    # Build a fresh DACL-only DirectorySecurity so non-admin users never hit Set-Acl owner-write errors.
+    $ds = New-Object System.Security.AccessControl.DirectorySecurity
+    $ds.SetAccessRuleProtection($true, $false)
+    $currentUserSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+    $systemSid = New-Object System.Security.Principal.SecurityIdentifier("S-1-5-18")
+    $inheritFlags = [System.Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [System.Security.AccessControl.InheritanceFlags]::ObjectInherit
+    $propFlags = [System.Security.AccessControl.PropagationFlags]::None
+    $allowType = [System.Security.AccessControl.AccessControlType]::Allow
+
+    $userRule = New-Object System.Security.AccessControl.FileSystemAccessRule(
+      $currentUserSid, [System.Security.AccessControl.FileSystemRights]::FullControl, $inheritFlags, $propFlags, $allowType
+    )
+    $sysRule = New-Object System.Security.AccessControl.FileSystemAccessRule(
+      $systemSid, [System.Security.AccessControl.FileSystemRights]::FullControl, $inheritFlags, $propFlags, $allowType
+    )
+    $ds.AddAccessRule($userRule)
+    $ds.AddAccessRule($sysRule)
+    [System.IO.Directory]::SetAccessControl($DirPath, $ds)
+    return $true
+  } catch {
+    Write-Host "Warning: Could not apply restricted NTFS ACL to '$DirPath': $($_.Exception.Message)" -ForegroundColor Yellow
+    return $false
+  }
+}
+
+function Assert-PathGitIgnored([string]$TargetPath) {
+  if (-not (Get-Command git -ErrorAction SilentlyContinue)) { return }
+  $fullTarget = [System.IO.Path]::GetFullPath($TargetPath)
+  $fullRepo = [System.IO.Path]::GetFullPath($RepoRoot).TrimEnd('\') + '\'
+  if (-not $fullTarget.StartsWith($fullRepo, [System.StringComparison]::OrdinalIgnoreCase)) {
+    return
+  }
+  $relPath = $fullTarget.Substring($fullRepo.Length) -replace '\\', '/'
+  Push-Location $RepoRoot
+  try {
+    & git check-ignore -q -- $relPath 2>$null
+    $isIgnored = ($LASTEXITCODE -eq 0)
+  } finally {
+    Pop-Location
+  }
+  if (-not $isIgnored) {
+    throw "Security refusal: Backup path '$TargetPath' is inside the Git repository and is NOT excluded by .gitignore."
+  }
+}
+
+function Resolve-ConfigPath([string]$RawPath, [string]$BaseDir) {
+  if ([System.IO.Path]::IsPathRooted($RawPath)) {
+    return [System.IO.Path]::GetFullPath($RawPath)
+  }
+  return [System.IO.Path]::GetFullPath((Join-Path $BaseDir $RawPath))
+}
+
+function Resolve-InstallationConfig {
+  if ((Test-LegacyLocalInstallPending) -and -not $DatabaseUrl -and -not $ApiEnvOverride) {
+    throw "Legacy local configuration detected at '$LegacyApiEnvPath'. Run '.\scripts\kost-local.ps1 migrate-local' first."
+  }
+  if (-not (Test-Path $ApiEnvPath)) {
+    throw "Active backend environment file not found at '$ApiEnvPath'. Run '.\scripts\kost-local.ps1 init-env' first."
+  }
+  $envMap = Read-DotEnvMap $ApiEnvPath
+  $effectiveDbUrl = if ($DatabaseUrl) {
+    $DatabaseUrl
+  } elseif ($envMap.ContainsKey("DATABASE_URL") -and $envMap["DATABASE_URL"]) {
+    $envMap["DATABASE_URL"]
+  } else {
+    throw "DATABASE_URL is not configured in '$ApiEnvPath'."
+  }
+  if (-not $effectiveDbUrl.StartsWith("file:")) {
+    throw "Local upgrade/rollback currently supports SQLite 'file:' DATABASE_URL values."
+  }
+  $resolvedDbPath = Resolve-SqliteDbPath $effectiveDbUrl
+  $effectiveApiPort = $ApiPort
+  if ($envMap.ContainsKey("PORT") -and $envMap["PORT"] -match '^\d+$' -and -not $PSBoundParameters.ContainsKey("ApiPort")) {
+    $effectiveApiPort = [int]$envMap["PORT"]
+  }
+  $resolvedDataDir = if ($envMap.ContainsKey("DATA_DIR") -and $envMap["DATA_DIR"]) {
+    Resolve-ConfigPath $envMap["DATA_DIR"] $ApiDir
+  } else {
+    Join-Path $ApiDir "data"
+  }
+  $resolvedUploadDir = if ($envMap.ContainsKey("UPLOAD_DIR") -and $envMap["UPLOAD_DIR"]) {
+    Resolve-ConfigPath $envMap["UPLOAD_DIR"] $ApiDir
+  } else {
+    Join-Path $resolvedDataDir "uploads"
+  }
+  $resolvedBackupDir = if ($BackupDirOverride) {
+    [System.IO.Path]::GetFullPath($BackupDirOverride)
+  } elseif ($envMap.ContainsKey("BACKUP_DIR") -and $envMap["BACKUP_DIR"]) {
+    Resolve-ConfigPath $envMap["BACKUP_DIR"] $ApiDir
+  } else {
+    Join-Path $resolvedDataDir "backups"
+  }
+
+  return [PSCustomObject]@{
+    ApiEnvPath   = $ApiEnvPath
+    WebEnvPath   = $WebEnvPath
+    DbUrl        = $effectiveDbUrl
+    DbPath       = $resolvedDbPath
+    ApiPort      = $effectiveApiPort
+    WebPort      = $WebPort
+    DataDir      = $resolvedDataDir
+    UploadDir    = $resolvedUploadDir
+    BackupDir    = $resolvedBackupDir
+  }
+}
+
+function Parse-JsonLineFromOutput([object[]]$Lines) {
+  foreach ($line in ($Lines | Where-Object { $_ -ne $null })) {
+    $trimmed = ([string]$line).Trim()
+    if ($trimmed.StartsWith("{") -and $trimmed.EndsWith("}")) {
+      try {
+        return ($trimmed | ConvertFrom-Json)
+      } catch {
+        continue
+      }
+    }
+  }
+  return $null
+}
+
+function Invoke-ApiDbVerify([string]$SqlitePath) {
+  $tsxBin = Join-Path $ApiDir "node_modules\.bin\tsx.cmd"
+  $verifyTs = Join-Path $ApiDir "src\cli\verify-db.ts"
+  if (-not (Test-Path $verifyTs)) {
+    throw "Reusable verifier missing: $verifyTs"
+  }
+  Push-Location $ApiDir
+  try {
+    if (Test-Path $tsxBin) {
+      $out = & $tsxBin $verifyTs "--file" $SqlitePath "--json" 2>&1
+    } else {
+      $out = Invoke-PnpmInApp @("--filter", "@kost/api", "cli:verify-db", "--file", $SqlitePath, "--json") 2>&1
+    }
+    $rc = $LASTEXITCODE
+  } finally {
+    Pop-Location
+  }
+  $parsed = Parse-JsonLineFromOutput $out
+  if ($null -eq $parsed) {
+    return [PSCustomObject]@{
+      ok                = $false
+      filePath          = $SqlitePath
+      sizeBytes         = 0
+      sha256            = ""
+      integrityCheck    = "parse_error"
+      appliedMigrations = @()
+      latestMigration   = $null
+      failedMigrations  = @()
+      error             = "Failed to parse DB verifier output (exit $rc)."
+    }
+  }
+  return $parsed
+}
+
+function Invoke-ApiDbBackup([string]$SourceDbPath, [string]$OutFilePath) {
+  $tsxBin = Join-Path $ApiDir "node_modules\.bin\tsx.cmd"
+  $backupTs = Join-Path $ApiDir "src\cli\backup.ts"
+  if (-not (Test-Path $backupTs)) {
+    throw "Reusable backup CLI missing: $backupTs"
+  }
+  $savedDb = $env:DATABASE_URL
+  $env:DATABASE_URL = "file:" + ($SourceDbPath -replace '\\', '/')
+  Push-Location $ApiDir
+  try {
+    if (Test-Path $tsxBin) {
+      $out = & $tsxBin $backupTs "--out" $OutFilePath "--verify" "--json" 2>&1
+    } else {
+      $out = Invoke-PnpmInApp @("--filter", "@kost/api", "cli:backup", "--out", $OutFilePath, "--verify", "--json") 2>&1
+    }
+    $rc = $LASTEXITCODE
+  } finally {
+    Pop-Location
+    $env:DATABASE_URL = $savedDb
+  }
+  $parsed = Parse-JsonLineFromOutput $out
+  return [PSCustomObject]@{
+    ExitCode = $rc
+    Result   = $parsed
+    Raw      = ($out -join "`n")
+  }
+}
+
+function Get-LocalMigrations([string]$TargetApiDir) {
+  $migDir = Join-Path $TargetApiDir "prisma\migrations"
+  if (-not (Test-Path $migDir)) { return @() }
+  return @(
+    Get-ChildItem -Path $migDir -Directory |
+      Sort-Object Name |
+      Select-Object -ExpandProperty Name
+  )
+}
+
+function Resolve-SchemaCompatibleCommit([string]$LatestMigration) {
+  Push-Location $RepoRoot
+  try {
+    $headSha = (& git rev-parse HEAD 2>$null).Trim()
+    if (-not $LatestMigration) { return $headSha }
+    $localMigs = Get-LocalMigrations $ApiDir
+    $newestLocal = if ($localMigs.Count -gt 0) { $localMigs[$localMigs.Count - 1] } else { $null }
+    if ($LatestMigration -eq $newestLocal) {
+      return $headSha
+    }
+    # Walk recent commits to find the latest commit whose migrations directory matches $LatestMigration
+    $commits = @(& git log --format=%H -n 80 2>$null)
+    foreach ($sha in $commits) {
+      $trimmed = $sha.Trim()
+      if (-not $trimmed) { continue }
+      $treeMigs = @(& git ls-tree --name-only $trimmed "app/apps/api/prisma/migrations/" 2>$null | ForEach-Object {
+        $n = ($_ -split '/')[-1]
+        if ($n -and $n -ne "migration_lock.toml") { $n }
+      } | Sort-Object)
+      if ($treeMigs.Count -eq 0) {
+        $treeMigs = @(& git ls-tree --name-only $trimmed "apps/api/prisma/migrations/" 2>$null | ForEach-Object {
+          $n = ($_ -split '/')[-1]
+          if ($n -and $n -ne "migration_lock.toml") { $n }
+        } | Sort-Object)
+      }
+      if ($treeMigs.Count -gt 0 -and $treeMigs[$treeMigs.Count - 1] -eq $LatestMigration) {
+        return $trimmed
+      }
+    }
+    return $headSha
+  } finally {
+    Pop-Location
+  }
+}
+
+function Get-DirectoryFileManifest([string]$BaseDir) {
+  $entries = @()
+  if (-not (Test-Path $BaseDir)) { return $entries }
+  $fullBase = [System.IO.Path]::GetFullPath($BaseDir).TrimEnd('\') + '\'
+  foreach ($f in (Get-ChildItem -Path $BaseDir -File -Recurse | Sort-Object FullName)) {
+    $rel = $f.FullName.Substring($fullBase.Length) -replace '\\', '/'
+    $hash = (Get-FileHash -Path $f.FullName -Algorithm SHA256).Hash
+    $entries += [PSCustomObject]@{
+      relativePath = $rel
+      sizeBytes    = $f.Length
+      sha256       = $hash
+    }
+  }
+  return $entries
+}
+
+function Test-FileManifest([string]$BaseDir, [object[]]$Entries) {
+  foreach ($entry in @($Entries)) {
+    $relNative = ([string]$entry.relativePath) -replace '/', '\'
+    $full = Join-Path $BaseDir $relNative
+    if (-not (Test-Path $full)) {
+      return [PSCustomObject]@{ Ok = $false; Error = "Missing backed-up file: $($entry.relativePath)" }
+    }
+    $actualHash = (Get-FileHash -Path $full -Algorithm SHA256).Hash
+    if ($actualHash -ne [string]$entry.sha256) {
+      return [PSCustomObject]@{ Ok = $false; Error = "Checksum mismatch on '$($entry.relativePath)'." }
+    }
+  }
+  return [PSCustomObject]@{ Ok = $true; Error = $null }
+}
+
+function Set-DotEnvKeys([string]$Path, [hashtable]$Updates) {
+  $lines = if (Test-Path $Path) {
+    ((Get-Content -Path $Path -Raw -Encoding UTF8).TrimStart([char]0xFEFF) -split "`r?`n")
+  } else {
+    @()
+  }
+  $seen = @{}
+  $outLines = New-Object System.Collections.Generic.List[string]
+  foreach ($line in $lines) {
+    $trimmed = $line.Trim()
+    $handled = $false
+    if ($trimmed -and -not $trimmed.StartsWith("#")) {
+      $eq = $trimmed.IndexOf("=")
+      if ($eq -gt 0) {
+        $k = $trimmed.Substring(0, $eq).Trim()
+        if ($Updates.ContainsKey($k)) {
+          $outLines.Add("$k=`"$($Updates[$k])`"")
+          $seen[$k] = $true
+          $handled = $true
+        }
+      }
+    }
+    if (-not $handled) {
+      $outLines.Add($line)
+    }
+  }
+  foreach ($k in $Updates.Keys) {
+    if (-not $seen.ContainsKey($k)) {
+      $outLines.Add("$k=`"$($Updates[$k])`"")
+    }
+  }
+  Write-Utf8NoBom -Path $Path -Content (($outLines -join "`r`n").TrimEnd() + "`r`n")
+}
+
+function Assert-PortsStopped([int[]]$Ports) {
+  if (Test-Path $StateFile) {
+    $st = Read-RuntimeState
+    if ($null -ne $st -and ((Test-TrackedProcessRunning $st.backend) -or (Test-TrackedProcessRunning $st.frontend))) {
+      throw "Managed Kost process is still running according to '$StateFile'. Stop it before proceeding."
+    }
+  }
+  foreach ($p in $Ports) {
+    $owner = Get-ListeningPortOwner -Port $p
+    if ($null -ne $owner) {
+      throw "Port $p is still occupied by PID $owner. Refusing to modify database files while a service is active."
+    }
+  }
+}
+
+function Get-AvailableUpgradeBackups([string]$BackupRoot) {
+  $results = @()
+  if (-not (Test-Path $BackupRoot)) { return $results }
+  $dirs = Get-ChildItem -Path $BackupRoot -Directory -Filter "upgrade-*" | Sort-Object Name -Descending
+  foreach ($d in $dirs) {
+    $manifestPath = Join-Path $d.FullName "manifest.json"
+    if (-not (Test-Path $manifestPath)) { continue }
+    try {
+      $m = Get-Content -Path $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+      $dbFile = Join-Path $d.FullName ([string]$m.database.file)
+      $status = "VERIFIED"
+      if (-not (Test-Path $dbFile)) {
+        $status = "MISSING_DB"
+      } else {
+        $actualHash = (Get-FileHash -Path $dbFile -Algorithm SHA256).Hash
+        if ($actualHash -ne [string]$m.database.sha256) {
+          $status = "CHECKSUM_MISMATCH"
+        }
+      }
+      $results += [PSCustomObject]@{
+        BackupId               = [string]$m.backupId
+        BundleDir              = $d.FullName
+        ManifestPath           = $manifestPath
+        Manifest               = $m
+        CreatedAtUtc           = [string]$m.createdAtUtc
+        LatestMigration        = [string]$m.latestMigration
+        SchemaCompatibleCommit = [string]$m.schemaCompatibleCommit
+        SizeBytes              = [int64]$m.database.sizeBytes
+        Status                 = $status
+      }
+    } catch {
+      $results += [PSCustomObject]@{
+        BackupId               = $d.Name
+        BundleDir              = $d.FullName
+        ManifestPath           = $manifestPath
+        Manifest               = $null
+        CreatedAtUtc           = ""
+        LatestMigration        = "unreadable"
+        SchemaCompatibleCommit = ""
+        SizeBytes              = 0
+        Status                 = "INVALID_MANIFEST"
+      }
+    }
+  }
+  return $results
+}
+
+function Invoke-BackupList {
+  $cfg = Resolve-InstallationConfig
+  $backups = @(Get-AvailableUpgradeBackups $cfg.BackupDir)
+  Write-Host "Kost v3.0.0 Recovery Backups ($($cfg.BackupDir))" -ForegroundColor Cyan
+  Write-Host "--------------------------------------------------------------------------------"
+  if ($backups.Count -eq 0) {
+    Write-Host "No upgrade recovery backups found." -ForegroundColor Yellow
+    return
+  }
+  foreach ($b in $backups) {
+    $shortSha = if ($b.SchemaCompatibleCommit.Length -ge 7) { $b.SchemaCompatibleCommit.Substring(0, 7) } else { $b.SchemaCompatibleCommit }
+    $sizeKb = [math]::Round($b.SizeBytes / 1024, 1)
+    $color = if ($b.Status -eq "VERIFIED") { "Green" } else { "Red" }
+    Write-Host ("{0,-28}  {1,-17}  {2,-36}  {3,-8}  {4,8} KB" -f $b.BackupId, $b.Status, $b.LatestMigration, $shortSha, $sizeKb) -ForegroundColor $color
+  }
+}
+
+function Invoke-Upgrade {
+  # 1. Validate repository, dependencies & active runtime configuration
+  foreach ($cmd in @("node", "pnpm", "git")) {
+    if (-not (Get-Command $cmd -ErrorAction SilentlyContinue)) {
+      Write-Host "Required command '$cmd' is not available on PATH. Upgrade aborted." -ForegroundColor Red
+      exit 1
+    }
+  }
+  if (-not (Test-Path (Join-Path $ApiDir "node_modules")) -or -not (Test-Path (Join-Path $WebDir "node_modules"))) {
+    Write-Host "Workspace dependencies are missing in '$AppRoot'. Run 'Push-Location app; pnpm install --frozen-lockfile; Pop-Location' first." -ForegroundColor Red
+    exit 1
+  }
+
+  # 2. Resolve actual database and persistent storage paths
+  $cfg = Resolve-InstallationConfig
+  if (-not (Test-Path $cfg.DbPath)) {
+    Write-Host "Active SQLite database not found at '$($cfg.DbPath)'. Upgrade aborted (never creates an empty database)." -ForegroundColor Red
+    exit 1
+  }
+  Assert-PathGitIgnored $cfg.BackupDir
+
+  # 3. Identify currently installed database schema and compatible application version
+  Write-Host "Inspecting active database schema and integrity..." -ForegroundColor Cyan
+  $preVerify = Invoke-ApiDbVerify $cfg.DbPath
+  if (-not $preVerify.ok) {
+    Write-Host "Pre-upgrade database verification failed: $($preVerify.error)" -ForegroundColor Red
+    exit 1
+  }
+  $appliedMigs = @($preVerify.appliedMigrations)
+  $localMigs = @(Get-LocalMigrations $ApiDir)
+  $pendingMigs = @($localMigs | Where-Object { $appliedMigs -notcontains $_ })
+  $headCommit = ""
+  Push-Location $RepoRoot
+  try {
+    $headCommit = (& git rev-parse HEAD 2>$null).Trim()
+  } finally {
+    Pop-Location
+  }
+  $compatCommit = Resolve-SchemaCompatibleCommit ([string]$preVerify.latestMigration)
+
+  $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
+  $suffixHex = New-HexSecret 2
+  $backupId = "upgrade-$stamp-$suffixHex"
+  $bundleDir = Join-Path $cfg.BackupDir $backupId
+
+  Write-Host ""
+  Write-Host "Kost v3.0.0 Local Upgrade Plan" -ForegroundColor Cyan
+  Write-Host "----------------------------------------"
+  Write-Host "Active DB         : $($cfg.DbPath)"
+  Write-Host "Uploads dir       : $($cfg.UploadDir)"
+  Write-Host "Backup target     : $bundleDir"
+  Write-Host "Installed schema  : $($preVerify.latestMigration) ($($appliedMigs.Count) applied)"
+  Write-Host "Pending migrations: $(if ($pendingMigs.Count -gt 0) { $pendingMigs -join ', ' } else { 'None (schema up to date)' })"
+  Write-Host "Current HEAD      : $headCommit"
+  Write-Host "Rollback commit   : $compatCommit"
+  Write-Host "----------------------------------------"
+
+  if ($DryRun) {
+    Write-Host "Dry-run complete: validation succeeded. No processes were stopped and no files were modified." -ForegroundColor Green
+    return
+  }
+
+  # 4. Stop application gracefully and verify process termination
+  Write-Host "Stopping managed Kost services..." -ForegroundColor Cyan
+  $stopped = Invoke-StopManaged
+  if (-not $stopped) {
+    Write-Host "Upgrade aborted: failed to stop managed Kost services." -ForegroundColor Red
+    exit 1
+  }
+  Start-Sleep -Milliseconds 500
+  Assert-PortsStopped @($cfg.ApiPort, $cfg.WebPort)
+
+  # 5. Create protected backup bundle and consistent SQLite VACUUM INTO backup
+  Protect-PrivateDirectory $cfg.BackupDir | Out-Null
+  Protect-PrivateDirectory $bundleDir | Out-Null
+  $configBackupDir = Join-Path $bundleDir "config"
+  $uploadsBackupDir = Join-Path $bundleDir "uploads"
+  New-Item -ItemType Directory -Path $configBackupDir -Force | Out-Null
+
+  $backupDbFile = Join-Path $bundleDir "kost-vacuum.sqlite"
+  Write-Host "Creating consistent SQLite VACUUM INTO backup..." -ForegroundColor Cyan
+  $backupRes = Invoke-ApiDbBackup -SourceDbPath $cfg.DbPath -OutFilePath $backupDbFile
+  if ($backupRes.ExitCode -ne 0 -or $null -eq $backupRes.Result) {
+    Write-Host "Upgrade aborted: SQLite backup failed. $($backupRes.Raw)" -ForegroundColor Red
+    exit 1
+  }
+
+  # 6. Back up configuration and persistent uploads (never log secret contents)
+  Copy-Item -Path $cfg.ApiEnvPath -Destination (Join-Path $configBackupDir "api.env") -Force
+  if (Test-Path $cfg.WebEnvPath) {
+    Copy-Item -Path $cfg.WebEnvPath -Destination (Join-Path $configBackupDir "web.env.local") -Force
+  }
+  if (Test-Path $cfg.UploadDir) {
+    Copy-Item -Path $cfg.UploadDir -Destination $uploadsBackupDir -Recurse -Force
+  }
+
+  # 7. Verify backup integrity, checksums and completeness
+  Write-Host "Verifying backup integrity (PRAGMA integrity_check & SHA-256)..." -ForegroundColor Cyan
+  $postBackupVerify = Invoke-ApiDbVerify $backupDbFile
+  if (-not $postBackupVerify.ok) {
+    Write-Host "Upgrade aborted: backup verification failed ($($postBackupVerify.error))." -ForegroundColor Red
+    exit 1
+  }
+  if ($postBackupVerify.sha256 -ne [string]$backupRes.Result.sha256) {
+    Write-Host "Upgrade aborted: backup SHA-256 verification mismatch." -ForegroundColor Red
+    exit 1
+  }
+  $configManifest = @(Get-DirectoryFileManifest $configBackupDir)
+  $uploadsManifest = @(Get-DirectoryFileManifest $uploadsBackupDir)
+  $cfgCheck = Test-FileManifest $configBackupDir $configManifest
+  $upCheck = Test-FileManifest $uploadsBackupDir $uploadsManifest
+  if (-not $cfgCheck.Ok -or -not $upCheck.Ok) {
+    Write-Host "Upgrade aborted: backup file completeness check failed." -ForegroundColor Red
+    exit 1
+  }
+
+  # 8. Store recovery manifest
+  $manifestObj = @{
+    version                = 1
+    backupId               = $backupId
+    createdAtUtc           = (Get-Date).ToUniversalTime().ToString("o")
+    preUpgradeHeadCommit   = $headCommit
+    schemaCompatibleCommit = $compatCommit
+    appliedMigrations      = @($postBackupVerify.appliedMigrations)
+    latestMigration        = $postBackupVerify.latestMigration
+    pendingMigrations      = @($pendingMigs)
+    sourcePaths            = @{
+      dbPath     = $cfg.DbPath
+      apiEnvPath = $cfg.ApiEnvPath
+      webEnvPath = $cfg.WebEnvPath
+      dataDir    = $cfg.DataDir
+      uploadDir  = $cfg.UploadDir
+      backupDir  = $cfg.BackupDir
+    }
+    database               = @{
+      file           = "kost-vacuum.sqlite"
+      sizeBytes      = $postBackupVerify.sizeBytes
+      sha256         = $postBackupVerify.sha256
+      integrityCheck = $postBackupVerify.integrityCheck
+    }
+    configFiles            = $configManifest
+    uploads                = $uploadsManifest
+    verified               = $true
+  }
+  Write-Utf8NoBom -Path (Join-Path $bundleDir "manifest.json") -Content (($manifestObj | ConvertTo-Json -Depth 6) + "`r`n")
+  Write-Host "Recovery backup verified: $backupId (SHA-256: $($postBackupVerify.sha256))" -ForegroundColor Green
+
+  # 9. Generate Prisma client and apply pending migrations
+  $savedDb = $env:DATABASE_URL
+  $env:DATABASE_URL = "file:" + ($cfg.DbPath -replace '\\', '/')
+  try {
+    if (-not $SkipGenerate) {
+      Write-Host "Generating Prisma client..." -ForegroundColor Cyan
+      Invoke-PnpmInApp @("--filter", "@kost/api", "db:generate")
+      if ($LASTEXITCODE -ne 0) {
+        Write-Host "Upgrade aborted: Prisma client generation failed. Application was NOT started." -ForegroundColor Red
+        Write-Host "Recovery backup preserved: $backupId (restore with: .\scripts\kost-local.ps1 rollback -BackupId $backupId)" -ForegroundColor Yellow
+        exit 1
+      }
+    }
+
+    Write-Host "Applying pending Prisma migrations..." -ForegroundColor Cyan
+    Invoke-PnpmInApp @("--filter", "@kost/api", "db:migrate")
+    if ($LASTEXITCODE -ne 0) {
+      Write-Host "Upgrade aborted: database migration FAILED. Application was NOT started." -ForegroundColor Red
+      Write-Host "Run rollback to recover safely: .\scripts\kost-local.ps1 rollback -BackupId $backupId" -ForegroundColor Yellow
+      exit 1
+    }
+
+    Write-Host "Verifying post-migration database integrity and schema status..." -ForegroundColor Cyan
+    Invoke-PnpmInApp @("--filter", "@kost/api", "exec", "prisma", "migrate", "status")
+    if ($LASTEXITCODE -ne 0) {
+      Write-Host "Upgrade aborted: prisma migrate status reported an issue. Application was NOT started." -ForegroundColor Red
+      Write-Host "Run rollback to recover safely: .\scripts\kost-local.ps1 rollback -BackupId $backupId" -ForegroundColor Yellow
+      exit 1
+    }
+  } finally {
+    $env:DATABASE_URL = $savedDb
+  }
+
+  $postMigVerify = Invoke-ApiDbVerify $cfg.DbPath
+  if (-not $postMigVerify.ok) {
+    Write-Host "Upgrade aborted: post-migration PRAGMA integrity_check failed ($($postMigVerify.error)). Application was NOT started." -ForegroundColor Red
+    Write-Host "Run rollback to recover safely: .\scripts\kost-local.ps1 rollback -BackupId $backupId" -ForegroundColor Yellow
+    exit 1
+  }
+
+  if ($NoStart) {
+    Write-Host "Upgrade migration complete (-NoStart specified). Recovery backup ID: $backupId" -ForegroundColor Green
+    return
+  }
+
+  # 10 & 11. Start application and verify health, readiness & frontend proxy
+  Write-Host "Starting upgraded Kost application..." -ForegroundColor Cyan
+  $savedDbForStart = $DatabaseUrl
+  $script:DatabaseUrl = "file:" + ($cfg.DbPath -replace '\\', '/')
+  try {
+    Invoke-StartManaged
+  } catch {
+    Write-Host "Upgrade startup failed: $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host "Run rollback to recover safely: .\scripts\kost-local.ps1 rollback -BackupId $backupId" -ForegroundColor Yellow
+    exit 1
+  } finally {
+    $script:DatabaseUrl = $savedDbForStart
+  }
+
+  # 12. Report verified upgrade result and recovery backup ID
+  Write-Host ""
+  Write-Host "Upgrade completed successfully." -ForegroundColor Green
+  Write-Host "  Schema version : $($postMigVerify.latestMigration) ($($postMigVerify.appliedMigrations.Count) migrations applied)"
+  Write-Host "  Recovery backup: $backupId"
+  Write-Host "  Backup path    : $bundleDir"
+}
+
+function Test-RollbackWorktreeValid([string]$WorktreePath, [string]$ExpectedCommit) {
+  if (-not (Test-Path $WorktreePath)) {
+    return [PSCustomObject]@{ Exists = $false; Valid = $false; Reason = "not_found" }
+  }
+  $fullTarget = [System.IO.Path]::GetFullPath($WorktreePath).TrimEnd('\')
+  Push-Location $RepoRoot
+  try {
+    $porcelain = @(& git worktree list --porcelain 2>$null)
+  } finally {
+    Pop-Location
+  }
+  $registeredPaths = @()
+  foreach ($line in $porcelain) {
+    if ($line -like "worktree *") {
+      $p = $line.Substring(9).Trim()
+      $registeredPaths += [System.IO.Path]::GetFullPath($p).TrimEnd('\')
+    }
+  }
+  $isRegistered = $registeredPaths | Where-Object { $_.Equals($fullTarget, [System.StringComparison]::OrdinalIgnoreCase) }
+  if (-not $isRegistered) {
+    return [PSCustomObject]@{ Exists = $true; Valid = $false; Reason = "Directory '$WorktreePath' exists but is NOT a registered Git worktree of this repository." }
+  }
+  $wtHead = (& git -C $WorktreePath rev-parse HEAD 2>$null).Trim()
+  if ($wtHead -ne $ExpectedCommit) {
+    return [PSCustomObject]@{ Exists = $true; Valid = $false; Reason = "Existing worktree '$WorktreePath' is at commit '$wtHead', expected '$ExpectedCommit'." }
+  }
+  $wtDirty = @(& git -C $WorktreePath status --porcelain --untracked-files=no 2>$null)
+  if ($wtDirty.Count -gt 0) {
+    return [PSCustomObject]@{ Exists = $true; Valid = $false; Reason = "Existing worktree '$WorktreePath' has uncommitted modifications." }
+  }
+  return [PSCustomObject]@{ Exists = $true; Valid = $true; Reason = "ok" }
+}
+
+function Invoke-Rollback {
+  $cfg = Resolve-InstallationConfig
+  $backups = @(Get-AvailableUpgradeBackups $cfg.BackupDir)
+  if ($backups.Count -eq 0) {
+    Write-Host "No upgrade recovery backups found in '$($cfg.BackupDir)'." -ForegroundColor Red
+    exit 1
+  }
+
+  # 1. Select backup
+  $selected = $null
+  if ($BackupId) {
+    $selected = $backups | Where-Object { $_.BackupId -eq $BackupId } | Select-Object -First 1
+    if ($null -eq $selected) {
+      Write-Host "Backup ID '$BackupId' not found. Run '.\scripts\kost-local.ps1 backup-list' to view available backups." -ForegroundColor Red
+      exit 1
+    }
+  } else {
+    Write-Host "Available verified recovery backups:" -ForegroundColor Cyan
+    for ($i = 0; $i -lt $backups.Count; $i++) {
+      $b = $backups[$i]
+      $shortSha = if ($b.SchemaCompatibleCommit.Length -ge 7) { $b.SchemaCompatibleCommit.Substring(0, 7) } else { $b.SchemaCompatibleCommit }
+      Write-Host ("  [{0}] {1} | {2} | schema={3} | commit={4}" -f ($i + 1), $b.BackupId, $b.Status, $b.LatestMigration, $shortSha)
+    }
+    $choice = Read-Host "Enter backup number to restore (or press Enter to cancel)"
+    if (-not $choice -or $choice -notmatch '^\d+$') {
+      Write-Host "Rollback cancelled." -ForegroundColor Yellow
+      exit 1
+    }
+    $idx = [int]$choice - 1
+    if ($idx -lt 0 -or $idx -ge $backups.Count) {
+      Write-Host "Invalid selection. Rollback cancelled." -ForegroundColor Red
+      exit 1
+    }
+    $selected = $backups[$idx]
+  }
+
+  if ($null -eq $selected.Manifest) {
+    Write-Host "Selected backup '$($selected.BackupId)' has an invalid or unreadable manifest. Rollback aborted." -ForegroundColor Red
+    exit 1
+  }
+  $manifest = $selected.Manifest
+  $backupDbFile = Join-Path $selected.BundleDir ([string]$manifest.database.file)
+
+  # 2. Validate backup integrity, checksums and schema compatibility BEFORE modifying anything
+  Write-Host "Validating recovery backup '$($selected.BackupId)'..." -ForegroundColor Cyan
+  if (-not (Test-Path $backupDbFile)) {
+    Write-Host "Rollback aborted: backup database file missing at '$backupDbFile'." -ForegroundColor Red
+    exit 1
+  }
+  $actualDbHash = (Get-FileHash -Path $backupDbFile -Algorithm SHA256).Hash
+  if ($actualDbHash -ne [string]$manifest.database.sha256) {
+    Write-Host "Rollback aborted: backup SHA-256 checksum mismatch (expected $($manifest.database.sha256), got $actualDbHash)." -ForegroundColor Red
+    exit 1
+  }
+  $dbCheck = Invoke-ApiDbVerify $backupDbFile
+  if (-not $dbCheck.ok) {
+    Write-Host "Rollback aborted: backup failed PRAGMA integrity_check ($($dbCheck.error))." -ForegroundColor Red
+    exit 1
+  }
+  $cfgCheck = Test-FileManifest (Join-Path $selected.BundleDir "config") @($manifest.configFiles)
+  if (-not $cfgCheck.Ok) {
+    Write-Host "Rollback aborted: $($cfgCheck.Error)" -ForegroundColor Red
+    exit 1
+  }
+  $upCheck = Test-FileManifest (Join-Path $selected.BundleDir "uploads") @($manifest.uploads)
+  if (-not $upCheck.Ok) {
+    Write-Host "Rollback aborted: $($upCheck.Error)" -ForegroundColor Red
+    exit 1
+  }
+
+  $localMigs = @(Get-LocalMigrations $ApiDir)
+  $backupMigs = @($dbCheck.appliedMigrations)
+  $newerLocalMigs = @($localMigs | Where-Object { $backupMigs -notcontains $_ })
+  $needsOlderApp = ($newerLocalMigs.Count -gt 0)
+  $targetCommit = [string]$manifest.schemaCompatibleCommit
+  $shortTarget = if ($targetCommit.Length -ge 7) { $targetCommit.Substring(0, 7) } else { $targetCommit }
+  $worktreePath = if ($RollbackWorktree) {
+    [System.IO.Path]::GetFullPath($RollbackWorktree)
+  } else {
+    Join-Path (Split-Path -Parent $RepoRoot) "Kost-rollback-$shortTarget"
+  }
+
+  # Validate any existing rollback worktree upfront before asking for confirmation or touching data
+  if ($needsOlderApp) {
+    if (-not $targetCommit) {
+      Write-Host "Rollback aborted: backup manifest does not record a compatible application commit for schema '$($dbCheck.latestMigration)'." -ForegroundColor Red
+      exit 1
+    }
+    Push-Location $RepoRoot
+    try {
+      & git cat-file -e "$targetCommit^{commit}" 2>$null
+      $commitExists = ($LASTEXITCODE -eq 0)
+    } finally {
+      Pop-Location
+    }
+    if (-not $commitExists) {
+      Write-Host "Rollback aborted: compatible commit '$targetCommit' is not available in local Git history." -ForegroundColor Red
+      exit 1
+    }
+    $wtCheck = Test-RollbackWorktreeValid -WorktreePath $worktreePath -ExpectedCommit $targetCommit
+    if ($wtCheck.Exists -and -not $wtCheck.Valid) {
+      Write-Host "Rollback aborted: $($wtCheck.Reason)" -ForegroundColor Red
+      Write-Host "Pass a clean path with -RollbackWorktree or remove/inspect the existing directory manually." -ForegroundColor Yellow
+      exit 1
+    }
+  }
+
+  # 3. Clear warning & explicit confirmation
+  Write-Host ""
+  Write-Host "WARNING: Financial data changes made AFTER $($manifest.createdAtUtc) will NOT be present in the restored database." -ForegroundColor Yellow
+  Write-Host "A copy of the current/failed database and persistent data will be preserved first." -ForegroundColor Cyan
+  Write-Host "  Backup ID       : $($selected.BackupId)"
+  Write-Host "  Target DB       : $($cfg.DbPath)"
+  Write-Host "  Target schema   : $($dbCheck.latestMigration)"
+  if ($needsOlderApp) {
+    Write-Host "  App rollback    : Git worktree at '$worktreePath' (commit $shortTarget; v3.0.0 untouched)"
+  } else {
+    Write-Host "  App rollback    : Not required (current HEAD is schema-compatible)"
+  }
+
+  if (-not $ConfirmRollback) {
+    $ack = Read-Host "Type RESTORE to confirm rollback"
+    if ($ack -ne "RESTORE") {
+      Write-Host "Rollback cancelled by user." -ForegroundColor Yellow
+      exit 1
+    }
+  }
+
+  # 4. Stop application and verify termination
+  $stopped = Invoke-StopManaged
+  if (-not $stopped) {
+    Write-Host "Rollback aborted: failed to stop managed Kost processes." -ForegroundColor Red
+    exit 1
+  }
+  Start-Sleep -Milliseconds 500
+  Assert-PortsStopped @($cfg.ApiPort, $cfg.WebPort)
+
+  # 5. Preserve failed upgraded database and persistent data BEFORE restoring
+  $failStamp = Get-Date -Format "yyyyMMdd-HHmmss"
+  $failDir = Join-Path $cfg.BackupDir "failed-upgrade-$failStamp-$(New-HexSecret 2)"
+  Protect-PrivateDirectory $failDir | Out-Null
+  foreach ($suffix in @("", "-wal", "-shm")) {
+    $src = "$($cfg.DbPath)$suffix"
+    if (Test-Path $src) {
+      Copy-Item -Path $src -Destination (Join-Path $failDir ([System.IO.Path]::GetFileName($src))) -Force
+    }
+  }
+  if (Test-Path $cfg.ApiEnvPath) {
+    Copy-Item -Path $cfg.ApiEnvPath -Destination (Join-Path $failDir "api.env") -Force
+  }
+  if (Test-Path $cfg.WebEnvPath) {
+    Copy-Item -Path $cfg.WebEnvPath -Destination (Join-Path $failDir "web.env.local") -Force
+  }
+  if (Test-Path $cfg.UploadDir) {
+    Copy-Item -Path $cfg.UploadDir -Destination (Join-Path $failDir "uploads") -Recurse -Force
+  }
+  Write-Host "Preserved pre-rollback state in: $failDir" -ForegroundColor Cyan
+
+  # 6. Restore verified database, configuration and uploads
+  foreach ($suffix in @("-wal", "-shm")) {
+    if (Test-Path "$($cfg.DbPath)$suffix") {
+      Remove-Item -Path "$($cfg.DbPath)$suffix" -Force
+    }
+  }
+  Copy-Item -Path $backupDbFile -Destination $cfg.DbPath -Force
+  $restoredHash = (Get-FileHash -Path $cfg.DbPath -Algorithm SHA256).Hash
+  if ($restoredHash -ne [string]$manifest.database.sha256) {
+    Write-Host "Rollback error: restored database SHA-256 mismatch!" -ForegroundColor Red
+    exit 1
+  }
+  $restoredVerify = Invoke-ApiDbVerify $cfg.DbPath
+  if (-not $restoredVerify.ok) {
+    Write-Host "Rollback error: restored database failed PRAGMA integrity_check ($($restoredVerify.error))." -ForegroundColor Red
+    exit 1
+  }
+
+  $backedApiEnv = Join-Path $selected.BundleDir "config\api.env"
+  if (Test-Path $backedApiEnv) {
+    Copy-Item -Path $backedApiEnv -Destination $cfg.ApiEnvPath -Force
+  }
+  $backedWebEnv = Join-Path $selected.BundleDir "config\web.env.local"
+  if (Test-Path $backedWebEnv) {
+    Copy-Item -Path $backedWebEnv -Destination $cfg.WebEnvPath -Force
+  }
+  $backedUploads = Join-Path $selected.BundleDir "uploads"
+  if (Test-Path $backedUploads) {
+    if (-not (Test-Path $cfg.UploadDir)) {
+      New-Item -ItemType Directory -Path $cfg.UploadDir -Force | Out-Null
+    }
+    Copy-Item -Path (Join-Path $backedUploads "*") -Destination $cfg.UploadDir -Recurse -Force -ErrorAction SilentlyContinue
+  }
+  Write-Host "Database, configuration and uploads restored and verified (integrity=ok)." -ForegroundColor Green
+
+  # 7. Prepare validated rollback worktree if older application version is required
+  $restoredDbUrl = "file:" + ($cfg.DbPath -replace '\\', '/')
+  if ($needsOlderApp) {
+    $wtCheck = Test-RollbackWorktreeValid -WorktreePath $worktreePath -ExpectedCommit $targetCommit
+    if ($wtCheck.Exists -and $wtCheck.Valid) {
+      Write-Host "Reusing validated rollback worktree at '$worktreePath' (commit $shortTarget)." -ForegroundColor Cyan
+    } else {
+      $rbBranch = "rollback/$shortTarget-$failStamp"
+      Write-Host "Creating non-destructive rollback worktree '$worktreePath' on branch '$rbBranch' ($shortTarget)..." -ForegroundColor Cyan
+      Push-Location $RepoRoot
+      try {
+        & git worktree add -b $rbBranch $worktreePath $targetCommit
+        if ($LASTEXITCODE -ne 0) {
+          Write-Host "Failed to create rollback worktree at '$worktreePath'." -ForegroundColor Red
+          exit 1
+        }
+      } finally {
+        Pop-Location
+      }
+    }
+
+    # Ensure rollback worktree uses exact restored persistent storage paths without touching secrets
+    $wtApiDir = Join-Path $worktreePath "app\apps\api"
+    $wtWebDir = Join-Path $worktreePath "app\apps\web"
+    $wtApiEnv = Join-Path $wtApiDir ".env"
+    Copy-Item -Path $cfg.ApiEnvPath -Destination $wtApiEnv -Force
+    Set-DotEnvKeys -Path $wtApiEnv -Updates @{
+      DATABASE_URL = $restoredDbUrl
+      DATA_DIR     = $cfg.DataDir
+      UPLOAD_DIR   = $cfg.UploadDir
+      BACKUP_DIR   = $cfg.BackupDir
+    }
+    if (Test-Path $cfg.WebEnvPath) {
+      Copy-Item -Path $cfg.WebEnvPath -Destination (Join-Path $wtWebDir ".env.local") -Force
+    }
+
+    Push-Location (Join-Path $worktreePath "app")
+    try {
+      if (-not (Test-Path (Join-Path $wtApiDir "node_modules"))) {
+        Write-Host "Installing dependencies in rollback worktree..." -ForegroundColor Cyan
+        & pnpm install --frozen-lockfile
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      }
+      if (-not $SkipGenerate) {
+        Write-Host "Generating compatible Prisma client in rollback worktree..." -ForegroundColor Cyan
+        & pnpm --filter @kost/api db:generate
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      }
+    } finally {
+      Pop-Location
+    }
+
+    if (-not $NoStart) {
+      Write-Host "Starting compatible Kost ($shortTarget) from rollback worktree..." -ForegroundColor Cyan
+      $wtScript = Join-Path $worktreePath "scripts\kost-local.ps1"
+      & $wtScript start -DatabaseUrl $restoredDbUrl -ApiPort $cfg.ApiPort -WebPort $cfg.WebPort -RuntimeDirPath $RuntimeDir
+      if ($LASTEXITCODE -ne 0) {
+        Write-Host "Rollback startup failed from '$worktreePath'." -ForegroundColor Red
+        exit 1
+      }
+    }
+    Write-Host ""
+    Write-Host "Rollback complete (running compatible commit $shortTarget from '$worktreePath'; main v3.0.0 untouched)." -ForegroundColor Green
+    Write-Host "Failed state preserved at: $failDir" -ForegroundColor Cyan
+  } else {
+    if (-not $NoStart) {
+      Write-Host "Starting Kost against restored database..." -ForegroundColor Cyan
+      $savedDbForStart = $DatabaseUrl
+      $script:DatabaseUrl = $restoredDbUrl
+      try {
+        Invoke-StartManaged
+      } finally {
+        $script:DatabaseUrl = $savedDbForStart
+      }
+    }
+    Write-Host ""
+    Write-Host "Rollback complete and verified." -ForegroundColor Green
+    Write-Host "Failed state preserved at: $failDir" -ForegroundColor Cyan
+  }
+}
+
 # The external host name belongs to one installation: take it from the environment or
 # that installation's own settings, never from a built-in default.
 function Resolve-ExternalDomain {
@@ -957,6 +1877,18 @@ if (-not $ExternalDomain) { $ExternalDomain = Resolve-ExternalDomain }
 switch ($Action) {
   "start" {
     Invoke-StartManaged
+  }
+
+  "backup-list" {
+    Invoke-BackupList
+  }
+
+  "upgrade" {
+    Invoke-Upgrade
+  }
+
+  "rollback" {
+    Invoke-Rollback
   }
 
   "migrate-local" {
