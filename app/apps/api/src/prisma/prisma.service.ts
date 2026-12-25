@@ -73,10 +73,10 @@ export class PrismaService
       ...(normalizedUrl
         ? { datasources: { db: { url: normalizedUrl } } }
         : {}),
-      log:
-        process.env["LOG_LEVEL"] === "debug"
-          ? ["warn", "error"]
-          : ["error"],
+      // The client prints query arguments with its errors. Failures still throw
+      // and are logged through the allow-list; debug is an explicit operator opt-in.
+      log: process.env["LOG_LEVEL"] === "debug" ? ["warn", "error"] : [],
+      errorFormat: "minimal",
     });
   }
 

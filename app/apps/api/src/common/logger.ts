@@ -58,6 +58,23 @@ export function redactSensitive(value: unknown, depth = 0): unknown {
   return out;
 }
 
+/**
+ * The fields of a failure that are safe to log. Messages are left out: database
+ * and domain errors quote the names, amounts and arguments that caused them.
+ */
+export function describeError(error: unknown): { name: string; code?: string; frames?: string[] } {
+  if (!(error instanceof Error)) return { name: "NonError" };
+  const code = (error as { code?: unknown }).code;
+  // Drop the message first so that nothing inside it can pass for a stack frame.
+  const frames = (error.stack ?? "").split(error.message || "\0").pop()!
+    .split("\n").filter((line) => /^\s+at /.test(line)).map((line) => line.trim());
+  return {
+    name: error.name,
+    ...(typeof code === "string" ? { code } : {}),
+    ...(frames.length ? { frames } : {}),
+  };
+}
+
 @Injectable()
 export class StructuredLogger {
   private levelWeight: number;

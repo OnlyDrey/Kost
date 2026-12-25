@@ -66,6 +66,12 @@ The owner decides any correction:
 - Checks: web 168/168, API 144 passed and 1 opt-in skip, both typechecks, lint and web build pass. `prisma generate` was verified into a scratch output because a running process held the Windows engine file.
 - Open: 2 moderate lint-tool `minimatch` advisories; image layer scan, SBOM and container startup on this dependency set.
 
+### Log privacy (OPS-09-05)
+
+- Fixed: failure logs carried exception messages and query strings, and the database client printed query arguments itself. Logs now keep error type, code, stack locations, route and request ID. `LOG_LEVEL=debug` re-enables client output as an explicit opt-in.
+- Startup failures keep their message; configuration errors quote only non-secret choice values.
+- Checks: full API suite 146 passed, 1 opt-in skip. Open: log rotation on a real deployment.
+
 ### Remaining work
 
 - **Escalated, each on its own:** RESTORE-07-06 / BACKUP-07-05 cross-process fencing, uploads in backups and retention; SEC-08-05 and OPS-09-05 security and log-privacy review.

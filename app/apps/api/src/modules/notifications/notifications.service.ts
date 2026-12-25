@@ -2,7 +2,7 @@ import { HttpStatus, Injectable, OnModuleDestroy, OnModuleInit } from "@nestjs/c
 import type { AuthContext } from "../../common/decorators";
 import { DomainException } from "../../common/errors";
 import { databaseAdmission } from "../../common/maintenance-admission";
-import { StructuredLogger } from "../../common/logger";
+import { describeError, StructuredLogger } from "../../common/logger";
 import { getEnv } from "../../config/env";
 import { addDaysIso, todayInTimeZone } from "../../domain/dates";
 import { PrismaService } from "../../prisma/prisma.service";
@@ -36,7 +36,7 @@ export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestro
     this.timer = setInterval(() => {
       void this.runAllScheduledJobs().catch((err: unknown) => {
         this.logger.error("Scheduled background job cycle failed", {
-          error: err instanceof Error ? err.message : String(err),
+          error: describeError(err),
         });
       });
     }, 15 * 60 * 1000);
