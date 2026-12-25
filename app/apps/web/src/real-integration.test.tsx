@@ -1118,6 +1118,36 @@ describe("real mode post-close correction", () => {
   });
 });
 
+describe("real mode closed statement", () => {
+  it("shows the stored figures of a closed month, not a recalculation", async () => {
+    const base = makeWorkspaceFetch({ initialized: true, authenticated: true }).fetchMock;
+    const snapshot = { periodKey: "2026-12", groups: { "g-shared": {
+      groupName: "Synthetic shared", totalAllocatedExpensesMinor: "20000", totalExpensesPaidMinor: "15000",
+      totalContributionsMinor: "5000", closingBalances: { "p-1": "-7500" }, shares: { "p-1": "10000" },
+    } } };
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/periods/2026-12")) return jsonResponse({
+        revisions: [{ revisionNumber: 1, createdAt: "2026-12-20T10:00:00.000Z", createdByName: "Synthetic Admin",
+          reason: null, snapshotJson: JSON.stringify(snapshot) }],
+        sourceCorrections: [{ id: "c-1", description: "Synthetic credit note", deltaMinor: "-500" }],
+      });
+      if (url.endsWith("/periods")) return jsonResponse([{ periodKey: "2026-12", status: "CLOSED" }]);
+      return base(input, init);
+    }));
+    render(<App mode="real" baseUrl="/api/v1" />);
+    await waitFor(() => expect(screen.getByRole("heading", { name: /Oversikt/ })).toBeTruthy());
+    location.hash = "#/reports/report";
+    fireEvent(window, new HashChangeEvent("hashchange"));
+
+    const group = await screen.findByRole("region", { name: "Synthetic shared" });
+    const text = group.textContent!.replace(/\s/g, " ");
+    expect(text).toContain("200,00 kr");
+    expect(text).toContain("−75,00");
+    expect(screen.getByRole("region", { name: "Korreksjoner" }).textContent).toContain("Synthetic credit note");
+  });
+});
+
 describe("real mode save failures", () => {
   it("keeps the form and its values, and explains the failure in the user's language inside it", async () => {
     const base = makeWorkspaceFetch({ initialized: true, authenticated: true }).fetchMock;

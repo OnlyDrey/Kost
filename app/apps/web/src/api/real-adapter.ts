@@ -275,6 +275,17 @@ async function optionalGet<T>(fn: () => Promise<T>, fallback: T): Promise<T> {
   }
 }
 
+export interface PeriodStatement {
+  revisions: Array<{
+    number: number; closedAt: string; closedBy: string; note: string | null;
+    groups: Array<{
+      id: string; name: string; expensesMinor: number; paidMinor: number; contributionsMinor: number;
+      participants: Array<{ id: string; shareMinor: number; closingBalanceMinor: number }>;
+    }>;
+  }>;
+  corrections: Array<{ id: string; description: string; deltaMinor: number }>;
+}
+
 export class RealBackendClient {
   private async loadPages(path: string, signal?: AbortSignal, onCapability?: (canWrite: boolean) => void): Promise<unknown[]> {
     const result: unknown[] = [];
@@ -473,6 +484,39 @@ export class RealBackendClient {
       `/periods/${encodeURIComponent(periodKey)}/reopen`,
       { body: { reason } },
     );
+  }
+
+  async getPeriodStatement(periodKey: string): Promise<PeriodStatement> {
+    const detail = await this.http.request<{
+      revisions: Array<{ revisionNumber: number; createdAt: string; createdByName: string; reason: string | null; snapshotJson: string }>;
+      sourceCorrections: Array<{ id: string; description: string; deltaMinor: string }>;
+    }>("GET", `/periods/${encodeURIComponent(periodKey)}`);
+    type StoredGroup = {
+      groupName: string; totalAllocatedExpensesMinor: string; totalExpensesPaidMinor: string;
+      totalContributionsMinor: string; closingBalances: Record<string, string>; shares: Record<string, string>;
+    };
+    return {
+      revisions: detail.revisions.map((r) => ({
+        number: r.revisionNumber,
+        closedAt: r.createdAt,
+        closedBy: r.createdByName,
+        note: r.reason,
+        groups: Object.entries((JSON.parse(r.snapshotJson) as { groups: Record<string, StoredGroup> }).groups)
+          .map(([id, g]) => ({
+            id,
+            name: g.groupName,
+            expensesMinor: Number(g.totalAllocatedExpensesMinor),
+            paidMinor: Number(g.totalExpensesPaidMinor),
+            contributionsMinor: Number(g.totalContributionsMinor),
+            participants: Object.entries(g.closingBalances).map(([participantId, closing]) => ({
+              id: participantId,
+              shareMinor: Number(g.shares[participantId] ?? 0),
+              closingBalanceMinor: Number(closing),
+            })),
+          })),
+      })),
+      corrections: detail.sourceCorrections.map((x) => ({ id: x.id, description: x.description, deltaMinor: Number(x.deltaMinor) })),
+    };
   }
 
   /** PD-06: the closed month stays unchanged; the difference lands in the open month. */

@@ -118,6 +118,10 @@ Found while preparing the historical statement screen: the period detail, close 
 
 The new test failed before the fix. It also reads 31 other endpoints as an administrator against a member's private expense, payment, template, subscription, loan, private loan, card and salary; none returned them.
 
+## Closed-month statement (PARITY-05-10)
+
+Reports for a closed month now show the stored revision as the server lets the reader see it: per group the expenses, payments, contributions, each participant's share and closing balance, the corrections recorded afterwards, and earlier revisions of a reopened month. Nothing is recalculated in the browser.
+
 ## Final verification, 2026-12-25
 
 Candidate `6ecc88d`. New results on this source: API 153 passed and 1 opt-in skip; that Chromium test passed on its own; web and shared 174; both typechecks, ESLint and both builds; OpenAPI regenerated with no difference (140 paths); all seven synthetic upgrade and rollback scenarios passed; production dependency audit clean, two moderate advisories in lint tooling. Lockfile SHA-256 starts `e022140bbba54f3a`, OpenAPI `9a9ccac9b556b638`. Gaps and external gates are listed in the [handover](HANDOVER.md#candidate-checkpoint-2026-12-25-latest).

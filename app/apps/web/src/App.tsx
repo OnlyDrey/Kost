@@ -139,6 +139,7 @@ import {
 } from "./lib/image-processor";
 import { incompatibleWith, WEB_VERSION } from "./api/compatibility";
 import { ReauthDialog } from "./components/ReauthDialog";
+import { ClosedStatement } from "./components/ClosedStatement";
 const {
   LayoutDashboard,
   CalendarDays,
@@ -5981,6 +5982,16 @@ function AppWorkspace({
       </Card>
     ) : (
       <div className="two-col report-grid">
+        {isRealMode && realClient && data.periods.find((p) => p.id === period)?.status === "closed" && (
+          <ClosedStatement
+            client={realClient}
+            periodKey={period}
+            t={t}
+            money={(minor) => money(minor)}
+            personName={personFullName}
+            dateTime={(iso) => new Date(iso).toLocaleDateString(en ? "en-GB" : "nb-NO")}
+          />
+        )}
         <Card>
           {head(
             t("Månedsrapport", "Monthly report"),
