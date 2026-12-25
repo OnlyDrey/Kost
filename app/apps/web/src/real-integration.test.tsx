@@ -1540,8 +1540,11 @@ describe("real mode reconnect", () => {
       if (!online) throw new TypeError("offline");
       return base(input, init);
     }));
+    const listeners = vi.spyOn(window, "addEventListener");
     render(<App mode="real" baseUrl="/api/v1" />);
     await screen.findByRole("button", { name: /Prøv igjen/ }, { timeout: 3000 });
+    // The button can be on screen before the effect that listens for the connection has run.
+    await waitFor(() => expect(listeners.mock.calls.some(([type]) => type === "online")).toBe(true));
     online = true;
     fireEvent(window, new Event("online"));
     await screen.findByRole("heading", { name: /Oversikt/ });
