@@ -1283,6 +1283,52 @@ describe("real mode edit conflict", () => {
   });
 });
 
+describe("about and diagnostics", () => {
+  const open = async (overrides: (url: string) => Response | undefined) => {
+    const base = makeWorkspaceFetch({ initialized: true, authenticated: true }).fetchMock;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      overrides(String(input)) ?? base(input, init)));
+    render(<App mode="real" baseUrl="/api/v1" />);
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1 })).toBeTruthy());
+    location.hash = "#/settings/system";
+    fireEvent(window, new HashChangeEvent("hashchange"));
+  };
+
+  it.each([
+    ["nb", "Kopier diagnostikk", "Ukjent", "Kunne ikke kopiere diagnostikk"],
+    ["en", "Copy diagnostics", "Unknown", "Could not copy diagnostics"],
+  ])("reports unknown status in %s and copies only allow-listed fields", async (language, copy, unknown, refused) => {
+    localStorage.setItem(UI_LANGUAGE_STORAGE_KEY, language);
+    const writeText = vi.fn<(text: string) => Promise<void>>(async () => {});
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    await open((url) => {
+      if (url.includes("/system/status")) return jsonResponse({ code: "NOT_FOUND" }, 404);
+      if (url.includes("/me/preferences")) return jsonResponse({ language, theme: "light", accentColor: "#356953" });
+      return undefined;
+    });
+    const button = await screen.findByRole("button", { name: copy });
+    const card = button.parentElement!;
+    expect(card.textContent).toContain(unknown);
+    expect(card.textContent).not.toMatch(/tilkoblet\)|\(connected\)/);
+
+    fireEvent.click(button);
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    expect(Object.keys(JSON.parse(writeText.mock.calls[0]![0]) as object).sort())
+      .toEqual(["backendVersion", "frontendBuild", "mode"]);
+
+    writeText.mockRejectedValueOnce(new Error("denied"));
+    fireEvent.click(button);
+    expect(await screen.findByText(refused)).toBeTruthy();
+  });
+
+  it("is not offered to a member without administrator rights", async () => {
+    await open((url) => url.endsWith("/auth/me") ? jsonResponse({
+      user: { id: "u-2", participantId: "p-2", username: "member" }, isAdmin: false, roleKeys: ["member"],
+    }) : undefined);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Kopier diagnostikk" })).toBeNull());
+  });
+});
+
 describe("real mode save failures", () => {
   it("keeps the form and its values, and explains the failure in the user's language inside it", async () => {
     const base = makeWorkspaceFetch({ initialized: true, authenticated: true }).fetchMock;

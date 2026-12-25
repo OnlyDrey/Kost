@@ -115,6 +115,8 @@ export interface RealWorkspaceMeta {
   systemStatus: {
     version?: string;
     database?: string;
+    /** Unset when the server did not say; the interface then reports it as unknown. */
+    databaseOk?: boolean;
     migrationsApplied?: number;
   } | null;
   backups: RealBackupSummary[];
@@ -1490,7 +1492,9 @@ export class RealBackendClient {
                 ? (systemStatusRaw.database as { ok?: boolean; latencyMs?: number }).ok
                   ? `SQLite (OK · ${(systemStatusRaw.database as { latencyMs?: number }).latencyMs ?? 0} ms)`
                   : "SQLite (error)"
-                : String(systemStatusRaw.database ?? "SQLite (connected)"),
+                : typeof systemStatusRaw.database === "string" ? systemStatusRaw.database : undefined,
+            databaseOk: typeof systemStatusRaw.database === "object" && systemStatusRaw.database !== null
+              ? Boolean((systemStatusRaw.database as { ok?: boolean }).ok) : undefined,
             migrationsApplied:
               typeof systemStatusRaw.migrationsApplied === "number"
                 ? systemStatusRaw.migrationsApplied

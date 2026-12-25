@@ -6116,9 +6116,13 @@ function AppWorkspace({
                 label={t("Database", "Database")}
                 value={
                   isRealMode ? (
-                    <Chip tone="success">
-                      {realMeta?.systemStatus?.database ?? t("SQLite (tilkoblet)", "SQLite (connected)")}
-                    </Chip>
+                    realMeta?.systemStatus?.database ? (
+                      <Chip tone={realMeta.systemStatus.databaseOk === false ? "warning" : "success"}>
+                        {realMeta.systemStatus.database}
+                      </Chip>
+                    ) : (
+                      <Chip>{t("Ukjent", "Unknown")}</Chip>
+                    )
                   ) : (
                     <Chip>{t("Ikke tilkoblet", "Not connected")}</Chip>
                   )
