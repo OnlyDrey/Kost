@@ -3,8 +3,10 @@
  * Usage:
  *   pnpm --filter @kost/api cli:restore --file <backupPath> [--password <pass>]
  */
-import { copyFileSync, existsSync, readFileSync, unlinkSync, writeFileSync } from "fs";
-import { resolve } from "path";
+import { existsSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { verifySqliteFile } from "./verify-db";
+import { basename, dirname, join, resolve } from "node:path";
 import { PrismaClient } from "@prisma/client";
 import { decryptBufferWithPassword } from "../modules/auth/crypto.util";
 
@@ -19,8 +21,8 @@ async function main(): Promise<void> {
 
   const fileArg = getArg("--file");
   const password = getArg("--password");
-  if (!fileArg) {
-    process.stderr.write("Usage: cli:restore --file <backupPath> [--password <pass>]\n");
+  if (!fileArg || !args.includes("--confirm-stopped")) {
+    process.stderr.write("Usage: cli:restore --confirm-stopped --file <backupPath> [--password <pass>]\n");
     process.exit(1);
   }
 
@@ -28,7 +30,7 @@ async function main(): Promise<void> {
   if (!dbUrl.startsWith("file:")) {
     throw new Error("DATABASE_URL must be a file: SQLite URL.");
   }
-  const dbPath = resolve(dbUrl.slice("file:".length).split("?")[0]!);
+  const dbPath = resolve("prisma", decodeURIComponent(dbUrl.slice(5).split("?")[0]!));
   const raw = readFileSync(resolve(fileArg));
   const isEncrypted = raw.subarray(0, 8).toString("ascii") === "KOSTENC1";
 
@@ -43,49 +45,52 @@ async function main(): Promise<void> {
     throw new Error("Invalid SQLite backup archive.");
   }
 
-  const safetyPath = `${dbPath}.pre-restore.bak`;
+  const recoveryDir = mkdtempSync(join(dirname(dbPath), ".kost-restore-"));
+  const staged = join(recoveryDir, "incoming.sqlite");
+  writeFileSync(staged, sqliteBuf, { mode: 0o600 });
+  const incoming = await verifySqliteFile(staged);
+  if (!incoming.ok || !incoming.appliedMigrations.length) throw new Error("Archive integrity or schema verification failed.");
   if (existsSync(dbPath)) {
-    copyFileSync(dbPath, safetyPath);
+    const current = await verifySqliteFile(dbPath);
+    if (!current.ok || JSON.stringify(current.appliedMigrations) !== JSON.stringify(incoming.appliedMigrations)) {
+      throw new Error("Archive and installed schema do not match. Use the compatible application and recovery set.");
+    }
   }
-
-  for (const suffix of ["-wal", "-shm"]) {
-    if (existsSync(`${dbPath}${suffix}`)) unlinkSync(`${dbPath}${suffix}`);
-  }
-  writeFileSync(dbPath, sqliteBuf);
-
-  const prisma = new PrismaClient();
+  const stageDb = new DatabaseSync(staged, { readOnly: true });
   try {
-    await prisma.$connect();
-    const res = await prisma.$queryRawUnsafe<Array<{ integrity_check: string }>>(
-      "PRAGMA integrity_check;",
-    );
-    if (res[0]?.integrity_check !== "ok") {
-      throw new Error("Restored DB failed PRAGMA integrity_check");
+    if (stageDb.prepare("PRAGMA foreign_key_check").get()) throw new Error("Archive has invalid references.");
+  } finally { stageDb.close(); }
+
+  const prisma = new PrismaClient({ datasources: { db: { url: "file:" + staged.replace(/\\/g, "/") } } });
+  try {
+    await prisma.$queryRawUnsafe("PRAGMA journal_mode=DELETE");
+    const now = new Date();
+    await prisma.$transaction([
+      prisma.session.updateMany({ where: { revokedAt: null }, data: { revokedAt: now } }),
+      prisma.setupActivationCode.updateMany({ where: { consumedAt: null, invalidatedAt: null }, data: { invalidatedAt: now } }),
+      prisma.setupSession.updateMany({ where: { revokedAt: null }, data: { revokedAt: now } }),
+      prisma.householdSettings.updateMany({ data: { maintenanceMode: false } }),
+    ]);
+  } finally { await prisma.$disconnect(); }
+  if (!(await verifySqliteFile(staged)).ok) throw new Error("Staged database failed final verification.");
+
+  // API and jobs must remain stopped. Preserve the original DB and journal
+  // under the same base name so it can be put back as a complete file set.
+  const moved: Array<{ original: string; preserved: string }> = [];
+  try {
+    for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+      const original = dbPath + suffix;
+      if (!existsSync(original)) continue;
+      const preserved = join(recoveryDir, "previous-" + basename(original));
+      renameSync(original, preserved);
+      moved.push({ original, preserved });
     }
-    const restoreNow = new Date();
-    await prisma.session.updateMany({
-      where: { revokedAt: null },
-      data: { revokedAt: restoreNow },
-    });
-    await prisma.setupActivationCode.updateMany({
-      where: { consumedAt: null, invalidatedAt: null },
-      data: { invalidatedAt: restoreNow },
-    });
-    await prisma.setupSession.updateMany({
-      where: { revokedAt: null },
-      data: { revokedAt: restoreNow },
-    });
-    process.stdout.write(
-      `Restore succeeded and verified (integrity=ok). All existing sessions and setup credentials revoked.\n`,
-    );
-  } catch (err) {
-    if (existsSync(safetyPath)) {
-      copyFileSync(safetyPath, dbPath);
-    }
-    throw err;
-  } finally {
-    await prisma.$disconnect();
+    renameSync(staged, dbPath);
+  } catch (error) {
+    for (const entry of moved.reverse()) renameSync(entry.preserved, entry.original);
+    throw error;
   }
+  process.stdout.write("Restore verified. Sessions and setup credentials revoked; prior files retained in the recovery directory.\n");
 }
 
 main().catch((err: unknown) => {

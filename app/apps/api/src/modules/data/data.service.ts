@@ -4,15 +4,20 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  renameSync,
+  mkdtempSync,
+  rmdirSync,
   statSync,
   unlinkSync,
   writeFileSync,
 } from "fs";
-import { basename, join, resolve } from "path";
+import { basename, dirname, join, resolve } from "path";
+import { DatabaseSync } from "node:sqlite";
 import { HttpStatus, Injectable } from "@nestjs/common";
 import { z } from "zod";
 import type { AuthContext } from "../../common/decorators";
 import { DomainException } from "../../common/errors";
+import { databaseAdmission } from "../../common/maintenance-admission";
 import { getEnv } from "../../config/env";
 import { PrismaService } from "../../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
@@ -58,7 +63,7 @@ function resolveSqliteDbFilePath(): string {
     );
   }
   const rawPath = dbUrl.slice("file:".length).split("?")[0]!;
-  return resolve(rawPath);
+  return resolve("prisma", decodeURIComponent(rawPath));
 }
 
 @Injectable()
@@ -358,6 +363,36 @@ export class DataManagementService {
     return { fileName: rec.fileName, buffer, checksumSha256: rec.checksumSha256 };
   }
 
+  private async validateRestoreArchive(dbPath: string, archive: Buffer): Promise<void> {
+    const dir = mkdtempSync(join(dirname(dbPath), ".kost-restore-check-"));
+    const file = join(dir, "candidate.sqlite");
+    const appliedMigrations = `SELECT migration_name FROM _prisma_migrations
+      WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name`;
+    try {
+      writeFileSync(file, archive, { mode: 0o600 });
+      const inspected = new DatabaseSync(file, { readOnly: true });
+      try {
+        const integrity = inspected.prepare("PRAGMA integrity_check").all();
+        const references = inspected.prepare("PRAGMA foreign_key_check").get();
+        const candidate = inspected.prepare(appliedMigrations).all();
+        const active = await this.prisma.$queryRawUnsafe<Array<{ migration_name: string }>>(appliedMigrations);
+        if (integrity.length !== 1 || integrity[0]?.integrity_check !== "ok" || references ||
+            candidate.length === 0 || JSON.stringify(candidate) !== JSON.stringify(active)) {
+          throw new Error("Incompatible or inconsistent archive");
+        }
+      } finally {
+        inspected.close();
+      }
+    } catch {
+      throw new DomainException(HttpStatus.BAD_REQUEST, "INVALID_BACKUP_ARCHIVE", "Backup integrity or schema verification failed.");
+    } finally {
+      for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+        if (existsSync(file + suffix)) unlinkSync(file + suffix);
+      }
+      rmdirSync(dir);
+    }
+  }
+
   async restoreBackup(auth: AuthContext, dto: RestoreBackupDto) {
     if (!auth.isAdmin) {
       throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Administrator role required.");
@@ -369,7 +404,10 @@ export class DataManagementService {
         "Explicit confirmRestore=true is required to restore the database.",
       );
     }
+    return databaseAdmission.runExclusive(() => this.restoreWhileQuiescent(auth, dto));
+  }
 
+  private async restoreWhileQuiescent(auth: AuthContext, dto: RestoreBackupDto) {
     let rawArchive: Buffer;
     let encrypted = false;
     if (dto.backupId) {
@@ -378,6 +416,9 @@ export class DataManagementService {
         throw new DomainException(HttpStatus.NOT_FOUND, "BACKUP_NOT_FOUND", "Backup not found.");
       }
       rawArchive = readFileSync(rec.filePath);
+      if (createHash("sha256").update(rawArchive).digest("hex") !== rec.checksumSha256) {
+        throw new DomainException(HttpStatus.BAD_REQUEST, "INVALID_BACKUP_ARCHIVE", "Backup checksum mismatch.");
+      }
       encrypted = rec.isEncrypted;
     } else if (dto.archiveBase64) {
       rawArchive = Buffer.from(dto.archiveBase64, "base64");
@@ -410,9 +451,11 @@ export class DataManagementService {
       );
     }
 
-    // 1. Pre-restore safety backup before any mutation
-    const preRestore = await this.createBackup(auth, { trigger: "PRE_RESTORE" });
     const dbPath = resolveSqliteDbFilePath();
+    await this.validateRestoreArchive(dbPath, sqliteBuffer);
+
+    // 1. Pre-restore safety backup after validation and before any mutation
+    const preRestore = await this.createBackup(auth, { trigger: "PRE_RESTORE" });
 
     // 2. Enter maintenance mode & replace DB atomically with rollback protection
     await this.prisma.householdSettings.updateMany({
@@ -428,7 +471,15 @@ export class DataManagementService {
           unlinkSync(`${dbPath}${suffix}`);
         }
       }
-      writeFileSync(dbPath, sqliteBuffer);
+      const staging = mkdtempSync(join(dirname(dbPath), ".kost-restore-swap-"));
+      const replacement = join(staging, "candidate.sqlite");
+      try {
+        writeFileSync(replacement, sqliteBuffer, { mode: 0o600, flush: true });
+        renameSync(replacement, dbPath);
+      } finally {
+        if (existsSync(replacement)) unlinkSync(replacement);
+        rmdirSync(staging);
+      }
 
       await this.prisma.$connect();
       await this.prisma.configureSqlitePragmas();
