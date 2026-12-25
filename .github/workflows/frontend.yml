@@ -63,6 +63,26 @@ jobs:
           node-version: "24"
       - name: Audit the production dependency lockfile
         run: pnpm audit --prod --audit-level high
+  windows-upgrade-recovery:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the rollback scenario checks out an earlier commit
+      - uses: pnpm/action-setup@v4
+        with:
+          version: "11.25.0"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm api:db:generate
+      - name: Verify synthetic upgrade, failure and rollback
+        shell: powershell
+        working-directory: .
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-upgrade-recovery.ps1
   container-smoke:
     runs-on: ubuntu-latest
     defaults:
