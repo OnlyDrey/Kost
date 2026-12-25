@@ -106,8 +106,8 @@ describe("payment and settlement corrections", () => {
     const settled = await preview({ type: "SETTLEMENT", transactionId: settlement, correctedAmountMinor: "1000" });
     expect(settled).toMatchObject({ mode: "ADJUST", originalPeriodKey: "2026-10", affectedPeriodKey: "2026-11" });
     await correct(settled, { type: "SETTLEMENT", transactionId: settlement, correctedAmountMinor: "1000" }).expect(201);
-    // The member paid 2000 less than recorded, so still owes it.
-    expect(debts(await reconciliation("2026-11"))).toEqual([[member.id, admin.id, "2000"]]);
+    // Of the 5000 covered, 1000 was really settled; the debt followed the closed month.
+    expect(debts(await reconciliation("2026-11"))).toEqual([[member.id, admin.id, "4000"]]);
 
     const paid = await preview({ type: "PAYMENT", transactionId: linkedPayment, correctedAmountMinor: "7000" });
     await correct(paid, { type: "PAYMENT", transactionId: linkedPayment, correctedAmountMinor: "7000" }).expect(201);
@@ -142,7 +142,7 @@ describe("payment and settlement corrections", () => {
     await correct(plan, once).expect(201);
     await correct(plan, { ...once, correctedAmountMinor: "2000" }).expect(409);
     expect(await ctx.prisma.periodCorrection.count({ where: { referenceId: settlement } })).toBe(2);
-    expect(debts(await reconciliation("2026-11"))).toEqual([]);
+    expect(debts(await reconciliation("2026-11"))).toEqual([[member.id, admin.id, "2000"]]);
 
     const recorded = await ctx.prisma.periodCorrection.findFirstOrThrow({ where: { referenceId: settlement } });
     const reversal = await post("periods/2026-10/corrections", {
@@ -238,7 +238,8 @@ describe("payment and settlement corrections", () => {
     const plan = await preview(body);
     expect(plan).toMatchObject({ mode: "ADJUST", affectedPeriodKey: "2027-02", differenceMinor: "-800" });
     await correct(plan, body).expect(201);
-    expect(debts(await reconciliation("2027-02"))).toEqual([[member.id, admin.id, "800"]]);
+    // 800 back on this month's cover, on top of 2026-10's 5000 of which 100 was really settled.
+    expect(debts(await reconciliation("2027-02"))).toEqual([[member.id, admin.id, "5700"]]);
     expect((await ctx.prisma.settlement.findUniqueOrThrow({ where: { id } })).amountMinor).toBe(800n);
   });
 

@@ -124,4 +124,37 @@ describe("settlement reconciliation matrix", () => {
     expect(of(next, second.id).recommendedContributionMinor).toBe("0");
     expect(of(next, second.id).carryForwardCreditMinor).toBe((credit - 300n).toString());
   });
+
+  it("keeps a debt from a closed month until it is settled, without rewriting the statement", async () => {
+    const statement = () => ctx.prisma.periodRevision.findMany({ orderBy: { createdAt: "asc" } });
+    const closed = await statement();
+    // Only the pair under test; an earlier case left a settlement to the third person.
+    const owed = (result: Reconciliation) => debts(result).filter(([from, to]) => from === second.id && to === admin.id);
+    expect(owed(await figures("2026-11"))).toEqual([[second.id, admin.id, "300"]]);
+    expect(of(await figures("2026-11"), second.id).settlementsNetMinor).toBe("0");
+
+    const settle11 = (amount: string) => post("settlements", {
+      groupId: group, periodKey: "2026-11", fromParticipantId: second.id, toParticipantId: admin.id,
+      amountMinor: amount, settlementDate: "2026-11-03",
+    }, second);
+    await post(`settlements/${(await settle11("100")).id}/approve`, {}, admin, 200);
+    expect(owed(await figures("2026-11"))).toEqual([[second.id, admin.id, "200"]]);
+
+    // A later correction of that settlement follows the debt into the following months.
+    const first = await ctx.prisma.settlement.findFirstOrThrow({ where: { periodKey: "2026-11" } });
+    await post("periods/2026-11/close", { acknowledgeWarnings: true }, admin, 200);
+    await post("periods/open", { periodKey: "2026-12" });
+    await post("transaction-corrections", {
+      type: "SETTLEMENT", transactionId: first.id, correctedAmountMinor: "150",
+      expectedCurrentAmountMinor: "100", reason: "Counted wrong", idempotencyKey: "matrix-debt-correction",
+    });
+    expect(owed(await figures("2026-12"))).toEqual([[second.id, admin.id, "150"]]);
+    await post("periods/2026-12/close", { acknowledgeWarnings: true }, admin, 200);
+    await post("periods/open", { periodKey: "2027-01" });
+    expect(owed(await figures("2027-01"))).toEqual([[second.id, admin.id, "150"]]);
+
+    // Earlier figures and stored statements are as they were.
+    expect(owed(await figures("2026-10"))).toEqual([[second.id, admin.id, "300"]]);
+    expect((await statement()).slice(0, closed.length)).toEqual(closed);
+  });
 });

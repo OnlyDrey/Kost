@@ -192,6 +192,12 @@ export function computeGroupPeriodReconciliation(input: {
     toParticipantId: string;
     amountMinor: bigint;
   }>;
+  /** What earlier months left between two people; negative amounts are what has been settled. */
+  carriedPeerDebts?: Array<{
+    fromParticipantId: string;
+    toParticipantId: string;
+    amountMinor: bigint;
+  }>;
 }): GroupReconciliationResult {
   const uniqueIds = [...new Set(input.participantIds)].sort((a, b) =>
     a < b ? -1 : a > b ? 1 : 0,
@@ -213,6 +219,10 @@ export function computeGroupPeriodReconciliation(input: {
       pairNet.set(k, (pairNet.get(k) ?? 0n) - amount);
     }
   };
+
+  for (const debt of input.carriedPeerDebts ?? []) {
+    addPairDelta(debt.fromParticipantId, debt.toParticipantId, debt.amountMinor);
+  }
 
   for (const cov of input.coverageAttributions) {
     // coveredFor owes coveredBy

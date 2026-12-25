@@ -39,6 +39,7 @@
 
 - **Strict separation**: Expense payments, group contributions, funding coverage attributions, and direct peer settlements are distinct entities.
 - **No fabricated peer debt**: Simultaneous underfunding by two participants produces individual `groupShortfallMinor` values and `peerDebts: []`. Genuine peer debt arises ONLY from explicit `CoverageAttribution` records minus `CONFIRMED` settlements.
+- **Debts stay until settled**: a debt is calculated from every cover, confirmed settlement and settlement correction up to the month shown, so closing a month does not remove it. Closing balances per participant are unaffected.
 - **Unmatched funding**: `unmatchedFundingMinor = max(0, totalExpensesPaidMinor - totalContributionsMinor)` is surfaced explicitly (`BR-OPEN-01`).
 - **Carry-forward**: Positive contributions extinguish own carried deficit before creating forward credit (`BR-OPEN-02`).
 - **Closed-period immutability**: Closing freezes allocations and appends an immutable `PeriodRevision` JSON snapshot; post-close corrections append traceable `PeriodCorrection` deltas to the active period; admin-only re-authenticated reopen temporarily sets the current active period to `FROZEN` and restores it upon re-closing.

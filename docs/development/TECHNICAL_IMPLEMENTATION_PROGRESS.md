@@ -302,3 +302,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\kost-local.ps1
 ```
 
 For an independent financial verification, run `pnpm.cmd --filter '@kost/api' cli:verify-db --file '<verified-snapshot-path>' --financial` from `app/`. Review anomaly counts, not matching names/amounts. Do not attempt automatic reconciliation. For a normal managed bounce after confirming installation health, use `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\kost-local.ps1 restart`. If recovery is required, select the verified pre-upgrade backup from `backup-list`, then use `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\kost-local.ps1 rollback -BackupId '<verified-backup-id>' -ConfirmRollback`; this replaces live files and is owner-only. Run status and compare the recovered identity, period and ledger with the acceptance record.
+
+## Debts across closed months (BAL-05-22), 2026-12-26
+
+Reproduced first: an open debt of 500 was gone in the next month, and settling it showed the receiver owing 500 back. Debts are now read from the records up to the month shown. No schema change, and stored period revisions are untouched. Two expectations in the correction tests described the defect and were updated to the ledger result.
+
+**After upgrading, debts that were never recorded as settled reappear in the open month.** Where money was in fact handed over, record a settlement for it.

@@ -416,6 +416,16 @@ Vite source modules including transformed CSS and manifest revalidated locally. 
 - **Action:** Keep the stored history complete and filter every response by the reader's accessible groups. Report other groups' unresolved close items without details.
 - **Verify:** Checklist, close response, period detail, corrections and counts for two private owners; a sweep of the other read endpoints.
 
+### 05-22 Debts disappearing when a month closes
+
+**FIXED** · Reproduced on disposable SQLite, 2026-12-26 · Confirmed defect · **P0** · S · BAL
+
+[`payments.service.ts`](../../app/apps/api/src/modules/payments/payments.service.ts) calculated debts between two people from one month's records only.
+
+- **Impact:** A debt that was not settled before the month closed was no longer shown, and settling it later created a debt in the opposite direction.
+- **Action:** Calculate debts from all cover and confirmed settlements up to the month shown, including later settlement corrections. Stored statements are not rewritten.
+- **Verify:** Close with an open debt, settle and correct in later months, earlier figures and statements unchanged.
+
 ## TECH-006 — Performance
 
 ### 06-01 Existing performance safeguards

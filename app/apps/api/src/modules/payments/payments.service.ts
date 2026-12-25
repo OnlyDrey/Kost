@@ -1114,6 +1114,47 @@ export class PaymentsService {
 
   // ---- GROUP PERIOD RECONCILIATION ----
 
+  /**
+   * A debt between two people stays until it is settled, also when its month is
+   * closed. It is read from the records themselves, so earlier statements are
+   * never rewritten and older months need no conversion.
+   */
+  private async peerDebtsBefore(householdId: string, groupId: string, periodKey: string) {
+    const earlier = { householdId, groupId, periodKey: { lt: periodKey } };
+    const [coverages, settlements, corrections] = await Promise.all([
+      this.prisma.coverageAttribution.findMany({ where: earlier }),
+      this.prisma.settlement.findMany({ where: { ...earlier, status: "CONFIRMED" } }),
+      this.prisma.periodCorrection.findMany({
+        where: {
+          referenceType: SETTLEMENT_CORRECTION,
+          groupId,
+          isAppliedToReconciliation: true,
+          targetPeriod: { householdId, periodKey: { lt: periodKey } },
+        },
+      }),
+    ]);
+    return [
+      ...coverages.map((c) => ({
+        fromParticipantId: c.coveredForParticipantId,
+        toParticipantId: c.coveredByParticipantId,
+        amountMinor: c.amountMinor,
+      })),
+      ...settlements.map((s) => ({
+        fromParticipantId: s.fromParticipantId,
+        toParticipantId: s.toParticipantId,
+        amountMinor: -s.amountMinor,
+      })),
+      ...corrections.map((c) => {
+        const details = transactionCorrectionDetails(c);
+        return {
+          fromParticipantId: details.fromParticipantId!,
+          toParticipantId: details.toParticipantId!,
+          amountMinor: -c.deltaMinor,
+        };
+      }),
+    ];
+  }
+
   async computeGroupReconciliationInternal(
     householdId: string,
     groupId: string,
@@ -1287,6 +1328,7 @@ export class PaymentsService {
     }
 
     return computeGroupPeriodReconciliation({
+      carriedPeerDebts: await this.peerDebtsBefore(householdId, groupId, periodKey),
       participantIds: [...participantSet],
       openingBalancesByParticipant,
       sharesByParticipant,
