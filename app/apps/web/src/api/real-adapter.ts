@@ -1326,6 +1326,7 @@ export class RealBackendClient {
           date: String(p.paymentDate ?? ""),
           payer: String(p.payerParticipantId ?? ""),
           reversed: p.isReversed === true,
+          ...(typeof p.accountingPeriodKey === "string" ? { accountingPeriodKey: p.accountingPeriodKey } : {}),
           ...(typeof p.correctedAmountMinor === "string"
             ? { correctedAmount: minorToNum(p.correctedAmountMinor) }
             : corrected(String(p.id), minorToNum(p.amountMinor as string))),
@@ -1707,6 +1708,7 @@ export class RealBackendClient {
               payerParticipantId: added.payer || meta.me.participantId,
               creditAsContribution: added.creditAsContribution || undefined,
               loanPrincipalMinor: added.loanPrincipal === undefined ? undefined : numToMinor(added.loanPrincipal),
+              accountingPeriodKey: added.accountingPeriodKey,
             },
             headers: replayHeaders,
             idempotent: !replayHeaders,
@@ -1844,7 +1846,7 @@ export class RealBackendClient {
         await this.http.request(
           "POST",
           `/settlements/${encodeURIComponent(item.id)}/approve`,
-          { body: {} },
+          { body: item.bookIn ? { accountingPeriodKey: item.bookIn } : {} },
         );
         return;
       }

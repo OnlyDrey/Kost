@@ -52,7 +52,11 @@ export class TransactionCorrectionsService {
       this.prisma.expensePayment.findMany({
         where: {
           householdId: auth.householdId, isReversed: false,
-          expense: { periodKey, groupId: { in: paymentGroups } },
+          // By the month the payment is booked in, which is not always the bill's.
+          OR: [
+            { accountingPeriodKey: periodKey, expense: { groupId: { in: paymentGroups } } },
+            { accountingPeriodKey: null, expense: { periodKey, groupId: { in: paymentGroups } } },
+          ],
         },
         include: { expense: { select: { name: true, groupId: true } } },
         orderBy: [{ paymentDate: "asc" }, { id: "asc" }],
@@ -124,7 +128,10 @@ export class TransactionCorrectionsService {
           creditAsContribution: plan.hasContribution,
           notes: `Correction of an earlier payment: ${reason}`,
           idempotencyKey: `correction:${dto.idempotencyKey}`,
+          accountingPeriodKey: payment.accountingPeriodKey ?? undefined,
         },
+        undefined,
+        true,
       );
       await this.recordAudit(auth, plan, reason, { replacementPaymentId: replacement?.id ?? null });
       return { replayed: false, mode: plan.mode, appliedToPeriodKey: plan.targetPeriod.periodKey };
@@ -217,7 +224,7 @@ export class TransactionCorrectionsService {
         await this.authz.assertGroupAccess(auth, payment.expense.groupId, "contributions", "write");
       }
       if (payment.expense.period.status !== "OPEN") {
-        await this.authz.assertPermission(auth, { module: "periods", action: "write" });
+        await this.authz.assertGroupAccess(auth, payment.expense.groupId, "periods", "write");
       }
       return { payment, settlement: null };
     }
@@ -247,7 +254,11 @@ export class TransactionCorrectionsService {
     const { payment, settlement } = await this.authorize(auth, dto.type, dto.transactionId);
     const correctedMinor = parseMinorUnits(dto.correctedAmountMinor, "correctedAmountMinor");
     if (dto.correctedDate) assertValidIsoDate(dto.correctedDate, "correctedDate");
-    const sourcePeriod = payment ? payment.expense.period : settlement!.period;
+    const sourcePeriod = !payment ? settlement!.period
+      : !payment.accountingPeriodKey ? payment.expense.period
+      : await this.prisma.period.findUniqueOrThrow({
+          where: { householdId_periodKey: { householdId: auth.householdId, periodKey: payment.accountingPeriodKey } },
+        });
     if (payment?.isReversed) {
       throw new DomainException(HttpStatus.CONFLICT, "PAYMENT_ALREADY_REVERSED", "Payment has already been reversed.");
     }

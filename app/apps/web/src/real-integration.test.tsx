@@ -1486,6 +1486,41 @@ describe("real mode save failures", () => {
   });
 });
 
+describe("real mode closed month payments", () => {
+  it("books the payment in the open month, says so first, and leaves the bill's month alone", async () => {
+    const base = makeWorkspaceFetch({ initialized: true, authenticated: true }).fetchMock;
+    const sent: Array<Record<string, unknown>> = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/payments") && init?.method === "POST") {
+        sent.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+        return jsonResponse({ id: "p-1" }, 201);
+      }
+      if (url.endsWith("/periods")) {
+        return jsonResponse([{ periodKey: "2026-12", status: "CLOSED" }, { periodKey: "2027-01", status: "OPEN" }]);
+      }
+      if (url.includes("/expenses?")) return jsonResponse({ items: [{
+        id: "e-1", name: "Synthetic closed bill", groupId: "g-shared", periodKey: "2026-12", dueDate: "2026-12-05",
+        finalAmountMinor: "20000", expectedAmountMinor: "20000", version: 1, allocations: [], payments: [],
+      }] });
+      return base(input, init);
+    }));
+    render(<App mode="real" baseUrl="/api/v1" />);
+    await waitFor(() => expect(screen.getByRole("heading", { name: /Oversikt/ })).toBeTruthy());
+    location.hash = "#/month/expenses";
+    fireEvent(window, new HashChangeEvent("hashchange"));
+    fireEvent.click(await screen.findByRole("combobox", { name: /Periode/ }));
+    fireEvent.click(await screen.findByRole("option", { name: /desember 2026/i }));
+    fireEvent.click((await screen.findAllByText("Synthetic closed bill"))[0]!);
+    fireEvent.click(await screen.findByRole("button", { name: "Registrer betaling" }));
+    const form = screen.getByRole("dialog", { name: "Registrer betaling" });
+    expect(form.textContent).toMatch(/Bokføres i januar 2027/i);
+    fireEvent.submit(form.querySelector("form")!);
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({ amountMinor: "20000", accountingPeriodKey: "2027-01" });
+  });
+});
+
 describe("real mode partial outage", () => {
   it("says which part is missing and clears the notice once it loads", async () => {
     const base = makeWorkspaceFetch({ initialized: true, authenticated: true }).fetchMock;

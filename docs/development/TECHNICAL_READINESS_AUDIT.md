@@ -426,6 +426,15 @@ Vite source modules including transformed CSS and manifest revalidated locally. 
 - **Action:** Calculate debts from all cover and confirmed settlements up to the month shown, including later settlement corrections. Stored statements are not rewritten.
 - **Verify:** Close with an open debt, settle and correct in later months, earlier figures and statements unchanged.
 
+### 05-23 No way to pay a closed month's bill
+
+**FIXED** · 2026-12-26 · Missing function, approved as PD-17 · **P1** · M · BAL
+
+A bill still unpaid when its month closed could only be adjusted by a manual correction, which left the bill unpaid and a loan balance unreduced. A settlement pending at closing could no longer be confirmed.
+
+- **Action:** Book the payment in the open month through the ordinary posting path, on the original bill.
+- **Verify:** Part and full payment, installment principal, contribution, settlement, repeats, two at once, reversal, correction and unchanged statements.
+
 ## TECH-006 — Performance
 
 ### 06-01 Existing performance safeguards

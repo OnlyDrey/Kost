@@ -47,6 +47,17 @@ All 14 backend product decisions were formally reviewed and approved by the prod
 | **PD-13** | `INFERRED-06` | **C — Configurable renewal & cancellation alerts** | Independent renewal & cancellation deadline reminders with configurable lead days, authorized recipients, user prefs, and automatic rescheduling on date change. | Closed (Implemented & Verified) |
 | **PD-14** | `INFERRED-07` | **C — Conditional password policy & configurable lockout** | Min 15 chars password-only / min 8 chars with active TOTP (upgrade required before disabling TOTP); no arbitrary character-class rules; application-scoped configurable lockout bounds (`3..20` attempts, `5..1440` min). | Closed (Implemented & Verified) |
 
+## Owner decisions of 2026-12-26
+
+The owner's instruction numbered these PD-01 to PD-04. They are recorded as PD-15 to PD-18 because PD-01 to PD-14 above are already in use. Implementation status is in the [plan](../development/TECHNICAL_IMPLEMENTATION_PLAN.md).
+
+| Decision ID | Instruction ID | Approved behavior |
+|---|---|---|
+| **PD-15** | PD-01 | When a session expires during editing, keep the unsaved draft in memory only, ask the same person to sign in again and restore the editor. Clear it on sign-out, account switch or identity mismatch. Revalidate before saving; never replay a financial mutation automatically. |
+| **PD-16** | PD-02 | Optional authenticated encryption of backups, on by default for new installations. An administrator may turn it off after being told the consequence. Keys are kept apart from backups and can be rotated. No silent fallback to unencrypted output; existing settings and backups are not changed. |
+| **PD-17** | PD-03 | A payment for a closed period is registered in the active period without reopening, keeps its actual date and a reference to the obligation and its period, and leaves the closed statement unchanged. |
+| **PD-18** | PD-04 | Push is deferred until local implementation and security checks are complete, and needs explicit final approval. No merge, tag, release or deployment. |
+
 ## Remaining open validation gates
 
 - **BR-OPEN-08 Brand deployment:** verify actual iOS/Android launcher asset caching and mask-safe rendering on device; do not alter accepted D4/S5 geometry without approval. PWA icon is original S5 default colors; favicon is D4. Browser favicon adapts to system dark; user accent applied to in-app SVG.

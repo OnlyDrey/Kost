@@ -58,6 +58,15 @@ export class CreateExpensePaymentDto {
   @IsBoolean()
   creditAsContribution?: boolean;
 
+  @ApiPropertyOptional({
+    example: "2026-12",
+    description:
+      "Required to pay a bill of a closed month: the open month the payment is booked in. The closed statement is not changed.",
+  })
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}$/)
+  accountingPeriodKey?: string;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
@@ -185,6 +194,13 @@ export class ApproveSettlementDto {
   @IsOptional()
   @IsString()
   reason?: string;
+
+  @ApiPropertyOptional({
+    description: "Required to confirm a settlement left pending in a closed month: the open month it is booked in",
+  })
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}$/)
+  accountingPeriodKey?: string;
 }
 
 export class CreateBalanceAdjustmentDto {

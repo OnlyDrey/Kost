@@ -17,7 +17,7 @@ describe("Reusable SQLite backup & DB verification CLI (cli:backup / cli:verify-
       expect(report.sqliteHeaderValid).toBe(true);
       expect(report.appliedMigrations.length).toBeGreaterThanOrEqual(4);
       expect(report.latestMigration).toBe(
-        "20261223070000_participant_names_role_pending_notifications",
+        "20261226000000_payment_accounting_period",
       );
       expect(report.failedMigrations).toEqual([]);
 
@@ -53,7 +53,7 @@ describe("Reusable SQLite backup & DB verification CLI (cli:backup / cli:verify-
       expect(parsed.sizeBytes).toBeGreaterThan(4096);
       expect(parsed.sha256).toMatch(/^[a-f0-9]{64}$/);
       expect(parsed.latestMigration).toBe(
-        "20261223070000_participant_names_role_pending_notifications",
+        "20261226000000_payment_accounting_period",
       );
 
       // Corrupt file -> verifySqliteFile rejects cleanly

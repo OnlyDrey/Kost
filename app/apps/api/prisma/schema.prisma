@@ -1056,6 +1056,8 @@ model ExpensePayment {
   loanFeeMinor       BigInt?  @map("loan_fee_minor")
   idempotencyKey     String?  @unique @map("idempotency_key")
   notes              String   @default("") @map("notes")
+  // Set when a closed month's bill was paid: the open month the payment is booked in.
+  accountingPeriodKey String? @map("accounting_period_key")
   isReversed         Boolean  @default(false) @map("is_reversed")
   createdByUserId    String?  @map("created_by_user_id")
   createdAt          DateTime @default(now()) @map("created_at")
@@ -1069,6 +1071,7 @@ model ExpensePayment {
 
   @@index([expenseId, isReversed])
   @@index([householdId, paymentDate])
+  @@index([householdId, accountingPeriodKey])
   @@map("expense_payments")
 }
 

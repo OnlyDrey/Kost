@@ -310,3 +310,9 @@ Reproduced first: an open debt of 500 was gone in the next month, and settling i
 **After upgrading, debts that were never recorded as settled reappear in the open month.** Where money was in fact handed over, record a settlement for it.
 
 A related gap in the corrections added earlier: a corrected payment changed balances and loan principal but not what the bill showed as paid, or the principal and status worked out for later payments. Bills, the closing checklist, reports, reminders and automatic payment now count the corrected amount; recorded payment rows are unchanged.
+
+## Payments for closed months (PD-17), 2026-12-26
+
+A closed month's bill can be paid from its detail view; the dialog states the month it will be booked in. One column was added (`expense_payments.accounting_period_key`, migration `20261226000000_payment_accounting_period`), so an earlier application version needs the backup taken before the upgrade. Seven API scenarios on a migrated SQLite database and one web scenario.
+
+Choices to check: the amount is limited to what is still owed, so a bill cannot be paid twice; the right needed is that of correcting a closed month; a settlement pending at closing moves to the month it is confirmed in; a debt between two people is one running balance, so a later settlement does not point at one closed month.

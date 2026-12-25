@@ -51,6 +51,8 @@ export interface ExpensePaymentPosting {
   loanPrincipalMinor?: bigint | null;
   loanInterestMinor?: bigint | null;
   loanFeeMinor?: bigint | null;
+  /** The open month the payment is booked in, when the bill's month is closed. */
+  bookedIn?: { id: string; periodKey: string };
 }
 
 @Injectable()
@@ -73,6 +75,8 @@ export class PaymentsService {
     expenseId: string,
     dto: CreateExpensePaymentDto,
     headerIdempotencyKey?: string,
+    /** A correction replaces a reviewed payment and may state more than the bill. */
+    replacing = false,
   ) {
     assertValidIsoDate(dto.paymentDate, "paymentDate");
     const idempotencyKey = headerIdempotencyKey ?? dto.idempotencyKey ?? null;
@@ -105,6 +109,10 @@ export class PaymentsService {
       }
       await this.authz.assertGroupAccess(auth, expense.groupId, "contributions", "write");
     }
+    // Booking a payment for a closed month takes the same right as correcting one.
+    if (dto.accountingPeriodKey && expense.period.status !== "OPEN") {
+      await this.authz.assertGroupAccess(auth, expense.groupId, "periods", "write");
+    }
 
     await claimFinancialIntent(this.prisma, auth, "expense-payment", idempotencyKey, { expenseId, dto });
     if (idempotencyKey) {
@@ -122,12 +130,17 @@ export class PaymentsService {
       }
     }
 
-    if (expense.period.status !== "OPEN") {
+    let bookedIn: { id: string; periodKey: string } | undefined;
+    if (expense.period.status === "CLOSED" && dto.accountingPeriodKey) {
+      bookedIn = await this.openMonth(auth.householdId, dto.accountingPeriodKey);
+    } else if (expense.period.status !== "OPEN") {
       throw new DomainException(
         HttpStatus.CONFLICT,
         "PERIOD_CLOSED",
-        "Cannot record a payment directly on a closed-period expense. Use a post-close correction.",
+        "The bill's month is closed. State the open month the payment is booked in (accountingPeriodKey).",
       );
+    } else if (dto.accountingPeriodKey && dto.accountingPeriodKey !== expense.periodKey) {
+      throw new DomainException(HttpStatus.CONFLICT, "ACTIVE_PERIOD_CHANGED", "The bill's month is open again. Review and register the payment anew.");
     }
     if (expense.isCancelled) {
       throw new DomainException(
@@ -145,6 +158,17 @@ export class PaymentsService {
     }
 
     const amountMinor = parseMinorUnits(dto.amountMinor, "amountMinor", { allowZero: false });
+    // A closed month's bill is only ever paid up to what is still owed, so that it cannot be paid twice.
+    if (bookedIn && !replacing) {
+      const owed = expense.finalAmountMinor - paidTotal(await withCorrections(this.prisma, expense.payments));
+      if (amountMinor > owed) {
+        throw new DomainException(
+          HttpStatus.CONFLICT,
+          "PAYMENT_EXCEEDS_OUTSTANDING",
+          "The amount is larger than what is still owed on this bill.",
+        );
+      }
+    }
     const payerId = dto.payerParticipantId ?? auth.participantId;
     const payer = await this.prisma.participant.findUnique({ where: { id: payerId } });
     if (!payer || payer.householdId !== auth.householdId) {
@@ -197,7 +221,30 @@ export class PaymentsService {
       loanInterestMinor: explicitInterest,
       loanFeeMinor: explicitFee,
       actor: { userId: auth.userId, name: auth.displayName },
+      bookedIn,
     });
+  }
+
+  /**
+   * The month that new events for a closed month belong to. The caller states it,
+   * so that nothing is booked in a month the person did not see. While an old
+   * month is reopened nothing is booked from another closed one.
+   */
+  private async openMonth(householdId: string, statedKey: string) {
+    const active = await this.prisma.period.findMany({
+      where: { householdId, status: { in: ["OPEN", "FROZEN"] } },
+    });
+    if (active.some((p) => p.status === "FROZEN")) {
+      throw new DomainException(HttpStatus.CONFLICT, "PERIOD_NOT_OPEN", "A closed month is reopened. Close it again first.");
+    }
+    const open = active.find((p) => p.status === "OPEN");
+    if (!open) {
+      throw new DomainException(HttpStatus.CONFLICT, "NO_ACTIVE_PERIOD_FOR_PAYMENT", "Open a month before recording the payment.");
+    }
+    if (open.periodKey !== statedKey) {
+      throw new DomainException(HttpStatus.CONFLICT, "ACTIVE_PERIOD_CHANGED", "The open month has changed. Review and register the payment anew.");
+    }
+    return { id: open.id, periodKey: open.periodKey };
   }
 
   /**
@@ -286,6 +333,7 @@ export class PaymentsService {
         idempotencyKey,
         notes: posting.notes,
         createdByUserId: actor.userId,
+        accountingPeriodKey: posting.bookedIn?.periodKey ?? null,
       },
     });
 
@@ -297,8 +345,8 @@ export class PaymentsService {
           groupId: expense.groupId,
           participantId: payer.id,
           participantNameSnapshot: payer.displayName,
-          periodId: expense.periodId,
-          periodKey: expense.periodKey,
+          periodId: posting.bookedIn?.id ?? expense.periodId,
+          periodKey: posting.bookedIn?.periodKey ?? expense.periodKey,
           amountMinor,
           contributionDate: paymentDate,
           description: `Linked contribution from payment for ${expense.name}`,
@@ -356,6 +404,7 @@ export class PaymentsService {
         paymentDate,
         linkedContributionId: linkedContribution?.id ?? null,
         overpaymentMinor,
+        ...(posting.bookedIn ? { billPeriodKey: expense.periodKey, bookedInPeriodKey: posting.bookedIn.periodKey } : {}),
       },
       metadata: {
         groupId: expense.groupId,
@@ -444,7 +493,16 @@ export class PaymentsService {
       await this.authz.assertGroupAccess(auth, payment.expense.groupId, "contributions", "write");
     }
 
-    if (payment.expense.period.status !== "OPEN") {
+    // A payment belongs to the month it was booked in, which is not always the bill's.
+    const bookedStatus = payment.accountingPeriodKey
+      ? (await this.prisma.period.findUniqueOrThrow({
+          where: { householdId_periodKey: { householdId: auth.householdId, periodKey: payment.accountingPeriodKey } },
+        })).status
+      : payment.expense.period.status;
+    if (payment.accountingPeriodKey) {
+      await this.authz.assertGroupAccess(auth, payment.expense.groupId, "periods", "write");
+    }
+    if (bookedStatus !== "OPEN") {
       throw new DomainException(
         HttpStatus.CONFLICT,
         "PERIOD_CLOSED",
@@ -905,7 +963,12 @@ export class PaymentsService {
       throw new DomainException(HttpStatus.NOT_FOUND, "SETTLEMENT_NOT_FOUND", "Settlement not found.");
     }
     await this.authz.assertGroupAccess(auth, settlement.groupId, "settlements", "write");
-    if (settlement.period.status !== "OPEN") {
+    // A settlement still pending when its month closed is booked where it is confirmed.
+    let bookedIn: { id: string; periodKey: string } | undefined;
+    if (settlement.period.status === "CLOSED" && dto.accountingPeriodKey) {
+      await this.authz.assertGroupAccess(auth, settlement.groupId, "periods", "write");
+      if (decision === "CONFIRMED") bookedIn = await this.openMonth(auth.householdId, dto.accountingPeriodKey);
+    } else if (settlement.period.status !== "OPEN") {
       throw new DomainException(HttpStatus.CONFLICT, "PERIOD_CLOSED", "Period is not open.");
     }
     if (settlement.status !== "PENDING") {
@@ -963,6 +1026,7 @@ export class PaymentsService {
         approvalReason: dto.reason?.trim() ?? (isRecipient ? "Confirmed by recipient" : null),
         approvedAt: new Date(),
         version: { increment: 1 },
+        ...(bookedIn ? { periodId: bookedIn.id, periodKey: bookedIn.periodKey } : {}),
       },
     });
 
@@ -976,7 +1040,11 @@ export class PaymentsService {
       action: decision === "CONFIRMED" ? "APPROVE" : "REJECT",
       subject: `${settlement.fromNameSnapshot} → ${settlement.toNameSnapshot}`,
       reason: updated.approvalReason,
-      metadata: { groupId: settlement.groupId, proxyApproval: !isRecipient },
+      metadata: {
+        groupId: settlement.groupId,
+        proxyApproval: !isRecipient,
+        ...(bookedIn ? { originalPeriodKey: settlement.periodKey, bookedInPeriodKey: bookedIn.periodKey } : {}),
+      },
     });
     return updated;
   }
@@ -1252,6 +1320,12 @@ export class PaymentsService {
     let totalExpensesPaidMinor = 0n;
     let totalOverpaymentsMinor = 0n;
 
+    // Payments for earlier months' bills that are booked in this one.
+    const late = await this.prisma.expensePayment.findMany({
+      where: { householdId, accountingPeriodKey: periodKey, isReversed: false, expense: { groupId, isCancelled: false } },
+    });
+    for (const p of late) totalExpensesPaidMinor += p.amountMinor;
+
     for (const exp of expenses) {
       for (const alloc of exp.allocations) {
         participantSet.add(alloc.participantId);
@@ -1260,7 +1334,8 @@ export class PaymentsService {
       }
       let expPaid = 0n;
       for (const p of exp.payments) {
-        if (!p.isReversed) {
+        // A payment booked in a later month is counted there, not here.
+        if (!p.isReversed && !p.accountingPeriodKey) {
           totalExpensesPaidMinor += p.amountMinor;
           expPaid += p.amountMinor;
         }

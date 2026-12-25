@@ -7042,6 +7042,11 @@
             "default": false,
             "description": "PD-01 explicit opt-in: atomically record a linked group contribution for the specified payer."
           },
+          "accountingPeriodKey": {
+            "type": "string",
+            "example": "2026-12",
+            "description": "Required to pay a bill of a closed month: the open month the payment is booked in. The closed statement is not changed."
+          },
           "idempotencyKey": {
             "type": "string"
           }
@@ -7178,6 +7183,10 @@
           "reason": {
             "type": "string",
             "description": "Required when acting as proxy for a non-login participant"
+          },
+          "accountingPeriodKey": {
+            "type": "string",
+            "description": "Required to confirm a settlement left pending in a closed month: the open month it is booked in"
           }
         }
       },

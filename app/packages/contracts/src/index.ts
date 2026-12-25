@@ -76,6 +76,8 @@ export interface Payment {
   correctedAmount?: Money;
   creditAsContribution?: boolean;
   loanPrincipal?: Money;
+  /** The open month a payment for a closed month's bill is booked in. */
+  accountingPeriodKey?: string;
 }
 export interface Expense {
   loanLinked?: boolean;
@@ -135,6 +137,8 @@ export interface Settlement {
   description: string;
   approved: boolean;
   correctedAmount?: Money;
+  /** Set when confirming a settlement left pending in a closed month: the month to book it in. */
+  bookIn?: string;
 }
 export interface Loan {
   id: Id;

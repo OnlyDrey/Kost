@@ -1555,8 +1555,14 @@ function AppWorkspace({
       },
     );
   }
+  /** The open month a payment for this bill is booked in, when the bill's month is closed. */
+  const bookingMonth = (e: Expense) =>
+    isRealMode && data.periods.find((p) => p.id === e.period)?.status === "closed"
+      ? data.periods.find((p) => p.status === "open")?.id
+      : undefined;
   function addPayment(e?: Expense) {
-    if (!open) return;
+    const bookIn = e ? bookingMonth(e) : undefined;
+    if (!open && !bookIn) return;
     if (e && (e.cancelled || e.amount === null || e.amount === 0)) {
       setToast(
         t(
@@ -1622,6 +1628,7 @@ function AppWorkspace({
                 creditAsContribution: isRealMode ? Boolean(f.creditAsContribution) : undefined,
                 loanPrincipal: isRealMode && e.loanLinked && val(f, "loanPrincipal").trim()
                   ? cent(f, "loanPrincipal") : undefined,
+                accountingPeriodKey: bookIn,
               },
             ],
           },
@@ -1641,6 +1648,12 @@ function AppWorkspace({
           <small>{t("Gjenstår", "Remaining")}</small>
           <strong>{money(Math.max(0, amountOf(e) - paidOf(e)))}</strong>
         </div>
+        {bookIn && (
+          <p className="payment-context-note">
+            {t("Bokføres i", "Booked in")} {formatPeriodLabel(bookIn, en, "long")}.{" "}
+            {t("Regnskapet for den avsluttede måneden endres ikke.", "The closed month's statement is not changed.")}
+          </p>
+        )}
       </div>,
     );
   }
@@ -1735,6 +1748,8 @@ function AppWorkspace({
                   {p.reversed && t("· Reversert", "· Reversed")}
                   {p.correctedAmount !== undefined &&
                     `· ${t("Korrigert til", "Corrected to")} ${money(p.correctedAmount)}`}
+                  {p.accountingPeriodKey !== undefined &&
+                    ` · ${t("Bokført i", "Booked in")} ${formatPeriodLabel(p.accountingPeriodKey, en, "long")}`}
                 </div>
               </div>
               {isRealMode && realClient && !p.reversed && (
@@ -1748,7 +1763,9 @@ function AppWorkspace({
                   {t("Korriger betaling", "Correct payment")}
                 </Button>
               )}
-              {!p.reversed && open && (
+              {!p.reversed && (p.accountingPeriodKey
+                ? data.periods.find((m) => m.id === p.accountingPeriodKey)?.status === "open"
+                : open) && (
                 <Button
                   tone="danger"
                   onClick={() => {
@@ -1783,7 +1800,13 @@ function AppWorkspace({
                 {t("Korriger", "Correct")}
               </Button>
             )}
-          {open && (
+          {bookingMonth(e) && !e.cancelled && e.amount !== null && paidOf(e) < e.amount && (
+            <Button tone="primary" onClick={() => addPayment(e)}>
+              <Check size={17} />
+              {t("Registrer betaling", "Record payment")}
+            </Button>
+          )}
+          {open && !bookingMonth(e) && (
             <>
               <Button
                 tone="primary"
@@ -3606,18 +3629,27 @@ function AppWorkspace({
             <Chip tone={s.approved ? "success" : "warning"}>
               {s.approved ? t("Godkjent", "Approved") : t("Venter", "Pending")}
             </Chip>
-            {!s.approved && open && (
+            {!s.approved && (open || (isRealMode && data.periods.some((p) => p.status === "open"))) && (
               <Button
                 onClick={() =>
                   run({
                     type: "save",
                     collection: "settlements",
-                    item: { ...s, approved: true },
+                    item: {
+                      ...s,
+                      approved: true,
+                      // A settlement left pending in a closed month is booked in the open one.
+                      bookIn: open ? undefined : data.periods.find((p) => p.status === "open")?.id,
+                    },
                   })
                 }
               >
                 <Check size={17} />
-                {t("Bekreft (demo)", "Confirm (demo)")}
+                {!isRealMode
+                  ? t("Bekreft (demo)", "Confirm (demo)")
+                  : open
+                    ? t("Bekreft", "Confirm")
+                    : `${t("Bekreft i", "Confirm in")} ${formatPeriodLabel(data.periods.find((p) => p.status === "open")!.id, en, "long")}`}
               </Button>
             )}
           </div>
