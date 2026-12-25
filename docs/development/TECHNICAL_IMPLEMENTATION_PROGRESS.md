@@ -53,9 +53,16 @@ The owner decides any correction:
 - Avatar files are outside the database transaction, so the previous file is removed only after the change commits.
 - Checks: full API suite 141 passed, 1 opt-in browser skip.
 
+### Backup and restore interruption
+
+- Fixed: the in-app restore swapped in the archive before revoking its sessions and setup codes, persisted maintenance mode on the live database first, and rolled back by copying over the live file. Preparation now happens on the staged copy and one rename commits; rollback is also a rename of the exact prior file.
+- Fixed: `cli:restore` moved the live database away before renaming the new one in, so a kill there left no database.
+- The safety backup stays listed after a restore; restore errors no longer expose internal text.
+- Checks: full API suite 144 passed, 1 opt-in browser skip. Gaps: uploads are outside in-app backup/restore; process kill on Docker volumes not rehearsed; scheduled backup and retention (BACKUP-07-05) still open.
+
 ### Remaining work
 
-- **Escalated, each on its own:** RESTORE-07-06 / BACKUP-07-05 cross-process fencing, interruption and retention; SEC-08-05 and OPS-09-05 security and log-privacy review; CISEC-08-06 dependency findings.
+- **Escalated, each on its own:** RESTORE-07-06 / BACKUP-07-05 cross-process fencing, uploads in backups and retention; SEC-08-05 and OPS-09-05 security and log-privacy review; CISEC-08-06 dependency findings.
 - **Still locally eligible, broader than a targeted test:** PARITY-05-10, UX-04-05, CONTRACT-10-02, DEL-03-01.
 - **Blocked or owner-only:** Docker/Portainer, real proxy and iPhone, WebKit, publication.
 

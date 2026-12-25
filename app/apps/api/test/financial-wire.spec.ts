@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, readFileSync } from "node:fs";
+import { copyFileSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { checkFinancialIntegrity } from "../src/cli/verify-db";
 import request from "supertest";
@@ -328,6 +328,10 @@ describe("financial wire contracts", () => {
     expect(readFileSync(target)).toEqual(before);
     expect(run(snapshot).toString()).toContain("Restore verified");
     expect(checkFinancialIntegrity(target).ok).toBe(true);
+    // The replaced database is kept beside the new one for the operator.
+    const kept = readdirSync(ctx.tempDir).filter(name => /^\.kost-restore-\w+$/.test(name))
+      .flatMap(name => readdirSync(join(ctx.tempDir, name)));
+    expect(kept).toEqual(["previous-restore-target.sqlite"]);
   });
 
   it("serializes two private repayments, deduplicates retries and rolls back failures", async () => {

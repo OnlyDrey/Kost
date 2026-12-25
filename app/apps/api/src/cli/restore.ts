@@ -3,12 +3,12 @@
  * Usage:
  *   pnpm --filter @kost/api cli:restore --file <backupPath> [--password <pass>]
  */
-import { existsSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { verifySqliteFile } from "./verify-db";
 import { basename, dirname, join, resolve } from "node:path";
-import { PrismaClient } from "@prisma/client";
 import { decryptBufferWithPassword } from "../modules/auth/crypto.util";
+import { prepareRestoreCandidate } from "../modules/data/restore-candidate";
 
 const SQLITE_HEADER = "SQLite format 3\0";
 
@@ -61,35 +61,24 @@ async function main(): Promise<void> {
     if (stageDb.prepare("PRAGMA foreign_key_check").get()) throw new Error("Archive has invalid references.");
   } finally { stageDb.close(); }
 
-  const prisma = new PrismaClient({ datasources: { db: { url: "file:" + staged.replace(/\\/g, "/") } } });
-  try {
-    await prisma.$queryRawUnsafe("PRAGMA journal_mode=DELETE");
-    const now = new Date();
-    await prisma.$transaction([
-      prisma.session.updateMany({ where: { revokedAt: null }, data: { revokedAt: now } }),
-      prisma.setupActivationCode.updateMany({ where: { consumedAt: null, invalidatedAt: null }, data: { invalidatedAt: now } }),
-      prisma.setupSession.updateMany({ where: { revokedAt: null }, data: { revokedAt: now } }),
-      prisma.householdSettings.updateMany({ data: { maintenanceMode: false } }),
-    ]);
-  } finally { await prisma.$disconnect(); }
+  await prepareRestoreCandidate(staged);
   if (!(await verifySqliteFile(staged)).ok) throw new Error("Staged database failed final verification.");
 
-  // API and jobs must remain stopped. Preserve the original DB and journal
-  // under the same base name so it can be put back as a complete file set.
-  const moved: Array<{ original: string; preserved: string }> = [];
-  try {
-    for (const suffix of ["", "-wal", "-shm", "-journal"]) {
-      const original = dbPath + suffix;
-      if (!existsSync(original)) continue;
-      const preserved = join(recoveryDir, "previous-" + basename(original));
-      renameSync(original, preserved);
-      moved.push({ original, preserved });
-    }
-    renameSync(staged, dbPath);
-  } catch (error) {
-    for (const entry of moved.reverse()) renameSync(entry.preserved, entry.original);
-    throw error;
+  // API and jobs must remain stopped. The live name always holds a complete
+  // database: the prior one is copied aside, then replaced by a single rename.
+  if (existsSync(dbPath)) {
+    const live = new DatabaseSync(dbPath);
+    try {
+      if (live.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get()?.busy) {
+        throw new Error("The database is still in use. Stop the application before restoring.");
+      }
+    } finally { live.close(); }
+    copyFileSync(dbPath, join(recoveryDir, "previous-" + basename(dbPath)));
   }
+  for (const suffix of ["-wal", "-shm", "-journal"]) {
+    if (existsSync(dbPath + suffix)) unlinkSync(dbPath + suffix);
+  }
+  renameSync(staged, dbPath);
   process.stdout.write("Restore verified. Sessions and setup credentials revoked; prior files retained in the recovery directory.\n");
 }
 

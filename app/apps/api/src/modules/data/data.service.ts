@@ -17,6 +17,7 @@ import { HttpStatus, Injectable } from "@nestjs/common";
 import { z } from "zod";
 import type { AuthContext } from "../../common/decorators";
 import { DomainException } from "../../common/errors";
+import { StructuredLogger } from "../../common/logger";
 import { databaseAdmission } from "../../common/maintenance-admission";
 import { getEnv } from "../../config/env";
 import { PrismaService } from "../../prisma/prisma.service";
@@ -28,6 +29,7 @@ import {
 import { AuthorizationService } from "../authorization/authorization.service";
 import { SecurityEventsService } from "../security/security-events.service";
 import type { CreateBackupDto, RestoreBackupDto } from "./data.dto";
+import { prepareRestoreCandidate } from "./restore-candidate";
 
 const SCHEMA_VERSION = "3.0.0";
 const SQLITE_HEADER = "SQLite format 3\0";
@@ -53,6 +55,12 @@ const ownExportSchema = z.object({
   methods: z.array(registerImportItem).optional().default([]),
 });
 
+function removeSidecars(dbPath: string): void {
+  for (const suffix of ["-wal", "-shm"]) {
+    if (existsSync(`${dbPath}${suffix}`)) unlinkSync(`${dbPath}${suffix}`);
+  }
+}
+
 function resolveSqliteDbFilePath(): string {
   const dbUrl = process.env["DATABASE_URL"] ?? "";
   if (!dbUrl.startsWith("file:")) {
@@ -68,6 +76,8 @@ function resolveSqliteDbFilePath(): string {
 
 @Injectable()
 export class DataManagementService {
+  private readonly logger = new StructuredLogger();
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly authz: AuthorizationService,
@@ -457,34 +467,50 @@ export class DataManagementService {
     // 1. Pre-restore safety backup after validation and before any mutation
     const preRestore = await this.createBackup(auth, { trigger: "PRE_RESTORE" });
 
-    // 2. Enter maintenance mode & replace DB atomically with rollback protection
-    await this.prisma.householdSettings.updateMany({
-      where: { householdId: auth.householdId },
-      data: { maintenanceMode: true },
-    });
-
-    await this.prisma.$disconnect();
-
+    // 2. Build a ready-to-serve copy beside the live file. One rename is the commit point.
+    const staging = mkdtempSync(join(dirname(dbPath), ".kost-restore-swap-"));
+    const candidate = join(staging, "candidate.sqlite");
+    const previous = join(staging, "previous.sqlite");
+    let disconnected = false;
+    let swapped = false;
+    let recovered = true;
     try {
-      for (const suffix of ["-wal", "-shm"]) {
-        if (existsSync(`${dbPath}${suffix}`)) {
-          unlinkSync(`${dbPath}${suffix}`);
-        }
-      }
-      const staging = mkdtempSync(join(dirname(dbPath), ".kost-restore-swap-"));
-      const replacement = join(staging, "candidate.sqlite");
-      try {
-        writeFileSync(replacement, sqliteBuffer, { mode: 0o600, flush: true });
-        renameSync(replacement, dbPath);
-      } finally {
-        if (existsSync(replacement)) unlinkSync(replacement);
-        rmdirSync(staging);
-      }
+      writeFileSync(candidate, sqliteBuffer, { mode: 0o600, flush: true });
+      await prepareRestoreCandidate(candidate, {
+        keepSessionId: auth.sessionId,
+        record: async (db) => {
+          const householdId = (await db.household.findUnique({
+            where: { id: auth.householdId }, select: { id: true },
+          }))?.id ?? null;
+          // Keep the safety backup listed after the restore.
+          if (householdId) await db.backupRecord.create({ data: preRestore });
+          await db.securityEvent.create({
+            data: {
+              householdId,
+              actorUserId: auth.userId,
+              actorName: auth.displayName,
+              eventType: "BACKUP_RESTORED",
+              severity: "HIGH",
+              metadataJson: JSON.stringify({
+                restoredFromBackupId: dto.backupId ?? "uploaded-archive",
+                preRestoreSafetyBackupId: preRestore.id,
+              }),
+            },
+          });
+        },
+      });
+
+      // Fold the WAL into the live file so that it alone is the complete prior state.
+      await this.prisma.$queryRawUnsafe("PRAGMA wal_checkpoint(TRUNCATE);");
+      disconnected = true;
+      await this.prisma.$disconnect();
+      copyFileSync(dbPath, previous);
+      removeSidecars(dbPath);
+      renameSync(candidate, dbPath);
+      swapped = true;
 
       await this.prisma.$connect();
       await this.prisma.configureSqlitePragmas();
-
-      // Verify restored SQLite integrity & schema accessibility
       const integrity = await this.prisma.$queryRawUnsafe<Array<{ integrity_check: string }>>(
         "PRAGMA integrity_check;",
       );
@@ -493,61 +519,37 @@ export class DataManagementService {
       }
       await this.prisma.household.count();
 
-      // Exit maintenance mode, revoke stale sessions, and invalidate any restored setup artifacts
-      await this.prisma.householdSettings.updateMany({
-        data: { maintenanceMode: false },
-      });
-      const restoreNow = new Date();
-      await this.prisma.session.updateMany({
-        where: { id: { not: auth.sessionId }, revokedAt: null },
-        data: { revokedAt: restoreNow },
-      });
-      await this.prisma.setupActivationCode.updateMany({
-        where: { consumedAt: null, invalidatedAt: null },
-        data: { invalidatedAt: restoreNow },
-      });
-      await this.prisma.setupSession.updateMany({
-        where: { revokedAt: null },
-        data: { revokedAt: restoreNow },
-      });
-
-      await this.securityEvents.record({
-        householdId: auth.householdId,
-        actorUserId: auth.userId,
-        actorName: auth.displayName,
-        eventType: "BACKUP_RESTORED",
-        severity: "HIGH",
-        metadata: {
-          restoredFromBackupId: dto.backupId ?? "uploaded-archive",
-          preRestoreSafetyBackupId: preRestore.id,
-        },
-      });
-
       return {
         restored: true,
         preRestoreBackupId: preRestore.id,
         integrity: "ok",
       };
     } catch (err: unknown) {
-      // Roll back cleanly to pre-restore safety backup
-      await this.prisma.$disconnect();
-      for (const suffix of ["-wal", "-shm"]) {
-        if (existsSync(`${dbPath}${suffix}`)) {
-          unlinkSync(`${dbPath}${suffix}`);
+      this.logger.error("Restore failed", { error: err instanceof Error ? err.name : "UnknownError" });
+      if (disconnected) {
+        recovered = false;
+        await this.prisma.$disconnect();
+        if (swapped) {
+          removeSidecars(dbPath);
+          renameSync(previous, dbPath);
         }
+        await this.prisma.$connect();
+        await this.prisma.configureSqlitePragmas();
+        recovered = true;
       }
-      copyFileSync(preRestore.filePath, dbPath);
-      await this.prisma.$connect();
-      await this.prisma.configureSqlitePragmas();
-      await this.prisma.householdSettings.updateMany({
-        data: { maintenanceMode: false },
-      });
-
       throw new DomainException(
         HttpStatus.BAD_REQUEST,
         "RESTORE_FAILED_ROLLED_BACK",
-        `Restore failed and was rolled back safely: ${err instanceof Error ? err.message : "unknown error"}`,
+        "Restore failed. The data from before the restore is unchanged.",
       );
+    } finally {
+      // If rollback itself failed, the prior database stays here for the operator.
+      if (recovered) {
+        for (const file of [candidate, previous]) {
+          if (existsSync(file)) unlinkSync(file);
+        }
+        rmdirSync(staging);
+      }
     }
   }
 
