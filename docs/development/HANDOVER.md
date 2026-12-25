@@ -2,14 +2,15 @@
 
 ## Candidate checkpoint, 2026-12-25 (latest)
 
-This section supersedes the older sections below. Candidate source: `6ecc88d` on `v3.0.0`, plus documentation-only commits. Committed locally; nothing pushed, published or deployed, and no household data touched. Release is **NOT READY**.
+This section supersedes the older sections below. Candidate source: `f812242` on `v3.0.0`, plus documentation-only commits. Committed locally; nothing pushed, published or deployed, and no household data touched. Release is **NOT READY**.
 
 ### Completed
 
+- **P0 05-21 (privacy):** period history returned other people's private groups to any reader. [Fixed](TECHNICAL_IMPLEMENTATION_PROGRESS.md#private-groups-in-period-history-sec-05-21); an installation that ran the earlier code may already have shown these figures to other household members.
 - **P0 05-20:** automatic installment payments use the manual posting path. An installation that ran the earlier code should run the [read-only check](TECHNICAL_IMPLEMENTATION_PROGRESS.md#checking-existing-records-for-05-20).
 - Period closure against concurrent posting; partial failure in jobs, generation, bulk actions and audit; interrupted restore.
 - Dependency floors, log privacy and HTTP request rejection.
-- Server-only settlement figures, correction of a bill in a closed month, translated form errors, one version per app with a compatibility check.
+- Server-only settlement figures, correction of a bill in a closed month, the closed-month statement, translated form errors, password confirmation over open forms, one version per app with a compatibility check.
 
 Details and evidence per item are in the [progress record](TECHNICAL_IMPLEMENTATION_PROGRESS.md#final-verification-2026-12-25). No schema migration was added.
 
@@ -17,9 +18,8 @@ Details and evidence per item are in the [progress record](TECHNICAL_IMPLEMENTAT
 
 | Check | Result |
 |---|---|
-| API suite | 153 passed, 1 opt-in browser test skipped |
-| Opt-in Chromium test (run on its own) | 1 passed |
-| Web and shared suite | 174 passed |
+| API suite including the opt-in Chromium test | 157 passed |
+| Web and shared suite | 176 passed |
 | Both typechecks, ESLint, API and web builds | Passed |
 | OpenAPI regeneration | No difference, 140 paths |
 | Synthetic upgrade and rollback (7 scenarios) | Passed, including rollback to `600d23f` |
@@ -31,8 +31,10 @@ From `app/`: `pnpm.cmd typecheck`, `pnpm.cmd api:typecheck`, `pnpm.cmd lint`, `p
 ### Known gaps
 
 - In-app backup and restore exclude uploads. No process-kill rehearsal on container volumes. Scheduled backup and retention are open.
-- Historical period statements and corrections other than expenses have no screen.
-- No side-by-side conflict comparison; reauthentication retry only in account dialogs; no screen-reader pass.
+- Corrections of payments, contributions, settlements and salaries have no screen.
+- No side-by-side conflict comparison; no screen-reader pass.
+- The closed-month statement has a render test, not a visual check at phone widths.
+- One full web run failed one of 176 tests while the upgrade harness ran in parallel. The name was not captured, and 17 later runs, four of them alongside the API suite, passed. Treat it as a possible intermittent test and keep the output if CI shows it.
 - Compatibility is checked when the web app loads; the server does not reject an old open tab.
 
 ### Owner decisions
@@ -49,7 +51,7 @@ From `app/`: `pnpm.cmd typecheck`, `pnpm.cmd api:typecheck`, `pnpm.cmd lint`, `p
 
 ### Next work package
 
-PARITY-05-10 (remaining screens), UX-04-05 (conflict comparison and reauthentication), then BACKUP-07-05 (scheduled backup and retention).
+PARITY-05-10 (non-expense corrections, which need a decision on how a record is picked), UX-04-05 (conflict comparison), then BACKUP-07-05 (scheduled backup and retention, where the retention period is an owner decision).
 
 ## Technical remediation checkpoint
 
