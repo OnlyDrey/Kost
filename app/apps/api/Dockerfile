@@ -3,6 +3,8 @@
 
 FROM node:24-bookworm-slim AS builder
 WORKDIR /workspace
+ARG KOST_BUILD_REVISION
+ENV KOST_BUILD_REVISION=$KOST_BUILD_REVISION
 
 RUN corepack enable && corepack prepare pnpm@11.25.0 --activate
 RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/*
@@ -32,6 +34,10 @@ RUN pnpm --filter @kost/api db:generate && \
 # ---- Runtime stage ----
 FROM node:24-bookworm-slim AS runner
 WORKDIR /app
+ARG KOST_BUILD_REVISION
+ARG KOST_RELEASE_VERSION=3.0.0-alpha.1
+LABEL org.opencontainers.image.version=$KOST_RELEASE_VERSION \
+      org.opencontainers.image.revision=$KOST_BUILD_REVISION
 
 RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/*
 RUN groupadd --system --gid 1001 kost && useradd --system --uid 1001 --gid kost kost

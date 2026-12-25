@@ -44,6 +44,24 @@
   </head>
   <body>
     <div id="root"></div>
+    <script>
+      // This listener is available even if the old entry bundle was removed.
+      window.addEventListener("error", (event) => {
+        const target = event.target;
+        const failedEntry = target instanceof HTMLScriptElement && target.type === "module";
+        if (!failedEntry) return;
+        const root = document.getElementById("root");
+        if (!root || root.childElementCount) return;
+        const message = document.createElement("p");
+        message.setAttribute("role", "alert");
+        const en = document.documentElement.lang === "en";
+        message.textContent = en ? "Kost could not load this build." : "Kost kunne ikke laste denne versjonen.";
+        const retry = document.createElement("button");
+        retry.textContent = en ? "Reload" : "Last inn på nytt";
+        retry.addEventListener("click", () => window.location.reload());
+        root.append(message, retry);
+      }, true);
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
