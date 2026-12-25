@@ -1,5 +1,31 @@
 # Technical remediation progress
 
+## Current checkpoint — commits and final regression, 2026-12-25
+
+**Release remains NOT READY.** This section supersedes the statements below about missing commits and pending reruns.
+
+| Commit | Content |
+|---|---|
+| `7e6090f`, `8954124`, `5c26fe8`, `379d8e3` | Vendor artwork fields, close checklist, automatic payer, maintenance readiness (committed earlier) |
+| `20b165d` | Inline vendor creation |
+| `7081e88`, `d753e28`, `60a77a8`, `7e270bd` | Restore safety, static delivery, financial write integrity, account backend |
+| `0025a3b`, `2a3ef3b` | Build identity and recovery; account UI and real-mode parity (one commit: the changes share `App.tsx`) |
+| `bcb1dc7`, `76a6e0c`, `3ebce5f` | Local upgrade/rollback, CI and deployment, documentation |
+| `042e1bf`, `860b875`, `5b69726`, `1f53fa8` | New tests: scheduler, restricted paging, transport, render boundary |
+
+**Final regression on `1f53fa8`** (from `app/`): `typecheck`, `api:typecheck`, ESLint on `apps/web packages apps/api/src apps/api/test`, `build` and `api:build` exit 0. Web/shared **168/168** (19 files). API **114 passed, 1 opt-in browser skip** (27 files); that Chromium test then passed separately **1/1**. Regenerated OpenAPI matched the committed file. `pnpm audit --prod --audit-level high` still reports **2 high** (unchanged tooling findings). The local upgrade harness was not rerun; its scripts parse and its earlier seven-scenario evidence is reused.
+
+### Open defect — automatic payment of loan installments
+
+BAL-05-17. Enabling `autoMarkPaid` on a generated installment expense is accepted (HTTP 200). The scheduled job then records the full term as paid, but the installment stays `SCHEDULED` and the loan balance does not change, because the job writes the payment directly instead of using the posting path in `payments.service.ts`. Reproduced on disposable SQLite: create a loan, open its first period, set the flag and payer on the installment expense, run `POST /jobs/run` on the due date (term 10273 minor units posted, principal 9773 not posted, balance still 120000). Not fixed: it changes financial posting and needs its own change with a regression test. Do not enable automatic payment on installment expenses until then; existing data may need review.
+
+### Remaining work
+
+- **Escalated, each on its own:** the defect above; PERIOD-05-13 / AUDIT-09-03 two-connection close-versus-post with failed audit writes; PERIOD-05-15 partial-failure injection; RESTORE-07-06 / BACKUP-07-05 cross-process fencing, interruption and retention; SEC-08-05 and OPS-09-05 security and log-privacy review; CISEC-08-06 dependency findings.
+- **Also noted:** one failing automatic-payment write aborts the whole job cycle and leaves no job-run record.
+- **Still locally eligible, broader than a targeted test:** PARITY-05-10, UX-04-05, CONTRACT-10-02, DEL-03-01.
+- **Blocked or owner-only:** Docker/Portainer, real proxy and iPhone, WebKit, publication.
+
 ## Verified follow-up
 
 - Scoped lint and both typechecks passed. Vendor/checklist/financial-boundary tests 13/13, exit 0. Real SQLite financial-wire 13/13, exit 0: stale checklist refusal, reviewed-checklist acceptance, payer preserved on rename, missing payer rejected and explicit transfer. PERIOD-05-14 is verified. WRITE-05-19 still needs a second authorized editor and the departed-payer/due-day job matrix. READ-05-11 now additionally covers a denied later page, repeated row and changed total, not the full paging permission matrix.

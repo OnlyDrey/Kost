@@ -1,5 +1,11 @@
 # Development handover
 
+## Commit checkpoint, 2026-12-25
+
+The work described below is now committed locally on `v3.0.0`; nothing is pushed. Statements further down that it is uncommitted are historical. Full regression passed; release is still **NOT READY**. See the [current checkpoint](TECHNICAL_IMPLEMENTATION_PROGRESS.md#current-checkpoint--commits-and-final-regression-2026-12-25) for commits, evidence and remaining work.
+
+**Known defect:** automatic payment of a loan installment expense does not post principal. Do not enable it on installments.
+
 ## Technical remediation checkpoint
 
 Use the [implementation plan](TECHNICAL_IMPLEMENTATION_PLAN.md) and [progress record](TECHNICAL_IMPLEMENTATION_PROGRESS.md) before resuming. Both P0 regressions passed on synthetic SQLite; release remains **NOT READY**. Broader verification, real financial feature parity and production recovery/device acceptance remain open. No local instance upgrade, live restore, commit, push or release.
