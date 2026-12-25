@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, Lock, X } from "lucide-react";
 import { Button, Dialog } from "@kost/ui";
+import { ApiError } from "../api/http-client";
 
 export interface ClosePeriodWarning {
   code: string;
@@ -21,8 +22,9 @@ export interface ClosePeriodModalProps {
     warningCount: number;
     warnings: ClosePeriodWarning[];
     canCloseWithConfirmation: boolean;
+    checklistVersion?: string;
   }>;
-  onConfirm: () => Promise<void> | void;
+  onConfirm: (checklistVersion?: string) => Promise<void> | void;
   onClose: () => void;
 }
 
@@ -40,6 +42,9 @@ export function ClosePeriodModal({
   const [loadingChecklist, setLoadingChecklist] = useState(Boolean(isRealMode && loadChecklist));
   const [warnings, setWarnings] = useState<ClosePeriodWarning[]>([]);
   const [checklistError, setChecklistError] = useState<string | null>(null);
+  const [checklistVersion, setChecklistVersion] = useState<string>();
+  const [checkNumber, setCheckNumber] = useState(0);
+  const [canClose, setCanClose] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
@@ -47,11 +52,14 @@ export function ClosePeriodModal({
     if (!isRealMode || !loadChecklist) return;
     let cancelled = false;
     setLoadingChecklist(true);
+    setCanClose(false);
     setChecklistError(null);
     void loadChecklist()
       .then((res) => {
         if (cancelled) return;
         setWarnings(res.warnings ?? []);
+        setChecklistVersion(res.checklistVersion);
+        setCanClose(res.canCloseWithConfirmation);
         setLoadingChecklist(false);
       })
       .catch((err) => {
@@ -68,7 +76,9 @@ export function ClosePeriodModal({
     return () => {
       cancelled = true;
     };
-  }, [isRealMode, loadChecklist, periodKey, en]);
+  }, [isRealMode, loadChecklist, periodKey, en, checkNumber]);
+
+  const blocked = isRealMode && (!loadChecklist || loadingChecklist || !canClose || !!checklistError);
 
   const hasWarnings =
     warnings.length > 0 ||
@@ -76,12 +86,16 @@ export function ClosePeriodModal({
     localMetrics.unknownAmountCount > 0;
 
   const handleConfirm = async () => {
-    if (submitting) return;
+    if (submitting || blocked) return;
     setSubmitting(true);
     setSubmitError(null);
     try {
-      await onConfirm();
+      await onConfirm(checklistVersion);
     } catch (err) {
+      if (err instanceof ApiError && err.code === "CHECKLIST_CHANGED") {
+        setCanClose(false);
+        setCheckNumber(number => number + 1);
+      }
       setSubmitError(
         err instanceof Error && err.message
           ? err.message
@@ -110,7 +124,7 @@ export function ClosePeriodModal({
           </Button>
           <Button
             tone={hasWarnings ? "warning" : "primary"}
-            disabled={submitting || loadingChecklist}
+            disabled={submitting || blocked}
             onClick={() => void handleConfirm()}
           >
             <Lock size={16} />
@@ -160,6 +174,9 @@ export function ClosePeriodModal({
             {checklistError}
           </p>
         )}
+        {checklistError && <Button type="button" onClick={() => setCheckNumber(number => number + 1)}>
+          {t("Prøv igjen", "Try again")}
+        </Button>}
 
         {warnings.length > 0 && (
           <div className="close-period-warnings" role="region" aria-label={t("Advarsler", "Warnings")}>
