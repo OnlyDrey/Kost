@@ -8,6 +8,7 @@ on:
       - "scripts/**"
       - ".dockerignore"
       - "docs/assets/branding/**"
+      - "docs/backend/openapi.json"
       - ".github/workflows/frontend.yml"
   pull_request:
     branches: [v3.0.0]
@@ -17,6 +18,7 @@ on:
       - "scripts/**"
       - ".dockerignore"
       - "docs/assets/branding/**"
+      - "docs/backend/openapi.json"
       - ".github/workflows/frontend.yml"
 permissions:
   contents: read
@@ -45,6 +47,10 @@ jobs:
       - run: pnpm api:test
       - run: pnpm build
       - run: pnpm api:build
+      - name: Check that the committed API description is current
+        run: |
+          DATABASE_URL="file:${RUNNER_TEMP}/openapi.db" pnpm --filter @kost/api openapi:generate
+          git diff --exit-code -- ../docs/backend/openapi.json
   dependency-audit:
     runs-on: ubuntu-latest
     steps:
