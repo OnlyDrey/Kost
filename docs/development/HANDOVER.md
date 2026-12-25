@@ -2,13 +2,13 @@
 
 ## Candidate checkpoint, 2026-12-25 (latest)
 
-This section supersedes the older sections below. Candidate source: `8d97485` on `v3.0.0`, plus documentation-only commits. Committed locally; nothing pushed, published or deployed, and no household data touched. Release is **NOT READY**. Plan status: 19 of 41 findings verified, 12 implemented and awaiting acceptance.
+This section supersedes the older sections below. Candidate source: `a54a64a` on `v3.0.0`, plus documentation-only commits. Committed locally; nothing pushed, published or deployed, and no household data touched. Release is **NOT READY**. Plan status: 21 of 41 work packages verified, 12 implemented and awaiting acceptance, 4 in progress, 2 planned, 2 blocked.
 
 ### Act on these first
 
 - **Existing installations:** back up, then upgrade. Earlier builds show [private groups to other members](../backend/sec-05-21-exposure.md) (P0 05-21) and record automatic loan payments without reducing principal (P0 05-20; run the [read-only check](TECHNICAL_IMPLEMENTATION_PROGRESS.md#checking-existing-records-for-05-20) on a copy).
 - **`CORS_ORIGINS` is now required** by every deployment template and by production startup. An installation that relied on a template default must set it first.
-- The local instance on this machine runs a backend compiled on 24 December while its web server serves current sources. Restart it after a backup. The builds in this work replaced `app/apps/api/dist`, so a restart starts the new code, including the daily backup.
+- The local instance on this machine runs a backend compiled on 24 December while its web server serves current sources. The new screens can therefore report parts as unavailable, or reach a server without the new validations. Restart it after a backup. The builds in this work replaced `app/apps/api/dist`, so a restart starts the new code, including the daily backup.
 - Anything built from a clean checkout of an earlier commit of this candidate line did not compile: `restore-candidate.ts` was ignored by Git and is now tracked.
 
 ### Completed since the previous checkpoint
@@ -16,36 +16,40 @@ This section supersedes the older sections below. Candidate source: `8d97485` on
 - Corrections of recorded payments and settlements, from their history or a pick list.
 - Save conflicts keep the draft and compare it with the latest version; a typed correction survives "the transaction changed".
 - Daily scheduled backup with retention, failure notice and translated server notifications.
+- Operation identity on every create command, kept across retries from the web. The header stays optional for older clients; household, salary and rule configuration take no key.
+- Loan, card and settlement operations in the interface (extra repayment, rate change, deferral, reconciliation, closing, card invoice and repayment, coverage, balance adjustment, repayment plan). Coverage, adjustments and plans accept only the group's own participants.
+- Unavailable parts of the workspace are named, a lost connection is retried, and closing a month shows the server's missing contributions.
 - Explicit group members and default rules, an upper bound on amounts, a page-level error boundary and an honest About status.
 - Required allowed origins, SEC-05-21 exposure note, phone-width layout fixes.
+- CI definitions for the committed API description, package boundaries and the Windows upgrade scenarios.
 
 Details and evidence per item are in the [progress record](TECHNICAL_IMPLEMENTATION_PROGRESS.md) and the [plan](TECHNICAL_IMPLEMENTATION_PLAN.md). No schema migration was added.
 
 ### Verification of the candidate
 
-Run on a clean export of `8d97485`, except the upgrade harness, which runs from the repository.
+`a54a64a` differs from `c768a14` in one web test file only.
 
-| Check | Result |
-|---|---|
-| API suite including the opt-in Chromium test | 177 passed |
-| Web and shared suite | 187 passed |
-| Both typechecks, ESLint, API and web builds | Passed |
-| OpenAPI regeneration | No difference, 143 paths |
-| Synthetic upgrade and rollback (7 scenarios) | Passed, including rollback to `600d23f` |
-| `pnpm audit --prod` | No known vulnerabilities |
-| Full `pnpm audit` | 2 moderate `minimatch` advisories in lint tooling |
-| Chromium at 375 and 1280 px (correction, conflict, closed statement) | No horizontal overflow; temporary script, not kept |
+| Check | Source | Result |
+|---|---|---|
+| API suite including the opt-in Chromium test | clean export of `c768a14` | 207 passed |
+| Both typechecks, ESLint, API and web builds | clean export of `c768a14` | Passed; web typecheck and ESLint rerun on `a54a64a` |
+| OpenAPI regeneration | clean export of `c768a14` | No difference, 143 paths |
+| Web and shared suite | `a54a64a` | 250 passed in each of 10 consecutive runs |
+| Synthetic upgrade and rollback (7 scenarios) | `a54a64a`, from the repository | Passed, including rollback to `600d23f` |
+| `pnpm audit --prod` | clean export of `c768a14` | No known vulnerabilities |
+| Full `pnpm audit` | `a54a64a` | 2 moderate `minimatch` advisories in lint tooling |
+| Chromium at 375 and 1280 px (new operation forms, loan details, cards, unavailable notice) | before `c768a14` | No horizontal overflow or page errors; temporary script, not kept |
 
 From `app/`: `pnpm.cmd typecheck`, `pnpm.cmd api:typecheck`, `pnpm.cmd lint`, `pnpm.cmd api:build`, `pnpm.cmd build`, `pnpm.cmd api:test`, `pnpm.cmd test`, `pnpm.cmd --filter @kost/api openapi:generate`, `pnpm.cmd audit --prod`. From the root: `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-upgrade-recovery.ps1`. The browser test needs `KOST_PLAYWRIGHT_PATH`.
 
 ### Known gaps
 
 - A session that expires while a form is open signs the user out and loses the draft.
-- Balance adjustments, repayment plans, private loan creation, rate changes, deferrals, expense duplication, templates and subscriptions accept no idempotency key (INTENT-05-16). A resubmission after a browser restart is not recognized (INTENT-04-04).
-- An optional route that is missing shows as empty, and a failing one stops the whole load; there is no per-section unavailable state (READ-05-11).
+- The operation identity is held in memory, so a resubmission after a browser restart is not recognized (INTENT-04-04).
 - Restoring through the app excludes uploads. Scheduled backups are unencrypted and stay on the same host. No process-kill or full-disk rehearsal.
 - No screen-reader pass. Compatibility is checked when the web app loads; the server does not reject an old open tab.
-- One earlier web run failed one of 176 tests; it did not recur in 6 full runs under CPU load or since, and its name was not captured. Keep the output if CI shows it.
+- The CI jobs have never run, including the new OpenAPI check and Windows upgrade job.
+- One earlier web run failed one of 176 tests; it did not recur and its name was not captured. A different, newer test had a race in the test itself, found and fixed in `a54a64a`.
 
 ### Owner decisions
 
@@ -64,7 +68,7 @@ From `app/`: `pnpm.cmd typecheck`, `pnpm.cmd api:typecheck`, `pnpm.cmd lint`, `p
 
 ### Next work package
 
-INTENT-05-16 (keys on the remaining commands), then READ-05-11 and UX-04-03.
+No work package can be closed further on this machine without one of the above. Next: the owner decisions, owner acceptance of the new forms (PARITY-05-10), then a CI run and the container acceptance (CONTAINER-07-07, OPS-07-08).
 
 ## Technical remediation checkpoint
 
