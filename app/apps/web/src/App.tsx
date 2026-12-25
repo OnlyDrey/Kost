@@ -1106,6 +1106,18 @@ function AppWorkspace({
             ]),
           )}
           save={save}
+          createVendor={(isRealMode ? realMeta?.canCreateVendor === true : isAdmin) ? async (name) => {
+            if (isRealMode && realClient) {
+              const vendor = await realClient.createVendor(name);
+              setData(current => current.vendors.some(item => item.id === vendor.id)
+                ? current : { ...current, vendors: [...current.vendors, vendor] });
+              return vendor;
+            }
+            const vendor: RegistryItem = { id: uid(), name, description: "",
+              artwork: { kind: "auto", value: "", color: "auto" } };
+            setData(api.execute({ type: "save", collection: "vendors", item: vendor }));
+            return vendor;
+          } : undefined}
           close={() => setModal(null)}
           currency={currencySymbol}
           locale={uiLocale}
@@ -6517,6 +6529,7 @@ function Editor({
   intro,
   submitLabel,
   save,
+  createVendor,
   close,
   currency,
   locale,
@@ -6527,6 +6540,7 @@ function Editor({
   intro?: ReactNode;
   submitLabel?: string;
   save: (v: Record<string, string | boolean>) => void;
+  createVendor?: (name: string) => Promise<RegistryItem>;
   close: () => void;
   currency: string;
   locale: UiLocale;
@@ -6534,14 +6548,45 @@ function Editor({
 }) {
   const [form, setForm] = useState(initial);
   const [error, setError] = useState("");
+  const [vendorField, setVendorField] = useState<string>();
+  const [vendorName, setVendorName] = useState("");
+  const [vendorError, setVendorError] = useState("");
+  const [newVendors, setNewVendors] = useState<RegistryItem[]>([]);
+  const [creatingVendor, setCreatingVendor] = useState(false);
+  const vendorBusy = useRef(false);
+  const isVendor = (f: FormField) => f.key === "vendor" || f.key === "lender";
+  const fieldOptions = (f: FormField) => [
+    ...(f.options ?? []),
+    ...(isVendor(f) ? newVendors.map(v => ({ value: v.id, label: v.name })) : []),
+  ];
   const hasFirstNameField = fields.some((f) => f.key === "firstName");
   const set = (k: string, v: string | boolean) =>
     setForm((f) => ({ ...f, [k]: v }));
+  const saveVendor = async () => {
+    const name = vendorName.trim();
+    if (!name || !vendorField || !createVendor || vendorBusy.current) return;
+    vendorBusy.current = true;
+    setCreatingVendor(true);
+    setVendorError("");
+    try {
+      const vendor = await createVendor(name);
+      setNewVendors(current => [...current, vendor]);
+      // Preserve values even if a different field was edited while this request ran.
+      setForm(current => ({ ...current, [vendorField]: vendor.id }));
+      setVendorField(undefined);
+    } catch (reason) {
+      setVendorError(reason instanceof Error ? reason.message : t("Kunne ikke opprette leverandør.", "Could not create the vendor."));
+    } finally {
+      vendorBusy.current = false;
+      setCreatingVendor(false);
+    }
+  };
   return (
     <form
       className="registration-form"
       onSubmit={(e) => {
         e.preventDefault();
+        if (vendorBusy.current || vendorField) return;
         for (const field of fields) {
           const value = String(form[field.key] ?? "");
           if (
@@ -6561,7 +6606,7 @@ function Editor({
                 (field.key === "day" && Number(value) > 31) ||
                 (field.key === "months" && Number(value) > 1200))) ||
             (field.type === "select" &&
-              !field.options?.some((o) => o.value === value))
+              !fieldOptions(field).some((o) => o.value === value))
           ) {
             setError(t("Kontroller feltet: ", "Check field: ") + field.label);
             return;
@@ -6591,8 +6636,9 @@ function Editor({
                   (fields[i - 1]?.pair === f.pair ||
                     fields[i + 1]?.pair === f.pair)
                     ? "form-half" +
-                      (f.type === "select" ? " form-select-pair" : "")
-                    : "form-wide"
+                      (f.type === "select" ? " form-select-pair" : "") +
+                      (isVendor(f) && createVendor ? " form-vendor-field" : "")
+                    : "form-wide" + (isVendor(f) && createVendor ? " form-vendor-field" : "")
                 }
               >
                 <Field label={f.label} group={f.type === "date"} helper={f.helper}>
@@ -6601,7 +6647,7 @@ function Editor({
                       label={f.label}
                       value={String(form[f.key] ?? "")}
                       onChange={(v) => set(f.key, v)}
-                      options={f.options ?? []}
+                      options={fieldOptions(f)}
                     />
                   ) : f.type === "date" ? (
                     <DateField
@@ -6643,6 +6689,26 @@ function Editor({
                     />
                   )}
                 </Field>
+                {f.type === "select" && isVendor(f) && createVendor && (
+                  vendorField === f.key ? (
+                    <div className="stack">
+                      <Field label={t("Leverandørnavn", "Vendor name")}>
+                        <Input value={vendorName} maxLength={120} disabled={creatingVendor}
+                          onChange={event => setVendorName(event.target.value)}
+                          onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); void saveVendor(); } }} />
+                      </Field>
+                      {vendorError && <p role="alert">{vendorError}</p>}
+                      <div className="form-actions">
+                        <Button type="button" disabled={creatingVendor} onClick={() => setVendorField(undefined)}>{t("Avbryt leverandør", "Cancel vendor creation")}</Button>
+                        <Button type="button" tone="primary" disabled={creatingVendor || !vendorName.trim()} onClick={() => void saveVendor()}>{t("Opprett leverandør", "Create vendor")}</Button>
+                      </div>
+                    </div>
+                  ) : (
+                    <Button type="button" tone="ghost" disabled={creatingVendor} onClick={() => {
+                      setVendorField(f.key); setVendorName(""); setVendorError("");
+                    }}><Plus size={16} aria-hidden="true" /> {t("Ny leverandør", "New vendor")}</Button>
+                  )
+                )}
               </div>
               {f.pairHelper && (
                 <p className="field-help form-wide form-pair-helper">
@@ -6659,11 +6725,11 @@ function Editor({
         )}
       </div>
       <div className="form-actions">
-        <Button onClick={close}>
+        <Button onClick={close} disabled={creatingVendor}>
           <X size={17} />
           {t("Avbryt", "Cancel")}
         </Button>
-        <Button tone="primary" type="submit">
+        <Button tone="primary" type="submit" disabled={vendorField !== undefined}>
           <Check size={17} />
           {submitLabel ?? t("Lagre", "Save")}
         </Button>

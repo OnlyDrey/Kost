@@ -81,6 +81,7 @@ export interface RealBackupSummary {
 }
 
 export interface RealWorkspaceMeta {
+  canCreateVendor?: boolean;
   me: RealUserIdentity;
   householdName: string;
   versions: Record<string, number>;
@@ -434,6 +435,11 @@ export class RealBackendClient {
 
   async exportData(): Promise<Record<string, unknown>> {
     return this.http.request("GET", "/data/export");
+  }
+
+  async createVendor(name: string): Promise<RegistryItem> {
+    const raw = await this.http.request<Record<string, unknown>>("POST", "/registers/vendors", { body: { name } });
+    return mapRegistry(raw);
   }
 
   async getMe(): Promise<RealUserIdentity> {
@@ -984,6 +990,7 @@ export class RealBackendClient {
     };
 
     const meta: RealWorkspaceMeta = {
+      canCreateVendor: (vendorsRaw as { canWrite?: boolean } | null)?.canWrite === true,
       me,
       householdName: String(householdRaw.name ?? "Kost"),
       versions,

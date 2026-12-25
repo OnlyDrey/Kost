@@ -111,7 +111,7 @@ export class RegistersService {
       return buildPaginatedResult(items, total, params);
     }
     if (type === "vendors") {
-      const [items, total] = await Promise.all([
+      const [items, total, canWrite] = await Promise.all([
         this.prisma.vendor.findMany({
           where,
           orderBy: { name: "asc" },
@@ -119,8 +119,9 @@ export class RegistersService {
           take: params.pageSize,
         }),
         this.prisma.vendor.count({ where }),
+        this.authz.hasPermission(auth, { module: "registers", action: "write" }),
       ]);
-      return buildPaginatedResult(items, total, params);
+      return { ...buildPaginatedResult(items, total, params), canWrite };
     }
     const [items, total] = await Promise.all([
       this.prisma.paymentMethod.findMany({

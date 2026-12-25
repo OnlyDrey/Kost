@@ -1683,6 +1683,14 @@ th {
   height: 100%;
   justify-content: space-between;
 }
+.registration-fields .form-vendor-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.registration-fields .form-vendor-field > .field {
+  height: auto;
+}
 .registration-fields select {
   text-overflow: ellipsis;
 }

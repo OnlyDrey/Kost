@@ -61,6 +61,23 @@ function save() {
 }
 
 describe("local demo registration workflows on insecure LAN HTTP", () => {
+  it("creates and selects a vendor inline without discarding the expense draft", async () => {
+    const api = start("expenses/list");
+    click("Ny utgift");
+    fill("Navn", "Ulagret utgift");
+    fill("Endelig beløp", "123,45");
+    click("Ny leverandør", dialog());
+    fill("Leverandørnavn", "Ny testleverandør");
+    click("Opprett leverandør", dialog());
+    await waitFor(() => expect(dialog().getByRole("combobox", { name: "Leverandør" }).textContent)
+      .toContain("Ny testleverandør"));
+    expect((dialog().getByLabelText("Navn") as HTMLInputElement).value).toBe("Ulagret utgift");
+    save();
+    const data = api.read();
+    expect(data.expenses.find(expense => expense.name === "Ulagret utgift")).toMatchObject({
+      amount: 12345, vendor: data.vendors.find(vendor => vendor.name === "Ny testleverandør")?.id,
+    });
+  });
   it("creates, edits, pays, reverses, duplicates and creates a template", () => {
     const api = start("expenses/list");
     click("Ny utgift");
