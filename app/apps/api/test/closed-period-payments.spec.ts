@@ -35,7 +35,7 @@ describe("payments for closed months", () => {
   const figures = (periodKey: string): Promise<Reconciliation> => get(`groups/${group}/reconciliation?periodKey=${periodKey}`);
   const of = (result: Reconciliation, id: string) => result.participantBalances.find((b) => b.participantId === id)!;
   const stored = async () => (await ctx.prisma.periodRevision.findMany({ orderBy: { createdAt: "asc" } })).map((r) => r.snapshotJson);
-  const pay = (expenseId: string, amountMinor: string | bigint, extra: object = {}, who = admin) =>
+  const pay = (expenseId: string, amountMinor: string | number | bigint, extra: object = {}, who = admin) =>
     post(`expenses/${expenseId}/payments`, {
       amountMinor: String(amountMinor), paymentDate: "2026-11-04", payerParticipantId: admin.id, ...extra,
     }, who);
