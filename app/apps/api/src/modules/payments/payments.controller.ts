@@ -100,8 +100,9 @@ export class PaymentsController {
   createCoverage(
     @CurrentAuth() auth: AuthContext,
     @Body() dto: CreateCoverageAttributionDto,
+    @Headers("idempotency-key") key?: string,
   ) {
-    return this.service.createCoverageAttribution(auth, dto);
+    return this.service.createCoverageAttribution(auth, dto, key);
   }
 
   @Get("settlements")
@@ -150,8 +151,9 @@ export class PaymentsController {
   createAdjustment(
     @CurrentAuth() auth: AuthContext,
     @Body() dto: CreateBalanceAdjustmentDto,
+    @Headers("idempotency-key") key?: string,
   ) {
-    return this.service.createBalanceAdjustment(auth, dto);
+    return this.service.createBalanceAdjustment(auth, dto, key);
   }
 
   @Get("repayment-plans")
@@ -162,8 +164,8 @@ export class PaymentsController {
 
   @Post("repayment-plans")
   @ApiOperation({ summary: "Create a multi-month peer repayment plan" })
-  createPlan(@CurrentAuth() auth: AuthContext, @Body() dto: CreateRepaymentPlanDto) {
-    return this.service.createRepaymentPlan(auth, dto);
+  createPlan(@CurrentAuth() auth: AuthContext, @Body() dto: CreateRepaymentPlanDto, @Headers("idempotency-key") key?: string) {
+    return this.service.createRepaymentPlan(auth, dto, key);
   }
 
   @Get("groups/:groupId/reconciliation")

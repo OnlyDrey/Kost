@@ -62,8 +62,9 @@ export class LoansController {
     @CurrentAuth() auth: AuthContext,
     @Param("id") id: string,
     @Body() dto: LoanRateChangeDto,
+    @Headers("idempotency-key") key?: string,
   ) {
-    return this.service.recordRateChange(auth, id, dto);
+    return this.service.recordRateChange(auth, id, dto, key);
   }
 
   @Post("loans/:id/deferral")
@@ -73,8 +74,9 @@ export class LoansController {
     @CurrentAuth() auth: AuthContext,
     @Param("id") id: string,
     @Body() dto: LoanDeferralDto,
+    @Headers("idempotency-key") key?: string,
   ) {
-    return this.service.addDeferral(auth, id, dto);
+    return this.service.addDeferral(auth, id, dto, key);
   }
 
   @Post("loans/:id/extra-repayment")
@@ -95,8 +97,9 @@ export class LoansController {
     @CurrentAuth() auth: AuthContext,
     @Param("id") id: string,
     @Body() dto: LoanReconcileDto,
+    @Headers("idempotency-key") key?: string,
   ) {
-    return this.service.reconcileBalance(auth, id, dto);
+    return this.service.reconcileBalance(auth, id, dto, key);
   }
 
   @Post("loans/:id/close")
@@ -143,8 +146,9 @@ export class LoansController {
     @CurrentAuth() auth: AuthContext,
     @Param("id") id: string,
     @Body() dto: CreateCreditCardInvoiceDto,
+    @Headers("idempotency-key") key?: string,
   ) {
-    return this.service.createCreditCardInvoice(auth, id, dto);
+    return this.service.createCreditCardInvoice(auth, id, dto, key);
   }
 
   @Post("credit-cards/:id/debt-repayments")
@@ -172,8 +176,8 @@ export class LoansController {
 
   @Post("private-loans")
   @ApiOperation({ summary: "Create a private lent or borrowed loan" })
-  createPrivateLoan(@CurrentAuth() auth: AuthContext, @Body() dto: CreatePrivateLoanDto) {
-    return this.service.createPrivateLoan(auth, dto);
+  createPrivateLoan(@CurrentAuth() auth: AuthContext, @Body() dto: CreatePrivateLoanDto, @Headers("idempotency-key") key?: string) {
+    return this.service.createPrivateLoan(auth, dto, key);
   }
 
   @Post("private-loans/:id/repayments")

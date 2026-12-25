@@ -95,14 +95,15 @@ export class ExpensesController {
     @CurrentAuth() auth: AuthContext,
     @Param("id") id: string,
     @Body() dto: DuplicateExpenseDto,
+    @Headers("idempotency-key") key?: string,
   ) {
-    return this.service.duplicateExpense(auth, id, dto);
+    return this.service.duplicateExpense(auth, id, dto, key);
   }
 
   @Post("expenses/:id/create-template")
   @ApiOperation({ summary: "Create a recurring template from an existing expense" })
-  createTemplateFromExpense(@CurrentAuth() auth: AuthContext, @Param("id") id: string) {
-    return this.service.createTemplateFromExpense(auth, id);
+  createTemplateFromExpense(@CurrentAuth() auth: AuthContext, @Param("id") id: string, @Headers("idempotency-key") key?: string) {
+    return this.service.createTemplateFromExpense(auth, id, key);
   }
 
   @Post("expenses/bulk-status")
@@ -122,8 +123,8 @@ export class ExpensesController {
 
   @Post("recurring-templates")
   @ApiOperation({ summary: "Create a recurring expense template (DAY/WEEK/MONTH/YEAR, anchor day, end/count)" })
-  createTemplate(@CurrentAuth() auth: AuthContext, @Body() dto: CreateTemplateDto) {
-    return this.service.createTemplate(auth, dto);
+  createTemplate(@CurrentAuth() auth: AuthContext, @Body() dto: CreateTemplateDto, @Headers("idempotency-key") key?: string) {
+    return this.service.createTemplate(auth, dto, key);
   }
 
   @Patch("recurring-templates/:id")
@@ -167,8 +168,8 @@ export class ExpensesController {
 
   @Post("subscriptions")
   @ApiOperation({ summary: "Create a subscription with linked recurring template and price history" })
-  createSubscription(@CurrentAuth() auth: AuthContext, @Body() dto: CreateSubscriptionDto) {
-    return this.service.createSubscription(auth, dto);
+  createSubscription(@CurrentAuth() auth: AuthContext, @Body() dto: CreateSubscriptionDto, @Headers("idempotency-key") key?: string) {
+    return this.service.createSubscription(auth, dto, key);
   }
 
   @Patch("subscriptions/:id")
@@ -187,8 +188,9 @@ export class ExpensesController {
     @CurrentAuth() auth: AuthContext,
     @Param("id") id: string,
     @Body() dto: AddSubscriptionPriceVersionDto,
+    @Headers("idempotency-key") key?: string,
   ) {
-    return this.service.addSubscriptionPriceVersion(auth, id, dto);
+    return this.service.addSubscriptionPriceVersion(auth, id, dto, key);
   }
 
   @Post("subscriptions/:id/cancel")

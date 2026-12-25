@@ -357,6 +357,11 @@ export class ExpensesService {
     await this.authz.assertGroupAccess(auth, dto.groupId, "expenses", "write");
     const intent = await claimFinancialIntent(this.prisma, auth, "create-expense", key, dto);
     if (intent.replay) return this.getExpense(auth, intent.id);
+    return this.insertExpense(auth, dto, intent.id);
+  }
+
+  /** The caller has checked write access and claimed the operation inside this transaction. */
+  private async insertExpense(auth: AuthContext, dto: CreateExpenseDto, id: string) {
     assertValidIsoDate(dto.dueDate, "dueDate");
     await this.assertValidAutoPayPayer(
       auth.householdId,
@@ -416,7 +421,7 @@ export class ExpensesService {
 
     const created = await this.prisma.expense.create({
       data: {
-        id: intent.id,
+        id,
         householdId: auth.householdId,
         periodId: period.id,
         periodKey,
@@ -715,7 +720,7 @@ export class ExpensesService {
   }
 
   @Atomic
-  async duplicateExpense(auth: AuthContext, expenseId: string, dto: DuplicateExpenseDto) {
+  async duplicateExpense(auth: AuthContext, expenseId: string, dto: DuplicateExpenseDto, key?: string) {
     const source = await this.prisma.expense.findUnique({
       where: { id: expenseId },
       include: { lines: true },
@@ -724,6 +729,8 @@ export class ExpensesService {
       throw new DomainException(HttpStatus.NOT_FOUND, "EXPENSE_NOT_FOUND", "Expense not found.");
     }
     await this.authz.assertGroupAccess(auth, source.groupId, "expenses", "write");
+    const intent = await claimFinancialIntent(this.prisma, auth, "duplicate-expense", key, { expenseId, dto });
+    if (intent.replay) return this.getExpense(auth, intent.id);
 
     const activePeriod = await this.prisma.period.findFirst({
       where: { householdId: auth.householdId, status: "OPEN" },
@@ -735,7 +742,7 @@ export class ExpensesService {
     const dueDate =
       dto.dueDate ??
       anchoredDateForPeriod(activePeriod.periodKey, Number(source.dueDate.slice(8, 10)));
-    return this.createExpense(auth, {
+    return this.insertExpense(auth, {
       name: source.name,
       description: source.description,
       groupId: source.groupId,
@@ -750,10 +757,11 @@ export class ExpensesService {
       expectedAmountMinor: source.expectedAmountMinor?.toString() ?? null,
       autoMarkPaid: source.autoMarkPaid,
       lines: source.lines.map((l) => ({ name: l.name, amountMinor: l.amountMinor.toString() })),
-    });
+    }, intent.id);
   }
 
-  async createTemplateFromExpense(auth: AuthContext, expenseId: string) {
+  @Atomic
+  async createTemplateFromExpense(auth: AuthContext, expenseId: string, key?: string) {
     const source = await this.prisma.expense.findUnique({
       where: { id: expenseId },
       include: { lines: true },
@@ -761,7 +769,10 @@ export class ExpensesService {
     if (!source || source.householdId !== auth.householdId) {
       throw new DomainException(HttpStatus.NOT_FOUND, "EXPENSE_NOT_FOUND", "Expense not found.");
     }
-    return this.createTemplate(auth, {
+    await this.authz.assertGroupAccess(auth, source.groupId, "templates", "write");
+    const intent = await claimFinancialIntent(this.prisma, auth, "template-from-expense", key, { expenseId });
+    if (intent.replay) return this.prisma.expenseTemplate.findUniqueOrThrow({ where: { id: intent.id }, include: { lines: true } });
+    return this.insertTemplate(auth, {
       name: source.name,
       description: source.description,
       groupId: source.groupId,
@@ -779,7 +790,7 @@ export class ExpensesService {
       anchorDay: Number(source.dueDate.slice(8, 10)),
       startDate: source.dueDate,
       lines: source.lines.map((l) => ({ name: l.name, amountMinor: l.amountMinor.toString() })),
-    });
+    }, intent.id);
   }
 
   // Not @Atomic: each item commits or rolls back alone, so a reported failure leaves no partial writes.
@@ -845,8 +856,15 @@ export class ExpensesService {
   }
 
   @Atomic
-  async createTemplate(auth: AuthContext, dto: CreateTemplateDto) {
+  async createTemplate(auth: AuthContext, dto: CreateTemplateDto, key?: string) {
     await this.authz.assertGroupAccess(auth, dto.groupId, "templates", "write");
+    const intent = await claimFinancialIntent(this.prisma, auth, "create-template", key, dto);
+    if (intent.replay) return this.prisma.expenseTemplate.findUniqueOrThrow({ where: { id: intent.id }, include: { lines: true } });
+    return this.insertTemplate(auth, dto, intent.id);
+  }
+
+  /** The caller has checked write access and claimed the operation inside this transaction. */
+  private async insertTemplate(auth: AuthContext, dto: CreateTemplateDto, id: string) {
     assertValidIsoDate(dto.startDate, "startDate");
     if (dto.endDate) assertValidIsoDate(dto.endDate, "endDate");
     await this.assertValidAutoPayPayer(
@@ -871,6 +889,7 @@ export class ExpensesService {
 
     const template = await this.prisma.expenseTemplate.create({
       data: {
+        id,
         householdId: auth.householdId,
         name: dto.name.trim(),
         description: dto.description?.trim() ?? "",
@@ -1102,8 +1121,10 @@ export class ExpensesService {
   }
 
   @Atomic
-  async createSubscription(auth: AuthContext, dto: CreateSubscriptionDto) {
+  async createSubscription(auth: AuthContext, dto: CreateSubscriptionDto, key?: string) {
     await this.authz.assertGroupAccess(auth, dto.groupId, "subscriptions", "write");
+    const intent = await claimFinancialIntent(this.prisma, auth, "create-subscription", key, dto);
+    if (intent.replay) return this.prisma.subscription.findUniqueOrThrow({ where: { id: intent.id }, include: { expenseTemplate: true, priceVersions: true } });
     assertValidIsoDate(dto.startDate, "startDate");
     if (dto.nextRenewalDate) assertValidIsoDate(dto.nextRenewalDate, "nextRenewalDate");
     if (dto.bindingEndDate) assertValidIsoDate(dto.bindingEndDate, "bindingEndDate");
@@ -1139,6 +1160,7 @@ export class ExpensesService {
 
       return tx.subscription.create({
         data: {
+          id: intent.id,
           householdId: auth.householdId,
           expenseTemplateId: template.id,
           name: dto.name.trim(),
@@ -1293,10 +1315,12 @@ export class ExpensesService {
     return updated;
   }
 
+  @Atomic
   async addSubscriptionPriceVersion(
     auth: AuthContext,
     subscriptionId: string,
     dto: AddSubscriptionPriceVersionDto,
+    key?: string,
   ) {
     assertValidIsoDate(dto.effectiveFrom, "effectiveFrom");
     const sub = await this.prisma.subscription.findUnique({
@@ -1307,10 +1331,13 @@ export class ExpensesService {
       throw new DomainException(HttpStatus.NOT_FOUND, "SUBSCRIPTION_NOT_FOUND", "Subscription not found.");
     }
     await this.authz.assertGroupAccess(auth, sub.expenseTemplate.groupId, "subscriptions", "write");
+    const intent = await claimFinancialIntent(this.prisma, auth, "subscription-price-version", key, { subscriptionId, dto });
+    if (intent.replay) return this.prisma.subscriptionPriceVersion.findUniqueOrThrow({ where: { id: intent.id, subscriptionId } });
 
     const amountMinor = parseMinorUnits(dto.amountMinor, "amountMinor");
     const priceVersion = await this.prisma.subscriptionPriceVersion.create({
       data: {
+        id: intent.id,
         subscriptionId,
         effectiveFrom: dto.effectiveFrom,
         amountMinor,

@@ -699,8 +699,10 @@ export class PaymentsService {
   }
 
   @Atomic
-  async createCoverageAttribution(auth: AuthContext, dto: CreateCoverageAttributionDto) {
+  async createCoverageAttribution(auth: AuthContext, dto: CreateCoverageAttributionDto, key?: string) {
     await this.authz.assertGroupAccess(auth, dto.groupId, "contributions", "write");
+    const intent = await claimFinancialIntent(this.prisma, auth, "coverage-attribution", key, dto);
+    if (intent.replay) return this.prisma.coverageAttribution.findUniqueOrThrow({ where: { id: intent.id } });
     assertValidPeriodKey(dto.periodKey, "periodKey");
     if (dto.coveredByParticipantId === dto.coveredForParticipantId) {
       throw new DomainException(
@@ -720,6 +722,7 @@ export class PaymentsService {
     const amountMinor = parseMinorUnits(dto.amountMinor, "amountMinor", { allowZero: false });
     const created = await this.prisma.coverageAttribution.create({
       data: {
+        id: intent.id,
         householdId: auth.householdId,
         groupId: dto.groupId,
         periodId: period.id,
@@ -981,8 +984,10 @@ export class PaymentsService {
   // ---- BALANCE ADJUSTMENTS & REPAYMENT PLANS ----
 
   @Atomic
-  async createBalanceAdjustment(auth: AuthContext, dto: CreateBalanceAdjustmentDto) {
+  async createBalanceAdjustment(auth: AuthContext, dto: CreateBalanceAdjustmentDto, key?: string) {
     await this.authz.assertGroupAccess(auth, dto.groupId, "settlements", "write");
+    const intent = await claimFinancialIntent(this.prisma, auth, "balance-adjustment", key, dto);
+    if (intent.replay) return this.prisma.balanceAdjustment.findUniqueOrThrow({ where: { id: intent.id } });
     assertValidPeriodKey(dto.periodKey, "periodKey");
     const period = await this.prisma.period.findUnique({
       where: { householdId_periodKey: { householdId: auth.householdId, periodKey: dto.periodKey } },
@@ -1007,6 +1012,7 @@ export class PaymentsService {
 
     const adj = await this.prisma.balanceAdjustment.create({
       data: {
+        id: intent.id,
         householdId: auth.householdId,
         groupId: dto.groupId,
         participantId: dto.participantId,
@@ -1039,14 +1045,17 @@ export class PaymentsService {
   }
 
   @Atomic
-  async createRepaymentPlan(auth: AuthContext, dto: CreateRepaymentPlanDto) {
+  async createRepaymentPlan(auth: AuthContext, dto: CreateRepaymentPlanDto, key?: string) {
     await this.authz.assertGroupAccess(auth, dto.groupId, "settlements", "write");
+    const intent = await claimFinancialIntent(this.prisma, auth, "repayment-plan", key, dto);
+    if (intent.replay) return this.prisma.repaymentPlan.findUniqueOrThrow({ where: { id: intent.id } });
     assertValidPeriodKey(dto.startPeriodKey, "startPeriodKey");
     const total = parseMinorUnits(dto.totalAmountMinor, "totalAmountMinor", { allowZero: false });
     const monthly = parseMinorUnits(dto.monthlyAmountMinor, "monthlyAmountMinor", { allowZero: false });
 
     return this.prisma.repaymentPlan.create({
       data: {
+        id: intent.id,
         householdId: auth.householdId,
         groupId: dto.groupId,
         fromParticipantId: dto.fromParticipantId,

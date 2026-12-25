@@ -1727,6 +1727,8 @@ export class RealBackendClient {
               startDate: item.renewal || `${activePeriod}-01`,
               nextRenewalDate: item.renewal || `${activePeriod}-01`,
             },
+            headers: replayHeaders,
+            idempotent: !replayHeaders,
           });
         } else {
           await this.http.request("POST", "/recurring-templates", {
@@ -1744,6 +1746,8 @@ export class RealBackendClient {
               startDate: `${activePeriod}-01`,
               description: item.description || undefined,
             },
+            headers: replayHeaders,
+            idempotent: !replayHeaders,
           });
         }
         return;
@@ -1921,6 +1925,8 @@ export class RealBackendClient {
           loanDate: item.date,
           dueDate: item.due,
         },
+        headers: replayHeaders,
+        idempotent: !replayHeaders,
       });
       return;
     }
