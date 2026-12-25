@@ -7,6 +7,7 @@ describe("scheduled automatic payment", () => {
   let auth: { Authorization: string };
   let group: string;
   let owner: string;
+  let household: string;
   const due = "2026-12-20";
 
   const api = () => request(ctx.app.getHttpServer());
@@ -28,6 +29,7 @@ describe("scheduled automatic payment", () => {
     auth = { Authorization: "Bearer " + init.body.accessToken };
     group = init.body.sharedGroupId;
     owner = init.body.user.participantId;
+    household = (await ctx.prisma.household.findFirstOrThrow()).id;
     const settings = await api().get("/api/v1/household/settings").set(auth).expect(200);
     await api().patch("/api/v1/household/settings").set(auth)
       .send({ autoPaymentEnabled: true, version: settings.body.version }).expect(200);
@@ -51,21 +53,50 @@ describe("scheduled automatic payment", () => {
       .toBe(departing.body.id);
   });
 
-  it("rolls back the payment when its audit write fails, then posts once on retry", async () => {
-    const id = await createExpense("Audit failure expense", owner);
+  it("keeps paying other bills when one posting fails, records it, then posts once on retry", async () => {
+    const failing = await createExpense("Audit failure expense", owner);
+    const healthy = await createExpense("Unaffected expense", owner);
+    const run = () => ctx.prisma.backgroundJobRun.findUniqueOrThrow({
+      where: { runKey: "autopay:" + household + ":" + due },
+    });
     await ctx.prisma.$executeRawUnsafe(
       "CREATE TRIGGER fail_auto_audit BEFORE INSERT ON audit_events " +
-      "WHEN NEW.action = 'AUTO_PAYMENT' BEGIN SELECT RAISE(ABORT, 'injected'); END",
+      "WHEN NEW.action = 'AUTO_PAYMENT' AND NEW.subject LIKE 'Audit failure%' " +
+      "BEGIN SELECT RAISE(ABORT, 'injected'); END",
     );
     try {
-      expect((await runJobs()).status).toBeGreaterThanOrEqual(400);
-      expect(await payments(id)).toEqual([]);
+      const result = await runJobs().expect(200);
+      expect(result.body[household].autoPayResult.warnings).toContainEqual(
+        { code: "AUTO_PAY_FAILED", expenseId: failing, reason: "UNEXPECTED_ERROR" },
+      );
+      expect(await payments(failing)).toEqual([]);
+      expect(await payments(healthy)).toHaveLength(1);
+      expect((await run()).status).toBe("FAILED");
+      expect(JSON.parse((await run()).summaryJson!).failedExpenseIds).toEqual([failing]);
     } finally {
       await ctx.prisma.$executeRawUnsafe("DROP TRIGGER fail_auto_audit");
     }
     await runJobs().expect(200);
     await runJobs().expect(200);
-    expect((await payments(id)).map(p => [p.payerParticipantId, p.amountMinor])).toEqual([[owner, 1200n]]);
+    expect((await run()).status).toBe("SUCCEEDED");
+    expect((await payments(failing)).map(p => [p.payerParticipantId, p.amountMinor])).toEqual([[owner, 1200n]]);
+    expect(await payments(healthy)).toHaveLength(1);
+  });
+
+  it("still pays due bills when another background job fails", async () => {
+    const id = await createExpense("Paid despite alert failure", owner);
+    await ctx.prisma.$executeRawUnsafe(
+      "CREATE TRIGGER fail_alerts BEFORE INSERT ON background_job_runs WHEN NEW.job_name = 'alerts' " +
+      "BEGIN SELECT RAISE(ABORT, 'injected'); END",
+    );
+    try {
+      const result = await api().post("/api/v1/jobs/run").set(auth)
+        .send({ referenceDate: "2026-12-21" }).expect(200);
+      expect(result.body[household].alertResult).toEqual({ failed: true });
+      expect(await payments(id)).toHaveLength(1);
+    } finally {
+      await ctx.prisma.$executeRawUnsafe("DROP TRIGGER fail_alerts");
+    }
   });
 
   it("does not repost an automatic payment that a user reversed", async () => {

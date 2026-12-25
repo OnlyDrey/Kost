@@ -5,8 +5,15 @@ import { databaseAdmission } from "../../common/maintenance-admission";
 import { StructuredLogger } from "../../common/logger";
 import { getEnv } from "../../config/env";
 import { addDaysIso, todayInTimeZone } from "../../domain/dates";
-import { Atomic, PrismaService } from "../../prisma/prisma.service";
+import { PrismaService } from "../../prisma/prisma.service";
 import { PaymentsService } from "../payments/payments.service";
+
+interface AutoPaymentWarning {
+  code: "AUTO_PAY_PAYER_INVALID" | "AUTO_PAY_FAILED";
+  expenseId: string;
+  expenseName?: string;
+  reason: string;
+}
 
 @Injectable()
 export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestroy {
@@ -143,24 +150,36 @@ export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestro
     for (const h of households) {
       const tz = h.settings?.timeZone ?? "Europe/Oslo";
       const today = referenceDateOverride ?? todayInTimeZone(tz);
-      const alertResult = await this.runAlertsJob(h.id, today, {
+      const alertResult = await this.isolated("alerts", () => this.runAlertsJob(h.id, today, {
         upcomingDueLeadDays: h.settings?.upcomingDueLeadDays ?? 5,
         subscriptionLeadDays: h.settings?.subscriptionLeadDays ?? 14,
         subscriptionCancellationLeadDays: h.settings?.subscriptionCancellationLeadDays ?? 14,
-      });
-      const autoPayResult = await this.runAutoPaymentJob(
+      }));
+      const autoPayResult = await this.isolated("auto-payment", () => this.runAutoPaymentJob(
         h.id,
         today,
         Boolean(h.settings?.autoPaymentEnabled),
-      );
-      const retentionResult = await this.runRetentionCleanupJob(
+      ));
+      const retentionResult = await this.isolated("retention", () => this.runRetentionCleanupJob(
         h.id,
         today,
         h.settings?.securityLogRetentionDays ?? 365,
-      );
+      ));
       summary[h.id] = { alertResult, autoPayResult, retentionResult };
     }
     return summary;
+  }
+
+  /** One failing job must not stop the others; the failure stays visible. */
+  private async isolated<T>(job: string, run: () => Promise<T>): Promise<T | { failed: true }> {
+    try {
+      return await run();
+    } catch (err: unknown) {
+      this.logger.error("Background job failed", {
+        job, error: err instanceof Error ? err.name : "UnknownError",
+      });
+      return { failed: true };
+    }
   }
 
   private async runAlertsJob(
@@ -400,7 +419,20 @@ export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestro
    * AND expense autoMarkPaid AND confirmed amount exists AND requiresManualConfirm is false (FR-024)
    * AND an explicit, active, group-authorized responsiblePayer is configured (PD-08).
    */
-  @Atomic
+  /** FR-024: what the scheduler may consider; checked again inside each posting. */
+  private duePaymentWhere(householdId: string, today: string) {
+    return {
+      householdId,
+      isCancelled: false,
+      autoMarkPaid: true,
+      requiresManualConfirm: false,
+      finalAmountMinor: { not: null },
+      dueDate: { lte: today },
+      period: { status: "OPEN" },
+    } as const;
+  }
+
+  /** Each due bill commits on its own, so one failure cannot block or undo the others. */
   private async runAutoPaymentJob(
     householdId: string,
     today: string,
@@ -408,16 +440,54 @@ export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestro
   ) {
     if (!autoPaymentEnabled) return { skipped: true, reason: "disabled", markedCount: 0, warnings: [] };
 
-    const eligible = await this.prisma.expense.findMany({
-      where: {
-        householdId,
-        isCancelled: false,
-        autoMarkPaid: true,
-        requiresManualConfirm: false,
-        finalAmountMinor: { not: null },
-        dueDate: { lte: today },
-        period: { status: "OPEN" },
-      },
+    const due = await this.prisma.expense.findMany({
+      where: this.duePaymentWhere(householdId, today),
+      select: { id: true },
+      orderBy: [{ dueDate: "asc" }, { id: "asc" }],
+    });
+
+    let markedCount = 0;
+    const warnings: AutoPaymentWarning[] = [];
+    const failedExpenseIds: string[] = [];
+
+    for (const { id } of due) {
+      try {
+        const outcome = await this.store.atomic(() => this.payDueExpense(householdId, id, today));
+        if (outcome === "paid") markedCount++;
+        else if (outcome) warnings.push(outcome);
+      } catch (err: unknown) {
+        const reason = err instanceof DomainException ? err.code : "UNEXPECTED_ERROR";
+        failedExpenseIds.push(id);
+        warnings.push({ code: "AUTO_PAY_FAILED", expenseId: id, reason });
+        this.logger.error("Automatic payment failed", { expenseId: id, reason });
+      }
+    }
+
+    const runKey = `autopay:${householdId}:${today}`;
+    const outcome = {
+      status: failedExpenseIds.length ? "FAILED" : "SUCCEEDED",
+      finishedAt: new Date(),
+      summaryJson: JSON.stringify({ markedCount, failedExpenseIds }),
+      errorMessage: failedExpenseIds.length
+        ? `${failedExpenseIds.length} automatic payment(s) failed`
+        : null,
+    };
+    await this.prisma.backgroundJobRun.upsert({
+      where: { runKey },
+      create: { householdId, jobName: "auto-payment", runKey, ...outcome },
+      update: outcome,
+    });
+
+    return { markedCount, warnings };
+  }
+
+  private async payDueExpense(
+    householdId: string,
+    expenseId: string,
+    today: string,
+  ): Promise<"paid" | AutoPaymentWarning | null> {
+    const exp = await this.prisma.expense.findFirst({
+      where: { id: expenseId, ...this.duePaymentWhere(householdId, today) },
       include: {
         payments: true,
         loanInstallment: { select: { id: true } },
@@ -433,77 +503,65 @@ export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestro
       },
     });
 
-    let markedCount = 0;
-    const warnings: Array<{ code: string; expenseId: string; expenseName: string; reason: string }> = [];
+    if (!exp || exp.finalAmountMinor === null || exp.finalAmountMinor <= 0n) return null;
+    const validPaid = exp.payments
+      .filter((p) => !p.isReversed)
+      .reduce((s, p) => s + p.amountMinor, 0n);
+    if (validPaid >= exp.finalAmountMinor) return null;
 
-    for (const exp of eligible) {
-      if (exp.finalAmountMinor === null || exp.finalAmountMinor <= 0n) continue;
-      const validPaid = exp.payments
-        .filter((p) => !p.isReversed)
-        .reduce((s, p) => s + p.amountMinor, 0n);
-      if (validPaid >= exp.finalAmountMinor) continue;
+    // PD-08: NEVER fall back to owner/creator/admin; require explicit active group-authorized payer.
+    const payer = exp.responsiblePayer;
+    const isPayerActiveInGroup =
+      Boolean(payer) &&
+      !payer!.isArchived &&
+      (exp.group.ownerParticipantId === payer!.id ||
+        exp.group.memberships.some((m) => m.participantId === payer!.id));
 
-      // PD-08: NEVER fall back to owner/creator/admin; require explicit active group-authorized payer.
-      const payer = exp.responsiblePayer;
-      const isPayerActiveInGroup =
-        Boolean(payer) &&
-        !payer!.isArchived &&
-        (exp.group.ownerParticipantId === payer!.id ||
-          exp.group.memberships.some((m) => m.participantId === payer!.id));
-
-      if (!payer || !isPayerActiveInGroup) {
-        const reason = !payer
-          ? "Missing explicit responsiblePayerId"
-          : payer.isArchived
-            ? "Configured responsible payer is archived/inactive"
-            : "Configured responsible payer is no longer an active member of the group";
-        warnings.push({
-          code: "AUTO_PAY_PAYER_INVALID",
-          expenseId: exp.id,
-          expenseName: exp.name,
-          reason,
+    if (!payer || !isPayerActiveInGroup) {
+      const reason = !payer
+        ? "Missing explicit responsiblePayerId"
+        : payer.isArchived
+          ? "Configured responsible payer is archived/inactive"
+          : "Configured responsible payer is no longer an active member of the group";
+      // Surface privacy-safe configuration warning to active group managers/owner
+      for (const m of exp.group.memberships) {
+        const user = m.participant.user;
+        if (!user || !user.isActive) continue;
+        if (m.role !== "MANAGER" && exp.ownerParticipantId !== m.participantId) continue;
+        const dedupeKey = `AUTOPAY_INVALID:${exp.id}:${user.id}:${today}`;
+        await this.prisma.notification.upsert({
+          where: { dedupeKey },
+          update: {},
+          create: {
+            householdId,
+            userId: user.id,
+            type: "AUTO_PAY_CONFIG_INVALID",
+            titleKey: "notifications.autoPayPayerInvalid",
+            paramsJson: JSON.stringify({ expenseName: exp.name, dueDate: exp.dueDate }),
+            deepLink: `/expenses/${exp.id}`,
+            dedupeKey,
+          },
         });
-        // Surface privacy-safe configuration warning to active group managers/owner
-        for (const m of exp.group.memberships) {
-          const user = m.participant.user;
-          if (!user || !user.isActive) continue;
-          if (m.role !== "MANAGER" && exp.ownerParticipantId !== m.participantId) continue;
-          await this.prisma.notification
-            .create({
-              data: {
-                householdId,
-                userId: user.id,
-                type: "AUTO_PAY_CONFIG_INVALID",
-                titleKey: "notifications.autoPayPayerInvalid",
-                paramsJson: JSON.stringify({ expenseName: exp.name, dueDate: exp.dueDate }),
-                deepLink: `/expenses/${exp.id}`,
-                dedupeKey: `AUTOPAY_INVALID:${exp.id}:${user.id}:${today}`,
-              },
-            })
-            .catch(() => {});
-        }
-        continue;
       }
-
-      const idempotencyKey = `autopay:${exp.id}`;
-      if (await this.prisma.expensePayment.findUnique({ where: { idempotencyKey } })) continue;
-      const remaining = exp.finalAmountMinor - validPaid;
-      // The same posting as a manual payment: installment principal, status and audit.
-      await this.payments.postExpensePayment({
-        expense: { ...exp, finalAmountMinor: exp.finalAmountMinor },
-        payer,
-        amountMinor: remaining,
-        paymentDate: exp.dueDate,
-        paymentMethodId: exp.paymentMethodId,
-        notes: "User-configured automatic bookkeeping mark-as-paid (not bank-verified)",
-        idempotencyKey,
-        isAutoMarked: true,
-        actor: { userId: null, name: "Scheduled job" },
-      });
-      markedCount++;
+      return { code: "AUTO_PAY_PAYER_INVALID", expenseId: exp.id, expenseName: exp.name, reason };
     }
 
-    return { markedCount, warnings };
+    const idempotencyKey = `autopay:${exp.id}`;
+    if (await this.prisma.expensePayment.findUnique({ where: { idempotencyKey } })) return null;
+    const remaining = exp.finalAmountMinor - validPaid;
+    // The same posting as a manual payment: installment principal, status and audit.
+    await this.payments.postExpensePayment({
+      expense: { ...exp, finalAmountMinor: exp.finalAmountMinor },
+      payer,
+      amountMinor: remaining,
+      paymentDate: exp.dueDate,
+      paymentMethodId: exp.paymentMethodId,
+      notes: "User-configured automatic bookkeeping mark-as-paid (not bank-verified)",
+      idempotencyKey,
+      isAutoMarked: true,
+      actor: { userId: null, name: "Scheduled job" },
+    });
+    return "paid";
   }
 
   private async runRetentionCleanupJob(

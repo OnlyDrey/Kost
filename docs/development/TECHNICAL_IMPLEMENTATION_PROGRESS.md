@@ -34,10 +34,16 @@ The owner decides any correction:
 - Open period and `reconciledSince: false`: reverse that automatic payment in the app and record it again manually. The job does not repost a reversed payment.
 - Closed period, or `reconciledSince: true`: compare the loan balance with the lender's statement first. A later reconciliation may already include the principal; if not, record a documented loan reconciliation. Do not edit closed records.
 
+### Partial-failure recovery — scheduled jobs
+
+- Each due bill now commits on its own. A failed posting leaves no partial rows, does not block or undo other bills, and is retried on the next cycle.
+- Every cycle records an `auto-payment` job run; failures mark it `FAILED` with expense IDs only. The response carries `AUTO_PAY_FAILED` warnings without internal error text.
+- Alerts, automatic payment and retention are isolated: one failing job no longer stops the others.
+- Checks: scheduled, loan-installment, PD financial and lifecycle suites 24/24; API typecheck and scoped lint pass.
+
 ### Remaining work
 
 - **Escalated, each on its own:** PERIOD-05-13 / AUDIT-09-03 two-connection close-versus-post with failed audit writes; PERIOD-05-15 partial-failure injection; RESTORE-07-06 / BACKUP-07-05 cross-process fencing, interruption and retention; SEC-08-05 and OPS-09-05 security and log-privacy review; CISEC-08-06 dependency findings.
-- **Also noted:** one failing automatic-payment write aborts the whole job cycle and leaves no job-run record.
 - **Still locally eligible, broader than a targeted test:** PARITY-05-10, UX-04-05, CONTRACT-10-02, DEL-03-01.
 - **Blocked or owner-only:** Docker/Portainer, real proxy and iPhone, WebKit, publication.
 
