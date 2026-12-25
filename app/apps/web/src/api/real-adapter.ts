@@ -472,6 +472,21 @@ export class RealBackendClient {
     );
   }
 
+  /** PD-06: the closed month stays unchanged; the difference lands in the open month. */
+  async createExpenseCorrection(periodKey: string, input: {
+    expenseId: string; deltaMinor: number; description: string; reason: string; idempotencyKey: string;
+  }): Promise<{ appliedToPeriod: string | null }> {
+    const result = await this.http.request<{ propagatedToPeriodKey?: string | null }>(
+      "POST",
+      `/periods/${encodeURIComponent(periodKey)}/corrections`,
+      { body: {
+        referenceType: "EXPENSE", referenceId: input.expenseId, deltaMinor: numToMinor(input.deltaMinor),
+        description: input.description, reason: input.reason, idempotencyKey: input.idempotencyKey,
+      } },
+    );
+    return { appliedToPeriod: result.propagatedToPeriodKey ?? null };
+  }
+
   async revokeSession(sessionId: string): Promise<void> {
     await this.http.request("DELETE", `/sessions/${encodeURIComponent(sessionId)}`);
   }

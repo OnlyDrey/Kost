@@ -80,6 +80,13 @@ The owner decides any correction:
 - Owner decisions, unchanged: `deploy/docker-compose.yml` and `portainer-stack.yml` default `CORS_ORIGINS` to the owner's domain, so another operator must override it. `TRUST_PROXY=true` is safe only behind a proxy; a directly exposed API would let clients forge the address used for rate limiting.
 - Open: real ingress and TLS check, independent security acceptance.
 
+### Real-backend parity (PARITY-05-10, partial)
+
+- Fixed: real mode could show the browser's illustrative balances when server reconciliation was unavailable, and labelled server figures illustrative.
+- Added: administrator correction of a bill in a closed month (PD-06), applied to the open month; the closed bill is unchanged.
+- Checks: web 171/171; new wire test runs the web adapter against the real API.
+- Still without a screen: historical period statement and revisions, and corrections for payments, contributions, settlements and salary. These remain API-only.
+
 ### Remaining work
 
 - **Escalated, each on its own:** RESTORE-07-06 / BACKUP-07-05 cross-process fencing, uploads in backups and retention; SEC-08-05 ingress and independent acceptance.

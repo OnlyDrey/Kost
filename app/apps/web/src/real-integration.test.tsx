@@ -1077,3 +1077,43 @@ describe("real mode settlement figures", () => {
     expect(card.textContent).toContain("123");
   });
 });
+
+describe("real mode post-close correction", () => {
+  it("records a signed correction against a closed month without editing its bill", async () => {
+    const base = makeWorkspaceFetch({ initialized: true, authenticated: true }).fetchMock;
+    const posts: Array<{ url: string; body: Record<string, unknown> }> = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/corrections") && init?.method === "POST") {
+        posts.push({ url, body: JSON.parse(String(init.body)) });
+        return jsonResponse({ propagatedToPeriodKey: "2027-01" }, 201);
+      }
+      if (url.includes("/periods")) return jsonResponse([{ periodKey: "2026-12", status: "CLOSED" }]);
+      if (url.includes("/expenses?")) return jsonResponse({ items: [{
+        id: "e-1", name: "Synthetic closed bill", groupId: "g-shared", periodKey: "2026-12", dueDate: "2026-12-05",
+        finalAmountMinor: "20000", expectedAmountMinor: "20000", version: 1, allocations: [], payments: [],
+      }] });
+      return base(input, init);
+    }));
+    render(<App mode="real" baseUrl="/api/v1" />);
+    await waitFor(() => expect(screen.getByRole("heading", { name: /Oversikt/ })).toBeTruthy());
+    location.hash = "#/month/expenses";
+    fireEvent(window, new HashChangeEvent("hashchange"));
+    fireEvent.click((await screen.findAllByText("Synthetic closed bill"))[0]!);
+    fireEvent.click(await screen.findByRole("button", { name: "Korriger" }));
+    const dialog = screen.getByRole("dialog", { name: "Korriger avsluttet måned" });
+    fireEvent.click(within(dialog).getByRole("combobox", { name: /Endring/ }));
+    fireEvent.click(screen.getByRole("option", { name: "Reduksjon" }));
+    fireEvent.change(within(dialog).getByLabelText(/Beløp/), { target: { value: "50" } });
+    fireEvent.change(within(dialog).getByLabelText(/Beskrivelse/), { target: { value: "Credit note" } });
+    fireEvent.change(within(dialog).getByLabelText(/Begrunnelse/), { target: { value: "Supplier refunded" } });
+    fireEvent.submit(dialog.querySelector("form")!);
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]!.url).toContain("/periods/2026-12/corrections");
+    expect(posts[0]!.body).toMatchObject({
+      referenceType: "EXPENSE", referenceId: "e-1", deltaMinor: "-5000",
+      description: "Credit note", reason: "Supplier refunded",
+    });
+    expect(posts[0]!.body.idempotencyKey).toBeTruthy();
+  });
+});

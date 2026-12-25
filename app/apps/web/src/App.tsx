@@ -1495,6 +1495,49 @@ function AppWorkspace({
       </div>,
     );
   }
+  function correctExpense(e: Expense) {
+    if (!isRealMode || !realClient) return;
+    // One key per dialog, so that retrying a lost response cannot post twice.
+    const idempotencyKey = uid();
+    edit(
+      t("Korriger avsluttet måned", "Correct closed month"),
+      [
+        field("direction", t("Endring", "Change"), "select", [
+          { value: "increase", label: t("Økning", "Increase") },
+          { value: "decrease", label: t("Reduksjon", "Decrease") },
+        ]),
+        field("amount", t("Beløp", "Amount"), "amount"),
+        field("description", t("Beskrivelse", "Description")),
+        field("reason", t("Begrunnelse", "Reason")),
+      ],
+      { direction: "increase", amount: "", description: "", reason: "" },
+      (f) => {
+        const amount = cent(f, "amount");
+        const description = val(f, "description").trim();
+        const reason = val(f, "reason").trim();
+        if (!(amount > 0) || description.length < 2 || reason.length < 5) {
+          setToast(t("Oppgi beløp, beskrivelse og begrunnelse (min. 5 tegn)", "Enter an amount, description and reason (min. 5 characters)"));
+          return;
+        }
+        void realClient
+          .createExpenseCorrection(e.period, {
+            expenseId: e.id, description, reason, idempotencyKey,
+            deltaMinor: f.direction === "decrease" ? -amount : amount,
+          })
+          .then(async ({ appliedToPeriod }) => {
+            await onReloadWorkspace?.(period);
+            setModal(null);
+            setToast(t("Korreksjon registrert", "Correction recorded") +
+              (appliedToPeriod ? " · " + formatPeriodLabel(appliedToPeriod, en, "long") : ""));
+          })
+          .catch((err) => setToast(err instanceof Error ? err.message : String(err)));
+      },
+      <p className="muted">{t(
+        "Den avsluttede måneden endres ikke. Differansen føres i den åpne måneden.",
+        "The closed month is not changed. The difference is applied to the open month.",
+      )}</p>,
+    );
+  }
   function detail(e: Expense, layout?: "center") {
     let shares: Record<string, number> = {};
     try {
@@ -1571,6 +1614,13 @@ function AppWorkspace({
       ),
       footer: (
         <>
+          {isRealMode && isAdmin && realClient && !e.cancelled &&
+            data.periods.find((p) => p.id === e.period)?.status === "closed" && (
+              <Button onClick={() => correctExpense(e)}>
+                <Pencil size={17} />
+                {t("Korriger", "Correct")}
+              </Button>
+            )}
           {open && (
             <>
               <Button
