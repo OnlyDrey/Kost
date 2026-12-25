@@ -7,6 +7,7 @@ import {
   deliverPendingParticipantNotifications,
   normalizeParticipantNames,
 } from "../../common/names";
+import { assertValidUsername, deriveAccountStatus } from "../../common/username";
 import { getEnv } from "../../config/env";
 import { PrismaService } from "../../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
@@ -18,6 +19,8 @@ import {
 } from "./activation.service";
 import type {
   AcceptInvitationDto,
+  ActivateAccountDto,
+  AdminResetTotpDto,
   ChangePasswordDto,
   ConfirmPasswordResetDto,
   CreateInvitationDto,
@@ -270,6 +273,7 @@ export class AuthService {
   }
 
   async initializeSetup(dto: SetupInitializeDto, meta: RequestMeta) {
+    const validatedAdminUsername = assertValidUsername(dto.adminUsername);
     const policy = await this.getAuthSecurityPolicy();
     validatePasswordStrength(dto.adminPassword, {
       totpEnabled: false,
@@ -369,8 +373,8 @@ export class AuthService {
       const user = await tx.user.create({
         data: {
           participantId: participant.id,
-          username: dto.adminUsername.trim(),
-          usernameNorm: dto.adminUsername.trim().toLowerCase(),
+          username: validatedAdminUsername.username,
+          usernameNorm: validatedAdminUsername.usernameNorm,
           email: dto.adminEmail?.trim() ?? null,
           emailNorm: dto.adminEmail ? dto.adminEmail.trim().toLowerCase() : null,
           passwordHash,
@@ -514,7 +518,7 @@ export class AuthService {
     }
 
     const tokens = await this.createSession(
-      created.user.id,
+      created.user,
       created.settings.sessionDurationMinutes,
       created.settings.rememberMeDays,
       false,
@@ -562,7 +566,7 @@ export class AuthService {
   }
 
   private async createSession(
-    userId: string,
+    user: { id: string; version: number },
     sessionDurationMinutes: number,
     rememberMeDays: number,
     rememberMe: boolean,
@@ -577,18 +581,30 @@ export class AuthService {
       : sessionDurationMinutes * 60 * 1000;
     const expiresAt = new Date(now.getTime() + durationMs);
 
-    const session = await this.prisma.session.create({
-      data: {
-        userId,
-        tokenHash: sha256Hex(rawSessionToken),
-        csrfTokenHash: sha256Hex(rawCsrfToken),
-        rememberMe,
-        deviceLabel: deviceLabel ?? null,
-        ipAddress: meta.ipAddress ?? null,
-        userAgent: meta.userAgent?.slice(0, 256) ?? null,
-        expiresAt,
-        reauthenticatedAt: now,
-      },
+    const userId = user.id;
+    // Password verification runs outside SQLite's write lock. Do not mint a
+    // session if credentials or account state changed during verification.
+    const session = await this.prisma.$transaction(async (tx) => {
+      const current = await tx.user.findFirst({
+        where: { id: userId, version: user.version, isActive: true, participant: { isArchived: false } },
+        select: { id: true },
+      });
+      if (!current) {
+        throw new DomainException(HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS", "Account changed. Sign in again.");
+      }
+      return tx.session.create({
+        data: {
+          userId,
+          tokenHash: sha256Hex(rawSessionToken),
+          csrfTokenHash: sha256Hex(rawCsrfToken),
+          rememberMe,
+          deviceLabel: deviceLabel ?? null,
+          ipAddress: meta.ipAddress ?? null,
+          userAgent: meta.userAgent?.slice(0, 256) ?? null,
+          expiresAt,
+          reauthenticatedAt: now,
+        },
+      });
     });
 
     return {
@@ -649,7 +665,7 @@ export class AuthService {
     const householdId = user.participant.householdId;
     const now = new Date();
 
-    if (!user.isActive) {
+    if (!user.isActive || user.participant.isArchived) {
       await verifyAgainstDummyPassword(dto.password);
       await this.securityEvents.record({
         householdId,
@@ -713,14 +729,11 @@ export class AuthService {
         attemptedRecoveryCode = true;
         const normalizedCode = normalizeRecoveryCode(dto.recoveryCode);
         const codeHash = sha256Hex(`${user.id}:${normalizedCode}`);
-        const matchingCode = await this.prisma.recoveryCode.findFirst({
+        const consumed = await this.prisma.recoveryCode.updateMany({
           where: { userId: user.id, codeHash, usedAt: null },
+          data: { usedAt: now },
         });
-        if (matchingCode) {
-          await this.prisma.recoveryCode.update({
-            where: { id: matchingCode.id },
-            data: { usedAt: now },
-          });
+        if (consumed.count === 1) {
           secondFactorVerified = true;
           await this.securityEvents.record({
             householdId,
@@ -774,7 +787,7 @@ export class AuthService {
 
     const settings = user.participant.household.settings;
     const tokens = await this.createSession(
-      user.id,
+      user,
       settings?.sessionDurationMinutes ?? 480,
       settings?.rememberMeDays ?? 30,
       Boolean(dto.rememberMe),
@@ -973,12 +986,16 @@ export class AuthService {
     const meetsPwOnly = meetsPasswordOnlyPolicy(dto.newPassword, policy.minPasswordOnlyLength);
     await this.prisma.$transaction([
       this.prisma.user.update({
-        where: { id: auth.userId },
+        where: { id: auth.userId, version: user.version, isActive: true },
         data: {
           passwordHash: newHash,
           passwordMeetsPasswordOnlyPolicy: meetsPwOnly,
           version: { increment: 1 },
         },
+      }),
+      this.prisma.passwordResetToken.updateMany({
+        where: { userId: auth.userId, usedAt: null },
+        data: { usedAt: new Date() },
       }),
       // Revoke all other sessions on password change
       this.prisma.session.updateMany({
@@ -1019,16 +1036,51 @@ export class AuthService {
     if (!target || target.participant.householdId !== auth.householdId) {
       throw new DomainException(HttpStatus.NOT_FOUND, "USER_NOT_FOUND", "User not found.");
     }
+    if (deriveAccountStatus(target) !== "ACTIVE") {
+      throw new DomainException(
+        HttpStatus.CONFLICT,
+        "ACCOUNT_NOT_ACTIVE",
+        "Password reset tokens can only be issued for active user accounts.",
+      );
+    }
 
+    const now = new Date();
     const rawToken = generateSecureToken(32);
-    const expiresAt = new Date(Date.now() + (dto.expiresInMinutes ?? 30) * 60 * 1000);
+    const expiresAt = new Date(now.getTime() + (dto.expiresInMinutes ?? 30) * 60 * 1000);
 
-    await this.prisma.passwordResetToken.create({
-      data: {
+    await this.prisma.$transaction(async (tx) => {
+      const active = await tx.user.findFirst({
+        where: { id: target.id, version: target.version, isActive: true, participant: { isArchived: false } },
+        select: { id: true },
+      });
+      if (!active) throw new DomainException(HttpStatus.CONFLICT, "ACCOUNT_NOT_ACTIVE", "Account changed.");
+      await tx.passwordResetToken.updateMany({
+        where: { userId: target.id, usedAt: null },
+        data: { usedAt: now },
+      });
+      await tx.passwordResetToken.create({
+        data: {
+          userId: target.id,
+          tokenHash: sha256Hex(rawToken),
+          expiresAt,
+          createdByUserId: auth.userId,
+        },
+      });
+    });
+
+    await this.audit.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      module: "users",
+      entityType: "user",
+      entityId: target.id,
+      action: "ISSUE_PASSWORD_RESET",
+      subject: target.participant.displayName,
+      after: {
         userId: target.id,
-        tokenHash: sha256Hex(rawToken),
-        expiresAt,
-        createdByUserId: auth.userId,
+        participantId: target.participantId,
+        expiresAt: expiresAt.toISOString(),
       },
     });
 
@@ -1041,17 +1093,23 @@ export class AuthService {
       severity: "WARN",
       ipAddress: meta.ipAddress,
       userAgent: meta.userAgent,
+      metadata: {
+        userId: target.id,
+        participantId: target.participantId,
+        expiresAt: expiresAt.toISOString(),
+      },
     });
 
     return {
       userId: target.id,
       resetToken: rawToken,
       expiresAt: expiresAt.toISOString(),
+      resetPath: `/#/reset-password?token=${encodeURIComponent(rawToken)}`,
     };
   }
 
   async confirmPasswordReset(dto: ConfirmPasswordResetDto, meta: RequestMeta) {
-    const tokenHash = sha256Hex(dto.token);
+    const tokenHash = sha256Hex(dto.token.trim());
     const [record, policy] = await Promise.all([
       this.prisma.passwordResetToken.findUnique({
         where: { tokenHash },
@@ -1061,7 +1119,13 @@ export class AuthService {
     ]);
 
     const now = new Date();
-    if (!record || record.usedAt !== null || record.expiresAt <= now) {
+    if (
+      !record ||
+      record.usedAt !== null ||
+      record.expiresAt <= now ||
+      deriveAccountStatus(record.user) !== "ACTIVE" ||
+      record.user.participant.isArchived
+    ) {
       throw new DomainException(
         HttpStatus.BAD_REQUEST,
         "INVALID_RESET_TOKEN",
@@ -1078,12 +1142,28 @@ export class AuthService {
 
     const newHash = await hashPassword(dto.newPassword);
     const meetsPwOnly = meetsPasswordOnlyPolicy(dto.newPassword, policy.minPasswordOnlyLength);
-    await this.prisma.$transaction([
-      this.prisma.passwordResetToken.update({
-        where: { id: record.id },
+    await this.prisma.$transaction(async (tx) => {
+      const consumed = await tx.passwordResetToken.updateMany({
+        where: {
+          id: record.id,
+          usedAt: null,
+          expiresAt: { gt: new Date() },
+          user: {
+            version: record.user.version,
+            isActive: true,
+            participant: { isArchived: false },
+          },
+        },
         data: { usedAt: now },
-      }),
-      this.prisma.user.update({
+      });
+      if (consumed.count !== 1) {
+        throw new DomainException(
+          HttpStatus.BAD_REQUEST,
+          "INVALID_RESET_TOKEN",
+          "Password reset token is invalid or expired.",
+        );
+      }
+      await tx.user.update({
         where: { id: record.userId },
         data: {
           passwordHash: newHash,
@@ -1092,12 +1172,24 @@ export class AuthService {
           lockedUntil: null,
           version: { increment: 1 },
         },
-      }),
-      this.prisma.session.updateMany({
+      });
+      await tx.session.updateMany({
         where: { userId: record.userId, revokedAt: null },
         data: { revokedAt: now },
-      }),
-    ]);
+      });
+    });
+
+    await this.audit.record({
+      householdId: record.user.participant.householdId,
+      actorUserId: record.userId,
+      actorName: record.user.participant.displayName,
+      module: "users",
+      entityType: "user",
+      entityId: record.userId,
+      action: "PASSWORD_RESET_COMPLETED",
+      subject: record.user.participant.displayName,
+      after: { userId: record.userId, participantId: record.user.participantId },
+    });
 
     await this.securityEvents.record({
       householdId: record.user.participant.householdId,
@@ -1110,6 +1202,296 @@ export class AuthService {
     });
 
     return { reset: true };
+  }
+
+  async activateAccount(dto: ActivateAccountDto, meta: RequestMeta) {
+    const tokenHash = sha256Hex(dto.token.trim());
+    const [record, policy] = await Promise.all([
+      this.prisma.passwordResetToken.findUnique({
+        where: { tokenHash },
+        include: { user: { include: { participant: true } } },
+      }),
+      this.getAuthSecurityPolicy(),
+    ]);
+
+    const now = new Date();
+    if (
+      !record ||
+      record.usedAt !== null ||
+      record.expiresAt <= now ||
+      deriveAccountStatus(record.user) !== "PENDING_ACTIVATION" ||
+      record.user.participant.isArchived
+    ) {
+      throw new DomainException(
+        HttpStatus.BAD_REQUEST,
+        "INVALID_ACTIVATION_TOKEN",
+        "Activation link or token is invalid, expired, or has already been used.",
+      );
+    }
+
+    validatePasswordStrength(dto.newPassword, {
+      totpEnabled: false,
+      minPasswordOnlyLength: policy.minPasswordOnlyLength,
+      minPasswordWithTotpLength: policy.minPasswordWithTotpLength,
+    });
+
+    const newHash = await hashPassword(dto.newPassword);
+    const meetsPwOnly = meetsPasswordOnlyPolicy(dto.newPassword, policy.minPasswordOnlyLength);
+
+    await this.prisma.$transaction(async (tx) => {
+      const consumed = await tx.passwordResetToken.updateMany({
+        where: {
+          id: record.id,
+          usedAt: null,
+          expiresAt: { gt: new Date() },
+          user: {
+            version: record.user.version,
+            isActive: false,
+            deactivatedAt: null,
+            participant: { isArchived: false },
+          },
+        },
+        data: { usedAt: now },
+      });
+      if (consumed.count !== 1) {
+        throw new DomainException(
+          HttpStatus.BAD_REQUEST,
+          "INVALID_ACTIVATION_TOKEN",
+          "Activation link or token is invalid, expired, or has already been used.",
+        );
+      }
+
+      // Mark any other pending tokens for this account as used as well.
+      await tx.passwordResetToken.updateMany({
+        where: { userId: record.userId, usedAt: null },
+        data: { usedAt: now },
+      });
+
+      await tx.user.update({
+        where: { id: record.userId },
+        data: {
+          passwordHash: newHash,
+          passwordMeetsPasswordOnlyPolicy: meetsPwOnly,
+          isActive: true,
+          deactivatedAt: null,
+          failedLoginCount: 0,
+          lockedUntil: null,
+          version: { increment: 1 },
+        },
+      });
+
+      await deliverPendingParticipantNotifications(
+        tx,
+        record.user.participantId,
+        record.userId,
+      );
+    });
+
+    await this.audit.record({
+      householdId: record.user.participant.householdId,
+      actorUserId: record.userId,
+      actorName: record.user.participant.displayName,
+      module: "users",
+      entityType: "user",
+      entityId: record.userId,
+      action: "ACTIVATE_ACCOUNT",
+      subject: record.user.participant.displayName,
+      after: {
+        userId: record.userId,
+        participantId: record.user.participantId,
+        username: record.user.username,
+        accountStatus: "ACTIVE",
+      },
+    });
+
+    await this.securityEvents.record({
+      householdId: record.user.participant.householdId,
+      actorUserId: record.userId,
+      targetUserId: record.userId,
+      actorName: record.user.participant.displayName,
+      eventType: "ACCOUNT_ACTIVATED",
+      severity: "INFO",
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+      metadata: {
+        userId: record.userId,
+        participantId: record.user.participantId,
+      },
+    });
+
+    return {
+      activated: true,
+      userId: record.userId,
+      username: record.user.username,
+    };
+  }
+
+  async adminResetTotp(
+    auth: AuthContext,
+    userId: string,
+    dto: AdminResetTotpDto,
+    meta: RequestMeta,
+  ) {
+    if (!auth.isAdmin) {
+      throw new DomainException(
+        HttpStatus.FORBIDDEN,
+        "FORBIDDEN",
+        "Only administrators can reset another user's two-factor authentication.",
+      );
+    }
+    if (!dto.confirmReset) {
+      throw new DomainException(
+        HttpStatus.BAD_REQUEST,
+        "CONFIRMATION_REQUIRED",
+        "Explicit confirmation is required before resetting two-factor authentication.",
+      );
+    }
+
+    const target = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: { participant: true, totpSecret: true },
+    });
+    if (!target || target.participant.householdId !== auth.householdId) {
+      throw new DomainException(HttpStatus.NOT_FOUND, "USER_NOT_FOUND", "User not found.");
+    }
+    if (!target.isActive || target.participant.isArchived) {
+      throw new DomainException(HttpStatus.CONFLICT, "ACCOUNT_NOT_ACTIVE", "Account is not active.");
+    }
+    if (!target.totpSecret?.isEnabled) {
+      throw new DomainException(
+        HttpStatus.BAD_REQUEST,
+        "TOTP_NOT_ENABLED",
+        "Two-factor authentication is not enabled for this user.",
+      );
+    }
+
+    const now = new Date();
+    // PD-14 safeguard: If the account's password was shorter than the password-only policy
+    // (only allowed because TOTP was enabled), rotate to an unguessable hash and issue a
+    // one-time password reset token so removing TOTP never weakens password policy.
+    const passwordResetRequired = !target.passwordMeetsPasswordOnlyPolicy;
+    const rawResetToken = passwordResetRequired ? generateSecureToken(32) : null;
+    const resetExpiresAt = passwordResetRequired
+      ? new Date(now.getTime() + 24 * 3600 * 1000)
+      : null;
+    const replacementHash = passwordResetRequired
+      ? await hashPassword(generateSecureToken(32))
+      : null;
+
+    const sessionsRevokedCount = await this.prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: userId, version: target.version, isActive: true },
+        data: { version: { increment: 1 }, ...(replacementHash ? { passwordHash: replacementHash } : {}) },
+      });
+      await tx.passwordResetToken.updateMany({
+        where: { userId, usedAt: null },
+        data: { usedAt: now },
+      });
+      await tx.totpSecret.deleteMany({ where: { userId } });
+      await tx.recoveryCode.deleteMany({ where: { userId } });
+      const revoked = await tx.session.updateMany({
+        where: { userId, revokedAt: null },
+        data: { revokedAt: now },
+      });
+      if (passwordResetRequired && replacementHash && rawResetToken && resetExpiresAt) {
+        await tx.passwordResetToken.create({
+          data: {
+            userId,
+            tokenHash: sha256Hex(rawResetToken),
+            expiresAt: resetExpiresAt,
+            createdByUserId: auth.userId,
+          },
+        });
+      }
+      return revoked.count;
+    });
+
+    await this.audit.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      module: "users",
+      entityType: "user",
+      entityId: target.id,
+      action: "RESET_TOTP",
+      subject: target.participant.displayName,
+      reason: dto.reason?.trim() || undefined,
+      after: {
+        userId: target.id,
+        participantId: target.participantId,
+        totpEnabled: false,
+        sessionsRevokedCount,
+        passwordResetRequired,
+      },
+    });
+
+    await this.securityEvents.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      targetUserId: target.id,
+      eventType: "ADMIN_TOTP_RESET",
+      severity: "HIGH",
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+      metadata: {
+        userId: target.id,
+        participantId: target.participantId,
+        sessionsRevokedCount,
+        passwordResetRequired,
+      },
+    });
+
+    return {
+      reset: true,
+      userId: target.id,
+      version: target.version + 1,
+      sessionsRevokedCount,
+      passwordResetRequired,
+      ...(rawResetToken && resetExpiresAt
+        ? {
+            resetToken: rawResetToken,
+            resetExpiresAt: resetExpiresAt.toISOString(),
+            resetPath: `/#/reset-password?token=${encodeURIComponent(rawResetToken)}`,
+          }
+        : {}),
+    };
+  }
+
+  async listUserSessions(auth: AuthContext, userId: string) {
+    if (!auth.isAdmin) {
+      throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Administrator role required.");
+    }
+    const target = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: { participant: { select: { householdId: true } } },
+    });
+    if (!target || target.participant.householdId !== auth.householdId) {
+      throw new DomainException(HttpStatus.NOT_FOUND, "USER_NOT_FOUND", "User not found.");
+    }
+    const now = new Date();
+    const sessions = await this.prisma.session.findMany({
+      where: { userId },
+      orderBy: { createdAt: "desc" },
+      select: {
+        id: true,
+        rememberMe: true,
+        deviceLabel: true,
+        ipAddress: true,
+        userAgent: true,
+        expiresAt: true,
+        lastActiveAt: true,
+        revokedAt: true,
+        createdAt: true,
+      },
+    });
+    return {
+      items: sessions.map((s) => ({
+        ...s,
+        isCurrent: s.id === auth.sessionId,
+        isActive: s.revokedAt === null && s.expiresAt > now,
+      })),
+    };
   }
 
   async setupTotp(auth: AuthContext, meta: RequestMeta) {
@@ -1125,10 +1507,16 @@ export class AuthService {
     });
 
     const encryptedSecret = encryptSecret(secret.base32, env.APP_ENCRYPTION_KEY);
-    await this.prisma.totpSecret.upsert({
-      where: { userId: auth.userId },
-      update: { encryptedSecret, isEnabled: false, verifiedAt: null },
-      create: { userId: auth.userId, encryptedSecret, isEnabled: false },
+    await this.prisma.$transaction(async (tx) => {
+      const existing = await tx.totpSecret.findUnique({ where: { userId: auth.userId } });
+      if (existing?.isEnabled) {
+        throw new DomainException(HttpStatus.CONFLICT, "TOTP_ALREADY_ENABLED", "Disable TOTP before replacing it.");
+      }
+      await tx.totpSecret.upsert({
+        where: { userId: auth.userId },
+        update: { encryptedSecret, isEnabled: false, verifiedAt: null },
+        create: { userId: auth.userId, encryptedSecret, isEnabled: false },
+      });
     });
 
     await this.securityEvents.record({
@@ -1168,8 +1556,12 @@ export class AuthService {
 
     const recoveryCodes = generateRecoveryCodes(10);
     await this.prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: auth.userId, isActive: true },
+        data: { version: { increment: 1 } },
+      });
       await tx.totpSecret.update({
-        where: { userId: auth.userId },
+        where: { userId: auth.userId, encryptedSecret: record.encryptedSecret, isEnabled: false },
         data: { isEnabled: true, verifiedAt: new Date() },
       });
       await tx.recoveryCode.deleteMany({ where: { userId: auth.userId } });
@@ -1225,6 +1617,10 @@ export class AuthService {
     }
 
     await this.prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: auth.userId, version: user.version, isActive: true },
+        data: { version: { increment: 1 } },
+      });
       await tx.totpSecret.deleteMany({ where: { userId: auth.userId } });
       await tx.recoveryCode.deleteMany({ where: { userId: auth.userId } });
       if (upgradedHash) {
@@ -1233,7 +1629,6 @@ export class AuthService {
           data: {
             passwordHash: upgradedHash,
             passwordMeetsPasswordOnlyPolicy: true,
-            version: { increment: 1 },
           },
         });
         await tx.session.updateMany({
@@ -1507,7 +1902,8 @@ export class AuthService {
       );
     }
 
-    const usernameNorm = dto.username.trim().toLowerCase();
+    const validatedUsername = assertValidUsername(dto.username);
+    const usernameNorm = validatedUsername.usernameNorm;
     const email = dto.email?.trim() ?? invitation.email ?? null;
     const emailNorm = email ? email.toLowerCase() : null;
 
@@ -1532,12 +1928,19 @@ export class AuthService {
     const language = invitation.household.settings?.defaultLanguage ?? "nb";
 
     const created = await this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.invitation.updateMany({
+        where: { id: invitation.id, acceptedAt: null, revokedAt: null, expiresAt: { gt: new Date() } },
+        data: { acceptedAt: new Date() },
+      });
+      if (!claimed.count) {
+        throw new DomainException(HttpStatus.BAD_REQUEST, "INVALID_INVITATION", "Invitation is no longer valid.");
+      }
       const invitedNames = normalizeParticipantNames({
         displayName: invitation.displayName,
       });
       const participant = invitation.participantId
         ? await tx.participant.update({
-            where: { id: invitation.participantId },
+            where: { id: invitation.participantId, householdId: invitation.householdId, isArchived: false, user: null },
             data: { designatedRoleKey: invitation.role.key },
           })
         : await tx.participant.create({
@@ -1554,7 +1957,7 @@ export class AuthService {
       const user = await tx.user.create({
         data: {
           participantId: participant.id,
-          username: dto.username.trim(),
+          username: validatedUsername.username,
           usernameNorm,
           email,
           emailNorm,
@@ -1581,36 +1984,41 @@ export class AuthService {
 
       await deliverPendingParticipantNotifications(tx, participant.id, user.id);
 
-      // Automatically provision the user's private financial group
-      await tx.financialGroup.create({
-        data: {
+      // Provision the user's private financial group only if one does not already exist
+      const existingPrivateGroup = await tx.financialGroup.findFirst({
+        where: {
           householdId: invitation.householdId,
-          name: `${participant.displayName} – ${language === "nb" ? "privat" : "private"}`,
           type: "PRIVATE",
           ownerParticipantId: participant.id,
-          memberships: {
-            create: {
-              participantId: participant.id,
-              role: "MANAGER",
-              status: "ACTIVE",
-              displayNameSnapshot: participant.displayName,
-              validFrom: todayIso,
+        },
+        select: { id: true },
+      });
+      if (!existingPrivateGroup) {
+        await tx.financialGroup.create({
+          data: {
+            householdId: invitation.householdId,
+            name: `${participant.displayName} – ${language === "nb" ? "privat" : "private"}`,
+            type: "PRIVATE",
+            ownerParticipantId: participant.id,
+            memberships: {
+              create: {
+                participantId: participant.id,
+                role: "MANAGER",
+                status: "ACTIVE",
+                displayNameSnapshot: participant.displayName,
+                validFrom: todayIso,
+              },
             },
           },
-        },
-      });
-
-      await tx.invitation.update({
-        where: { id: invitation.id },
-        data: { acceptedAt: now },
-      });
+        });
+      }
 
       return { user, participant };
     });
 
     const settings = invitation.household.settings;
     const tokens = await this.createSession(
-      created.user.id,
+      created.user,
       settings?.sessionDurationMinutes ?? 480,
       settings?.rememberMeDays ?? 30,
       false,

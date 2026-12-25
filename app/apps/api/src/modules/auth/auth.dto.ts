@@ -164,6 +164,30 @@ export class ConfirmPasswordResetDto {
   newPassword!: string;
 }
 
+export class ActivateAccountDto {
+  @ApiProperty({ description: "One-time account activation token issued by an administrator" })
+  @IsString()
+  @MinLength(1)
+  token!: string;
+
+  @ApiProperty({ minLength: 15, description: "Initial account password (minimum 15 characters for password-only authentication, PD-14)" })
+  @IsString()
+  @MinLength(1)
+  newPassword!: string;
+}
+
+export class AdminResetTotpDto {
+  @ApiProperty({ description: "Explicit confirmation required to reset a user's two-factor authentication" })
+  @IsBoolean()
+  confirmReset!: boolean;
+
+  @ApiPropertyOptional({ description: "Optional administrative reason recorded in audit logs" })
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  reason?: string;
+}
+
 export class VerifyTotpDto {
   @ApiProperty({ example: "123456" })
   @IsString()

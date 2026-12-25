@@ -75,7 +75,8 @@ export class SessionAuthGuard implements CanActivate {
       !session ||
       session.revokedAt !== null ||
       session.expiresAt <= now ||
-      !session.user.isActive
+      !session.user.isActive ||
+      session.user.participant.isArchived
     ) {
       throw new DomainException(
         HttpStatus.UNAUTHORIZED,

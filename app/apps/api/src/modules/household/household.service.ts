@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { HttpStatus, Injectable } from "@nestjs/common";
+import { Prisma } from "@prisma/client";
 import type { AuthContext } from "../../common/decorators";
 import { DomainException, throwVersionConflict } from "../../common/errors";
 import {
@@ -16,22 +17,36 @@ import {
   normalizeParticipantNames,
   primaryRoleKeyFromKeys,
 } from "../../common/names";
+import {
+  assertValidUsername,
+  deriveAccountStatus,
+  validateUsernameValue,
+} from "../../common/username";
 import { getEnv } from "../../config/env";
+import { todayInTimeZone } from "../../domain/dates";
 import { PrismaService } from "../../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
-import { hashPassword, validatePasswordStrength } from "../auth/crypto.util";
+import {
+  generateSecureToken,
+  hashPassword,
+  sha256Hex,
+  validatePasswordStrength,
+} from "../auth/crypto.util";
 import { AuthorizationService } from "../authorization/authorization.service";
 import { SecurityEventsService } from "../security/security-events.service";
 import type {
   AdminCreateUserDto,
+  AdminUpdateUserDto,
   AssignUserRolesDto,
   CreateAccessGrantDto,
   CreateAccessRequestDto,
   CreateGroupDto,
+  CreateParticipantAccountDto,
   CreateParticipantDto,
   CreatePrivateShareDto,
   CreateRoleDto,
   GrantTemporaryAdminAccessDto,
+  ReissueActivationDto,
   ReviewAccessRequestDto,
   ReviewTempAdminWriteDto,
   UpdateGroupDto,
@@ -250,58 +265,260 @@ export class HouseholdService {
     };
   }
 
-  async updateProfile(auth: AuthContext, dto: UpdateProfileDto) {
-    if (dto.email) {
-      const emailNorm = dto.email.trim().toLowerCase();
-      const conflict = await this.prisma.user.findFirst({
-        where: { emailNorm, id: { not: auth.userId } },
-      });
-      if (conflict) {
-        throw new DomainException(HttpStatus.CONFLICT, "EMAIL_IN_USE", "Email address is already in use.");
-      }
-      await this.prisma.user.update({
-        where: { id: auth.userId },
-        data: { email: dto.email.trim(), emailNorm, version: { increment: 1 } },
-      });
+  private async assertRecentReauth(auth: AuthContext): Promise<void> {
+    const settings = await this.prisma.householdSettings.findUnique({
+      where: { householdId: auth.householdId },
+      select: { reauthWindowMinutes: true },
+    });
+    const windowMinutes = settings?.reauthWindowMinutes ?? 10;
+    const cutoff = new Date(Date.now() - windowMinutes * 60 * 1000);
+    if (!auth.reauthenticatedAt || auth.reauthenticatedAt < cutoff) {
+      throw new DomainException(
+        HttpStatus.FORBIDDEN,
+        "REAUTH_REQUIRED",
+        "Recent re-authentication is required for this sensitive operation.",
+      );
     }
+  }
+
+  private normalizeOptionalEmail(raw: string | null | undefined): {
+    provided: boolean;
+    email: string | null;
+    emailNorm: string | null;
+  } {
+    if (raw === undefined) {
+      return { provided: false, email: null, emailNorm: null };
+    }
+    if (raw === null) {
+      return { provided: true, email: null, emailNorm: null };
+    }
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      return { provided: true, email: null, emailNorm: null };
+    }
+    if (trimmed.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
+      throw new DomainException(
+        HttpStatus.BAD_REQUEST,
+        "INVALID_EMAIL",
+        "Email address format is invalid.",
+      );
+    }
+    return { provided: true, email: trimmed, emailNorm: trimmed.toLowerCase() };
+  }
+
+  private mapUniqueIdentityError(err: unknown): never {
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2025") {
+      throw new DomainException(HttpStatus.CONFLICT, "VERSION_CONFLICT", "Account changed. Refresh and retry.");
+    }
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+      const target = String((err.meta as { target?: unknown } | undefined)?.target ?? "").toLowerCase();
+      if (target.includes("participant")) {
+        throw new DomainException(
+          HttpStatus.CONFLICT,
+          "PARTICIPANT_ALREADY_HAS_USER",
+          "Participant already has an associated user account.",
+        );
+      }
+      if (target.includes("email")) {
+        throw new DomainException(
+          HttpStatus.CONFLICT,
+          "EMAIL_IN_USE",
+          "Email address is already in use.",
+        );
+      }
+      if (target.includes("username")) {
+        throw new DomainException(
+          HttpStatus.CONFLICT,
+          "USERNAME_IN_USE",
+          "Username is already in use.",
+        );
+      }
+      throw new DomainException(
+        HttpStatus.CONFLICT,
+        "IDENTITY_ALREADY_EXISTS",
+        "Username or email is already in use.",
+      );
+    }
+    throw err;
+  }
+
+  async updateProfile(auth: AuthContext, dto: UpdateProfileDto) {
+    const currentUser = await this.prisma.user.findUniqueOrThrow({
+      where: { id: auth.userId },
+      include: { participant: true },
+    });
+
+    const parsedEmail = this.normalizeOptionalEmail(dto.email);
+    const emailChanged =
+      parsedEmail.provided &&
+      (parsedEmail.email !== currentUser.email || parsedEmail.emailNorm !== currentUser.emailNorm);
+
+    let nextUsername: { username: string; usernameNorm: string } | null = null;
+    if (dto.username !== undefined) {
+      nextUsername = assertValidUsername(dto.username);
+    }
+    const usernameChanged =
+      nextUsername !== null &&
+      (nextUsername.username !== currentUser.username ||
+        nextUsername.usernameNorm !== currentUser.usernameNorm);
+
+    if (usernameChanged || emailChanged) {
+      await this.assertRecentReauth(auth);
+    }
+
+    if (usernameChanged && nextUsername) {
+      const usernameConflict = await this.prisma.user.findFirst({
+        where: { usernameNorm: nextUsername.usernameNorm, id: { not: auth.userId } },
+        select: { id: true },
+      });
+      if (usernameConflict) {
+        throw new DomainException(
+          HttpStatus.CONFLICT,
+          "USERNAME_IN_USE",
+          "Username is already in use.",
+        );
+      }
+    }
+
+    if (emailChanged && parsedEmail.emailNorm) {
+      const emailConflict = await this.prisma.user.findFirst({
+        where: { emailNorm: parsedEmail.emailNorm, id: { not: auth.userId } },
+        select: { id: true },
+      });
+      if (emailConflict) {
+        throw new DomainException(
+          HttpStatus.CONFLICT,
+          "EMAIL_IN_USE",
+          "Email address is already in use.",
+        );
+      }
+    }
+
     const hasNameChange =
       dto.firstName !== undefined ||
       dto.middleName !== undefined ||
       dto.lastName !== undefined ||
       dto.displayName !== undefined;
-    if (hasNameChange) {
-      const currentParticipant = await this.prisma.participant.findUniqueOrThrow({
-        where: { id: auth.participantId },
+    const normalizedNames = hasNameChange
+      ? normalizeParticipantNames({
+          firstName: dto.firstName,
+          middleName: dto.middleName,
+          lastName: dto.lastName,
+          displayName: dto.displayName,
+          fallback: {
+            firstName: currentUser.participant.firstName,
+            middleName: currentUser.participant.middleName,
+            lastName: currentUser.participant.lastName,
+            displayName: currentUser.participant.displayName,
+          },
+        })
+      : null;
+
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        if (usernameChanged || emailChanged) {
+          await tx.user.update({
+            where: { id: auth.userId, version: currentUser.version },
+            data: {
+              ...(usernameChanged && nextUsername
+                ? { username: nextUsername.username, usernameNorm: nextUsername.usernameNorm }
+                : {}),
+              ...(emailChanged
+                ? { email: parsedEmail.email, emailNorm: parsedEmail.emailNorm }
+                : {}),
+              version: { increment: 1 },
+            },
+          });
+        }
+        if (normalizedNames) {
+          await tx.participant.update({
+            where: { id: auth.participantId },
+            data: {
+              firstName: normalizedNames.firstName,
+              middleName: normalizedNames.middleName,
+              lastName: normalizedNames.lastName,
+              displayName: normalizedNames.displayName,
+              version: { increment: 1 },
+            },
+          });
+        }
       });
-      const normalized = normalizeParticipantNames({
-        firstName: dto.firstName,
-        middleName: dto.middleName,
-        lastName: dto.lastName,
-        displayName: dto.displayName,
-        fallback: {
-          firstName: currentParticipant.firstName,
-          middleName: currentParticipant.middleName,
-          lastName: currentParticipant.lastName,
-          displayName: currentParticipant.displayName,
+    } catch (err) {
+      this.mapUniqueIdentityError(err);
+    }
+
+    if (usernameChanged || emailChanged || normalizedNames) {
+      await this.audit.record({
+        householdId: auth.householdId,
+        actorUserId: auth.userId,
+        actorName: normalizedNames?.displayName ?? auth.displayName,
+        module: "profile",
+        entityType: "user",
+        entityId: auth.userId,
+        action: "UPDATE",
+        subject: normalizedNames?.displayName ?? currentUser.participant.displayName,
+        before: {
+          userId: currentUser.id,
+          participantId: currentUser.participantId,
+          username: currentUser.username,
+          email: currentUser.email,
+          firstName: currentUser.participant.firstName,
+          middleName: currentUser.participant.middleName,
+          lastName: currentUser.participant.lastName,
         },
-      });
-      await this.prisma.participant.update({
-        where: { id: auth.participantId },
-        data: {
-          firstName: normalized.firstName,
-          middleName: normalized.middleName,
-          lastName: normalized.lastName,
-          displayName: normalized.displayName,
-          version: { increment: 1 },
+        after: {
+          userId: currentUser.id,
+          participantId: currentUser.participantId,
+          username: usernameChanged && nextUsername ? nextUsername.username : currentUser.username,
+          email: emailChanged ? parsedEmail.email : currentUser.email,
+          firstName: normalizedNames?.firstName ?? currentUser.participant.firstName,
+          middleName: normalizedNames?.middleName ?? currentUser.participant.middleName,
+          lastName: normalizedNames?.lastName ?? currentUser.participant.lastName,
         },
       });
     }
+
+    if (usernameChanged && nextUsername) {
+      await this.securityEvents.record({
+        householdId: auth.householdId,
+        actorUserId: auth.userId,
+        actorName: normalizedNames?.displayName ?? auth.displayName,
+        targetUserId: auth.userId,
+        eventType: "USERNAME_CHANGED",
+        severity: "INFO",
+        metadata: {
+          userId: currentUser.id,
+          participantId: currentUser.participantId,
+          previousUsername: currentUser.username,
+          newUsername: nextUsername.username,
+          selfService: true,
+        },
+      });
+    }
+
+    if (emailChanged) {
+      await this.securityEvents.record({
+        householdId: auth.householdId,
+        actorUserId: auth.userId,
+        actorName: normalizedNames?.displayName ?? auth.displayName,
+        targetUserId: auth.userId,
+        eventType: "EMAIL_CHANGED",
+        severity: "INFO",
+        metadata: {
+          userId: currentUser.id,
+          participantId: currentUser.participantId,
+          selfService: true,
+        },
+      });
+    }
+
     return this.prisma.user.findUniqueOrThrow({
       where: { id: auth.userId },
       select: {
         id: true,
         username: true,
         email: true,
+        version: true,
         participant: {
           select: {
             id: true,
@@ -462,6 +679,7 @@ export class HouseholdService {
   ) {
     const params = normalizePagination(query, 5);
     const includeArchived = query.includeArchived === "true";
+    const now = new Date();
 
     const where = {
       householdId: auth.householdId,
@@ -471,26 +689,99 @@ export class HouseholdService {
         : {}),
     };
 
-    const [items, total] = await Promise.all([
+    const [rawItems, total] = await Promise.all([
       this.prisma.participant.findMany({
         where,
-        orderBy: { displayName: "asc" },
+        orderBy: [{ displayName: "asc" }, { id: "asc" }],
         skip: (params.page - 1) * params.pageSize,
         take: params.pageSize,
         include: {
+          invitations: {
+            where: {
+              acceptedAt: null,
+              revokedAt: null,
+              expiresAt: { gt: now },
+            },
+            orderBy: { expiresAt: "desc" },
+            take: 1,
+            select: { id: true, expiresAt: true },
+          },
           user: {
             select: {
               id: true,
               username: true,
               email: true,
               isActive: true,
+              deactivatedAt: true,
+              version: true,
               userRoles: { include: { role: { select: { id: true, key: true, name: true } } } },
+              ...(auth.isAdmin
+                ? {
+                    lastLoginAt: true,
+                    totpSecret: { select: { isEnabled: true } },
+                    sessions: {
+                      where: { revokedAt: null, expiresAt: { gt: now } },
+                      select: { id: true },
+                    },
+                    passwordResetTokens: {
+                      where: { usedAt: null, expiresAt: { gt: now } },
+                      orderBy: { expiresAt: "desc" },
+                      take: 1,
+                      select: { expiresAt: true },
+                    },
+                  }
+                : {}),
             },
           },
         },
       }),
       this.prisma.participant.count({ where }),
     ]);
+
+    const items = rawItems.map((p) => {
+      const hasOpenInvitation = p.invitations.length > 0;
+      const accountStatus = deriveAccountStatus(p.user, hasOpenInvitation);
+      const { invitations, user, ...participantFields } = p;
+      const adminUser = user as
+        | (typeof user & {
+            lastLoginAt?: Date | null;
+            totpSecret?: { isEnabled: boolean } | null;
+            sessions?: { id: string }[];
+            passwordResetTokens?: { expiresAt: Date }[];
+          })
+        | null;
+      const pendingTokenExpiry =
+        accountStatus === "PENDING_ACTIVATION"
+          ? adminUser?.passwordResetTokens?.[0]?.expiresAt ?? invitations[0]?.expiresAt ?? null
+          : null;
+
+      return {
+        ...participantFields,
+        accountStatus,
+        user: adminUser
+          ? {
+              id: adminUser.id,
+              username: adminUser.username,
+              ...(auth.isAdmin || adminUser.id === auth.userId ? { email: adminUser.email } : {}),
+              isActive: adminUser.isActive,
+              deactivatedAt: adminUser.deactivatedAt,
+              version: adminUser.version,
+              accountStatus,
+              userRoles: adminUser.userRoles,
+              ...(auth.isAdmin
+                ? {
+                    lastLoginAt: adminUser.lastLoginAt ?? null,
+                    totpEnabled: Boolean(adminUser.totpSecret?.isEnabled),
+                    activeSessionCount: adminUser.sessions?.length ?? 0,
+                    pendingActivationExpiresAt: pendingTokenExpiry
+                      ? pendingTokenExpiry.toISOString()
+                      : null,
+                  }
+                : {}),
+            }
+          : null,
+      };
+    });
 
     return buildPaginatedResult(items, total, params);
   }
@@ -592,14 +883,15 @@ export class HouseholdService {
       if (!targetRoleRecord) {
         throw new DomainException(HttpStatus.BAD_REQUEST, "ROLE_NOT_FOUND", "Role not found.");
       }
-      if (nextRoleKey !== "admin") {
-        await this.assertNotLastAdmin(auth.householdId, existing.user.id);
-      }
+      await this.assertRecentReauth(auth);
     }
 
     const updated = await this.prisma.$transaction(async (tx) => {
+      if (roleChanged && existing.user && nextRoleKey !== "admin") {
+        await this.assertNotLastAdmin(tx, auth.householdId, existing.user.id);
+      }
       const p = await tx.participant.update({
-        where: { id },
+        where: { id, version: existing.version },
         data: {
           displayName: normalized.displayName,
           firstName: normalized.firstName,
@@ -660,15 +952,22 @@ export class HouseholdService {
     if (!existing || existing.householdId !== auth.householdId) {
       throw new DomainException(HttpStatus.NOT_FOUND, "PARTICIPANT_NOT_FOUND", "Participant not found.");
     }
-    if (existing.user) {
-      await this.assertNotLastAdmin(auth.householdId, existing.user.id);
-    }
+    if (existing.user) await this.assertRecentReauth(auth);
 
     const updated = await this.prisma.$transaction(async (tx) => {
+      const linked = await tx.user.findUnique({ where: { participantId: id }, select: { id: true } });
+      if (linked?.id !== existing.user?.id) {
+        throw new DomainException(HttpStatus.CONFLICT, "VERSION_CONFLICT", "Participant account changed.");
+      }
       if (existing.user) {
+        await this.assertNotLastAdmin(tx, auth.householdId, existing.user.id);
         await tx.user.update({
           where: { id: existing.user.id },
           data: { isActive: false, deactivatedAt: new Date(), version: { increment: 1 } },
+        });
+        await tx.passwordResetToken.updateMany({
+          where: { userId: existing.user.id, usedAt: null },
+          data: { usedAt: new Date() },
         });
         await tx.session.updateMany({
           where: { userId: existing.user.id, revokedAt: null },
@@ -717,9 +1016,7 @@ export class HouseholdService {
     if (!existing || existing.householdId !== auth.householdId) {
       throw new DomainException(HttpStatus.NOT_FOUND, "PARTICIPANT_NOT_FOUND", "Participant not found.");
     }
-    if (existing.user) {
-      await this.assertNotLastAdmin(auth.householdId, existing.user.id);
-    }
+
 
     const hasHistory =
       existing._count.expenseAllocations > 0 ||
@@ -738,7 +1035,12 @@ export class HouseholdService {
     }
 
     await this.prisma.$transaction(async (tx) => {
+      const linked = await tx.user.findUnique({ where: { participantId: id }, select: { id: true } });
+      if (linked?.id !== existing.user?.id) {
+        throw new DomainException(HttpStatus.CONFLICT, "VERSION_CONFLICT", "Participant account changed.");
+      }
       if (existing.user) {
+        await this.assertNotLastAdmin(tx, auth.householdId, existing.user.id);
         await tx.user.delete({ where: { id: existing.user.id } });
       }
       await tx.groupMembership.deleteMany({ where: { participantId: id } });
@@ -759,11 +1061,11 @@ export class HouseholdService {
 
   // ---- USERS ----
 
-  private async assertNotLastAdmin(householdId: string, userIdToAffect: string): Promise<void> {
-    const activeAdmins = await this.prisma.userRole.findMany({
+  private async assertNotLastAdmin(tx: Prisma.TransactionClient, householdId: string, userIdToAffect: string): Promise<void> {
+    const activeAdmins = await tx.userRole.findMany({
       where: {
         role: { householdId, key: "admin" },
-        user: { isActive: true },
+        user: { isActive: true, participant: { isArchived: false } },
       },
       select: { userId: true },
     });
@@ -777,11 +1079,629 @@ export class HouseholdService {
     }
   }
 
+  async checkUsernameAvailability(
+    auth: AuthContext,
+    rawUsername: string,
+    excludeUserId?: string,
+  ) {
+    const validation = validateUsernameValue(rawUsername);
+    if (!validation.valid) {
+      return {
+        valid: false,
+        available: false,
+        normalized: validation.normalized,
+        reason: validation.reason,
+      };
+    }
+
+    const effectiveExcludeId =
+      auth.isAdmin && excludeUserId && excludeUserId.trim()
+        ? excludeUserId.trim()
+        : auth.isAdmin && excludeUserId === ""
+          ? undefined
+          : auth.userId;
+
+    const conflict = await this.prisma.user.findFirst({
+      where: {
+        usernameNorm: validation.usernameNorm,
+        ...(effectiveExcludeId ? { id: { not: effectiveExcludeId } } : {}),
+      },
+      select: { id: true },
+    });
+
+    return {
+      valid: true,
+      available: !conflict,
+      normalized: validation.usernameNorm,
+      ...(conflict ? { reason: "TAKEN" as const } : {}),
+    };
+  }
+
+  async createParticipantAccount(
+    auth: AuthContext,
+    participantId: string,
+    dto: CreateParticipantAccountDto,
+  ) {
+    if (!auth.isAdmin) {
+      throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Administrator role required.");
+    }
+
+    const { username, usernameNorm } = assertValidUsername(dto.username);
+    const parsedEmail = this.normalizeOptionalEmail(dto.email);
+
+    const participant = await this.prisma.participant.findUnique({
+      where: { id: participantId },
+      include: {
+        user: { select: { id: true } },
+        household: { include: { settings: true } },
+      },
+    });
+    if (!participant || participant.householdId !== auth.householdId) {
+      throw new DomainException(
+        HttpStatus.NOT_FOUND,
+        "PARTICIPANT_NOT_FOUND",
+        "Participant not found.",
+      );
+    }
+    if (participant.isArchived) {
+      throw new DomainException(
+        HttpStatus.CONFLICT,
+        "PARTICIPANT_ARCHIVED",
+        "Cannot create a login account for an archived participant.",
+      );
+    }
+    if (participant.user) {
+      throw new DomainException(
+        HttpStatus.CONFLICT,
+        "PARTICIPANT_ALREADY_HAS_USER",
+        "Participant already has an associated user account.",
+      );
+    }
+
+    const defaultRoleKey =
+      participant.designatedRoleKey && participant.designatedRoleKey !== "participant"
+        ? participant.designatedRoleKey
+        : "member";
+    const requestedRole = dto.roleKeyOrId?.trim() || defaultRoleKey;
+    if (requestedRole === "participant") {
+      throw new DomainException(
+        HttpStatus.BAD_REQUEST,
+        "USER_ACCOUNT_REQUIRES_ROLE",
+        "Login accounts require an application user role (such as member, viewer, group_manager, or admin).",
+      );
+    }
+
+    const role = await this.prisma.role.findFirst({
+      where: {
+        householdId: auth.householdId,
+        OR: [{ id: requestedRole }, { key: requestedRole }],
+      },
+    });
+    if (!role) {
+      throw new DomainException(HttpStatus.BAD_REQUEST, "ROLE_NOT_FOUND", "Role not found.");
+    }
+
+    const existingUsername = await this.prisma.user.findFirst({
+      where: { usernameNorm },
+      select: { id: true },
+    });
+    if (existingUsername) {
+      throw new DomainException(HttpStatus.CONFLICT, "USERNAME_IN_USE", "Username is already in use.");
+    }
+    if (parsedEmail.emailNorm) {
+      const existingEmail = await this.prisma.user.findFirst({
+        where: { emailNorm: parsedEmail.emailNorm },
+        select: { id: true },
+      });
+      if (existingEmail) {
+        throw new DomainException(
+          HttpStatus.CONFLICT,
+          "EMAIL_IN_USE",
+          "Email address is already in use.",
+        );
+      }
+    }
+
+    // Generate an unguessable placeholder password hash so the account cannot log in until the user
+    // completes activation and chooses their own password.
+    const placeholderPasswordHash = await hashPassword(generateSecureToken(32));
+    const rawActivationToken = generateSecureToken(32);
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + (dto.expiresInHours ?? 72) * 3600 * 1000);
+    const todayIso = now.toISOString().slice(0, 10);
+    const language = participant.household.settings?.defaultLanguage ?? "nb";
+
+    let createdUser: {
+      id: string;
+      participantId: string;
+      username: string;
+      email: string | null;
+      isActive: boolean;
+      deactivatedAt: Date | null;
+      version: number;
+    };
+
+    try {
+      createdUser = await this.prisma.$transaction(async (tx) => {
+        const alreadyLinked = await tx.user.findUnique({
+          where: { participantId },
+          select: { id: true },
+        });
+        if (alreadyLinked) {
+          throw new DomainException(
+            HttpStatus.CONFLICT,
+            "PARTICIPANT_ALREADY_HAS_USER",
+            "Participant already has an associated user account.",
+          );
+        }
+
+        await tx.participant.update({
+          where: { id: participantId, isArchived: false, version: participant.version },
+          data: { designatedRoleKey: role.key, version: { increment: 1 } },
+        });
+
+        const user = await tx.user.create({
+          data: {
+            participantId,
+            username,
+            usernameNorm,
+            email: parsedEmail.email,
+            emailNorm: parsedEmail.emailNorm,
+            passwordHash: placeholderPasswordHash,
+            passwordMeetsPasswordOnlyPolicy: false,
+            isActive: false,
+            deactivatedAt: null,
+          },
+          select: {
+            id: true,
+            participantId: true,
+            username: true,
+            email: true,
+            isActive: true,
+            deactivatedAt: true,
+            version: true,
+          },
+        });
+
+        await tx.userPreferences.create({
+          data: {
+            userId: user.id,
+            language,
+            locale: language === "nb" ? "nb-NO" : "en-GB",
+          },
+        });
+
+        await tx.userRole.create({
+          data: {
+            userId: user.id,
+            roleId: role.id,
+            assignedByUserId: auth.userId,
+          },
+        });
+
+        const existingPrivateGroup = await tx.financialGroup.findFirst({
+          where: {
+            householdId: auth.householdId,
+            type: "PRIVATE",
+            ownerParticipantId: participantId,
+          },
+          select: { id: true },
+        });
+        if (!existingPrivateGroup) {
+          await tx.financialGroup.create({
+            data: {
+              householdId: auth.householdId,
+              name: `${participant.displayName} – ${language === "nb" ? "privat" : "private"}`,
+              type: "PRIVATE",
+              ownerParticipantId: participantId,
+              memberships: {
+                create: {
+                  participantId,
+                  role: "MANAGER",
+                  status: "ACTIVE",
+                  displayNameSnapshot: participant.displayName,
+                  validFrom: todayIso,
+                },
+              },
+            },
+          });
+        }
+
+        // Revoke any legacy open invitations for this participant so only one activation path is live.
+        await tx.invitation.updateMany({
+          where: { participantId, acceptedAt: null, revokedAt: null },
+          data: { revokedAt: now },
+        });
+
+        await tx.passwordResetToken.create({
+          data: {
+            userId: user.id,
+            tokenHash: sha256Hex(rawActivationToken),
+            expiresAt,
+            createdByUserId: auth.userId,
+          },
+        });
+
+        return user;
+      });
+    } catch (err) {
+      this.mapUniqueIdentityError(err);
+    }
+
+    await this.audit.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      module: "users",
+      entityType: "user",
+      entityId: createdUser.id,
+      action: "CREATE_ACCOUNT",
+      subject: participant.displayName,
+      after: {
+        userId: createdUser.id,
+        participantId,
+        username: createdUser.username,
+        email: createdUser.email,
+        roleKey: role.key,
+        accountStatus: "PENDING_ACTIVATION",
+      },
+    });
+
+    await this.securityEvents.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      targetUserId: createdUser.id,
+      eventType: "ACCOUNT_CREATED_PENDING_ACTIVATION",
+      severity: "INFO",
+      metadata: {
+        userId: createdUser.id,
+        participantId,
+        roleKey: role.key,
+        expiresAt: expiresAt.toISOString(),
+      },
+    });
+
+    return {
+      id: createdUser.id,
+      version: createdUser.version,
+      participantId: createdUser.participantId,
+      username: createdUser.username,
+      email: createdUser.email,
+      displayName: participant.displayName,
+      role: { id: role.id, key: role.key, name: role.name },
+      accountStatus: "PENDING_ACTIVATION" as const,
+      activationToken: rawActivationToken,
+      activationExpiresAt: expiresAt.toISOString(),
+      activationPath: `/#/activate-account?token=${encodeURIComponent(rawActivationToken)}`,
+    };
+  }
+
+  async reissueAccountActivation(
+    auth: AuthContext,
+    userId: string,
+    dto: ReissueActivationDto,
+  ) {
+    if (!auth.isAdmin) {
+      throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Administrator role required.");
+    }
+    const target = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: { participant: true },
+    });
+    if (!target || target.participant.householdId !== auth.householdId) {
+      throw new DomainException(HttpStatus.NOT_FOUND, "USER_NOT_FOUND", "User not found.");
+    }
+    if (target.participant.isArchived) {
+      throw new DomainException(
+        HttpStatus.CONFLICT,
+        "PARTICIPANT_ARCHIVED",
+        "Cannot reissue activation for an archived participant.",
+      );
+    }
+    if (deriveAccountStatus(target) !== "PENDING_ACTIVATION") {
+      throw new DomainException(
+        HttpStatus.CONFLICT,
+        "ACCOUNT_NOT_PENDING_ACTIVATION",
+        "Activation credentials can only be reissued for accounts pending activation.",
+      );
+    }
+
+    const now = new Date();
+    const rawActivationToken = generateSecureToken(32);
+    const expiresAt = new Date(now.getTime() + (dto.expiresInHours ?? 72) * 3600 * 1000);
+
+    await this.prisma.$transaction(async (tx) => {
+      const pending = await tx.user.findFirst({
+        where: { id: userId, isActive: false, deactivatedAt: null, participant: { isArchived: false } },
+        select: { id: true },
+      });
+      if (!pending) {
+        throw new DomainException(HttpStatus.CONFLICT, "ACCOUNT_NOT_PENDING_ACTIVATION", "Account changed.");
+      }
+      await tx.passwordResetToken.updateMany({
+        where: { userId, usedAt: null },
+        data: { usedAt: now },
+      });
+      await tx.passwordResetToken.create({
+        data: {
+          userId,
+          tokenHash: sha256Hex(rawActivationToken),
+          expiresAt,
+          createdByUserId: auth.userId,
+        },
+      });
+    });
+
+    await this.audit.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      module: "users",
+      entityType: "user",
+      entityId: target.id,
+      action: "REISSUE_ACTIVATION",
+      subject: target.participant.displayName,
+      after: {
+        userId: target.id,
+        participantId: target.participantId,
+        expiresAt: expiresAt.toISOString(),
+      },
+    });
+
+    await this.securityEvents.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      targetUserId: target.id,
+      eventType: "ACTIVATION_TOKEN_REISSUED",
+      severity: "WARN",
+      metadata: {
+        userId: target.id,
+        participantId: target.participantId,
+        expiresAt: expiresAt.toISOString(),
+      },
+    });
+
+    return {
+      userId: target.id,
+      username: target.username,
+      activationToken: rawActivationToken,
+      activationExpiresAt: expiresAt.toISOString(),
+      activationPath: `/#/activate-account?token=${encodeURIComponent(rawActivationToken)}`,
+    };
+  }
+
+  async revokeAccountActivation(auth: AuthContext, userId: string) {
+    if (!auth.isAdmin) {
+      throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Administrator role required.");
+    }
+    const target = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: { participant: true },
+    });
+    if (!target || target.participant.householdId !== auth.householdId) {
+      throw new DomainException(HttpStatus.NOT_FOUND, "USER_NOT_FOUND", "User not found.");
+    }
+    if (deriveAccountStatus(target) !== "PENDING_ACTIVATION") {
+      throw new DomainException(
+        HttpStatus.CONFLICT,
+        "ACCOUNT_NOT_PENDING_ACTIVATION",
+        "Activation credentials can only be revoked for accounts pending activation.",
+      );
+    }
+
+    const now = new Date();
+    const result = await this.prisma.passwordResetToken.updateMany({
+      where: { userId, usedAt: null, user: { isActive: false, deactivatedAt: null } },
+      data: { usedAt: now },
+    });
+
+    await this.audit.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      module: "users",
+      entityType: "user",
+      entityId: target.id,
+      action: "REVOKE_ACTIVATION",
+      subject: target.participant.displayName,
+      after: {
+        userId: target.id,
+        participantId: target.participantId,
+        revokedCount: result.count,
+      },
+    });
+
+    await this.securityEvents.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      targetUserId: target.id,
+      eventType: "ACTIVATION_TOKEN_REVOKED",
+      severity: "WARN",
+      metadata: {
+        userId: target.id,
+        participantId: target.participantId,
+        revokedCount: result.count,
+      },
+    });
+
+    return { revoked: true, userId: target.id, revokedCount: result.count };
+  }
+
+  async adminUpdateUser(auth: AuthContext, userId: string, dto: AdminUpdateUserDto) {
+    if (!auth.isAdmin) {
+      throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Administrator role required.");
+    }
+    const target = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: { participant: true },
+    });
+    if (!target || target.participant.householdId !== auth.householdId) {
+      throw new DomainException(HttpStatus.NOT_FOUND, "USER_NOT_FOUND", "User not found.");
+    }
+    if (dto.version !== undefined && target.version !== dto.version) {
+      throwVersionConflict(target.version, "User");
+    }
+
+    let nextUsername: { username: string; usernameNorm: string } | null = null;
+    if (dto.username !== undefined) {
+      nextUsername = assertValidUsername(dto.username);
+    }
+    const usernameChanged =
+      nextUsername !== null &&
+      (nextUsername.username !== target.username ||
+        nextUsername.usernameNorm !== target.usernameNorm);
+
+    const parsedEmail = this.normalizeOptionalEmail(dto.email);
+    const emailChanged =
+      parsedEmail.provided &&
+      (parsedEmail.email !== target.email || parsedEmail.emailNorm !== target.emailNorm);
+
+    if (usernameChanged && nextUsername) {
+      const conflict = await this.prisma.user.findFirst({
+        where: { usernameNorm: nextUsername.usernameNorm, id: { not: userId } },
+        select: { id: true },
+      });
+      if (conflict) {
+        throw new DomainException(
+          HttpStatus.CONFLICT,
+          "USERNAME_IN_USE",
+          "Username is already in use.",
+        );
+      }
+    }
+
+    if (emailChanged && parsedEmail.emailNorm) {
+      const conflict = await this.prisma.user.findFirst({
+        where: { emailNorm: parsedEmail.emailNorm, id: { not: userId } },
+        select: { id: true },
+      });
+      if (conflict) {
+        throw new DomainException(
+          HttpStatus.CONFLICT,
+          "EMAIL_IN_USE",
+          "Email address is already in use.",
+        );
+      }
+    }
+
+    if (!usernameChanged && !emailChanged) {
+      return {
+        id: target.id,
+        participantId: target.participantId,
+        username: target.username,
+        email: target.email,
+        isActive: target.isActive,
+        accountStatus: deriveAccountStatus(target),
+        version: target.version,
+      };
+    }
+
+    let updated: {
+      id: string;
+      participantId: string;
+      username: string;
+      email: string | null;
+      isActive: boolean;
+      deactivatedAt: Date | null;
+      version: number;
+    };
+
+    try {
+      updated = await this.prisma.user.update({
+        where: { id: userId, version: target.version },
+        data: {
+          ...(usernameChanged && nextUsername
+            ? { username: nextUsername.username, usernameNorm: nextUsername.usernameNorm }
+            : {}),
+          ...(emailChanged ? { email: parsedEmail.email, emailNorm: parsedEmail.emailNorm } : {}),
+          version: { increment: 1 },
+        },
+        select: {
+          id: true,
+          participantId: true,
+          username: true,
+          email: true,
+          isActive: true,
+          deactivatedAt: true,
+          version: true,
+        },
+      });
+    } catch (err) {
+      this.mapUniqueIdentityError(err);
+    }
+
+    await this.audit.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      module: "users",
+      entityType: "user",
+      entityId: target.id,
+      action: "UPDATE",
+      subject: target.participant.displayName,
+      before: {
+        userId: target.id,
+        participantId: target.participantId,
+        username: target.username,
+        email: target.email,
+      },
+      after: {
+        userId: updated.id,
+        participantId: updated.participantId,
+        username: updated.username,
+        email: updated.email,
+      },
+    });
+
+    if (usernameChanged && nextUsername) {
+      await this.securityEvents.record({
+        householdId: auth.householdId,
+        actorUserId: auth.userId,
+        actorName: auth.displayName,
+        targetUserId: target.id,
+        eventType: "USERNAME_CHANGED",
+        severity: "WARN",
+        metadata: {
+          userId: target.id,
+          participantId: target.participantId,
+          previousUsername: target.username,
+          newUsername: nextUsername.username,
+          selfService: false,
+        },
+      });
+    }
+
+    if (emailChanged) {
+      await this.securityEvents.record({
+        householdId: auth.householdId,
+        actorUserId: auth.userId,
+        actorName: auth.displayName,
+        targetUserId: target.id,
+        eventType: "EMAIL_CHANGED",
+        severity: "INFO",
+        metadata: {
+          userId: target.id,
+          participantId: target.participantId,
+          selfService: false,
+        },
+      });
+    }
+
+    return {
+      ...updated,
+      accountStatus: deriveAccountStatus(updated),
+    };
+  }
+
   async listUsers(auth: AuthContext, query: { page?: string; pageSize?: string; search?: string }) {
     if (!auth.isAdmin) {
       throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Administrator role required.");
     }
     const params = normalizePagination(query, 5);
+    const now = new Date();
     const where = {
       participant: { householdId: auth.householdId },
       ...(params.search
@@ -793,7 +1713,7 @@ export class HouseholdService {
           }
         : {}),
     };
-    const [items, total] = await Promise.all([
+    const [rawItems, total] = await Promise.all([
       this.prisma.user.findMany({
         where,
         skip: (params.page - 1) * params.pageSize,
@@ -807,14 +1727,40 @@ export class HouseholdService {
           isActive: true,
           deactivatedAt: true,
           lastLoginAt: true,
+          version: true,
           createdAt: true,
           participant: { select: { id: true, displayName: true, isArchived: true } },
           totpSecret: { select: { isEnabled: true } },
+          sessions: {
+            where: { revokedAt: null, expiresAt: { gt: now } },
+            select: { id: true },
+          },
+          passwordResetTokens: {
+            where: { usedAt: null, expiresAt: { gt: now } },
+            orderBy: { expiresAt: "desc" },
+            take: 1,
+            select: { expiresAt: true },
+          },
           userRoles: { include: { role: { select: { id: true, key: true, name: true } } } },
         },
       }),
       this.prisma.user.count({ where }),
     ]);
+
+    const items = rawItems.map(({ sessions, passwordResetTokens, ...u }) => {
+      const accountStatus = deriveAccountStatus(u);
+      return {
+        ...u,
+        accountStatus,
+        totpEnabled: Boolean(u.totpSecret?.isEnabled),
+        activeSessionCount: sessions.length,
+        pendingActivationExpiresAt:
+          accountStatus === "PENDING_ACTIVATION" && passwordResetTokens[0]?.expiresAt
+            ? passwordResetTokens[0].expiresAt.toISOString()
+            : null,
+      };
+    });
+
     return buildPaginatedResult(items, total, params);
   }
 
@@ -829,6 +1775,9 @@ export class HouseholdService {
       minPasswordWithTotpLength: policy?.minPasswordWithTotpLength ?? 8,
     });
 
+    const { username, usernameNorm } = assertValidUsername(dto.username);
+    const parsedEmail = this.normalizeOptionalEmail(dto.email);
+
     const role = await this.prisma.role.findFirst({
       where: {
         householdId: auth.householdId,
@@ -839,10 +1788,36 @@ export class HouseholdService {
       throw new DomainException(HttpStatus.BAD_REQUEST, "ROLE_NOT_FOUND", "Role not found.");
     }
 
-    const usernameNorm = dto.username.trim().toLowerCase();
-    const emailNorm = dto.email ? dto.email.trim().toLowerCase() : null;
+    if (dto.participantId) {
+      const existingParticipant = await this.prisma.participant.findUnique({
+        where: { id: dto.participantId },
+        include: { user: { select: { id: true } } },
+      });
+      if (!existingParticipant || existingParticipant.householdId !== auth.householdId) {
+        throw new DomainException(
+          HttpStatus.NOT_FOUND,
+          "PARTICIPANT_NOT_FOUND",
+          "Participant not found.",
+        );
+      }
+      if (existingParticipant.isArchived) {
+        throw new DomainException(
+          HttpStatus.CONFLICT,
+          "PARTICIPANT_ARCHIVED",
+          "Cannot attach a user account to an archived participant.",
+        );
+      }
+      if (existingParticipant.user) {
+        throw new DomainException(
+          HttpStatus.CONFLICT,
+          "PARTICIPANT_ALREADY_HAS_USER",
+          "Participant already has an associated user account.",
+        );
+      }
+    }
+
     const conflict = await this.prisma.user.findFirst({
-      where: { OR: [{ usernameNorm }, ...(emailNorm ? [{ emailNorm }] : [])] },
+      where: { OR: [{ usernameNorm }, ...(parsedEmail.emailNorm ? [{ emailNorm: parsedEmail.emailNorm }] : [])] },
     });
     if (conflict) {
       throw new DomainException(HttpStatus.CONFLICT, "IDENTITY_ALREADY_EXISTS", "Username or email already exists.");
@@ -851,63 +1826,96 @@ export class HouseholdService {
     const passwordHash = await hashPassword(dto.password);
     const todayIso = new Date().toISOString().slice(0, 10);
 
-    const created = await this.prisma.$transaction(async (tx) => {
-      const normalized = normalizeParticipantNames({
-        firstName: dto.firstName,
-        middleName: dto.middleName,
-        lastName: dto.lastName,
-        displayName: dto.displayName,
-      });
-      const participant = dto.participantId
-        ? await tx.participant.update({
-            where: { id: dto.participantId },
-            data: { designatedRoleKey: role.key },
-          })
-        : await tx.participant.create({
+    let created: { user: { id: string; username: string; email: string | null }; participant: { id: string; displayName: string } };
+    try {
+      created = await this.prisma.$transaction(async (tx) => {
+        const normalized = normalizeParticipantNames({
+          firstName: dto.firstName,
+          middleName: dto.middleName,
+          lastName: dto.lastName,
+          displayName: dto.displayName,
+        });
+        const participant = dto.participantId
+          ? await tx.participant.update({
+              where: { id: dto.participantId, householdId: auth.householdId, isArchived: false, user: null },
+              data: { designatedRoleKey: role.key, version: { increment: 1 } },
+            })
+          : await tx.participant.create({
+              data: {
+                householdId: auth.householdId,
+                displayName: normalized.displayName,
+                firstName: normalized.firstName,
+                middleName: normalized.middleName,
+                lastName: normalized.lastName,
+                designatedRoleKey: role.key,
+              },
+            });
+
+        const user = await tx.user.create({
+          data: {
+            participantId: participant.id,
+            username,
+            usernameNorm,
+            email: parsedEmail.email,
+            emailNorm: parsedEmail.emailNorm,
+            passwordHash,
+            isActive: true,
+          },
+        });
+        await tx.userPreferences.create({ data: { userId: user.id } });
+        await tx.userRole.create({
+          data: { userId: user.id, roleId: role.id, assignedByUserId: auth.userId },
+        });
+        await deliverPendingParticipantNotifications(tx, participant.id, user.id);
+
+        const existingPrivateGroup = await tx.financialGroup.findFirst({
+          where: {
+            householdId: auth.householdId,
+            type: "PRIVATE",
+            ownerParticipantId: participant.id,
+          },
+          select: { id: true },
+        });
+        if (!existingPrivateGroup) {
+          await tx.financialGroup.create({
             data: {
               householdId: auth.householdId,
-              displayName: normalized.displayName,
-              firstName: normalized.firstName,
-              middleName: normalized.middleName,
-              lastName: normalized.lastName,
-              designatedRoleKey: role.key,
+              name: `${participant.displayName} – privat`,
+              type: "PRIVATE",
+              ownerParticipantId: participant.id,
+              memberships: {
+                create: {
+                  participantId: participant.id,
+                  role: "MANAGER",
+                  status: "ACTIVE",
+                  displayNameSnapshot: participant.displayName,
+                  validFrom: todayIso,
+                },
+              },
             },
           });
+        }
+        return { user, participant };
+      });
+    } catch (err) {
+      this.mapUniqueIdentityError(err);
+    }
 
-      const user = await tx.user.create({
-        data: {
-          participantId: participant.id,
-          username: dto.username.trim(),
-          usernameNorm,
-          email: dto.email?.trim() ?? null,
-          emailNorm,
-          passwordHash,
-          isActive: true,
-        },
-      });
-      await tx.userPreferences.create({ data: { userId: user.id } });
-      await tx.userRole.create({
-        data: { userId: user.id, roleId: role.id, assignedByUserId: auth.userId },
-      });
-      await deliverPendingParticipantNotifications(tx, participant.id, user.id);
-      await tx.financialGroup.create({
-        data: {
-          householdId: auth.householdId,
-          name: `${participant.displayName} – privat`,
-          type: "PRIVATE",
-          ownerParticipantId: participant.id,
-          memberships: {
-            create: {
-              participantId: participant.id,
-              role: "MANAGER",
-              status: "ACTIVE",
-              displayNameSnapshot: participant.displayName,
-              validFrom: todayIso,
-            },
-          },
-        },
-      });
-      return { user, participant };
+    await this.audit.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      module: "users",
+      entityType: "user",
+      entityId: created.user.id,
+      action: "CREATE",
+      subject: created.participant.displayName,
+      after: {
+        userId: created.user.id,
+        participantId: created.participant.id,
+        username: created.user.username,
+        roleKey: role.key,
+      },
     });
 
     await this.securityEvents.record({
@@ -916,7 +1924,7 @@ export class HouseholdService {
       actorName: auth.displayName,
       targetUserId: created.user.id,
       eventType: "USER_CREATED",
-      metadata: { roleKey: role.key },
+      metadata: { roleKey: role.key, participantId: created.participant.id },
     });
 
     return {
@@ -940,12 +1948,30 @@ export class HouseholdService {
     if (!target || target.participant.householdId !== auth.householdId) {
       throw new DomainException(HttpStatus.NOT_FOUND, "USER_NOT_FOUND", "User not found.");
     }
-    if (!dto.isActive) {
-      await this.assertNotLastAdmin(auth.householdId, userId);
+    if (target.participant.isArchived) {
+      throw new DomainException(HttpStatus.CONFLICT, "PARTICIPANT_ARCHIVED", "Participant is archived.");
     }
-
     const now = new Date();
     const updated = await this.prisma.$transaction(async (tx) => {
+      if (!dto.isActive) {
+        await this.assertNotLastAdmin(tx, auth.householdId, userId);
+        if (userId === auth.userId) {
+          throw new DomainException(
+            HttpStatus.CONFLICT,
+            "CANNOT_DEACTIVATE_SELF",
+            "Administrators cannot deactivate their own active account.",
+          );
+        }
+      }
+      if (!target.isActive && !target.deactivatedAt) {
+        throw new DomainException(
+          HttpStatus.CONFLICT,
+          "ACCOUNT_PENDING_ACTIVATION",
+          "Account is pending initial activation and must be activated via a one-time activation link.",
+        );
+      }
+      const current = await tx.user.findUniqueOrThrow({ where: { id: userId } });
+      if (current.version !== target.version) throwVersionConflict(current.version, "User");
       const u = await tx.user.update({
         where: { id: userId },
         data: {
@@ -959,8 +1985,33 @@ export class HouseholdService {
           where: { userId, revokedAt: null },
           data: { revokedAt: now },
         });
+        await tx.passwordResetToken.updateMany({
+          where: { userId, usedAt: null },
+          data: { usedAt: now },
+        });
       }
       return u;
+    });
+
+    await this.audit.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      module: "users",
+      entityType: "user",
+      entityId: target.id,
+      action: dto.isActive ? "REACTIVATE" : "DEACTIVATE",
+      subject: target.participant.displayName,
+      before: {
+        userId: target.id,
+        participantId: target.participantId,
+        isActive: target.isActive,
+      },
+      after: {
+        userId: updated.id,
+        participantId: target.participantId,
+        isActive: updated.isActive,
+      },
     });
 
     await this.securityEvents.record({
@@ -970,9 +2021,16 @@ export class HouseholdService {
       targetUserId: userId,
       eventType: dto.isActive ? "USER_REACTIVATED" : "USER_DEACTIVATED",
       severity: "WARN",
+      metadata: { userId, participantId: target.participantId },
     });
 
-    return { id: updated.id, isActive: updated.isActive, deactivatedAt: updated.deactivatedAt };
+    return {
+      id: updated.id,
+      isActive: updated.isActive,
+      version: updated.version,
+      deactivatedAt: updated.deactivatedAt,
+      accountStatus: deriveAccountStatus(updated),
+    };
   }
 
   async assignUserRoles(auth: AuthContext, userId: string, dto: AssignUserRolesDto) {
@@ -1001,11 +2059,10 @@ export class HouseholdService {
     }
 
     const willStillBeAdmin = roles.some((r) => r.key === "admin");
-    if (!willStillBeAdmin) {
-      await this.assertNotLastAdmin(auth.householdId, userId);
-    }
-
     await this.prisma.$transaction(async (tx) => {
+      if (!willStillBeAdmin) {
+        await this.assertNotLastAdmin(tx, auth.householdId, userId);
+      }
       await tx.userRole.deleteMany({ where: { userId } });
       await tx.userRole.createMany({
         data: roles.map((r) => ({
@@ -1120,98 +2177,129 @@ export class HouseholdService {
 
   async updateGroup(auth: AuthContext, groupId: string, dto: UpdateGroupDto) {
     await this.authz.assertGroupAccess(auth, groupId, "groups", "write");
-    const existing = await this.prisma.financialGroup.findUniqueOrThrow({
-      where: { id: groupId },
-    });
-    if (existing.version !== dto.version) {
-      throwVersionConflict(existing.version, "FinancialGroup");
-    }
+    return this.prisma.atomic(async (tx) => {
+      const existing = await tx.financialGroup.findUniqueOrThrow({
+        where: { id: groupId },
+      });
+      if (existing.version !== dto.version) {
+        throwVersionConflict(existing.version, "FinancialGroup");
+      }
 
-    const updated = await this.prisma.financialGroup.update({
-      where: { id: groupId },
-      data: {
-        ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
-        ...(dto.description !== undefined ? { description: dto.description.trim() } : {}),
-        ...(dto.defaultAllocationRuleId !== undefined
-          ? { defaultAllocationRuleId: dto.defaultAllocationRuleId }
-          : {}),
-        ...(dto.requireActionApproval !== undefined
-          ? { requireActionApproval: dto.requireActionApproval }
-          : {}),
-        ...(dto.isArchived !== undefined ? { isArchived: dto.isArchived } : {}),
-        version: { increment: 1 },
-      },
-      include: { memberships: true },
-    });
+      if (dto.memberParticipantIds) {
+        const ids = [...new Set(dto.memberParticipantIds)];
+        if (existing.type === "PRIVATE") {
+          throw new DomainException(400, "PRIVATE_GROUP_SINGLE_OWNER", "Private group membership is fixed.");
+        }
+        const selected = await tx.participant.findMany({
+          where: { id: { in: ids }, householdId: auth.householdId, isArchived: false },
+        });
+        if (selected.length !== ids.length) throw new DomainException(400, "INVALID_GROUP_MEMBER", "Participant unavailable.");
+        const settings = await tx.householdSettings.findUnique({ where: { householdId: auth.householdId } });
+        const now = todayInTimeZone(settings?.timeZone ?? "Europe/Oslo");
+        const members = await tx.groupMembership.findMany({ where: { groupId } });
+        for (const member of members) {
+          if (member.status === "ACTIVE" && !ids.includes(member.participantId)) {
+            await tx.groupMembership.update({ where: { id: member.id }, data: { status: "INACTIVE", validTo: now } });
+          }
+        }
+        for (const participant of selected) {
+          const member = members.find(row => row.participantId === participant.id);
+          if (!member) {
+            await tx.groupMembership.create({ data: { groupId, participantId: participant.id, role: "MEMBER",
+              status: "ACTIVE", displayNameSnapshot: participant.displayName, validFrom: now } });
+          } else if (member.status !== "ACTIVE") {
+            await tx.groupMembership.update({ where: { id: member.id }, data: { status: "ACTIVE", validTo: null } });
+          }
+        }
+      }
+      const updated = await tx.financialGroup.update({
+        where: { id: groupId, version: dto.version },
+        data: {
+          ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
+          ...(dto.description !== undefined ? { description: dto.description.trim() } : {}),
+          ...(dto.defaultAllocationRuleId !== undefined
+            ? { defaultAllocationRuleId: dto.defaultAllocationRuleId }
+            : {}),
+          ...(dto.requireActionApproval !== undefined
+            ? { requireActionApproval: dto.requireActionApproval }
+            : {}),
+          ...(dto.isArchived !== undefined ? { isArchived: dto.isArchived } : {}),
+          version: { increment: 1 },
+        },
+        include: { memberships: true },
+      });
 
-    await this.audit.record({
-      householdId: auth.householdId,
-      actorUserId: auth.userId,
-      actorName: auth.displayName,
-      module: "groups",
-      entityType: "financial_group",
-      entityId: updated.id,
-      action: "UPDATE",
-      subject: updated.name,
-      before: existing,
-      after: updated,
-      metadata: { groupId: updated.id },
+      await this.audit.record({
+        householdId: auth.householdId,
+        actorUserId: auth.userId,
+        actorName: auth.displayName,
+        module: "groups",
+        entityType: "financial_group",
+        entityId: updated.id,
+        action: "UPDATE",
+        subject: updated.name,
+        before: existing,
+        after: updated,
+        metadata: { groupId: updated.id },
+      }, tx);
+      return updated;
     });
-    return updated;
   }
 
   async upsertGroupMember(auth: AuthContext, groupId: string, dto: UpsertGroupMemberDto) {
-    const group = await this.authz.assertGroupAccess(auth, groupId, "groups", "write");
-    if (group.type === "PRIVATE") {
-      throw new DomainException(
-        HttpStatus.BAD_REQUEST,
-        "PRIVATE_GROUP_SINGLE_OWNER",
-        "Private groups cannot add additional members. Use explicit access grants to share.",
-      );
-    }
+    return this.prisma.atomic(async (tx) => {
+      const group = await this.authz.assertGroupAccess(auth, groupId, "groups", "write");
+      if (group.type === "PRIVATE") {
+        throw new DomainException(
+          HttpStatus.BAD_REQUEST,
+          "PRIVATE_GROUP_SINGLE_OWNER",
+          "Private groups cannot add additional members. Use explicit access grants to share.",
+        );
+      }
 
-    const participant = await this.prisma.participant.findUnique({
-      where: { id: dto.participantId },
-    });
-    if (!participant || participant.householdId !== auth.householdId) {
-      throw new DomainException(HttpStatus.NOT_FOUND, "PARTICIPANT_NOT_FOUND", "Participant not found.");
-    }
+      const participant = await tx.participant.findUnique({
+        where: { id: dto.participantId },
+      });
+      if (!participant || participant.householdId !== auth.householdId) {
+        throw new DomainException(HttpStatus.NOT_FOUND, "PARTICIPANT_NOT_FOUND", "Participant not found.");
+      }
 
-    const todayIso = new Date().toISOString().slice(0, 10);
-    const membership = await this.prisma.groupMembership.upsert({
-      where: { groupId_participantId: { groupId, participantId: dto.participantId } },
-      create: {
-        groupId,
-        participantId: dto.participantId,
-        role: dto.role ?? "MEMBER",
-        status: dto.status ?? "ACTIVE",
-        displayNameSnapshot: participant.displayName,
-        validFrom: todayIso,
-      },
-      update: {
-        ...(dto.role !== undefined ? { role: dto.role } : {}),
-        ...(dto.status !== undefined
-          ? { status: dto.status, validTo: dto.status === "INACTIVE" ? todayIso : null }
-          : {}),
-      },
-    });
+      const settings = await tx.householdSettings.findUnique({ where: { householdId: auth.householdId } });
+      const todayIso = todayInTimeZone(settings?.timeZone ?? "Europe/Oslo");
+      const membership = await tx.groupMembership.upsert({
+        where: { groupId_participantId: { groupId, participantId: dto.participantId } },
+        create: {
+          groupId,
+          participantId: dto.participantId,
+          role: dto.role ?? "MEMBER",
+          status: dto.status ?? "ACTIVE",
+          displayNameSnapshot: participant.displayName,
+          validFrom: todayIso,
+        },
+        update: {
+          ...(dto.role !== undefined ? { role: dto.role } : {}),
+          ...(dto.status !== undefined
+            ? { status: dto.status, validTo: dto.status === "INACTIVE" ? todayIso : null }
+            : {}),
+        },
+      });
 
-    await this.audit.record({
-      householdId: auth.householdId,
-      actorUserId: auth.userId,
-      actorName: auth.displayName,
-      module: "groups",
-      entityType: "group_membership",
-      entityId: membership.id,
-      action: "UPSERT",
-      subject: `${participant.displayName} in group`,
-      after: membership,
-      metadata: { groupId },
+      await this.audit.record({
+        householdId: auth.householdId,
+        actorUserId: auth.userId,
+        actorName: auth.displayName,
+        module: "groups",
+        entityType: "group_membership",
+        entityId: membership.id,
+        action: "UPSERT",
+        subject: `${participant.displayName} in group`,
+        after: membership,
+        metadata: { groupId },
+      }, tx);
+      await tx.financialGroup.update({ where: { id: groupId }, data: { version: { increment: 1 } } });
+      return membership;
     });
-    return membership;
   }
-
-  // ---- ROLES, ACCESS GRANTS, REQUESTS & TEMPORARY ADMIN ACCESS ----
 
   async listRoles(auth: AuthContext) {
     const items = await this.prisma.role.findMany({

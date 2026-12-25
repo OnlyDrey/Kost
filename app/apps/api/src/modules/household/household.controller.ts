@@ -23,14 +23,17 @@ import {
 import { AuthorizationService } from "../authorization/authorization.service";
 import {
   AdminCreateUserDto,
+  AdminUpdateUserDto,
   AssignUserRolesDto,
   CreateAccessGrantDto,
   CreateAccessRequestDto,
   CreateGroupDto,
+  CreateParticipantAccountDto,
   CreateParticipantDto,
   CreatePrivateShareDto,
   CreateRoleDto,
   GrantTemporaryAdminAccessDto,
+  ReissueActivationDto,
   ReviewAccessRequestDto,
   ReviewTempAdminWriteDto,
   UpdateGroupDto,
@@ -165,7 +168,29 @@ export class HouseholdController {
     return this.service.deleteUnusedParticipant(auth, id);
   }
 
+  @RequireReauth()
+  @Post("participants/:id/account")
+  @ApiOperation({ summary: "Create a login account for an existing participant and issue a one-time activation link (admin + re-auth)" })
+  createParticipantAccount(
+    @CurrentAuth() auth: AuthContext,
+    @Param("id") id: string,
+    @Body() dto: CreateParticipantAccountDto,
+  ) {
+    return this.service.createParticipantAccount(auth, id, dto);
+  }
+
   // ---- Users ----
+
+  @Get("users/username-availability")
+  @Throttle({ default: { limit: 60, ttl: 60000 } })
+  @ApiOperation({ summary: "Validate and check case-insensitive username availability (authenticated)" })
+  checkUsernameAvailability(
+    @CurrentAuth() auth: AuthContext,
+    @Query("username") username?: string,
+    @Query("excludeUserId") excludeUserId?: string,
+  ) {
+    return this.service.checkUsernameAvailability(auth, username ?? "", excludeUserId);
+  }
 
   @Get("users")
   @ApiOperation({ summary: "List user accounts (admin)" })
@@ -176,14 +201,47 @@ export class HouseholdController {
     return this.service.listUsers(auth, query);
   }
 
+  @RequireReauth()
   @Post("users")
   @ApiOperation({ summary: "Admin directly creates a user account" })
   createUser(@CurrentAuth() auth: AuthContext, @Body() dto: AdminCreateUserDto) {
     return this.service.adminCreateUser(auth, dto);
   }
 
+  @RequireReauth()
+  @Patch("users/:id")
+  @ApiOperation({ summary: "Admin updates a user's username or email (requires re-auth)" })
+  updateUser(
+    @CurrentAuth() auth: AuthContext,
+    @Param("id") id: string,
+    @Body() dto: AdminUpdateUserDto,
+  ) {
+    return this.service.adminUpdateUser(auth, id, dto);
+  }
+
+  @RequireReauth()
+  @Post("users/:id/activation/reissue")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "Reissue a one-time account activation link for a pending user account (admin + re-auth)" })
+  reissueActivation(
+    @CurrentAuth() auth: AuthContext,
+    @Param("id") id: string,
+    @Body() dto: ReissueActivationDto,
+  ) {
+    return this.service.reissueAccountActivation(auth, id, dto ?? {});
+  }
+
+  @RequireReauth()
+  @Post("users/:id/activation/revoke")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "Revoke pending activation credentials for an unactivated user account (admin + re-auth)" })
+  revokeActivation(@CurrentAuth() auth: AuthContext, @Param("id") id: string) {
+    return this.service.revokeAccountActivation(auth, id);
+  }
+
+  @RequireReauth()
   @Patch("users/:id/status")
-  @ApiOperation({ summary: "Activate or deactivate a user account (protects last admin; revokes sessions)" })
+  @ApiOperation({ summary: "Activate or deactivate a user account (requires re-auth; protects last admin; revokes sessions)" })
   updateUserStatus(
     @CurrentAuth() auth: AuthContext,
     @Param("id") id: string,

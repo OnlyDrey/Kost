@@ -23,6 +23,8 @@ import {
 import { getEnv } from "../../config/env";
 import {
   AcceptInvitationDto,
+  ActivateAccountDto,
+  AdminResetTotpDto,
   ChangePasswordDto,
   ConfirmPasswordResetDto,
   CreateInvitationDto,
@@ -179,6 +181,40 @@ export class AuthController {
     return this.authService.confirmPasswordReset(dto, extractMeta(req));
   }
 
+  @Public()
+  @Throttle({ default: { ttl: 60000, limit: 10 } })
+  @Post("auth/activate-account")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "Activate a newly created user account using a one-time activation token and choose a password" })
+  async activateAccount(
+    @Body() dto: ActivateAccountDto,
+    @Req() req: Request,
+  ) {
+    return this.authService.activateAccount(dto, extractMeta(req));
+  }
+
+  @RequireReauth()
+  @Post("users/:id/totp/reset")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "Administrator resets a user's two-factor authentication (requires explicit confirmation + re-auth)" })
+  async adminResetTotp(
+    @CurrentAuth() auth: AuthContext,
+    @Param("id") id: string,
+    @Body() dto: AdminResetTotpDto,
+    @Req() req: Request,
+  ) {
+    return this.authService.adminResetTotp(auth, id, dto, extractMeta(req));
+  }
+
+  @Get("users/:id/sessions")
+  @ApiOperation({ summary: "List active and recent sessions for a household user (admin)" })
+  async listUserSessions(
+    @CurrentAuth() auth: AuthContext,
+    @Param("id") id: string,
+  ) {
+    return this.authService.listUserSessions(auth, id);
+  }
+
   @RequireReauth()
   @Post("auth/totp/setup")
   @ApiOperation({ summary: "Begin TOTP 2FA enrollment" })
@@ -255,6 +291,7 @@ export class AuthController {
     return this.authService.listInvitations(auth);
   }
 
+  @RequireReauth()
   @Post("invitations")
   @ApiOperation({ summary: "Create a one-time manually shareable user invitation (admin)" })
   async createInvitation(

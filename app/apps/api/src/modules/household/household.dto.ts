@@ -201,10 +201,70 @@ export class UpdateProfileDto {
   @IsString()
   displayName?: string;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ description: "New username (requires recent re-authentication)" })
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  username?: string;
+
+  @ApiPropertyOptional({ nullable: true, description: "Email address (null or empty string clears email; requires recent re-authentication when changed)" })
+  @IsOptional()
+  @IsString()
+  email?: string | null;
+}
+
+export class CreateParticipantAccountDto {
+  @ApiProperty({ example: "mina" })
+  @IsString()
+  @MinLength(1)
+  username!: string;
+
+  @ApiPropertyOptional({ example: "mina@example.test" })
   @IsOptional()
   @IsEmail()
   email?: string;
+
+  @ApiPropertyOptional({
+    description: "Role ID or key (member, viewer, group_manager, admin). Defaults to participant's designated role if valid for login, otherwise member.",
+  })
+  @IsOptional()
+  @IsString()
+  roleKeyOrId?: string;
+
+  @ApiPropertyOptional({ default: 72, description: "Hours until the one-time activation link expires (1..720)" })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(720)
+  expiresInHours?: number;
+}
+
+export class ReissueActivationDto {
+  @ApiPropertyOptional({ default: 72, description: "Hours until the reissued one-time activation link expires (1..720)" })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(720)
+  expiresInHours?: number;
+}
+
+export class AdminUpdateUserDto {
+  @ApiPropertyOptional({ example: "mina_n" })
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  username?: string;
+
+  @ApiPropertyOptional({ nullable: true, example: "mina@example.test" })
+  @IsOptional()
+  @IsString()
+  email?: string | null;
+
+  @ApiPropertyOptional({ description: "Optional optimistic concurrency version" })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  version?: number;
 }
 
 export class UploadAvatarDto {
@@ -376,6 +436,12 @@ export class CreateGroupDto {
 }
 
 export class UpdateGroupDto {
+  @ApiPropertyOptional({ type: [String] })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  memberParticipantIds?: string[];
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
