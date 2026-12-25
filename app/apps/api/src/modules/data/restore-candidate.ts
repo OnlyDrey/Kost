@@ -1,0 +1,34 @@
+import { Prisma, PrismaClient } from "@prisma/client";
+
+/**
+ * Makes a staged copy safe before it can become the live database, so that an
+ * interruption never exposes restored sessions or setup credentials.
+ */
+export async function prepareRestoreCandidate(
+  file: string,
+  options: { keepSessionId?: string; record?: (db: Prisma.TransactionClient) => Promise<void> } = {},
+): Promise<void> {
+  const prisma = new PrismaClient({
+    datasources: { db: { url: `file:${file.replace(/\\/g, "/")}?connection_limit=1` } },
+  });
+  try {
+    // A rollback journal leaves no sidecar files behind for the rename to miss.
+    await prisma.$queryRawUnsafe("PRAGMA journal_mode=DELETE");
+    const now = new Date();
+    await prisma.$transaction(async (db) => {
+      await db.session.updateMany({
+        where: { revokedAt: null, ...(options.keepSessionId ? { id: { not: options.keepSessionId } } : {}) },
+        data: { revokedAt: now },
+      });
+      await db.setupActivationCode.updateMany({
+        where: { consumedAt: null, invalidatedAt: null },
+        data: { invalidatedAt: now },
+      });
+      await db.setupSession.updateMany({ where: { revokedAt: null }, data: { revokedAt: now } });
+      await db.householdSettings.updateMany({ data: { maintenanceMode: false } });
+      await options.record?.(db);
+    });
+  } finally {
+    await prisma.$disconnect();
+  }
+}

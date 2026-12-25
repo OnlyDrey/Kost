@@ -18,6 +18,8 @@ test-results/
 data/
 apps/api/data/
 app/apps/api/data/
+# The data module is source code; "data/" above is for runtime data only.
+!app/apps/api/src/modules/data/
 apps/api/.env
 app/apps/api/.env
 apps/web/.env.local
