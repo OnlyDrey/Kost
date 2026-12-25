@@ -1,17 +1,22 @@
 import { HttpStatus, Injectable, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import type { AuthContext } from "../../common/decorators";
 import { DomainException } from "../../common/errors";
+import { databaseAdmission } from "../../common/maintenance-admission";
 import { StructuredLogger } from "../../common/logger";
 import { getEnv } from "../../config/env";
 import { addDaysIso, todayInTimeZone } from "../../domain/dates";
-import { PrismaService } from "../../prisma/prisma.service";
+import { Atomic, PrismaService } from "../../prisma/prisma.service";
 
 @Injectable()
 export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new StructuredLogger();
   private timer: NodeJS.Timeout | null = null;
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(readonly store: PrismaService) {}
+
+  private get prisma() {
+    return this.store.current();
+  }
 
   onModuleInit(): void {
     const env = getEnv();
@@ -122,6 +127,10 @@ export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestro
    * Executes all idempotent background jobs (safe on restart and repeated invocations).
    */
   async runAllScheduledJobs(referenceDateOverride?: string) {
+    return databaseAdmission.runShared(() => this.runAdmittedJobs(referenceDateOverride));
+  }
+
+  private async runAdmittedJobs(referenceDateOverride?: string) {
     const households = await this.prisma.household.findMany({
       include: { settings: true },
     });
@@ -387,6 +396,7 @@ export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestro
    * AND expense autoMarkPaid AND confirmed amount exists AND requiresManualConfirm is false (FR-024)
    * AND an explicit, active, group-authorized responsiblePayer is configured (PD-08).
    */
+  @Atomic
   private async runAutoPaymentJob(
     householdId: string,
     today: string,
@@ -471,9 +481,9 @@ export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestro
       }
 
       const idempotencyKey = `autopay:${exp.id}`;
+      if (await this.prisma.expensePayment.findUnique({ where: { idempotencyKey } })) continue;
       const remaining = exp.finalAmountMinor - validPaid;
-      await this.prisma.expensePayment
-        .create({
+      const payment = await this.prisma.expensePayment.create({
           data: {
             householdId,
             expenseId: exp.id,
@@ -486,13 +496,13 @@ export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestro
             idempotencyKey,
             notes: "User-configured automatic bookkeeping mark-as-paid (not bank-verified)",
           },
-        })
-        .then(() => {
-          markedCount++;
-        })
-        .catch(() => {
-          // Idempotent via unique idempotencyKey
         });
+      await this.prisma.auditEvent.create({ data: {
+        householdId, actorName: "Scheduled job", module: "payments", entityType: "expense_payment",
+        entityId: payment.id, action: "AUTO_PAYMENT", subject: exp.name,
+        metadataJson: JSON.stringify({ groupId: exp.groupId, expenseId: exp.id }),
+      } });
+      markedCount++;
     }
 
     return { markedCount, warnings };

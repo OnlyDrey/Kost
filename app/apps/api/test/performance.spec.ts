@@ -86,16 +86,9 @@ describe("QA-08 Performance, 36-Month Multi-Year History, Concurrency & Stabilit
               data: {
                 householdId: household.id,
                 periodKey: pKey,
-                status: m === 35 ? "OPEN" : "CLOSED",
+                status: "OPEN",
               },
             });
-      if (m === 0) {
-        await ctx.prisma.period.update({
-          where: { id: firstPeriod.id },
-          data: { status: "CLOSED" },
-        });
-      }
-
       for (let e = 1; e <= 10; e++) {
         await ctx.prisma.expense.create({
           data: {
@@ -111,6 +104,12 @@ describe("QA-08 Performance, 36-Month Multi-Year History, Concurrency & Stabilit
             expectedAmountMinor: BigInt(100000 * e),
           },
         });
+      }
+      if (m < 35) {
+        // The historical fixture must include the same immutable closing
+        // revision that an actual installation records, not a bare CLOSED flag.
+        await request(ctx.app.getHttpServer()).post(`/api/v1/periods/${pKey}/close`)
+          .set("Authorization", `Bearer ${token}`).send({ acknowledgeWarnings: true }).expect(200);
       }
     }
 

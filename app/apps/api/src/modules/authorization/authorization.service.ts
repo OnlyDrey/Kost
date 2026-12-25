@@ -148,8 +148,12 @@ export const BUILT_IN_ROLES: BuiltInRoleSeed[] = [
 
 @Injectable()
 export class AuthorizationService {
+  private get prisma() {
+    return this.store.current();
+  }
+
   constructor(
-    private readonly prisma: PrismaService,
+    readonly store: PrismaService,
     private readonly securityEvents: SecurityEventsService,
   ) {}
 

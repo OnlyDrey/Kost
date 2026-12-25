@@ -35,6 +35,11 @@ export class ClosePeriodDto {
   @IsBoolean()
   acknowledgeWarnings?: boolean;
 
+  @ApiPropertyOptional({ description: "Fingerprint from the reviewed close checklist" })
+  @IsOptional()
+  @Matches(/^[a-f0-9]{64}$/)
+  checklistVersion?: string;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()

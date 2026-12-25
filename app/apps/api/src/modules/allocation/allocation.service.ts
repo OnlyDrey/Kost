@@ -8,7 +8,7 @@ import {
   type RemainderMethod,
 } from "../../domain/allocation";
 import { assertValidIsoDate } from "../../domain/dates";
-import { PrismaService } from "../../prisma/prisma.service";
+import { Atomic, PrismaService } from "../../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { AuthorizationService } from "../authorization/authorization.service";
 import { SalariesService } from "../salaries/salaries.service";
@@ -35,8 +35,12 @@ export interface ResolvedAllocationOutput {
 
 @Injectable()
 export class AllocationRulesService {
+  private get prisma() {
+    return this.store.current();
+  }
+
   constructor(
-    private readonly prisma: PrismaService,
+    readonly store: PrismaService,
     private readonly authz: AuthorizationService,
     private readonly salaries: SalariesService,
     private readonly audit: AuditService,
@@ -69,6 +73,7 @@ export class AllocationRulesService {
     return { items };
   }
 
+  @Atomic
   async create(auth: AuthContext, dto: CreateAllocationRuleDto) {
     await this.authz.assertPermission(auth, { module: "allocation_rules", action: "write" });
     if (dto.groupId) {
@@ -120,6 +125,7 @@ export class AllocationRulesService {
     return rule;
   }
 
+  @Atomic
   async addVersion(
     auth: AuthContext,
     ruleId: string,

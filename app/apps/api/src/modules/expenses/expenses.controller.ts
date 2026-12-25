@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Headers,
   HttpCode,
   HttpStatus,
   Param,
@@ -63,8 +64,8 @@ export class ExpensesController {
 
   @Post("expenses")
   @ApiOperation({ summary: "Create an expense with optional auto-summing invoice lines and authoritative allocation" })
-  createExpense(@CurrentAuth() auth: AuthContext, @Body() dto: CreateExpenseDto) {
-    return this.service.createExpense(auth, dto);
+  createExpense(@CurrentAuth() auth: AuthContext, @Body() dto: CreateExpenseDto, @Headers("idempotency-key") key?: string) {
+    return this.service.createExpense(auth, dto, key);
   }
 
   @Patch("expenses/:id")

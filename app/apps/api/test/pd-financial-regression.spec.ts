@@ -572,6 +572,20 @@ describe("Approved Product Decisions Financial Regression (PD-01..PD-04, PD-06, 
     expect(dash.body.refinancingOverlapWarnings).toHaveLength(1);
     expect(dash.body.metrics.overlappingRefinancedDebtMinor).toBe("20000000");
 
+    // A preview based on a stale principal must not close the old loan.
+    const countBeforeStale = await ctx.prisma.loan.count();
+    await request(ctx.app.getHttpServer())
+      .post("/api/v1/loans/refinance")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({
+        newLoanName: "Stale refinance fixture", groupId: sharedGroupId, repaymentModel: "ANNUITY",
+        nominalRateBps: 460, remainingMonths: 240, startDate: "2027-02-01", closeOldLoans: true,
+        oldDebts: [{ label: "Loan B", oldLoanId: loanB.body.id, amountMinor: "19999999",
+          ownershipBps: { [emmaPid]: 5000, [jonPid]: 5000 } }],
+      }).expect(409);
+    expect(await ctx.prisma.loan.count()).toBe(countBeforeStale);
+    expect((await ctx.prisma.loan.findUniqueOrThrow({ where: { id: loanB.body.id } })).status).toBe("ACTIVE");
+
     // PD-10 (opt-in closeOldLoans=true): atomically closes old loan & preserves history
     const refiAtomic = await request(ctx.app.getHttpServer())
       .post("/api/v1/loans/refinance")

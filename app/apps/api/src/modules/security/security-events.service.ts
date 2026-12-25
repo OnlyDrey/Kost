@@ -16,9 +16,15 @@ export interface RecordSecurityEventInput {
 
 @Injectable()
 export class SecurityEventsService {
-  constructor(private readonly prisma: PrismaService) {}
+  private get prisma() {
+    return this.store.current();
+  }
+
+  constructor(readonly store: PrismaService) {}
 
   async record(input: RecordSecurityEventInput): Promise<void> {
+    // Denial events must survive the rejected business transaction.
+    if (input.eventType.includes("DENIED")) this.store.onRollback(() => this.record(input));
     const safeMetadata = input.metadata
       ? (redactSensitive(input.metadata) as Record<string, unknown>)
       : {};

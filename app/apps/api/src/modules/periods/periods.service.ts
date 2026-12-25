@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
 import { HttpStatus, Injectable } from "@nestjs/common";
 import type { AuthContext } from "../../common/decorators";
+import { claimFinancialIntent } from "../../common/financial-intent";
 import { DomainException } from "../../common/errors";
 import { parseMinorUnits } from "../../common/money";
 import { computeAllocation } from "../../domain/allocation";
@@ -8,7 +10,7 @@ import {
   generateOccurrencesForPeriod,
   type RecurrenceUnit,
 } from "../../domain/dates";
-import { PrismaService } from "../../prisma/prisma.service";
+import { Atomic, PrismaService } from "../../prisma/prisma.service";
 import { AllocationRulesService } from "../allocation/allocation.service";
 import { AuditService } from "../audit/audit.service";
 import { AuthorizationService } from "../authorization/authorization.service";
@@ -30,8 +32,12 @@ export interface CloseWarning {
 
 @Injectable()
 export class PeriodsService {
+  private get prisma() {
+    return this.store.current();
+  }
+
   constructor(
-    private readonly prisma: PrismaService,
+    readonly store: PrismaService,
     private readonly authz: AuthorizationService,
     private readonly allocation: AllocationRulesService,
     private readonly payments: PaymentsService,
@@ -92,11 +98,12 @@ export class PeriodsService {
    * Opens a financial period and idempotently generates all eligible recurring template
    * expenses and scheduled loan installments (FR-021, FR-044, NFR-05).
    */
+  @Atomic
   async openPeriod(auth: AuthContext, dto: OpenPeriodDto) {
     await this.authz.assertPermission(auth, { module: "periods", action: "write" });
     assertValidPeriodKey(dto.periodKey, "periodKey");
 
-    const { period, createdNew } = await this.prisma.$transaction(async (tx) => {
+    const { period, createdNew } = await this.store.atomic(async (tx) => {
       const existingTarget = await tx.period.findUnique({
         where: {
           householdId_periodKey: {
@@ -460,6 +467,9 @@ export class PeriodsService {
       periodKey,
       status: period.status,
       warningCount: warnings.length,
+      checklistVersion: createHash("sha256").update(JSON.stringify([
+        period.id, period.version, warnings.map(warning => JSON.stringify(warning)).sort(),
+      ])).digest("hex"),
       warnings,
       canCloseWithConfirmation: period.status === "OPEN",
     };
@@ -469,6 +479,7 @@ export class PeriodsService {
    * Transactionally closes an OPEN period, freezes expense allocations, saves an immutable
    * PeriodRevision snapshot, and restores any FROZEN active period if closing a reopened month (FR-045).
    */
+  @Atomic
   async closePeriod(auth: AuthContext, periodKey: string, dto: ClosePeriodDto) {
     await this.authz.assertPermission(auth, { module: "periods", action: "write" });
     const checklist = await this.getCloseChecklist(auth, periodKey);
@@ -478,6 +489,9 @@ export class PeriodsService {
         "PERIOD_NOT_OPEN",
         `Period ${periodKey} is not open.`,
       );
+    }
+    if (dto.checklistVersion && dto.checklistVersion !== checklist.checklistVersion) {
+      throw new DomainException(HttpStatus.CONFLICT, "CHECKLIST_CHANGED", "Review the updated close checklist before closing.");
     }
     if (checklist.warningCount > 0 && !dto.acknowledgeWarnings) {
       throw new DomainException(
@@ -547,7 +561,7 @@ export class PeriodsService {
       groups: groupSnapshots,
     };
 
-    const result = await this.prisma.$transaction(async (tx) => {
+    const result = await this.store.atomic(async (tx) => {
       // Freeze allocations for all period expenses
       const periodExpenses = await tx.expense.findMany({
         where: { periodId: period.id },
@@ -620,6 +634,7 @@ export class PeriodsService {
    * Admin-only re-authenticated historical reopen. Temporarily freezes the active open month
    * so the single-open-month invariant is preserved (FR-045).
    */
+  @Atomic
   async reopenPeriod(auth: AuthContext, periodKey: string, dto: ReopenPeriodDto) {
     if (!auth.isAdmin) {
       throw new DomainException(
@@ -655,7 +670,7 @@ export class PeriodsService {
       );
     }
 
-    const result = await this.prisma.$transaction(async (tx) => {
+    const result = await this.store.atomic(async (tx) => {
       const currentActive = await tx.period.findFirst({
         where: { householdId: auth.householdId, status: "OPEN" },
       });
@@ -713,6 +728,7 @@ export class PeriodsService {
    * its immutable snapshot revisions, applying the attributed participant delta to the
    * active open period's financial reconciliation exactly once (FR-045, PD-06).
    */
+  @Atomic
   async createCorrection(
     auth: AuthContext,
     periodKey: string,
@@ -722,14 +738,27 @@ export class PeriodsService {
     assertValidPeriodKey(periodKey, "periodKey");
 
     if (dto.idempotencyKey) {
+      await claimFinancialIntent(this.prisma, auth, "period-correction", dto.idempotencyKey, { periodKey, dto });
       const existing = await this.prisma.periodCorrection.findUnique({
         where: { idempotencyKey: dto.idempotencyKey },
-        include: { targetPeriod: { select: { periodKey: true } } },
+        include: {
+          targetPeriod: { select: { periodKey: true } },
+          sourcePeriod: { select: { householdId: true, periodKey: true } },
+        },
       });
       if (existing) {
+        const { sourcePeriod, ...correction } = existing;
+        if (sourcePeriod.householdId !== auth.householdId ||
+            sourcePeriod.periodKey !== periodKey || existing.createdByUserId !== auth.userId ||
+            existing.referenceId !== dto.referenceId || existing.referenceType !== dto.referenceType) {
+          throw new DomainException(HttpStatus.CONFLICT, "IDEMPOTENCY_KEY_REUSED", "Operation does not match.");
+        }
+        if (existing.groupId) {
+          await this.authz.assertGroupAccess(auth, existing.groupId, "periods", "write");
+        }
         return {
-          correction: existing,
-          propagatedToPeriodKey: existing.targetPeriod?.periodKey ?? null,
+          correction,
+          propagatedToPeriodKey: correction.targetPeriod?.periodKey ?? null,
           allocatedShares: existing.allocationSharesJson
             ? (JSON.parse(existing.allocationSharesJson) as Array<{
                 participantId: string;

@@ -1,5 +1,6 @@
 import { Injectable, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
-import { PrismaClient } from "@prisma/client";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { Prisma, PrismaClient } from "@prisma/client";
 import { StructuredLogger } from "../common/logger";
 
 /**
@@ -33,6 +34,35 @@ export class PrismaService
   extends PrismaClient
   implements OnModuleInit, OnModuleDestroy
 {
+  // A single SQLite connection must not be reacquired by a nested service.
+  private readonly units = new AsyncLocalStorage<{
+    db: Prisma.TransactionClient;
+    rollback: Array<() => Promise<void>>;
+  }>();
+
+  current(): Prisma.TransactionClient {
+    return this.units.getStore()?.db ?? this;
+  }
+
+  onRollback(effect: () => Promise<void>): void {
+    this.units.getStore()?.rollback.push(effect);
+  }
+
+  async atomic<T>(work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+    const unit = this.units.getStore();
+    if (unit) return work(unit.db);
+    const rollback: Array<() => Promise<void>> = [];
+    try {
+      return await this.$transaction(
+        (db) => this.units.run({ db, rollback }, () => work(db)),
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 10000, timeout: 15000 },
+      );
+    } catch (error) {
+      for (const effect of rollback) await effect();
+      throw error;
+    }
+  }
+
   private readonly logger = new StructuredLogger();
 
   constructor() {
@@ -81,4 +111,16 @@ export class PrismaService
   async onModuleDestroy(): Promise<void> {
     await this.$disconnect();
   }
+}
+
+/** A service command joins the caller's transaction or owns the outer commit. */
+export function Atomic<Args extends unknown[], Result>(
+  _target: object,
+  _name: string,
+  descriptor: TypedPropertyDescriptor<(...args: Args) => Promise<Result>>,
+): void {
+  const command = descriptor.value!;
+  descriptor.value = function (this: { store: PrismaService }, ...args: Args) {
+    return this.store.atomic(() => command.apply(this, args));
+  };
 }

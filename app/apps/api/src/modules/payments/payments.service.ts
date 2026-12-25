@@ -1,10 +1,11 @@
 import { HttpStatus, Injectable } from "@nestjs/common";
 import type { AuthContext } from "../../common/decorators";
+import { claimFinancialIntent } from "../../common/financial-intent";
 import { DomainException } from "../../common/errors";
 import { parseMinorUnits } from "../../common/money";
 import { assertValidIsoDate, assertValidPeriodKey } from "../../domain/dates";
 import { computeGroupPeriodReconciliation } from "../../domain/expenses-and-settlements";
-import { PrismaService } from "../../prisma/prisma.service";
+import { Atomic, PrismaService } from "../../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { AuthorizationService } from "../authorization/authorization.service";
 import type {
@@ -20,14 +21,19 @@ import type {
 
 @Injectable()
 export class PaymentsService {
+  private get prisma() {
+    return this.store.current();
+  }
+
   constructor(
-    private readonly prisma: PrismaService,
+    readonly store: PrismaService,
     private readonly authz: AuthorizationService,
     private readonly audit: AuditService,
   ) {}
 
   // ---- EXPENSE PAYMENTS & REVERSALS ----
 
+  @Atomic
   async recordExpensePayment(
     auth: AuthContext,
     expenseId: string,
@@ -36,23 +42,6 @@ export class PaymentsService {
   ) {
     assertValidIsoDate(dto.paymentDate, "paymentDate");
     const idempotencyKey = headerIdempotencyKey ?? dto.idempotencyKey ?? null;
-
-    if (idempotencyKey) {
-      const existing = await this.prisma.expensePayment.findUnique({
-        where: { idempotencyKey },
-        include: { linkedContribution: true },
-      });
-      if (existing) {
-        if (existing.expenseId !== expenseId || existing.householdId !== auth.householdId) {
-          throw new DomainException(
-            HttpStatus.CONFLICT,
-            "IDEMPOTENCY_KEY_REUSED",
-            "Idempotency key already used for a different payment.",
-          );
-        }
-        return existing;
-      }
-    }
 
     const expense = await this.prisma.expense.findUnique({
       where: { id: expenseId },
@@ -81,6 +70,22 @@ export class PaymentsService {
         );
       }
       await this.authz.assertGroupAccess(auth, expense.groupId, "contributions", "write");
+    }
+
+    await claimFinancialIntent(this.prisma, auth, "expense-payment", idempotencyKey, { expenseId, dto });
+    if (idempotencyKey) {
+      const existing = await this.prisma.expensePayment.findUnique({
+        where: { idempotencyKey }, include: { linkedContribution: true },
+      });
+      if (existing) {
+        if (existing.expenseId !== expenseId || existing.householdId !== auth.householdId ||
+            existing.createdByUserId !== auth.userId || existing.paymentDate !== dto.paymentDate ||
+            existing.amountMinor !== parseMinorUnits(dto.amountMinor, "amountMinor") ||
+            Boolean(existing.linkedContribution) !== creditAsContribution) {
+          throw new DomainException(HttpStatus.CONFLICT, "IDEMPOTENCY_KEY_REUSED", "Operation does not match.");
+        }
+        return existing;
+      }
     }
 
     if (expense.period.status !== "OPEN") {
@@ -148,7 +153,7 @@ export class PaymentsService {
     const installment = expense.loanInstallment;
 
     const { payment: created, linkedContribution, overpaymentMinor } =
-      await this.prisma.$transaction(async (tx) => {
+      await this.store.atomic(async (tx) => {
         // Re-compute paid total & installment principal state atomically inside transaction (DEF-009b, PD-03)
         const currentPayments = await tx.expensePayment.findMany({
           where: { expenseId, isReversed: false },
@@ -331,6 +336,7 @@ export class PaymentsService {
     };
   }
 
+  @Atomic
   async reverseExpensePayment(
     auth: AuthContext,
     expenseId: string,
@@ -377,7 +383,7 @@ export class PaymentsService {
       );
     }
 
-    const { reversal: result, reversedContributionId } = await this.prisma.$transaction(
+    const { reversal: result, reversedContributionId } = await this.store.atomic(
       async (tx) => {
         await tx.expensePayment.update({
           where: { id: paymentId },
@@ -508,6 +514,7 @@ export class PaymentsService {
     return { items };
   }
 
+  @Atomic
   async createContribution(
     auth: AuthContext,
     dto: CreateContributionDto,
@@ -518,9 +525,17 @@ export class PaymentsService {
     assertValidIsoDate(dto.contributionDate, "contributionDate");
 
     const idempotencyKey = headerIdempotencyKey ?? dto.idempotencyKey ?? null;
+    await claimFinancialIntent(this.prisma, auth, "contribution", idempotencyKey, dto);
     if (idempotencyKey) {
       const existing = await this.prisma.contribution.findUnique({ where: { idempotencyKey } });
-      if (existing) return existing;
+      if (existing) {
+        if (existing.createdByUserId !== auth.userId || existing.contributionDate !== dto.contributionDate ||
+            existing.amountMinor !== parseMinorUnits(dto.amountMinor, "amountMinor") || existing.participantId !== (dto.participantId ?? auth.participantId) ||
+            existing.householdId !== auth.householdId || existing.groupId !== dto.groupId || existing.periodKey !== dto.periodKey) {
+          throw new DomainException(HttpStatus.CONFLICT, "IDEMPOTENCY_KEY_REUSED", "Operation does not match.");
+        }
+        return existing;
+      }
     }
 
     const period = await this.prisma.period.findUnique({
@@ -572,6 +587,7 @@ export class PaymentsService {
     return created;
   }
 
+  @Atomic
   async createCoverageAttribution(auth: AuthContext, dto: CreateCoverageAttributionDto) {
     await this.authz.assertGroupAccess(auth, dto.groupId, "contributions", "write");
     assertValidPeriodKey(dto.periodKey, "periodKey");
@@ -659,6 +675,7 @@ export class PaymentsService {
     return { items };
   }
 
+  @Atomic
   async createSettlement(
     auth: AuthContext,
     dto: CreateSettlementDto,
@@ -676,9 +693,17 @@ export class PaymentsService {
     }
 
     const idempotencyKey = headerIdempotencyKey ?? dto.idempotencyKey ?? null;
+    await claimFinancialIntent(this.prisma, auth, "settlement", idempotencyKey, dto);
     if (idempotencyKey) {
       const existing = await this.prisma.settlement.findUnique({ where: { idempotencyKey } });
-      if (existing) return existing;
+      if (existing) {
+        if (existing.createdByUserId !== auth.userId || existing.settlementDate !== dto.settlementDate ||
+            existing.amountMinor !== parseMinorUnits(dto.amountMinor, "amountMinor") || existing.fromParticipantId !== dto.fromParticipantId || existing.toParticipantId !== dto.toParticipantId ||
+            existing.householdId !== auth.householdId || existing.groupId !== dto.groupId || existing.periodKey !== dto.periodKey) {
+          throw new DomainException(HttpStatus.CONFLICT, "IDEMPOTENCY_KEY_REUSED", "Operation does not match.");
+        }
+        return existing;
+      }
     }
 
     const period = await this.prisma.period.findUnique({
@@ -748,6 +773,7 @@ export class PaymentsService {
     return created;
   }
 
+  @Atomic
   async reviewSettlement(
     auth: AuthContext,
     settlementId: string,
@@ -843,6 +869,7 @@ export class PaymentsService {
 
   // ---- BALANCE ADJUSTMENTS & REPAYMENT PLANS ----
 
+  @Atomic
   async createBalanceAdjustment(auth: AuthContext, dto: CreateBalanceAdjustmentDto) {
     await this.authz.assertGroupAccess(auth, dto.groupId, "settlements", "write");
     assertValidPeriodKey(dto.periodKey, "periodKey");
@@ -900,6 +927,7 @@ export class PaymentsService {
     return adj;
   }
 
+  @Atomic
   async createRepaymentPlan(auth: AuthContext, dto: CreateRepaymentPlanDto) {
     await this.authz.assertGroupAccess(auth, dto.groupId, "settlements", "write");
     assertValidPeriodKey(dto.startPeriodKey, "startPeriodKey");
@@ -998,21 +1026,36 @@ export class PaymentsService {
         })
       : [];
 
-    const openingBalancesByParticipant: Record<string, bigint> = {};
-    const prevSnapshotRaw = priorPeriods[0]?.revisions[0]?.snapshotJson;
-    if (prevSnapshotRaw) {
+    const openingBalancesByParticipant: Record<string, bigint> = Object.create(null);
+    const prior = priorPeriods[0];
+    const revision = prior?.revisions[0];
+    // A newly created group has no closing balance in an older revision.
+    // Historical groups must not silently lose carry-forward on malformed data.
+    const priorBoundary = revision?.createdAt ?? prior?.closedAt;
+    if (prior && (!priorBoundary || group.createdAt <= priorBoundary)) {
       try {
-        const snap = JSON.parse(prevSnapshotRaw) as {
-          groups?: Record<string, { closingBalances?: Record<string, string> }>;
-        };
-        const prevClosing = snap.groups?.[groupId]?.closingBalances;
-        if (prevClosing) {
-          for (const [pid, val] of Object.entries(prevClosing)) {
-            openingBalancesByParticipant[pid] = BigInt(val);
+        if (!revision) throw new Error("Missing revision.");
+        const snap = JSON.parse(revision.snapshotJson) as {
+          groups?: Record<string, { closingBalances?: unknown }>;
+          periodKey?: string;
+        } | null;
+        const balances = snap?.groups?.[groupId]?.closingBalances;
+        if (snap?.periodKey !== prior.periodKey || !balances ||
+            typeof balances !== "object" || Array.isArray(balances)) {
+          throw new Error("Invalid closing balances.");
+        }
+        for (const [pid, value] of Object.entries(balances)) {
+          if (!pid || typeof value !== "string" || !/^-?\d+$/.test(value)) {
+            throw new Error("Invalid participant balance.");
           }
+          openingBalancesByParticipant[pid] = BigInt(value);
         }
       } catch {
-        // Malformed legacy snapshot ignored safely
+        throw new DomainException(
+          HttpStatus.CONFLICT,
+          "HISTORICAL_BALANCE_UNAVAILABLE",
+          "A historical balance is missing or invalid. Verify the prior revision before continuing.",
+        );
       }
     }
 

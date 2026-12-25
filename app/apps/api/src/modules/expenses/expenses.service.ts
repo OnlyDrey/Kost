@@ -1,4 +1,5 @@
 import { HttpStatus, Injectable } from "@nestjs/common";
+import { claimFinancialIntent } from "../../common/financial-intent";
 import type { AuthContext } from "../../common/decorators";
 import { DomainException, throwVersionConflict } from "../../common/errors";
 import { parseMinorUnits, parseOptionalMinorUnits } from "../../common/money";
@@ -10,7 +11,7 @@ import {
   todayInTimeZone,
 } from "../../domain/dates";
 import { deriveExpenseStatus } from "../../domain/expenses-and-settlements";
-import { PrismaService } from "../../prisma/prisma.service";
+import { Atomic, PrismaService } from "../../prisma/prisma.service";
 import { AllocationRulesService } from "../allocation/allocation.service";
 import { AuditService } from "../audit/audit.service";
 import { AuthorizationService } from "../authorization/authorization.service";
@@ -29,8 +30,12 @@ import type {
 
 @Injectable()
 export class ExpensesService {
+  private get prisma() {
+    return this.store.current();
+  }
+
   constructor(
-    private readonly prisma: PrismaService,
+    readonly store: PrismaService,
     private readonly authz: AuthorizationService,
     private readonly allocation: AllocationRulesService,
     private readonly audit: AuditService,
@@ -237,7 +242,7 @@ export class ExpensesService {
 
     const raw = await this.prisma.expense.findMany({
       where,
-      orderBy,
+      orderBy: [orderBy, { id: "asc" }],
       include: {
         period: { select: { status: true } },
         category: { select: { id: true, name: true, artworkKind: true, artworkValue: true, artworkColor: true } },
@@ -347,8 +352,11 @@ export class ExpensesService {
     return this.decorateExpense(expense, todayDate, mayWrite);
   }
 
-  async createExpense(auth: AuthContext, dto: CreateExpenseDto) {
+  @Atomic
+  async createExpense(auth: AuthContext, dto: CreateExpenseDto, key?: string) {
     await this.authz.assertGroupAccess(auth, dto.groupId, "expenses", "write");
+    const intent = await claimFinancialIntent(this.prisma, auth, "create-expense", key, dto);
+    if (intent.replay) return this.getExpense(auth, intent.id);
     assertValidIsoDate(dto.dueDate, "dueDate");
     await this.assertValidAutoPayPayer(
       auth.householdId,
@@ -408,6 +416,7 @@ export class ExpensesService {
 
     const created = await this.prisma.expense.create({
       data: {
+        id: intent.id,
         householdId: auth.householdId,
         periodId: period.id,
         periodKey,
@@ -469,6 +478,7 @@ export class ExpensesService {
     return this.decorateExpense(created, todayDate, true);
   }
 
+  @Atomic
   async updateExpense(auth: AuthContext, expenseId: string, dto: UpdateExpenseDto) {
     const existing = await this.prisma.expense.findUnique({
       where: { id: expenseId },
@@ -569,7 +579,7 @@ export class ExpensesService {
 
     // Preserves ALL existing ExpensePayment records while recomputing status (FR-024)
     // Uses atomic compare-and-swap on `version` inside the transaction to prevent lost updates (DEF-015)
-    const updated = await this.prisma.$transaction(async (tx) => {
+    const updated = await this.store.atomic(async (tx) => {
       const cas = await tx.expense.updateMany({
         where: { id: expenseId, version: dto.version },
         data: {
@@ -661,6 +671,7 @@ export class ExpensesService {
     return this.decorateExpense(updated, todayDate, true);
   }
 
+  @Atomic
   async cancelExpense(auth: AuthContext, expenseId: string, dto: CancelExpenseDto) {
     const existing = await this.prisma.expense.findUnique({
       where: { id: expenseId },
@@ -676,7 +687,7 @@ export class ExpensesService {
     }
 
     const updated = await this.prisma.expense.update({
-      where: { id: expenseId },
+      where: { id: expenseId, version: dto.version, period: { status: "OPEN" } },
       data: {
         isCancelled: true,
         cancelledAt: new Date(),
@@ -703,6 +714,7 @@ export class ExpensesService {
     return this.decorateExpense(updated, todayDate, true);
   }
 
+  @Atomic
   async duplicateExpense(auth: AuthContext, expenseId: string, dto: DuplicateExpenseDto) {
     const source = await this.prisma.expense.findUnique({
       where: { id: expenseId },
@@ -770,6 +782,7 @@ export class ExpensesService {
     });
   }
 
+  @Atomic
   async bulkAction(auth: AuthContext, dto: BulkExpenseActionDto) {
     const results: Array<{ id: string; ok: boolean; error?: string }> = [];
     for (const id of dto.expenseIds) {
@@ -831,6 +844,7 @@ export class ExpensesService {
     return { items };
   }
 
+  @Atomic
   async createTemplate(auth: AuthContext, dto: CreateTemplateDto) {
     await this.authz.assertGroupAccess(auth, dto.groupId, "templates", "write");
     assertValidIsoDate(dto.startDate, "startDate");
@@ -896,6 +910,7 @@ export class ExpensesService {
     return template;
   }
 
+  @Atomic
   async updateTemplate(auth: AuthContext, id: string, dto: UpdateTemplateDto) {
     const existing = await this.prisma.expenseTemplate.findUnique({ where: { id } });
     if (!existing || existing.householdId !== auth.householdId) {
@@ -1085,6 +1100,7 @@ export class ExpensesService {
     return JSON.stringify(uniqueIds);
   }
 
+  @Atomic
   async createSubscription(auth: AuthContext, dto: CreateSubscriptionDto) {
     await this.authz.assertGroupAccess(auth, dto.groupId, "subscriptions", "write");
     assertValidIsoDate(dto.startDate, "startDate");
@@ -1099,7 +1115,7 @@ export class ExpensesService {
     );
     const amountMinor = parseMinorUnits(dto.amountMinor, "amountMinor");
 
-    const sub = await this.prisma.$transaction(async (tx) => {
+    const sub = await this.store.atomic(async (tx) => {
       const template = await tx.expenseTemplate.create({
         data: {
           householdId: auth.householdId,
@@ -1166,6 +1182,7 @@ export class ExpensesService {
     return sub;
   }
 
+  @Atomic
   async updateSubscription(
     auth: AuthContext,
     subscriptionId: string,
@@ -1194,7 +1211,7 @@ export class ExpensesService {
           )
         : existing.reminderRecipientUserIdsJson;
 
-    const updated = await this.prisma.$transaction(async (tx) => {
+    const updated = await this.store.atomic(async (tx) => {
       const nextSub = await tx.subscription.update({
         where: { id: subscriptionId },
         data: {
@@ -1312,6 +1329,7 @@ export class ExpensesService {
     return priceVersion;
   }
 
+  @Atomic
   async cancelSubscription(auth: AuthContext, subscriptionId: string) {
     const sub = await this.prisma.subscription.findUnique({
       where: { id: subscriptionId },
@@ -1323,7 +1341,7 @@ export class ExpensesService {
     await this.authz.assertGroupAccess(auth, sub.expenseTemplate.groupId, "subscriptions", "write");
 
     const todayDate = await this.getHouseholdToday(auth.householdId);
-    const updated = await this.prisma.$transaction(async (tx) => {
+    const updated = await this.store.atomic(async (tx) => {
       await tx.expenseTemplate.update({
         where: { id: sub.expenseTemplateId },
         data: { status: "STOPPED", endDate: todayDate, version: { increment: 1 } },

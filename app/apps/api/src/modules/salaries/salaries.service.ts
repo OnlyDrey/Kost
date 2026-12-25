@@ -14,7 +14,7 @@ import {
   normalizeGrossAnnualMinor,
   resolveEffectiveSalaryVersion,
 } from "../../domain/salary";
-import { PrismaService } from "../../prisma/prisma.service";
+import { Atomic, PrismaService } from "../../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { AuthorizationService } from "../authorization/authorization.service";
 import { SecurityEventsService } from "../security/security-events.service";
@@ -40,8 +40,12 @@ export interface SalaryLookupWithValidationResult {
 
 @Injectable()
 export class SalariesService {
+  private get prisma() {
+    return this.store.current();
+  }
+
   constructor(
-    private readonly prisma: PrismaService,
+    readonly store: PrismaService,
     private readonly authz: AuthorizationService,
     private readonly audit: AuditService,
     private readonly securityEvents: SecurityEventsService,
@@ -233,6 +237,7 @@ export class SalariesService {
     return profile;
   }
 
+  @Atomic
   async addSalaryVersion(
     auth: AuthContext,
     participantId: string,
@@ -619,7 +624,7 @@ export class SalariesService {
       // Idempotency: skip if allocations are unchanged
       if (JSON.stringify(prevSorted) === JSON.stringify(nextSorted)) continue;
 
-      await this.prisma.$transaction(async (tx) => {
+      await this.store.atomic(async (tx) => {
         await tx.expenseAllocationRevision.create({
           data: {
             householdId: auth.householdId,
@@ -660,6 +665,7 @@ export class SalariesService {
     return { recalculatedExpenses, warnings };
   }
 
+  @Atomic
   async upsertPeriodActual(
     auth: AuthContext,
     participantId: string,

@@ -20,9 +20,13 @@ export interface RecordAuditInput {
 
 @Injectable()
 export class AuditService {
-  constructor(private readonly prisma: PrismaService) {}
+  private get prisma() {
+    return this.store.current();
+  }
 
-  async record(input: RecordAuditInput): Promise<void> {
+  constructor(readonly store: PrismaService) {}
+
+  async record(input: RecordAuditInput, db = this.prisma): Promise<void> {
     const safeBefore =
       input.before !== undefined
         ? JSON.stringify(redactSensitive(serializeJsonValue(input.before)))
@@ -35,7 +39,7 @@ export class AuditService {
       ? JSON.stringify(redactSensitive(serializeJsonValue(input.metadata)))
       : "{}";
 
-    await this.prisma.auditEvent.create({
+    await db.auditEvent.create({
       data: {
         householdId: input.householdId,
         actorUserId: input.actorUserId ?? null,

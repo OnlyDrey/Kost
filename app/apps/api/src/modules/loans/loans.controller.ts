@@ -1,7 +1,9 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Query } from "@nestjs/common";
+import { Body, Controller, Headers, Patch, Get, HttpCode, HttpStatus, Param, Post, Query } from "@nestjs/common";
 import { ApiOperation, ApiTags } from "@nestjs/swagger";
 import { CurrentAuth, type AuthContext } from "../../common/decorators";
 import {
+  UpdateLoanDto,
+  UpdateCreditCardDto,
   CloseLoanDto,
   CreateCreditCardDto,
   CreateCreditCardInvoiceDto,
@@ -35,10 +37,22 @@ export class LoansController {
     return this.service.getLoan(auth, id);
   }
 
+  @Patch("loans/:id")
+  @ApiOperation({ summary: "Edit loan metadata; amounts and terms use separate event commands" })
+  updateLoan(@CurrentAuth() auth: AuthContext, @Param("id") id: string, @Body() dto: UpdateLoanDto) {
+    return this.service.updateLoan(auth, id, dto);
+  }
+
+  @Patch("credit-cards/:id")
+  @ApiOperation({ summary: "Edit a credit card without changing ownership or carried debt" })
+  updateCard(@CurrentAuth() auth: AuthContext, @Param("id") id: string, @Body() dto: UpdateCreditCardDto) {
+    return this.service.updateCreditCard(auth, id, dto);
+  }
+
   @Post("loans")
   @ApiOperation({ summary: "Create a loan and generate deterministic amortization schedule" })
-  createLoan(@CurrentAuth() auth: AuthContext, @Body() dto: CreateLoanDto) {
-    return this.service.createLoan(auth, dto);
+  createLoan(@CurrentAuth() auth: AuthContext, @Body() dto: CreateLoanDto, @Headers("idempotency-key") key?: string) {
+    return this.service.createLoan(auth, dto, key);
   }
 
   @Post("loans/:id/rate-change")
@@ -69,8 +83,9 @@ export class LoansController {
     @CurrentAuth() auth: AuthContext,
     @Param("id") id: string,
     @Body() dto: LoanExtraRepaymentDto,
+    @Headers("idempotency-key") key?: string,
   ) {
-    return this.service.recordExtraRepayment(auth, id, dto);
+    return this.service.recordExtraRepayment(auth, id, dto, key);
   }
 
   @Post("loans/:id/reconcile")
@@ -118,8 +133,8 @@ export class LoansController {
 
   @Post("credit-cards")
   @ApiOperation({ summary: "Create a credit card record" })
-  createCreditCard(@CurrentAuth() auth: AuthContext, @Body() dto: CreateCreditCardDto) {
-    return this.service.createCreditCard(auth, dto);
+  createCreditCard(@CurrentAuth() auth: AuthContext, @Body() dto: CreateCreditCardDto, @Headers("idempotency-key") key?: string) {
+    return this.service.createCreditCard(auth, dto, key);
   }
 
   @Post("credit-cards/:id/invoices")
@@ -139,8 +154,9 @@ export class LoansController {
     @CurrentAuth() auth: AuthContext,
     @Param("id") id: string,
     @Body() dto: CreditCardDebtRepaymentDto,
+    @Headers("idempotency-key") key?: string,
   ) {
-    return this.service.repayCreditCardCarriedDebt(auth, id, dto);
+    return this.service.repayCreditCardCarriedDebt(auth, id, dto, key);
   }
 
   // ---- Private Loans ----
@@ -166,7 +182,8 @@ export class LoansController {
     @CurrentAuth() auth: AuthContext,
     @Param("id") id: string,
     @Body() dto: PrivateLoanRepaymentDto,
+    @Headers("idempotency-key") key?: string,
   ) {
-    return this.service.recordPrivateLoanRepayment(auth, id, dto);
+    return this.service.recordPrivateLoanRepayment(auth, id, dto, key);
   }
 }

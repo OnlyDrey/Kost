@@ -88,7 +88,7 @@ export class AuditController {
 
     const candidates = await this.prisma.auditEvent.findMany({
       where,
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ createdAt: "desc" }, { id: "asc" }],
     });
 
     // Enforce strict privacy & group boundaries on audit history (FR-006, FR-007, FR-063)

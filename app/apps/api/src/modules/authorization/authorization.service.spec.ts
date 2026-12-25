@@ -23,7 +23,7 @@ function makeAuth(overrides: Partial<AuthContext> = {}): AuthContext {
 function makeService(prismaStub: Record<string, unknown>) {
   const securityEvents = { record: vi.fn().mockResolvedValue(undefined) } as unknown as SecurityEventsService;
   return {
-    service: new AuthorizationService(prismaStub as unknown as PrismaService, securityEvents),
+    service: new AuthorizationService({ current: () => prismaStub } as unknown as PrismaService, securityEvents),
     securityEvents,
   };
 }

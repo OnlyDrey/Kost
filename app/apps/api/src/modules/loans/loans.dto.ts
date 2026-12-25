@@ -15,6 +15,42 @@ import {
   ValidateNested,
 } from "class-validator";
 
+export class UpdateLoanDto {
+  @ApiProperty()
+  @IsInt()
+  @Min(1)
+  version!: number;
+
+  @ApiProperty()
+  @IsString()
+  @Matches(/\S/)
+  name!: string;
+
+  @ApiPropertyOptional({ nullable: true })
+  @IsOptional()
+  @IsString()
+  vendorId?: string | null;
+}
+
+export class UpdateCreditCardDto extends UpdateLoanDto {
+  @ApiProperty()
+  @IsString()
+  @Matches(/^\d+$/)
+  creditLimitMinor!: string;
+
+  @ApiProperty()
+  @IsInt()
+  @Min(0)
+  @Max(100000)
+  nominalRateBps!: number;
+
+  @ApiProperty()
+  @IsInt()
+  @Min(1)
+  @Max(31)
+  dueDay!: number;
+}
+
 export class CreateLoanDto {
   @ApiProperty()
   @IsString()

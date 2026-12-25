@@ -1,7 +1,8 @@
 import { HttpStatus, Injectable } from "@nestjs/common";
 import type { Prisma } from "@prisma/client";
 import type { AuthContext } from "../../common/decorators";
-import { DomainException } from "../../common/errors";
+import { claimFinancialIntent } from "../../common/financial-intent";
+import { DomainException, throwVersionConflict } from "../../common/errors";
 import { parseMinorUnits, parseOptionalMinorUnits } from "../../common/money";
 import { assertValidIsoDate, periodKeyFromDate } from "../../domain/dates";
 import {
@@ -10,11 +11,13 @@ import {
   generateLoanSchedule,
   type RepaymentModel,
 } from "../../domain/loans";
-import { PrismaService } from "../../prisma/prisma.service";
+import { Atomic, PrismaService } from "../../prisma/prisma.service";
 import { AllocationRulesService } from "../allocation/allocation.service";
 import { AuditService } from "../audit/audit.service";
 import { AuthorizationService } from "../authorization/authorization.service";
 import type {
+  UpdateLoanDto,
+  UpdateCreditCardDto,
   CreateCreditCardDto,
   CreateCreditCardInvoiceDto,
   CreateLoanDto,
@@ -31,8 +34,12 @@ import type {
 
 @Injectable()
 export class LoansService {
+  private get prisma() {
+    return this.store.current();
+  }
+
   constructor(
-    private readonly prisma: PrismaService,
+    readonly store: PrismaService,
     private readonly authz: AuthorizationService,
     private readonly allocation: AllocationRulesService,
     private readonly audit: AuditService,
@@ -211,11 +218,68 @@ export class LoansService {
     };
   }
 
-  async createLoan(auth: AuthContext, dto: CreateLoanDto) {
+  private async checkVendor(householdId: string, vendorId?: string | null) {
+    if (vendorId != null && !await this.prisma.vendor.findFirst({
+      where: { id: vendorId, householdId }, select: { id: true },
+    })) throw new DomainException(HttpStatus.BAD_REQUEST, "VENDOR_NOT_FOUND", "Vendor unavailable.");
+  }
+
+  @Atomic
+  async updateLoan(auth: AuthContext, id: string, dto: UpdateLoanDto) {
+    const loan = await this.prisma.loan.findFirst({ where: { id, householdId: auth.householdId } });
+    if (!loan) throw new DomainException(HttpStatus.NOT_FOUND, "LOAN_NOT_FOUND", "Loan not found.");
+    await this.authz.assertGroupAccess(auth, loan.groupId, "loans", "write");
+    if (loan.version !== dto.version) throwVersionConflict(loan.version, "Loan");
+    await this.checkVendor(auth.householdId, dto.vendorId);
+    const updated = await this.prisma.loan.update({
+      where: { id, version: dto.version },
+      data: { name: dto.name.trim(), lenderVendorId: dto.vendorId, version: { increment: 1 } },
+    });
+    await this.audit.record({
+      householdId: auth.householdId, actorUserId: auth.userId, actorName: auth.displayName,
+      module: "loans", entityType: "loan", entityId: id, action: "UPDATE", subject: updated.name,
+      before: { name: loan.name, vendorId: loan.lenderVendorId, version: loan.version },
+      after: { name: updated.name, vendorId: updated.lenderVendorId, version: updated.version },
+      metadata: { groupId: loan.groupId },
+    });
+    return updated;
+  }
+
+  @Atomic
+  async updateCreditCard(auth: AuthContext, id: string, dto: UpdateCreditCardDto) {
+    const card = await this.prisma.creditCard.findFirst({ where: { id, householdId: auth.householdId } });
+    if (!card) throw new DomainException(HttpStatus.NOT_FOUND, "CARD_NOT_FOUND", "Card not found.");
+    await this.authz.assertPermission(auth, { module: "credit_cards", action: "write" });
+    await this.authz.assertParticipantPrivateAccess(auth, card.ownerParticipantId, "credit_cards", "write");
+    if (card.groupId) await this.authz.assertGroupAccess(auth, card.groupId, "credit_cards", "write");
+    if (card.version !== dto.version) throwVersionConflict(card.version, "CreditCard");
+    await this.checkVendor(auth.householdId, dto.vendorId);
+    const updated = await this.prisma.creditCard.update({
+      where: { id, version: dto.version },
+      data: {
+        name: dto.name.trim(), vendorId: dto.vendorId, dueDay: dto.dueDay,
+        creditLimitMinor: parseMinorUnits(dto.creditLimitMinor, "creditLimitMinor"),
+        nominalRateBps: dto.nominalRateBps, version: { increment: 1 },
+      },
+    });
+    await this.audit.record({
+      householdId: auth.householdId, actorUserId: auth.userId, actorName: auth.displayName,
+      module: "credit_cards", entityType: "credit_card", entityId: id, action: "UPDATE", subject: updated.name,
+      before: { version: card.version }, after: { version: updated.version },
+      metadata: { ownerParticipantId: card.ownerParticipantId, groupId: card.groupId },
+    });
+    return updated;
+  }
+
+  @Atomic
+  async createLoan(auth: AuthContext, dto: CreateLoanDto, key?: string) {
     await this.authz.assertGroupAccess(auth, dto.groupId, "loans", "write");
     assertValidIsoDate(dto.startDate, "startDate");
 
-    const created = await this.createLoanInClient(this.prisma, auth, dto);
+    await this.checkVendor(auth.householdId, dto.lenderVendorId);
+    const intent = await claimFinancialIntent(this.prisma, auth, "create-loan", key, dto);
+    if (intent.replay) return this.getLoan(auth, intent.id);
+    const created = await this.createLoanInClient(this.prisma, auth, dto, intent.id);
 
     await this.audit.record({
       householdId: auth.householdId,
@@ -241,6 +305,7 @@ export class LoansService {
     db: Prisma.TransactionClient | PrismaService,
     auth: AuthContext,
     dto: CreateLoanDto,
+    id?: string,
   ) {
     const originalPrincipalMinor = parseMinorUnits(
       dto.originalPrincipalMinor,
@@ -285,6 +350,7 @@ export class LoansService {
 
     return db.loan.create({
       data: {
+        id,
         householdId: auth.householdId,
         name: dto.name.trim(),
         loanType: dto.loanType,
@@ -435,6 +501,7 @@ export class LoansService {
     return scheduleVer;
   }
 
+  @Atomic
   async recordRateChange(auth: AuthContext, loanId: string, dto: LoanRateChangeDto) {
     assertValidIsoDate(dto.effectiveFrom, "effectiveFrom");
     const loan = await this.prisma.loan.findUnique({ where: { id: loanId } });
@@ -448,7 +515,7 @@ export class LoansService {
       : loan.termFeeMinor;
     const mode = dto.adjustmentMode ?? "ADJUST_PAYMENT";
 
-    await this.prisma.$transaction(async (tx) => {
+    await this.store.atomic(async (tx) => {
       const scheduleVer = await this.regenerateScheduleTx(
         tx,
         loanId,
@@ -495,6 +562,7 @@ export class LoansService {
     return this.getLoan(auth, loanId);
   }
 
+  @Atomic
   async addDeferral(auth: AuthContext, loanId: string, dto: LoanDeferralDto) {
     assertValidIsoDate(dto.startDate, "startDate");
     const loan = await this.prisma.loan.findUnique({ where: { id: loanId } });
@@ -503,7 +571,7 @@ export class LoansService {
     }
     await this.authz.assertGroupAccess(auth, loan.groupId, "loans", "write");
 
-    await this.prisma.$transaction(async (tx) => {
+    await this.store.atomic(async (tx) => {
       await tx.loanDeferral.create({
         data: {
           loanId,
@@ -543,10 +611,12 @@ export class LoansService {
     return this.getLoan(auth, loanId);
   }
 
+  @Atomic
   async recordExtraRepayment(
     auth: AuthContext,
     loanId: string,
     dto: LoanExtraRepaymentDto,
+    key?: string,
   ) {
     assertValidIsoDate(dto.effectiveDate, "effectiveDate");
     const loan = await this.prisma.loan.findUnique({ where: { id: loanId } });
@@ -555,6 +625,8 @@ export class LoansService {
     }
     await this.authz.assertGroupAccess(auth, loan.groupId, "loans", "write");
 
+    const intent = await claimFinancialIntent(this.prisma, auth, "recordExtraRepayment", key, { loanId, dto });
+    if (intent.replay) return this.getLoan(auth, loanId);
     const amountMinor = parseMinorUnits(dto.amountMinor, "amountMinor", { allowZero: false });
     if (amountMinor > loan.currentActualBalanceMinor) {
       throw new DomainException(
@@ -567,7 +639,7 @@ export class LoansService {
     const newBalance = loan.currentActualBalanceMinor - amountMinor;
     const periodKey = periodKeyFromDate(dto.effectiveDate);
 
-    const linkedExpenseId = await this.prisma.$transaction(async (tx) => {
+    const linkedExpenseId = await this.store.atomic(async (tx) => {
       let expId: string | null = null;
       if (dto.createLinkedExpense !== false) {
         const openPeriod = await tx.period.findUnique({
@@ -609,7 +681,7 @@ export class LoansService {
         },
       });
       await tx.loan.update({
-        where: { id: loanId },
+        where: { id: loanId, version: loan.version },
         data: {
           currentActualBalanceMinor: newBalance,
           status: newBalance === 0n ? "CLOSED" : loan.status,
@@ -651,6 +723,7 @@ export class LoansService {
     return this.getLoan(auth, loanId);
   }
 
+  @Atomic
   async reconcileBalance(auth: AuthContext, loanId: string, dto: LoanReconcileDto) {
     assertValidIsoDate(dto.effectiveDate, "effectiveDate");
     const loan = await this.prisma.loan.findUnique({ where: { id: loanId } });
@@ -662,7 +735,7 @@ export class LoansService {
     const actualBalanceMinor = parseMinorUnits(dto.actualBalanceMinor, "actualBalanceMinor");
     const deltaReduction = loan.currentActualBalanceMinor - actualBalanceMinor;
 
-    await this.prisma.$transaction(async (tx) => {
+    await this.store.atomic(async (tx) => {
       await tx.loanPrincipalEvent.create({
         data: {
           loanId,
@@ -676,7 +749,7 @@ export class LoansService {
         },
       });
       await tx.loan.update({
-        where: { id: loanId },
+        where: { id: loanId, version: loan.version },
         data: {
           currentActualBalanceMinor: actualBalanceMinor,
           version: { increment: 1 },
@@ -711,6 +784,7 @@ export class LoansService {
     return this.getLoan(auth, loanId);
   }
 
+  @Atomic
   async closeLoan(auth: AuthContext, loanId: string, reason?: string) {
     const loan = await this.prisma.loan.findUnique({ where: { id: loanId } });
     if (!loan || loan.householdId !== auth.householdId) {
@@ -762,17 +836,20 @@ export class LoansService {
     });
   }
 
+  @Atomic
   async executeRefinance(auth: AuthContext, dto: ExecuteRefinanceDto) {
     await this.authz.assertGroupAccess(auth, dto.groupId, "loans", "write");
     assertValidIsoDate(dto.startDate, "startDate");
 
     if (dto.idempotencyKey) {
+      await claimFinancialIntent(this.prisma, auth, "refinance", dto.idempotencyKey, dto);
       const existingRec = await this.prisma.refinancingRecord.findUnique({
         where: { idempotencyKey: dto.idempotencyKey },
         include: { newLoan: true },
       });
       if (existingRec) {
-        if (existingRec.householdId !== auth.householdId) {
+        if (existingRec.householdId !== auth.householdId || existingRec.createdByUserId !== auth.userId ||
+            existingRec.newLoan.groupId !== dto.groupId) {
           throw new DomainException(
             HttpStatus.CONFLICT,
             "IDEMPOTENCY_KEY_REUSED",
@@ -795,15 +872,20 @@ export class LoansService {
       ...new Set(dto.oldDebts.map((d) => d.oldLoanId).filter((id): id is string => Boolean(id))),
     ];
     const closeOldLoans = Boolean(dto.closeOldLoans);
+    if (split.participantTotals.length !== await this.prisma.participant.count({
+      where: { householdId: auth.householdId, id: { in: split.participantTotals.map(total => total.participantId) } },
+    })) {
+      throw new DomainException(HttpStatus.BAD_REQUEST, "INVALID_REFINANCE_PARTICIPANT", "Refinancing participant unavailable.");
+    }
 
-    if (closeOldLoans) {
-      if (oldLoanIds.length === 0) {
-        throw new DomainException(
-          HttpStatus.BAD_REQUEST,
-          "NO_OLD_LOANS_SPECIFIED",
-          "closeOldLoans=true requires at least one oldLoanId in oldDebts (PD-10).",
-        );
-      }
+    if (closeOldLoans && !oldLoanIds.length) {
+      throw new DomainException(
+        HttpStatus.BAD_REQUEST,
+        "NO_OLD_LOANS_SPECIFIED",
+        "closeOldLoans=true requires at least one oldLoanId in oldDebts (PD-10).",
+      );
+    }
+    if (oldLoanIds.length) {
       const oldLoans = await this.prisma.loan.findMany({
         where: { id: { in: oldLoanIds }, householdId: auth.householdId },
       });
@@ -815,7 +897,8 @@ export class LoansService {
         );
       }
       for (const oldLoan of oldLoans) {
-        await this.authz.assertGroupAccess(auth, oldLoan.groupId, "loans", "write");
+        await this.authz.assertGroupAccess(auth, oldLoan.groupId, "loans", closeOldLoans ? "write" : "read");
+        if (!closeOldLoans) continue;
         if (oldLoan.status !== "ACTIVE") {
           throw new DomainException(
             HttpStatus.CONFLICT,
@@ -823,11 +906,21 @@ export class LoansService {
             `Old loan '${oldLoan.name}' is already ${oldLoan.status} and cannot be refinanced/closed again.`,
           );
         }
+        const includedAmount = dto.oldDebts
+          .filter(debt => debt.oldLoanId === oldLoan.id)
+          .reduce((sum, debt) => sum + parseMinorUnits(debt.amountMinor), 0n);
+        if (includedAmount !== oldLoan.currentActualBalanceMinor) {
+          throw new DomainException(
+            HttpStatus.CONFLICT,
+            "REFINANCE_BALANCE_CHANGED",
+            "The refinanced amount must match the current balance before closing an old loan. Review again.",
+          );
+        }
       }
     }
 
     const now = new Date();
-    const { debtRule, newLoan, record, closedOldLoanIds } = await this.prisma.$transaction(
+    const { debtRule, newLoan, record, closedOldLoanIds } = await this.store.atomic(
       async (tx) => {
         // Create dedicated debt allocation rule reflecting exact refinancing ownership split
         const createdDebtRule = await tx.allocationRule.create({
@@ -1007,13 +1100,18 @@ export class LoansService {
     return { items };
   }
 
-  async createCreditCard(auth: AuthContext, dto: CreateCreditCardDto) {
+  @Atomic
+  async createCreditCard(auth: AuthContext, dto: CreateCreditCardDto, key?: string) {
     await this.authz.assertPermission(auth, { module: "credit_cards", action: "write" });
     if (dto.groupId) {
       await this.authz.assertGroupAccess(auth, dto.groupId, "credit_cards", "write");
     }
+    await this.checkVendor(auth.householdId, dto.vendorId);
+    const intent = await claimFinancialIntent(this.prisma, auth, "create-card", key, dto);
+    if (intent.replay) return this.prisma.creditCard.findUniqueOrThrow({ where: { id: intent.id, ownerParticipantId: auth.participantId } });
     const card = await this.prisma.creditCard.create({
       data: {
+        id: intent.id,
         householdId: auth.householdId,
         name: dto.name.trim(),
         vendorId: dto.vendorId ?? null,
@@ -1040,6 +1138,7 @@ export class LoansService {
     return card;
   }
 
+  @Atomic
   async createCreditCardInvoice(
     auth: AuthContext,
     cardId: string,
@@ -1176,10 +1275,12 @@ export class LoansService {
     return expense;
   }
 
+  @Atomic
   async repayCreditCardCarriedDebt(
     auth: AuthContext,
     cardId: string,
     dto: CreditCardDebtRepaymentDto,
+    key?: string,
   ) {
     assertValidIsoDate(dto.paymentDate, "paymentDate");
     const card = await this.prisma.creditCard.findUnique({ where: { id: cardId } });
@@ -1193,6 +1294,8 @@ export class LoansService {
       "write",
     );
 
+    const intent = await claimFinancialIntent(this.prisma, auth, "repayCreditCardCarriedDebt", key, { cardId, dto });
+    if (intent.replay) return card;
     const amountMinor = parseMinorUnits(dto.amountMinor, "amountMinor", { allowZero: false });
     if (amountMinor > card.carriedDebtMinor) {
       throw new DomainException(
@@ -1203,7 +1306,7 @@ export class LoansService {
     }
 
     const updated = await this.prisma.creditCard.update({
-      where: { id: cardId },
+      where: { id: cardId, version: card.version },
       data: {
         carriedDebtMinor: card.carriedDebtMinor - amountMinor,
         version: { increment: 1 },
@@ -1272,6 +1375,7 @@ export class LoansService {
     return { items };
   }
 
+  @Atomic
   async createPrivateLoan(auth: AuthContext, dto: CreatePrivateLoanDto) {
     await this.authz.assertPermission(auth, { module: "private_loans", action: "write" });
     assertValidIsoDate(dto.loanDate, "loanDate");
@@ -1314,10 +1418,12 @@ export class LoansService {
     return loan;
   }
 
+  @Atomic
   async recordPrivateLoanRepayment(
     auth: AuthContext,
     privateLoanId: string,
     dto: PrivateLoanRepaymentDto,
+    key?: string,
   ) {
     assertValidIsoDate(dto.paymentDate, "paymentDate");
     const loan = await this.prisma.privateLoan.findUnique({ where: { id: privateLoanId } });
@@ -1331,6 +1437,8 @@ export class LoansService {
       "write",
     );
 
+    const intent = await claimFinancialIntent(this.prisma, auth, "recordPrivateLoanRepayment", key, { privateLoanId, dto });
+    if (intent.replay) return { payment: await this.prisma.privateLoanPayment.findUniqueOrThrow({ where: { id: intent.id, privateLoanId } }), privateLoan: loan };
     const amountMinor = parseMinorUnits(dto.amountMinor, "amountMinor", { allowZero: false });
     if (amountMinor > loan.remainingPrincipalMinor) {
       throw new DomainException(
@@ -1342,25 +1450,24 @@ export class LoansService {
 
     const nextRemaining = loan.remainingPrincipalMinor - amountMinor;
     // Incoming repayment on LENT reduces receivable only — never treated as salary income (FR-055).
-    const [payment, updated] = await this.prisma.$transaction([
-      this.prisma.privateLoanPayment.create({
+    const payment = await this.prisma.privateLoanPayment.create({
         data: {
+          id: intent.id,
           privateLoanId,
           amountMinor,
           paymentDate: dto.paymentDate,
           notes: dto.notes?.trim() ?? "",
           createdByUserId: auth.userId,
         },
-      }),
-      this.prisma.privateLoan.update({
-        where: { id: privateLoanId },
+      });
+    const updated = await this.prisma.privateLoan.update({
+        where: { id: privateLoanId, version: loan.version },
         data: {
           remainingPrincipalMinor: nextRemaining,
           status: nextRemaining === 0n ? "SETTLED" : "ACTIVE",
           version: { increment: 1 },
         },
-      }),
-    ]);
+      });
 
     await this.audit.record({
       householdId: auth.householdId,
