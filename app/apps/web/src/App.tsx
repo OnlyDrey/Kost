@@ -44,7 +44,6 @@ import {
   parseMoneyInput,
   type ActiveFilterChip,
   type DialogSize,
-  type NumericInputWidth,
   type SelectOption,
   type UiLocale,
 } from "@kost/ui";
@@ -140,6 +139,9 @@ import {
 import { incompatibleWith, WEB_VERSION } from "./api/compatibility";
 import { ReauthDialog } from "./components/ReauthDialog";
 import { FeatureBoundary, PageContent } from "./components/FeatureBoundary";
+import type { FormField } from "./components/formField";
+import { cardAction, loanAction as loanOperation, settlementAction, type ActionContext, type ActionRequest, type FinancialAction } from "./components/financialActions";
+import { RepaymentPlans } from "./components/RepaymentPlans";
 import { UnavailableParts } from "./components/UnavailableParts";
 import { notificationTitle } from "./components/notificationText";
 import { EditConflictDialog } from "./components/EditConflictDialog";
@@ -374,27 +376,6 @@ const availableTimeZones = () =>
       ]),
     ]),
   ).sort();
-type FormField = {
-  key: string;
-  label: string;
-  type?:
-    | "number"
-    | "percent"
-    | "amount"
-    | "date"
-    | "select"
-    | "textarea"
-    | "checkbox";
-  options?: { value: string; label: string }[];
-  pair?: string;
-  placeholder?: string;
-  helper?: string;
-  pairHelper?: string;
-  min?: number;
-  max?: number;
-  integerOnly?: boolean;
-  width?: NumericInputWidth;
-};
 /** Records saved with a version check, and therefore able to refuse a stale draft. */
 const conflictCollections = ["expenses", "templates", "loans", "cards", "people", "groups", "categories", "vendors", "methods"] as const;
 type ConflictCollection = (typeof conflictCollections)[number];
@@ -1222,11 +1203,52 @@ function AppWorkspace({
       if (err instanceof ApiError && err.status === 401) onSignedOut?.();
     }
   };
+  /** One save against the server: one at a time, the same identity until answered, then a fresh read. */
+  const submit = (
+    signature: string,
+    send: (key: string) => Promise<void>,
+    close: boolean,
+    targetPeriod: string,
+    onConflict?: () => Promise<void>,
+  ) => {
+    if (!onReloadWorkspace || pendingSave.current) return false;
+    pendingSave.current = true;
+    let accepted = false;
+    const prior = unconfirmedSave.current;
+    const key = prior?.signature === signature ? prior.key : randomIdempotencyKey();
+    unconfirmedSave.current = { signature, key };
+    void send(key)
+      .then(async () => {
+        accepted = true;
+        unconfirmedSave.current = undefined;
+        if (close) setModal(null);
+        const refreshed = await onReloadWorkspace(targetPeriod);
+        setData(refreshed.data);
+        setPeriodState(refreshed.activePeriodKey);
+        setToast(t("Endring lagret", "Changes saved"));
+      })
+      .catch(async (err) => {
+        if (err instanceof ApiError && err.status >= 400 && err.status < 500) unconfirmedSave.current = undefined;
+        if (!accepted && onConflict && err instanceof ApiError && err.code === "VERSION_CONFLICT") {
+          await onConflict();
+          return;
+        }
+        if (err instanceof ApiError && err.status === 401) {
+          onSignedOut?.();
+          return;
+        }
+        setToast(accepted ? t("Endringen er lagret. Last inn siden på nytt for å se den.", "Change saved. Reload to see it.")
+          : errorMessage(err, t));
+        if (!accepted) {
+          setSaveError(errorMessage(err, t));
+          askForReauth(err);
+        }
+      })
+      .finally(() => { pendingSave.current = false; });
+    return true;
+  };
   const run = (c: Command, close = true) => {
     if (isRealMode && realClient && realMeta && onReloadWorkspace) {
-      if (pendingSave.current) return false;
-      pendingSave.current = true;
-      let accepted = false;
       // UI-generated IDs can change between clicks even though the draft did not, so a new record
       // or payment is identified by its content. A retry then reaches the server as the same operation.
       const signature = JSON.stringify(c.type !== "save" ? c : { ...c, item: {
@@ -1234,40 +1256,13 @@ function AppWorkspace({
         id: (data[c.collection] as Array<{ id: string }>).some((row) => row.id === c.item.id) ? c.item.id : undefined,
         payments: c.collection === "expenses" ? c.item.payments.map((payment) => ({ ...payment, id: undefined })) : undefined,
       } });
-      const prior = unconfirmedSave.current;
-      const key = prior?.signature === signature ? prior.key : randomIdempotencyKey();
-      unconfirmedSave.current = { signature, key };
-      const targetPeriod = c.type === "open" ? c.period : period;
-      void realClient
-        .executeCommand(c, data, realMeta, period, key)
-        .then(async () => {
-          accepted = true;
-          unconfirmedSave.current = undefined;
-          if (close) setModal(null);
-          const refreshed = await onReloadWorkspace(targetPeriod);
-          setData(refreshed.data);
-          setPeriodState(refreshed.activePeriodKey);
-          setToast(t("Endring lagret", "Changes saved"));
-        })
-        .catch(async (err) => {
-          if (err instanceof ApiError && err.status >= 400 && err.status < 500) unconfirmedSave.current = undefined;
-          if (!accepted && err instanceof ApiError && err.code === "VERSION_CONFLICT") {
-            await loadLatestAfterConflict(c, close);
-            return;
-          }
-          if (err instanceof ApiError && err.status === 401) {
-            onSignedOut?.();
-            return;
-          }
-          setToast(accepted ? t("Endringen er lagret. Last inn siden på nytt for å se den.", "Change saved. Reload to see it.")
-            : errorMessage(err, t));
-          if (!accepted) {
-            setSaveError(errorMessage(err, t));
-            askForReauth(err);
-          }
-        })
-        .finally(() => { pendingSave.current = false; });
-      return true;
+      return submit(
+        signature,
+        (key) => realClient.executeCommand(c, data, realMeta, period, key),
+        close,
+        c.type === "open" ? c.period : period,
+        () => loadLatestAfterConflict(c, close),
+      );
     }
     try {
       setData(api.execute(c));
@@ -1435,6 +1430,23 @@ function AppWorkspace({
   ): FormField => ({ key, label, type, options });
   const pair = (name: string, ...fields: FormField[]): FormField[] =>
     fields.map((field) => ({ ...field, pair: name }));
+  const actionContext: ActionContext = {
+    t,
+    today,
+    minor: (text) => parseMoneyInput(text, uiLocale),
+    asInput: (minor) => moneyInput(minor),
+    decimal: (text) => parseDecimalInput(text, uiLocale),
+    showDecimal: (value) => formatDecimalInputValue(value, uiLocale, { maximumFractionDigits: 2 }),
+  };
+  function openAction(action: FinancialAction) {
+    edit(action.title, action.fields, action.initial, (form) => {
+      const request: ActionRequest | string = action.build(form);
+      if (typeof request === "string") setSaveError(request);
+      else if (realClient) {
+        submit(JSON.stringify(request), (key) => realClient.postAction(request.path, request.body, key), true, period);
+      }
+    }, undefined, action.submit);
+  }
   const commonFields = [
     field("name", t("Navn", "Name")),
     field("group", t("Gruppe", "Group"), "select", options.group),
@@ -3529,6 +3541,30 @@ function AppWorkspace({
           value={money(v)}
         />
       ))}
+      {isRealMode && realClient && (() => {
+        const group = data.groups.find((item) => item.id === activeSharedGroupId);
+        if (!group || group.private) return null;
+        const members = data.people.filter((p) => group.members.includes(p.id)).map((p) => ({ value: p.id, label: p.name }));
+        const scope = { groupId: group.id, period, me: currentParticipantId, members };
+        return (
+          <>
+            {open && members.length > 1 && (
+              <div className="action-row">
+                {([
+                  ["coverage", t("Registrer dekning", "Record cover")],
+                  ["adjustment", t("Juster saldo", "Adjust balance")],
+                  ["plan", t("Ny nedbetalingsplan", "New repayment plan")],
+                ] as const).map(([kind, label]) => (
+                  <Button key={kind} tone="secondary" onClick={() => openAction(settlementAction(kind, scope, actionContext))}>
+                    {label}
+                  </Button>
+                ))}
+              </div>
+            )}
+            <RepaymentPlans client={realClient} groupId={group.id} revision={data} person={person} money={money} t={t} />
+          </>
+        );
+      })()}
     </Card>
   );
   const recordedSettlements = () => (
@@ -5538,7 +5574,24 @@ function AppWorkspace({
                       title: l.name,
                       layout: "wide",
                       body: (
-                        <LoanSchedule referenceDate={today} loan={l} client={realClient} money={money} t={t} en={en} />
+                        <>
+                          {isRealMode && realClient && l.active && (
+                            <div className="action-row">
+                              {([
+                                ["extraRepayment", t("Ekstra avdrag", "Extra repayment")],
+                                ["rateChange", t("Endre rente", "Change rate")],
+                                ["deferral", t("Avdragsfrihet", "Deferral")],
+                                ["reconcile", t("Avstem saldo", "Reconcile balance")],
+                                ["close", t("Avslutt lån", "Close loan")],
+                              ] as const).map(([kind, label]) => (
+                                <Button key={kind} tone="secondary" onClick={() => openAction(loanOperation(kind, l, actionContext))}>
+                                  {label}
+                                </Button>
+                              ))}
+                            </div>
+                          )}
+                          <LoanSchedule referenceDate={today} loan={l} client={realClient} money={money} t={t} en={en} />
+                        </>
                       ),
                       footer: (
                         <Button onClick={() => editLoan(l)}>
@@ -5683,7 +5736,31 @@ function AppWorkspace({
                   ? `${t("Grense", "Limit")}: ${money(c.limit, 0)}`
                   : undefined
               }
-              actions={editButton(() => editCard(c))}
+              actions={<>
+                {isRealMode && realClient && (
+                  <Button
+                    className="rlist-action-compact"
+                    aria-label={t("Faktura og nedbetaling", "Invoice and repayment") + ": " + c.name}
+                    onClick={() => setModal({
+                      title: c.name,
+                      body: (
+                        <div className="action-row">
+                          <Button tone="secondary" onClick={() => openAction(cardAction("invoice", c.id, actionContext))}>
+                            {t("Månedens faktura", "Monthly invoice")}
+                          </Button>
+                          <Button tone="secondary" onClick={() => openAction(cardAction("repayment", c.id, actionContext))}>
+                            {t("Nedbetal gjeld", "Repay debt")}
+                          </Button>
+                        </div>
+                      ),
+                    })}
+                  >
+                    <Plus size={15} aria-hidden="true" />
+                    {t("Registrer", "Record")}
+                  </Button>
+                )}
+                {editButton(() => editCard(c))}
+              </>}
             />
           ))}
           {!data.cards.length && empty(t("Ingen kredittkort", "No credit cards"))}

@@ -1,0 +1,196 @@
+[
+  {
+    "name": "extra repayment",
+    "family": "loan",
+    "kind": "extraRepayment",
+    "form": {
+      "amount": "1000",
+      "date": "2026-10-10",
+      "mode": "ADJUST_PAYMENT",
+      "expense": true,
+      "reason": ""
+    },
+    "path": "/loans/{loan}/extra-repayment",
+    "body": {
+      "amountMinor": "100000",
+      "effectiveDate": "2026-10-10",
+      "adjustmentMode": "ADJUST_PAYMENT",
+      "createLinkedExpense": true
+    }
+  },
+  {
+    "name": "rate change",
+    "family": "loan",
+    "kind": "rateChange",
+    "form": {
+      "date": "2026-11-01",
+      "rate": "6.25",
+      "fee": "50",
+      "mode": "SHORTEN_TERM",
+      "reason": "New terms"
+    },
+    "path": "/loans/{loan}/rate-change",
+    "body": {
+      "effectiveFrom": "2026-11-01",
+      "nominalRateBps": 625,
+      "termFeeMinor": "5000",
+      "adjustmentMode": "SHORTEN_TERM",
+      "reason": "New terms"
+    }
+  },
+  {
+    "name": "deferral",
+    "family": "loan",
+    "kind": "deferral",
+    "form": {
+      "date": "2026-12-01",
+      "months": "3",
+      "mode": "CAPITALIZED_INTEREST",
+      "reason": ""
+    },
+    "path": "/loans/{loan}/deferral",
+    "body": {
+      "startDate": "2026-12-01",
+      "months": 3,
+      "mode": "CAPITALIZED_INTEREST"
+    }
+  },
+  {
+    "name": "reconciliation",
+    "family": "loan",
+    "kind": "reconcile",
+    "form": {
+      "amount": "80000",
+      "date": "2026-10-20",
+      "reason": "Bank statement"
+    },
+    "path": "/loans/{loan}/reconcile",
+    "body": {
+      "actualBalanceMinor": "8000000",
+      "effectiveDate": "2026-10-20",
+      "reason": "Bank statement"
+    }
+  },
+  {
+    "name": "card invoice, confirmed",
+    "family": "card",
+    "kind": "invoice",
+    "form": {
+      "date": "2026-10-20",
+      "state": "CONFIRMED",
+      "amount": "120",
+      "description": ""
+    },
+    "path": "/credit-cards/{card}/invoices",
+    "body": {
+      "dueDate": "2026-10-20",
+      "amountState": "CONFIRMED",
+      "finalAmountMinor": "12000"
+    }
+  },
+  {
+    "name": "card invoice, estimated",
+    "family": "card",
+    "kind": "invoice",
+    "form": {
+      "date": "2026-10-21",
+      "state": "ESTIMATED",
+      "amount": "90",
+      "description": "Guess"
+    },
+    "path": "/credit-cards/{card}/invoices",
+    "body": {
+      "dueDate": "2026-10-21",
+      "amountState": "ESTIMATED",
+      "expectedAmountMinor": "9000",
+      "description": "Guess"
+    }
+  },
+  {
+    "name": "card debt repayment",
+    "family": "card",
+    "kind": "repayment",
+    "form": {
+      "amount": "100",
+      "date": "2026-10-15",
+      "notes": ""
+    },
+    "path": "/credit-cards/{card}/debt-repayments",
+    "body": {
+      "amountMinor": "10000",
+      "paymentDate": "2026-10-15"
+    }
+  },
+  {
+    "name": "cover",
+    "family": "settlement",
+    "kind": "coverage",
+    "form": {
+      "by": "{me}",
+      "for": "{other}",
+      "amount": "25",
+      "reason": ""
+    },
+    "path": "/contributions/coverage",
+    "body": {
+      "groupId": "{group}",
+      "periodKey": "2026-10",
+      "coveredByParticipantId": "{me}",
+      "coveredForParticipantId": "{other}",
+      "amountMinor": "2500"
+    }
+  },
+  {
+    "name": "balance reduction",
+    "family": "settlement",
+    "kind": "adjustment",
+    "form": {
+      "participant": "{other}",
+      "direction": "subtract",
+      "amount": "10",
+      "reason": "Agreed correction"
+    },
+    "path": "/balance-adjustments",
+    "body": {
+      "groupId": "{group}",
+      "periodKey": "2026-10",
+      "participantId": "{other}",
+      "adjustmentMinor": "-1000",
+      "reason": "Agreed correction"
+    }
+  },
+  {
+    "name": "repayment plan",
+    "family": "settlement",
+    "kind": "plan",
+    "form": {
+      "from": "{other}",
+      "to": "{me}",
+      "total": "900",
+      "monthly": "300",
+      "start": "2026-10",
+      "description": ""
+    },
+    "path": "/repayment-plans",
+    "body": {
+      "groupId": "{group}",
+      "fromParticipantId": "{other}",
+      "toParticipantId": "{me}",
+      "totalAmountMinor": "90000",
+      "monthlyAmountMinor": "30000",
+      "startPeriodKey": "2026-10"
+    }
+  },
+  {
+    "name": "loan closing",
+    "family": "loan",
+    "kind": "close",
+    "form": {
+      "reason": "Settled with the bank"
+    },
+    "path": "/loans/{loan}/close",
+    "body": {
+      "reason": "Settled with the bank"
+    }
+  }
+]

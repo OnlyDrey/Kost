@@ -7268,3 +7268,17 @@ th {
   margin: 0;
   min-width: 0;
 }
+
+/* Recorded operations offered beside a loan, card or settlement balance */
+.action-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block: 12px;
+}
+.repayment-plans {
+  margin-top: 16px;
+}
+.repayment-plans small {
+  display: block;
+}

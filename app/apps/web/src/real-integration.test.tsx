@@ -1576,6 +1576,83 @@ describe("real mode reconnect", () => {
   });
 });
 
+describe("real mode recorded operations", () => {
+  async function open(hash: string, answer: () => Response) {
+    const base = makeWorkspaceFetch({ initialized: true, authenticated: true }).fetchMock;
+    const sent: Array<{ path: string; key: string | undefined; body: Record<string, unknown> }> = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === "POST" && /contributions\/coverage|extra-repayment/.test(url)) {
+        sent.push({
+          path: url.replace(/^.*\/api\/v1/, ""),
+          key: (init.headers as Record<string, string>)["Idempotency-Key"],
+          body: JSON.parse(String(init.body)) as Record<string, unknown>,
+        });
+        return answer();
+      }
+      if (url.includes("/participants")) return jsonResponse({ items: [
+        { id: "p-nora", displayName: "Nora Nord", status: "ACTIVE", version: 1 },
+        { id: "p-ola", displayName: "Ola Nord", status: "ACTIVE", version: 1 },
+      ] });
+      if (url.includes("/groups") && !url.includes("/reconciliation") && !url.includes("/repayment-plans")) return jsonResponse([{
+        id: "g-shared", name: "Felles", type: "SHARED", version: 1,
+        memberships: [{ participantId: "p-nora", status: "ACTIVE" }, { participantId: "p-ola", status: "ACTIVE" }],
+      }]);
+      if (url.includes("/loans/")) return jsonResponse({ scheduleVersions: [] });
+      if (url.includes("/loans")) return jsonResponse([{
+        id: "l-1", name: "Synthetic loan", groupId: "g-shared", originalPrincipalMinor: "10000000",
+        currentActualBalanceMinor: "9000000", scheduledTermMinor: "200000", remainingMonths: 48, status: "ACTIVE",
+      }]);
+      return base(input, init);
+    }));
+    render(<App mode="real" baseUrl="/api/v1" />);
+    await waitFor(() => expect(screen.getByRole("heading", { name: /Oversikt/ })).toBeTruthy());
+    location.hash = hash;
+    fireEvent(window, new HashChangeEvent("hashchange"));
+    return sent;
+  }
+
+  it("records who covered whom, and keeps the form when the server refuses", async () => {
+    let refuse = true;
+    const sent = await open("#/settlements/settlement", () => refuse
+      ? jsonResponse({ code: "PERIOD_NOT_OPEN", message: "Period is not open." }, 409)
+      : jsonResponse({ id: "cov-1" }, 201));
+    fireEvent.click(await screen.findByRole("button", { name: "Registrer dekning" }));
+    const dialog = screen.getByRole("dialog", { name: "Registrer dekning" });
+    const submit = () => fireEvent.submit(dialog.querySelector("form")!);
+    submit();
+    expect((await within(dialog).findByRole("alert")).textContent).toBe("Oppgi et gyldig beløp.");
+    expect(sent).toEqual([]);
+
+    fireEvent.change(within(dialog).getByRole("textbox", { name: /Beløp/ }), { target: { value: "25" } });
+    submit();
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await within(dialog).findByRole("alert");
+    refuse = false;
+    submit();
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Registrer dekning" })).toBeNull());
+    expect(sent[1]).toMatchObject({ path: "/contributions/coverage", body: {
+      groupId: "g-shared", periodKey: "2026-12", coveredByParticipantId: "p-nora",
+      coveredForParticipantId: "p-ola", amountMinor: "2500",
+    } });
+    expect(sent[1]!.key).toBeTruthy();
+  });
+
+  it("offers loan operations beside the schedule", async () => {
+    const sent = await open("#/loans", () => jsonResponse({ id: "l-1" }, 201));
+    fireEvent.click(await screen.findByRole("button", { name: /Se detaljer/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Ekstra avdrag" }));
+    const dialog = screen.getByRole("dialog", { name: "Ekstra avdrag" });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: /Beløp/ }), { target: { value: "1000" } });
+    fireEvent.submit(dialog.querySelector("form")!);
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Ekstra avdrag" })).toBeNull());
+    expect(sent).toEqual([expect.objectContaining({
+      path: "/loans/l-1/extra-repayment",
+      body: expect.objectContaining({ amountMinor: "100000", createLinkedExpense: true, adjustmentMode: "ADJUST_PAYMENT" }),
+    })]);
+  });
+});
+
 describe("incompatible server", () => {
   it("stops before loading or writing anything and says what to do", async () => {
     const calls: string[] = [];

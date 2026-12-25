@@ -839,6 +839,20 @@ export class RealBackendClient {
     return this.http.request("GET", "/data/export");
   }
 
+  /** One recorded financial operation. The same key sent again is the same operation, never a second one. */
+  async postAction(path: string, body: Record<string, unknown>, intentKey: string): Promise<void> {
+    await this.http.request("POST", path, { body, headers: { "Idempotency-Key": intentKey } });
+  }
+
+  async getRepaymentPlans(groupId: string, signal?: AbortSignal) {
+    const raw = await this.http.request<unknown>("GET", `/repayment-plans?groupId=${encodeURIComponent(groupId)}`, { signal });
+    return safeArray<Record<string, unknown>>(raw).map((plan) => ({
+      id: String(plan.id), from: String(plan.fromParticipantId), to: String(plan.toParticipantId),
+      total: minorToNum(plan.totalAmountMinor as string), monthly: minorToNum(plan.monthlyAmountMinor as string),
+      start: String(plan.startPeriodKey),
+    }));
+  }
+
   async createVendor(name: string): Promise<RegistryItem> {
     const raw = await this.http.request<Record<string, unknown>>("POST", "/registers/vendors", { body: { name } });
     return mapRegistry(raw);
