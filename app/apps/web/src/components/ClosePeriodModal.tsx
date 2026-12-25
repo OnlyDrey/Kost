@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { AlertTriangle, Lock, X } from "lucide-react";
 import { Button, Dialog } from "@kost/ui";
 import { ApiError } from "../api/http-client";
+import { errorMessage } from "../api/error-messages";
 
 export interface ClosePeriodWarning {
   code: string;
@@ -64,13 +65,7 @@ export function ClosePeriodModal({
       })
       .catch((err) => {
         if (cancelled) return;
-        setChecklistError(
-          err instanceof Error && err.message
-            ? err.message
-            : en
-              ? "Could not load the period validation checklist."
-              : "Kunne ikke hente kontrolliste for perioden.",
-        );
+        setChecklistError(errorMessage(err, (nb, eng) => (en ? eng : nb)));
         setLoadingChecklist(false);
       });
     return () => {
@@ -96,11 +91,7 @@ export function ClosePeriodModal({
         setCanClose(false);
         setCheckNumber(number => number + 1);
       }
-      setSubmitError(
-        err instanceof Error && err.message
-          ? err.message
-          : t("Kunne ikke avslutte perioden.", "Could not close the period."),
-      );
+      setSubmitError(errorMessage(err, t));
       setSubmitting(false);
     }
   };

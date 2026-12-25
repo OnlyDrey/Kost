@@ -32,6 +32,7 @@ import {
 } from "@kost/ui";
 import { ApiError } from "../api/http-client";
 import type { RealBackendClient, RealSessionSummary } from "../api/real-adapter";
+import { errorMessage } from "../api/error-messages";
 
 type Translate = (nb: string, en: string) => string;
 
@@ -353,11 +354,7 @@ export function UserAccountModal({
         setNeedsReauth(true);
         return;
       }
-      setAccountError(
-        err instanceof Error
-          ? err.message
-          : t("Kunne ikke utføre handlingen.", "Could not complete action."),
-      );
+      setAccountError(errorMessage(err, t));
     } finally {
       setAccountBusy(false);
     }
@@ -386,11 +383,7 @@ export function UserAccountModal({
         await runWithReauthRetry(retry);
       }
     } catch (err) {
-      setReauthError(
-        err instanceof Error
-          ? err.message
-          : t("Bekreftelse feilet. Kontroller passordet.", "Verification failed. Check your password."),
-      );
+      setReauthError(errorMessage(err, t));
     } finally {
       setReauthBusy(false);
     }
@@ -623,11 +616,7 @@ export function UserAccountModal({
       const list = await realClient.listUserSessions(userId);
       setUserSessions(list);
     } catch (err) {
-      setAccountError(
-        err instanceof Error
-          ? err.message
-          : t("Kunne ikke hente aktive økter.", "Could not load active sessions."),
-      );
+      setAccountError(errorMessage(err, t));
     } finally {
       setSessionsLoading(false);
     }
@@ -641,11 +630,7 @@ export function UserAccountModal({
       await onRefreshWorkspace?.();
       onToast(t("Økt avsluttet", "Session revoked"));
     } catch (err) {
-      setAccountError(
-        err instanceof Error
-          ? err.message
-          : t("Kunne ikke avslutte økten.", "Could not revoke session."),
-      );
+      setAccountError(errorMessage(err, t));
     }
   };
 

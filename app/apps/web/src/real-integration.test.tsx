@@ -1117,3 +1117,37 @@ describe("real mode post-close correction", () => {
     expect(posts[0]!.body.idempotencyKey).toBeTruthy();
   });
 });
+
+describe("real mode save failures", () => {
+  it("keeps the form and its values, and explains the failure in the user's language inside it", async () => {
+    const base = makeWorkspaceFetch({ initialized: true, authenticated: true }).fetchMock;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/corrections")) {
+        return jsonResponse({ code: "NO_ACTIVE_PERIOD_FOR_CORRECTION", message: "An active OPEN period is required." }, 409);
+      }
+      if (url.includes("/periods")) return jsonResponse([{ periodKey: "2026-12", status: "CLOSED" }]);
+      if (url.includes("/expenses?")) return jsonResponse({ items: [{
+        id: "e-1", name: "Synthetic closed bill", groupId: "g-shared", periodKey: "2026-12", dueDate: "2026-12-05",
+        finalAmountMinor: "20000", expectedAmountMinor: "20000", version: 1, allocations: [], payments: [],
+      }] });
+      return base(input, init);
+    }));
+    render(<App mode="real" baseUrl="/api/v1" />);
+    await waitFor(() => expect(screen.getByRole("heading", { name: /Oversikt/ })).toBeTruthy());
+    location.hash = "#/month/expenses";
+    fireEvent(window, new HashChangeEvent("hashchange"));
+    fireEvent.click((await screen.findAllByText("Synthetic closed bill"))[0]!);
+    fireEvent.click(await screen.findByRole("button", { name: "Korriger" }));
+    const dialog = screen.getByRole("dialog", { name: "Korriger avsluttet måned" });
+    fireEvent.change(within(dialog).getByLabelText(/Beløp/), { target: { value: "50" } });
+    fireEvent.change(within(dialog).getByLabelText(/Beskrivelse/), { target: { value: "Credit note" } });
+    fireEvent.change(within(dialog).getByLabelText(/Begrunnelse/), { target: { value: "Supplier refunded" } });
+    fireEvent.submit(dialog.querySelector("form")!);
+
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert.textContent).toBe("Åpne en måned før du registrerer en korreksjon.");
+    expect(document.activeElement).toBe(alert);
+    expect((within(dialog).getByLabelText(/Beskrivelse/) as HTMLInputElement).value).toBe("Credit note");
+  });
+});

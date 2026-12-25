@@ -87,6 +87,13 @@ The owner decides any correction:
 - Checks: web 171/171; new wire test runs the web adapter against the real API.
 - Still without a screen: historical period statement and revisions, and corrections for payments, contributions, settlements and salary. These remain API-only.
 
+### Form errors and drafts (UX-04-05, partial)
+
+- Stable API codes now have Norwegian and English messages; unmapped codes keep the server's explanation.
+- A failed save keeps the dialog and its values and shows a focused message inside the form, not only a passing toast.
+- Checks: web 172/172, typecheck, lint, build.
+- Open: side-by-side conflict comparison (a version conflict asks the user to reopen), reauthentication retry outside the account dialogs, screen-reader and real-device checks.
+
 ### Remaining work
 
 - **Escalated, each on its own:** RESTORE-07-06 / BACKUP-07-05 cross-process fencing, uploads in backups and retention; SEC-08-05 ingress and independent acceptance.

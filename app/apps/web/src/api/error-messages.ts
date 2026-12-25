@@ -1,0 +1,37 @@
+import { ApiError } from "./http-client";
+
+type Translate = (nb: string, en: string) => string;
+
+/** Stable API codes mapped to what the user can do about them. */
+const messages: Record<string, [nb: string, en: string]> = {
+  BACKEND_UNREACHABLE: ["Får ikke kontakt med serveren. Skjemaet er beholdt; prøv igjen.", "Cannot reach the server. Your entries are kept; try again."],
+  REQUEST_INTERRUPTED: ["Svaret uteble. Prøv igjen; samme endring lagres ikke to ganger.", "No response. Try again; the same change is not saved twice."],
+  INVALID_RESPONSE: ["Serveren ga et ugyldig svar. Prøv igjen om litt.", "The server returned an invalid response. Try again shortly."],
+  VERSION_CONFLICT: ["Noen andre har endret dette. Lukk skjemaet og åpne det på nytt for å se gjeldende verdier.", "Someone else changed this. Close the form and reopen it to see the current values."],
+  UNIQUE_CONFLICT: ["Det finnes allerede en oppføring med samme verdi.", "An entry with the same value already exists."],
+  FORBIDDEN: ["Du har ikke tilgang til å gjøre dette.", "You do not have permission to do this."],
+  REAUTH_REQUIRED: ["Bekreft passordet ditt og prøv igjen.", "Confirm your password and try again."],
+  CSRF_TOKEN_INVALID: ["Økten er utdatert. Last inn siden på nytt.", "Your session is out of date. Reload the page."],
+  MAINTENANCE_MODE: ["Vedlikehold pågår. Prøv igjen om litt.", "Maintenance is in progress. Try again shortly."],
+  RATE_LIMITED: ["For mange forsøk. Vent litt før du prøver igjen.", "Too many attempts. Wait a moment before trying again."],
+  VALIDATION_ERROR: ["Noen felt er ugyldige. Kontroller verdiene.", "Some fields are invalid. Check the values."],
+  PAYLOAD_TOO_LARGE: ["Innholdet er for stort.", "The content is too large."],
+  ORIGIN_NOT_ALLOWED: ["Serveren godtar ikke denne adressen. Kontroller oppsettet.", "The server does not accept this address. Check the setup."],
+  PERIOD_CLOSED: ["Måneden er avsluttet og kan ikke endres.", "The month is closed and cannot be changed."],
+  PERIOD_NOT_OPEN: ["Måneden er ikke åpen.", "The month is not open."],
+  ACTIVE_PERIOD_EXISTS: ["Avslutt den åpne måneden først.", "Close the open month first."],
+  NO_ACTIVE_PERIOD_FOR_CORRECTION: ["Åpne en måned før du registrerer en korreksjon.", "Open a month before recording a correction."],
+  CHECKLIST_CHANGED: ["Kontrollisten er endret. Gå gjennom den på nytt.", "The checklist changed. Review it again."],
+  IDEMPOTENCY_KEY_REUSED: ["Denne innsendingen er allerede brukt. Lukk skjemaet og prøv på nytt.", "This submission was already used. Close the form and try again."],
+  ALLOCATION_RULE_REQUIRED: ["Velg en fordelingsregel.", "Choose an allocation rule."],
+  SALARY_EMPLOYMENT_EXPIRED: ["Et lønnsgrunnlag er utløpt og må oppdateres.", "A salary basis has expired and must be updated."],
+};
+
+export function errorMessage(error: unknown, t: Translate): string {
+  const detail = error instanceof Error ? error.message : String(error);
+  if (!(error instanceof ApiError)) return detail;
+  const known = messages[error.code];
+  if (known) return t(...known);
+  // Unmapped codes keep the server's explanation rather than hiding what went wrong.
+  return t(`Handlingen kunne ikke fullføres. Melding fra serveren: ${detail}`, detail);
+}

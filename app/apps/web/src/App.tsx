@@ -6,6 +6,9 @@ import {
   useRef,
   type ReactNode,
   type CSSProperties,
+  createContext,
+  useContext,
+  useCallback,
 } from "react";
 import * as Icons from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -95,6 +98,7 @@ import { BuildUpdateNotice } from "./components/BuildUpdateNotice";
 import { BuildDiagnostics } from "./components/BuildDiagnostics";
 import { RefinanceEditor } from "./components/RefinanceEditor";
 import { ApiError, randomIdempotencyKey } from "./api/http-client";
+import { errorMessage } from "./api/error-messages";
 import {
   RealBackendClient,
   type RealWorkspaceMeta,
@@ -764,7 +768,7 @@ function AppWorkspace({
       void onReloadWorkspace(next).then(loaded => setPeriodState(loaded.activePeriodKey)).catch((err: unknown) => {
         if (err instanceof ApiError && err.code === "WORKSPACE_SUPERSEDED") return;
         if (err instanceof ApiError && err.status === 401) onSignedOut?.();
-        else setToast(err instanceof Error ? err.message : String(err));
+        else fail(err);
       });
     } else {
       setPeriodState(next);
@@ -787,6 +791,7 @@ function AppWorkspace({
   }, [isRealMode]);
   function setModal(next: Modal | null) {
     editorDirty.current = false;
+    setSaveError("");
     const fromQuick = openingQuick.current;
     setModalState((previous) =>
       next ? { ...next, fromQuick: fromQuick || previous?.fromQuick } : null,
@@ -799,6 +804,9 @@ function AppWorkspace({
     setModal(null);
   }
   const [toast, setToast] = useState("");
+  // Shown inside the open form until the next attempt; the toast alone disappears.
+  const [saveError, setSaveError] = useState("");
+  const clearSaveError = useCallback(() => setSaveError(""), []);
   const [recoveryCodesModal, setRecoveryCodesModal] = useState<{
     codes: string[];
     generatedAt: string;
@@ -987,6 +995,11 @@ function AppWorkspace({
   const profileFile = useRef<HTMLInputElement>(null);
   const en = data.preferences.language === "en";
   const t = (nb: string, enText: string) => (en ? enText : nb);
+  const fail = (err: unknown) => {
+    const message = errorMessage(err, t);
+    setToast(message);
+    setSaveError(message);
+  };
   const roleLabel = (role: string) =>
     (
       ({
@@ -1128,7 +1141,8 @@ function AppWorkspace({
             return;
           }
           setToast(accepted ? t("Endringen er lagret. Last inn siden på nytt for å se den.", "Change saved. Reload to see it.")
-            : err instanceof Error ? err.message : String(err));
+            : errorMessage(err, t));
+          if (!accepted) setSaveError(errorMessage(err, t));
         })
         .finally(() => { pendingSave.current = false; });
       return true;
@@ -1530,7 +1544,7 @@ function AppWorkspace({
             setToast(t("Korreksjon registrert", "Correction recorded") +
               (appliedToPeriod ? " · " + formatPeriodLabel(appliedToPeriod, en, "long") : ""));
           })
-          .catch((err) => setToast(err instanceof Error ? err.message : String(err)));
+          .catch((err) => fail(err));
       },
       <p className="muted">{t(
         "Den avsluttede måneden endres ikke. Differansen føres i den åpne måneden.",
@@ -1909,7 +1923,7 @@ function AppWorkspace({
             );
           })
           .catch((err) =>
-            setToast(err instanceof Error ? err.message : String(err)),
+            fail(err),
           );
         return;
       }
@@ -2519,7 +2533,7 @@ function AppWorkspace({
             setToast(t("Periode gjenåpnet", "Period reopened"));
           })
           .catch((err) =>
-            setToast(err instanceof Error ? err.message : String(err)),
+            fail(err),
           );
       },
     );
@@ -4386,7 +4400,7 @@ function AppWorkspace({
         .then(() => onReloadWorkspace?.(period))
         .then(() => setToast(t("Profilbilde fjernet", "Profile picture removed")))
         .catch((err) =>
-          setToast(err instanceof Error ? err.message : String(err)),
+          fail(err),
         );
       return;
     }
@@ -4603,7 +4617,7 @@ function AppWorkspace({
                                 setToast(t("Passord oppdatert", "Password updated"));
                               })
                               .catch((err) =>
-                                setToast(err instanceof Error ? err.message : String(err)),
+                                fail(err),
                               );
                           },
                         )
@@ -4669,7 +4683,7 @@ function AppWorkspace({
                                   setToast(t("2FA deaktivert", "2FA disabled"));
                                 })
                                 .catch((err) =>
-                                  setToast(err instanceof Error ? err.message : String(err)),
+                                  fail(err),
                                 );
                             },
                           );
@@ -4693,7 +4707,7 @@ function AppWorkspace({
                                       });
                                     })
                                     .catch((err) =>
-                                      setToast(err instanceof Error ? err.message : String(err)),
+                                      fail(err),
                                     );
                                 },
                                 <div className="stack">
@@ -4705,7 +4719,7 @@ function AppWorkspace({
                               );
                             })
                             .catch((err) =>
-                              setToast(err instanceof Error ? err.message : String(err)),
+                              fail(err),
                             );
                         }
                       }}
@@ -4815,7 +4829,7 @@ function AppWorkspace({
                                       onSignedOut?.();
                                     })
                                     .catch((err) =>
-                                      setToast(err instanceof Error ? err.message : String(err)),
+                                      fail(err),
                                     );
                                 }}
                               >
@@ -5065,7 +5079,7 @@ function AppWorkspace({
                   .logout()
                   .then(() => onSignedOut?.())
                   .catch((err) =>
-                    setToast(err instanceof Error ? err.message : String(err)),
+                    fail(err),
                   );
               }}
             >
@@ -5720,7 +5734,7 @@ function AppWorkspace({
                           setToast(t("Sikkerhetskopi opprettet", "Backup created"));
                         })
                         .catch((err) =>
-                          setToast(err instanceof Error ? err.message : String(err)),
+                          fail(err),
                         );
                     }}
                   >
@@ -5739,7 +5753,7 @@ function AppWorkspace({
                           ),
                         )
                         .catch((err) =>
-                          setToast(err instanceof Error ? err.message : String(err)),
+                          fail(err),
                         );
                     }}
                   >
@@ -6722,7 +6736,9 @@ function AppWorkspace({
           footer={modal.footer}
           onClose={closeEditor}
         >
-          {modal.body}
+          <SaveError.Provider value={{ message: saveError, clear: clearSaveError }}>
+            {modal.body}
+          </SaveError.Provider>
         </Dialog>
       )}
       {recoveryCodesModal && (
@@ -7227,6 +7243,8 @@ export function ExpenseArtwork({
 }) {
   return <ArtworkItem item={vendor} category={category} fallbackName={name} />;
 }
+const SaveError = createContext({ message: "", clear: () => {} });
+
 function Editor({
   fields,
   initial,
@@ -7254,6 +7272,12 @@ function Editor({
 }) {
   const [form, setForm] = useState(initial);
   const [error, setError] = useState("");
+  const saveError = useContext(SaveError);
+  const failureRef = useRef<HTMLParagraphElement>(null);
+  const failure = error || saveError.message;
+  useEffect(() => {
+    if (saveError.message) failureRef.current?.focus();
+  }, [saveError.message]);
   const [vendorField, setVendorField] = useState<string>();
   const [vendorName, setVendorName] = useState("");
   const [vendorError, setVendorError] = useState("");
@@ -7329,6 +7353,7 @@ function Editor({
           }
         }
         setError("");
+        saveError.clear();
         save(form);
       }}
     >
@@ -7454,9 +7479,9 @@ function Editor({
             </div>
           ),
         )}
-        {error && (
-          <p role="alert" className="negative form-wide">
-            {error}
+        {failure && (
+          <p role="alert" tabIndex={-1} ref={failureRef} className="negative form-wide">
+            {failure}
           </p>
         )}
       </div>

@@ -6,6 +6,7 @@ import { Button, Field, Input } from "@kost/ui";
 import { ApiError } from "../api/http-client";
 import type { RealBackendClient } from "../api/real-adapter";
 import { usernameFeedbackMessage } from "./UserAccountModal";
+import { errorMessage } from "../api/error-messages";
 
 type Translate = (nb: string, en: string) => string;
 
@@ -174,11 +175,7 @@ export function EditProfileModal({
         setReauthError("");
         return;
       }
-      setError(
-        err instanceof Error
-          ? err.message
-          : t("Kunne ikke oppdatere profilen.", "Could not update profile."),
-      );
+      setError(errorMessage(err, t));
     } finally {
       setBusy(false);
     }
@@ -209,11 +206,7 @@ export function EditProfileModal({
       setReauthTotp("");
       await performSave();
     } catch (err) {
-      setReauthError(
-        err instanceof Error
-          ? err.message
-          : t("Bekreftelse feilet. Kontroller passordet.", "Verification failed. Check your password."),
-      );
+      setReauthError(errorMessage(err, t));
     } finally {
       setReauthBusy(false);
     }
