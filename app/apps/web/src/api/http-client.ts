@@ -73,7 +73,28 @@ export class HttpClient {
     return readCookie("kost_csrf") || this.csrfToken;
   }
 
+  /** A read that did not get through is tried once more, after a short random pause. Writes never are. */
   async request<T>(
+    method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE",
+    path: string,
+    options: {
+      body?: unknown;
+      headers?: Record<string, string>;
+      idempotent?: boolean;
+      signal?: AbortSignal;
+    } = {},
+  ): Promise<T> {
+    try {
+      return await this.send<T>(method, path, options);
+    } catch (error) {
+      if (method !== "GET" || !(error instanceof ApiError) || error.code !== "BACKEND_UNREACHABLE") throw error;
+      await new Promise((resolve) => setTimeout(resolve, 200 + Math.random() * 300));
+      if (options.signal?.aborted) throw error;
+      return this.send<T>(method, path, options);
+    }
+  }
+
+  private async send<T>(
     method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE",
     path: string,
     options: {

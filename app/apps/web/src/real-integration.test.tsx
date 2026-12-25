@@ -1475,6 +1475,79 @@ describe("real mode partial outage", () => {
   });
 });
 
+describe("real mode reconnect", () => {
+  const bill = (name: string) => jsonResponse({ items: [{
+    id: "e-1", name, groupId: "g-shared", periodKey: "2026-12", dueDate: "2026-12-05",
+    finalAmountMinor: "20000", expectedAmountMinor: "20000", version: 1, allocations: [], payments: [],
+  }] });
+
+  async function open() {
+    const base = makeWorkspaceFetch({ initialized: true, authenticated: true }).fetchMock;
+    const server = { name: "First reading", reads: 0, hold: undefined as Promise<void> | undefined };
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/periods") && !url.includes("/transactions")) return jsonResponse([{ periodKey: "2026-12", status: "OPEN" }]);
+      if (url.includes("/expenses?")) {
+        server.reads++;
+        const name = server.name;
+        const hold = server.hold;
+        server.hold = undefined;
+        await hold;
+        return bill(name);
+      }
+      return base(input, init);
+    }));
+    render(<App mode="real" baseUrl="/api/v1" />);
+    await waitFor(() => expect(screen.getByRole("heading", { name: /Oversikt/ })).toBeTruthy());
+    location.hash = "#/month/expenses";
+    fireEvent(window, new HashChangeEvent("hashchange"));
+    await screen.findAllByText("First reading");
+    return server;
+  }
+
+  it("starts by itself once the connection that was missing at start returns", async () => {
+    const base = makeWorkspaceFetch({ initialized: true, authenticated: true }).fetchMock;
+    let online = false;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!online) throw new TypeError("offline");
+      return base(input, init);
+    }));
+    render(<App mode="real" baseUrl="/api/v1" />);
+    await screen.findByRole("button", { name: /Prøv igjen/ }, { timeout: 3000 });
+    online = true;
+    fireEvent(window, new Event("online"));
+    await screen.findByRole("heading", { name: /Oversikt/ });
+  });
+
+  it("reads again when the connection returns, and lets a slow earlier answer lose", async () => {
+    const server = await open();
+    let release!: () => void;
+    server.hold = new Promise((resolve) => { release = resolve; });
+    server.name = "Slow reading";
+    fireEvent(window, new Event("online"));
+    await waitFor(() => expect(server.reads).toBe(2));
+    server.name = "Latest reading";
+    fireEvent(window, new Event("online"));
+    await screen.findAllByText("Latest reading");
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.queryByText("Slow reading")).toBeNull();
+    expect(screen.getAllByText("Latest reading").length).toBeGreaterThan(0);
+  });
+
+  it("waits while a form is open, and reads once it is closed", async () => {
+    const server = await open();
+    fireEvent.click(screen.getAllByText("First reading")[0]!);
+    const dialog = await screen.findByRole("dialog");
+    server.name = "Changed elsewhere";
+    fireEvent(window, new Event("online"));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(server.reads).toBe(1);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close / Lukk" }));
+    await screen.findAllByText("Changed elsewhere");
+  });
+});
+
 describe("incompatible server", () => {
   it("stops before loading or writing anything and says what to do", async () => {
     const calls: string[] = [];

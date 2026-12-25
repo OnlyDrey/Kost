@@ -617,6 +617,14 @@ function RealAppGate({ baseUrl }: { baseUrl: string }) {
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
+  useEffect(() => {
+    if (stage !== "unavailable" || incompatible) return;
+    const retry = () => { setStage("loading"); void bootstrap(); };
+    window.addEventListener("online", retry);
+    return () => window.removeEventListener("online", retry);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stage, incompatible, client]);
+
   const chrome = {
     lang: authLang,
     onChangeLang: handleChangeLang,
@@ -856,6 +864,26 @@ function AppWorkspace({
   } | null>(null);
   const [cropSource, setCropSource] = useState<DecodedImageSource | null>(null);
   const [closePeriodOpen, setClosePeriodOpen] = useState(false);
+  // A connection that returns may have missed changes. Read again, but never underneath an open form
+  // or an inline editor: saving that could then overwrite something the user has not seen.
+  const [reconnected, setReconnected] = useState(false);
+  useEffect(() => {
+    if (!isRealMode) return;
+    const mark = () => setReconnected(true);
+    window.addEventListener("online", mark);
+    return () => window.removeEventListener("online", mark);
+  }, [isRealMode]);
+  useEffect(() => {
+    if (!reconnected || modal || closePeriodOpen || route.page === "settings" || route.page === "profile" ||
+      document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+    setReconnected(false);
+    void onReloadWorkspace?.(period).catch((err: unknown) => {
+      if (err instanceof ApiError && err.code === "WORKSPACE_SUPERSEDED") return;
+      if (err instanceof ApiError && err.status === 401) onSignedOut?.();
+      else setReconnected(true);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reconnected, modal, closePeriodOpen, route.page]);
   useEffect(() => {
     return () => {
       cropSource?.cleanup();
