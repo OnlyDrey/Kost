@@ -30,6 +30,30 @@ export interface CloseWarning {
   groupId?: string;
 }
 
+/**
+ * History is stored for the whole household. A reader only gets the groups they
+ * may see; unreadable history fails instead of being passed on unfiltered.
+ */
+function visibleRevision<T extends { snapshotJson: string; warningsJson: string }>(revision: T, groupIds: Set<string>): T {
+  let snapshot: { groups?: Record<string, unknown> };
+  let warnings: CloseWarning[];
+  try {
+    snapshot = JSON.parse(revision.snapshotJson);
+    warnings = JSON.parse(revision.warningsJson);
+    if (!snapshot.groups || !Array.isArray(warnings)) throw new Error("Incomplete revision.");
+  } catch {
+    throw new DomainException(HttpStatus.CONFLICT, "HISTORICAL_BALANCE_UNAVAILABLE", "A historical revision is missing or invalid.");
+  }
+  return {
+    ...revision,
+    snapshotJson: JSON.stringify({
+      ...snapshot,
+      groups: Object.fromEntries(Object.entries(snapshot.groups).filter(([id]) => groupIds.has(id))),
+    }),
+    warningsJson: JSON.stringify(warnings.filter((w) => w.groupId && groupIds.has(w.groupId))),
+  };
+}
+
 @Injectable()
 export class PeriodsService {
   private get prisma() {
@@ -45,8 +69,20 @@ export class PeriodsService {
     private readonly securityEvents: SecurityEventsService,
   ) {}
 
+  private async readableGroups(auth: AuthContext) {
+    const ids = await this.authz.getAccessibleGroupIds(auth);
+    return {
+      ids: new Set(ids),
+      inGroups: { groupId: { in: ids } },
+      corrections: {
+        OR: [{ groupId: { in: ids } }, { createdByUserId: auth.userId }, { participantId: auth.participantId }],
+      },
+    };
+  }
+
   async listPeriods(auth: AuthContext) {
     await this.authz.assertPermission(auth, { module: "periods", action: "read" });
+    const readable = await this.readableGroups(auth);
     const items = await this.prisma.period.findMany({
       where: { householdId: auth.householdId },
       orderBy: { periodKey: "desc" },
@@ -62,7 +98,13 @@ export class PeriodsService {
             reason: true,
           },
         },
-        _count: { select: { expenses: true, revisions: true, sourceCorrections: true } },
+        _count: {
+          select: {
+            expenses: { where: readable.inGroups },
+            revisions: true,
+            sourceCorrections: { where: readable.corrections },
+          },
+        },
       },
     });
     return { items };
@@ -70,9 +112,14 @@ export class PeriodsService {
 
   async getActivePeriod(auth: AuthContext) {
     await this.authz.assertPermission(auth, { module: "periods", action: "read" });
+    const { inGroups } = await this.readableGroups(auth);
     const active = await this.prisma.period.findFirst({
       where: { householdId: auth.householdId, status: "OPEN" },
-      include: { _count: { select: { expenses: true, contributions: true, settlements: true } } },
+      include: {
+        _count: {
+          select: { expenses: { where: inGroups }, contributions: { where: inGroups }, settlements: { where: inGroups } },
+        },
+      },
     });
     return { activePeriod: active };
   }
@@ -80,18 +127,19 @@ export class PeriodsService {
   async getPeriodDetail(auth: AuthContext, periodKey: string) {
     await this.authz.assertPermission(auth, { module: "periods", action: "read" });
     assertValidPeriodKey(periodKey, "periodKey");
+    const readable = await this.readableGroups(auth);
     const period = await this.prisma.period.findUnique({
       where: { householdId_periodKey: { householdId: auth.householdId, periodKey } },
       include: {
         revisions: { orderBy: { revisionNumber: "desc" } },
-        sourceCorrections: { orderBy: { createdAt: "desc" } },
-        targetCorrections: { orderBy: { createdAt: "desc" } },
+        sourceCorrections: { where: readable.corrections, orderBy: { createdAt: "desc" } },
+        targetCorrections: { where: readable.corrections, orderBy: { createdAt: "desc" } },
       },
     });
     if (!period) {
       throw new DomainException(HttpStatus.NOT_FOUND, "PERIOD_NOT_FOUND", "Financial period not found.");
     }
-    return period;
+    return { ...period, revisions: period.revisions.map((r) => visibleRevision(r, readable.ids)) };
   }
 
   /**
@@ -375,8 +423,20 @@ export class PeriodsService {
     return { createdFromTemplates, createdFromLoans, skippedDuplicates };
   }
 
+  /** The reader's view. Items in other people's private groups are reported without details. */
   async getCloseChecklist(auth: AuthContext, periodKey: string) {
     await this.authz.assertPermission(auth, { module: "periods", action: "read" });
+    const checklist = await this.buildCloseChecklist(auth, periodKey);
+    const { ids } = await this.readableGroups(auth);
+    const warnings = checklist.warnings.filter((w) => w.groupId && ids.has(w.groupId));
+    if (warnings.length < checklist.warnings.length) {
+      warnings.push({ code: "RESTRICTED_GROUP_ITEMS", message: "There are unresolved items in groups you cannot view." });
+    }
+    return { ...checklist, warnings, warningCount: warnings.length };
+  }
+
+  /** The complete household checklist, used to close and to record history. */
+  private async buildCloseChecklist(auth: AuthContext, periodKey: string) {
     assertValidPeriodKey(periodKey, "periodKey");
 
     const period = await this.prisma.period.findUnique({
@@ -483,7 +543,7 @@ export class PeriodsService {
   @Atomic
   async closePeriod(auth: AuthContext, periodKey: string, dto: ClosePeriodDto) {
     await this.authz.assertPermission(auth, { module: "periods", action: "write" });
-    const checklist = await this.getCloseChecklist(auth, periodKey);
+    const checklist = await this.buildCloseChecklist(auth, periodKey);
     if (checklist.status !== "OPEN") {
       throw new DomainException(
         HttpStatus.CONFLICT,
@@ -498,7 +558,7 @@ export class PeriodsService {
       throw new DomainException(
         HttpStatus.CONFLICT,
         "CLOSE_WARNINGS_REQUIRE_CONFIRMATION",
-        `Period has ${checklist.warningCount} warning(s). Review checklist and pass acknowledgeWarnings=true to close.`,
+        "Period has unresolved warnings. Review the checklist and pass acknowledgeWarnings=true to close.",
       );
     }
 
@@ -628,7 +688,8 @@ export class PeriodsService {
       },
     });
 
-    return result;
+    const { ids } = await this.readableGroups(auth);
+    return { ...result, revision: visibleRevision(result.revision, ids) };
   }
 
   /**

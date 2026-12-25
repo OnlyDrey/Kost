@@ -112,6 +112,12 @@ Limits: the check runs when the app loads. An already open tab relies on the new
 
 A `REAUTH_REQUIRED` answer outside the account dialogs told the user to confirm their password but offered no way to do it, for example when enabling 2FA or changing the role of a participant with a login more than the reauthentication window after sign-in. One dialog now opens over whatever asked, keeps the form underneath, and retries nothing on its own. A render test covers a wrong password, the kept draft and the successful second attempt.
 
+## Private groups in period history (SEC-05-21)
+
+Found while preparing the historical statement screen: the period detail, close checklist and close response returned every group, private ones included, to any reader with `periods:read`. The stored revision is unchanged; responses and period counts are now filtered by the reader's accessible groups, and other groups' unresolved items appear as one warning without details, still requiring acknowledgement. No record needs repair, but an installation that ran the earlier code may already have shown these figures to other household members.
+
+The new test failed before the fix. It also reads 31 other endpoints as an administrator against a member's private expense, payment, template, subscription, loan, private loan, card and salary; none returned them.
+
 ## Final verification, 2026-12-25
 
 Candidate `6ecc88d`. New results on this source: API 153 passed and 1 opt-in skip; that Chromium test passed on its own; web and shared 174; both typechecks, ESLint and both builds; OpenAPI regenerated with no difference (140 paths); all seven synthetic upgrade and rollback scenarios passed; production dependency audit clean, two moderate advisories in lint tooling. Lockfile SHA-256 starts `e022140bbba54f3a`, OpenAPI `9a9ccac9b556b638`. Gaps and external gates are listed in the [handover](HANDOVER.md#candidate-checkpoint-2026-12-25-latest).

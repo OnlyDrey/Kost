@@ -406,6 +406,16 @@ Vite source modules including transformed CSS and manifest revalidated locally. 
 - **Action:** One posting path for manual and automatic payments; status follows the amount paid; reversal keeps principal posted while the installment is still fully paid. Detect earlier records without changing them.
 - **Verify:** Principal excluding interest and fees, repeat and concurrent runs, partial then automatic, injected write failures, reversal, closed period, read-only detection.
 
+### 05-21 Private groups in period history
+
+**FIXED** · Reproduced on disposable SQLite, 2026-12-25 · Confirmed defect · **P0** · S · SEC
+
+[`periods.service.ts`](../../app/apps/api/src/modules/periods/periods.service.ts) returned the stored household-wide history to anyone with `periods:read`, which every role has.
+
+- **Impact:** A member or viewer could read other people's private balances, expense names and corrections for a closed month; an administrator could read members' private data without temporary access (PD-07).
+- **Action:** Keep the stored history complete and filter every response by the reader's accessible groups. Report other groups' unresolved close items without details.
+- **Verify:** Checklist, close response, period detail, corrections and counts for two private owners; a sweep of the other read endpoints.
+
 ## TECH-006 — Performance
 
 ### 06-01 Existing performance safeguards

@@ -182,7 +182,9 @@ export function ClosePeriodModal({
             </div>
             <ul>
               {warnings.slice(0, 6).map((w, idx) => (
-                <li key={`${w.code}-${idx}`}>{w.message}</li>
+                <li key={`${w.code}-${idx}`}>{w.code === "RESTRICTED_GROUP_ITEMS"
+                  ? t("Det finnes uavklarte poster i grupper du ikke har innsyn i.", "There are unresolved items in groups you cannot view.")
+                  : w.message}</li>
               ))}
               {warnings.length > 6 && (
                 <li className="muted">
