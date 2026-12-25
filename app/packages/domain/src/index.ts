@@ -10,7 +10,7 @@ import type {
 } from "@kost/contracts";
 export const amountOf = (e: Expense): Money => e.amount ?? e.expected;
 export const paidOf = (e: Expense): Money =>
-  e.payments.filter((p) => !p.reversed).reduce((s, p) => s + p.amount, 0);
+  e.payments.filter((p) => !p.reversed).reduce((s, p) => s + (p.correctedAmount ?? p.amount), 0);
 export function statusOf(e: Expense, today = "2026-12-20") {
   if (e.cancelled) return "cancelled";
   if (e.amount === null) return "expected";

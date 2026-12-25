@@ -125,6 +125,11 @@ describe("payment and settlement corrections", () => {
     expect((await ctx.prisma.settlement.findUniqueOrThrow({ where: { id: settlement } })).amountMinor).toBe(3000n);
     expect((await ctx.prisma.expensePayment.findUniqueOrThrow({ where: { id: linkedPayment } })).amountMinor).toBe(6000n);
     expect((await ctx.prisma.periodRevision.findFirstOrThrow()).snapshotJson).toBe(snapshot);
+    // The bill shows what the corrected payment is worth; the recorded row is unchanged.
+    const plainExpense = (await ctx.prisma.expensePayment.findUniqueOrThrow({ where: { id: plainPayment } })).expenseId;
+    const shown = await get(`expenses/${plainExpense}`);
+    expect(shown.paidMinor).toBe("4500");
+    expect(shown.payments[0]).toMatchObject({ amountMinor: "4000", correctedAmountMinor: "4500" });
     const listed = (await get("periods/2026-10/transactions")).items.find((t: Listed) => t.id === settlement);
     expect(listed).toMatchObject({ originalAmountMinor: "3000", currentAmountMinor: "1000" });
   });

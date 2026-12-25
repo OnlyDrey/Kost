@@ -1326,7 +1326,9 @@ export class RealBackendClient {
           date: String(p.paymentDate ?? ""),
           payer: String(p.payerParticipantId ?? ""),
           reversed: p.isReversed === true,
-          ...corrected(String(p.id), minorToNum(p.amountMinor as string)),
+          ...(typeof p.correctedAmountMinor === "string"
+            ? { correctedAmount: minorToNum(p.correctedAmountMinor) }
+            : corrected(String(p.id), minorToNum(p.amountMinor as string))),
         })),
         lines: safeArray<Record<string, unknown>>(e.lines).map((l) => ({
           name: String(l.name ?? ""),

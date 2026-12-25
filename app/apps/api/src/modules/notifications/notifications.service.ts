@@ -7,6 +7,7 @@ import { getEnv } from "../../config/env";
 import { addDaysIso, todayInTimeZone } from "../../domain/dates";
 import { PrismaService } from "../../prisma/prisma.service";
 import { PaymentsService } from "../payments/payments.service";
+import { expensesWithCorrections, paidTotal, withCorrections } from "../payments/paid-totals";
 import { dueBackupDate, pruneScheduledBackups, writeScheduledBackup } from "../data/scheduled-backup";
 
 interface AutoPaymentWarning {
@@ -286,7 +287,7 @@ export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestro
       const upcomingCutoff = addDaysIso(today, opts.upcomingDueLeadDays);
       let createdCount = 0;
 
-      const openExpenses = await this.prisma.expense.findMany({
+      const recorded = await this.prisma.expense.findMany({
         where: {
           householdId,
           isCancelled: false,
@@ -305,12 +306,11 @@ export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestro
           },
         },
       });
+      const openExpenses = await expensesWithCorrections(this.prisma, recorded);
 
       for (const exp of openExpenses) {
         if (exp.finalAmountMinor !== null) {
-          const paid = exp.payments
-            .filter((p) => !p.isReversed)
-            .reduce((s, p) => s + p.amountMinor, 0n);
+          const paid = paidTotal(exp.payments);
           if (paid >= exp.finalAmountMinor) continue;
         }
         const isOverdue = exp.dueDate < today && exp.finalAmountMinor !== null;
@@ -583,9 +583,7 @@ export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestro
     });
 
     if (!exp || exp.finalAmountMinor === null || exp.finalAmountMinor <= 0n) return null;
-    const validPaid = exp.payments
-      .filter((p) => !p.isReversed)
-      .reduce((s, p) => s + p.amountMinor, 0n);
+    const validPaid = paidTotal(await withCorrections(this.prisma, exp.payments));
     if (validPaid >= exp.finalAmountMinor) return null;
 
     // PD-08: NEVER fall back to owner/creator/admin; require explicit active group-authorized payer.

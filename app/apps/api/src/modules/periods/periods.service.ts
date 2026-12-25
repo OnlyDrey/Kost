@@ -15,6 +15,7 @@ import { AllocationRulesService } from "../allocation/allocation.service";
 import { AuditService } from "../audit/audit.service";
 import { AuthorizationService } from "../authorization/authorization.service";
 import { PaymentsService } from "../payments/payments.service";
+import { expensesWithCorrections, paidTotal } from "../payments/paid-totals";
 import { isTransactionCorrection } from "../payments/transaction-corrections";
 import { SecurityEventsService } from "../security/security-events.service";
 import type {
@@ -448,7 +449,7 @@ export class PeriodsService {
     }
 
     const warnings: CloseWarning[] = [];
-    const [expenses, pendingSettlements, groups] = await Promise.all([
+    const [recorded, pendingSettlements, groups] = await Promise.all([
       this.prisma.expense.findMany({
         where: { householdId: auth.householdId, periodKey, isCancelled: false },
         include: { payments: true, allocations: true },
@@ -461,6 +462,7 @@ export class PeriodsService {
       }),
     ]);
 
+    const expenses = await expensesWithCorrections(this.prisma, recorded);
     for (const exp of expenses) {
       if (exp.finalAmountMinor === null) {
         warnings.push({
@@ -470,9 +472,7 @@ export class PeriodsService {
           groupId: exp.groupId,
         });
       } else {
-        const paid = exp.payments
-          .filter((p) => !p.isReversed)
-          .reduce((s, p) => s + p.amountMinor, 0n);
+        const paid = paidTotal(exp.payments);
         if (paid < exp.finalAmountMinor) {
           warnings.push({
             code: "UNPAID_EXPENSE",

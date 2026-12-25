@@ -27,6 +27,7 @@ import type {
   UpdateSubscriptionDto,
   UpdateTemplateDto,
 } from "./expenses.dto";
+import { expensesWithCorrections, paidTotal, type EffectivePayment } from "../payments/paid-totals";
 
 @Injectable()
 export class ExpensesService {
@@ -129,12 +130,10 @@ export class ExpensesService {
       isCancelled: boolean;
       dueDate: string;
       period?: { status: string };
-      payments: Array<{ amountMinor: bigint; isReversed: boolean }>;
+      payments: EffectivePayment[];
     },
   >(expense: T, todayDate: string, mayWrite: boolean) {
-    const validPaidMinor = expense.payments
-      .filter((p) => !p.isReversed)
-      .reduce((s, p) => s + p.amountMinor, 0n);
+    const validPaidMinor = paidTotal(expense.payments);
 
     const derived = deriveExpenseStatus({
       finalAmountMinor: expense.finalAmountMinor,
@@ -268,7 +267,7 @@ export class ExpensesService {
       );
     });
 
-    let decorated = authorizedRaw.map((e) =>
+    let decorated = (await expensesWithCorrections(this.prisma, authorizedRaw)).map((e) =>
       this.decorateExpense(e, todayDate, mayWrite && activeGroupSet.has(e.groupId)),
     );
     if (query.status) {
@@ -349,7 +348,8 @@ export class ExpensesService {
       !isFormerHistoricalRead &&
       (await this.authz.hasPermission(auth, { module: "expenses", action: "write" }));
     const todayDate = await this.getHouseholdToday(auth.householdId);
-    return this.decorateExpense(expense, todayDate, mayWrite);
+    const [effective] = await expensesWithCorrections(this.prisma, [expense]);
+    return this.decorateExpense(effective!, todayDate, mayWrite);
   }
 
   @Atomic
@@ -673,7 +673,8 @@ export class ExpensesService {
       metadata: { groupId: existing.groupId },
     });
 
-    return this.decorateExpense(updated, todayDate, true);
+    const [effective] = await expensesWithCorrections(this.prisma, [updated]);
+    return this.decorateExpense(effective!, todayDate, true);
   }
 
   @Atomic
@@ -716,7 +717,8 @@ export class ExpensesService {
     });
 
     const todayDate = await this.getHouseholdToday(auth.householdId);
-    return this.decorateExpense(updated, todayDate, true);
+    const [effective] = await expensesWithCorrections(this.prisma, [updated]);
+    return this.decorateExpense(effective!, todayDate, true);
   }
 
   @Atomic

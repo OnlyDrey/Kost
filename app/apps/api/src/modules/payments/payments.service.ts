@@ -24,6 +24,7 @@ import {
   SETTLEMENT_CORRECTION,
   transactionCorrectionDetails,
 } from "./transaction-corrections";
+import { paidTotal, postedPrincipal, withCorrections } from "./paid-totals";
 
 export interface ExpensePaymentPosting {
   expense: {
@@ -217,13 +218,10 @@ export class PaymentsService {
     const currentPayments = await tx.expensePayment.findMany({
       where: { expenseId, isReversed: false },
     });
-    const currentPaid = currentPayments.reduce((s, p) => s + p.amountMinor, 0n);
-    const nextPaidTotal = currentPaid + amountMinor;
+    const effective = await withCorrections(tx, currentPayments);
+    const nextPaidTotal = paidTotal(effective) + amountMinor;
     const isFullPayment = nextPaidTotal >= expense.finalAmountMinor;
-    const alreadyPostedPrincipal = currentPayments.reduce(
-      (s, p) => s + (p.loanPrincipalMinor ?? 0n),
-      0n,
-    );
+    const alreadyPostedPrincipal = postedPrincipal(effective);
 
     let principalToPost: bigint | null = null;
     let loanId: string | null = null;
@@ -526,7 +524,8 @@ export class PaymentsService {
             where: { expenseId, isReversed: false },
             orderBy: [{ createdAt: "asc" }, { id: "asc" }],
           });
-          const remainingPaid = remaining.reduce((s, p) => s + p.amountMinor, 0n);
+          const effective = await withCorrections(tx, remaining);
+          const remainingPaid = paidTotal(effective);
           const stillCovered =
             payment.expense.finalAmountMinor !== null &&
             remainingPaid >= payment.expense.finalAmountMinor;
@@ -535,7 +534,7 @@ export class PaymentsService {
           // earlier overpayment now covers it, that payment takes over the principal.
           const holder = remaining.find((p) => p.loanPrincipalMinor === null);
           if (restored > 0n && stillCovered && holder) {
-            const posted = remaining.reduce((s, p) => s + (p.loanPrincipalMinor ?? 0n), 0n);
+            const posted = postedPrincipal(effective);
             const { currentActualBalanceMinor: balance } = await tx.loan.findUniqueOrThrow({
               where: { id: loanId },
             });

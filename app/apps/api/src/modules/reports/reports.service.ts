@@ -13,6 +13,7 @@ import { calculateExpectedMonthlyNet, resolveEffectiveSalaryVersion } from "../.
 import { PrismaService } from "../../prisma/prisma.service";
 import { AuthorizationService } from "../authorization/authorization.service";
 import { LoansService } from "../loans/loans.service";
+import { expensesWithCorrections, paidTotal } from "../payments/paid-totals";
 import { PaymentsService } from "../payments/payments.service";
 
 function escapeCsvCell(value: string): string {
@@ -87,7 +88,7 @@ export class ReportsService {
       query.groupId,
     );
 
-    const [expenses, loans, salaryProfile] = await Promise.all([
+    const [recorded, loans, salaryProfile] = await Promise.all([
       this.prisma.expense.findMany({
         where: {
           householdId: auth.householdId,
@@ -118,6 +119,7 @@ export class ReportsService {
         },
       }),
     ]);
+    const expenses = await expensesWithCorrections(this.prisma, recorded);
 
     // Own income only (never aggregates another user's private salary)
     let expectedNetIncomeMinor = 0n;
@@ -160,9 +162,7 @@ export class ReportsService {
     }> = [];
 
     for (const exp of expenses) {
-      const validPaid = exp.payments
-        .filter((p) => !p.isReversed)
-        .reduce((s, p) => s + p.amountMinor, 0n);
+      const validPaid = paidTotal(exp.payments);
       const derived = deriveExpenseStatus({
         finalAmountMinor: exp.finalAmountMinor,
         expectedAmountMinor: exp.expectedAmountMinor,
@@ -325,7 +325,7 @@ export class ReportsService {
     assertValidPeriodKey(toPeriod, "toPeriod");
 
     const summarizeRange = async (from: string, to: string) => {
-      const expenses = await this.prisma.expense.findMany({
+      const recorded = await this.prisma.expense.findMany({
         where: {
           householdId: auth.householdId,
           groupId: query.groupId ? query.groupId : { in: accessible },
@@ -343,6 +343,7 @@ export class ReportsService {
           payments: true,
         },
       });
+      const expenses = await expensesWithCorrections(this.prisma, recorded);
 
       let totalMinor = 0n;
       let paidMinor = 0n;
@@ -355,9 +356,7 @@ export class ReportsService {
         const amt = e.finalAmountMinor ?? e.expectedAmountMinor ?? 0n;
         if (e.finalAmountMinor === null) hasEstimated = true;
         totalMinor += amt;
-        const pSum = e.payments
-          .filter((p) => !p.isReversed)
-          .reduce((s, p) => s + p.amountMinor, 0n);
+        const pSum = paidTotal(e.payments);
         paidMinor += pSum;
         byPeriod[e.periodKey] = (byPeriod[e.periodKey] ?? 0n) + amt;
 
@@ -422,7 +421,7 @@ export class ReportsService {
       throw new DomainException(HttpStatus.FORBIDDEN, "GROUP_ACCESS_DENIED", "Group not accessible.");
     }
 
-    const expenses = await this.prisma.expense.findMany({
+    const recorded = await this.prisma.expense.findMany({
       where: {
         householdId: auth.householdId,
         groupId: query.groupId ? query.groupId : { in: accessible },
@@ -443,6 +442,7 @@ export class ReportsService {
       },
       orderBy: [{ periodKey: "asc" }, { dueDate: "asc" }],
     });
+    const expenses = await expensesWithCorrections(this.prisma, recorded);
 
     const header = [
       "period",
@@ -459,9 +459,7 @@ export class ReportsService {
     ].join(",");
 
     const lines = expenses.map((e) => {
-      const paid = e.payments
-        .filter((p) => !p.isReversed)
-        .reduce((s, p) => s + p.amountMinor, 0n);
+      const paid = paidTotal(e.payments);
       return [
         escapeCsvCell(e.periodKey),
         escapeCsvCell(e.dueDate),

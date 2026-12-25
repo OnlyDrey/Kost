@@ -308,3 +308,5 @@ For an independent financial verification, run `pnpm.cmd --filter '@kost/api' cl
 Reproduced first: an open debt of 500 was gone in the next month, and settling it showed the receiver owing 500 back. Debts are now read from the records up to the month shown. No schema change, and stored period revisions are untouched. Two expectations in the correction tests described the defect and were updated to the ledger result.
 
 **After upgrading, debts that were never recorded as settled reappear in the open month.** Where money was in fact handed over, record a settlement for it.
+
+A related gap in the corrections added earlier: a corrected payment changed balances and loan principal but not what the bill showed as paid, or the principal and status worked out for later payments. Bills, the closing checklist, reports, reminders and automatic payment now count the corrected amount; recorded payment rows are unchanged.
