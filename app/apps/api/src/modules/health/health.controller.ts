@@ -39,12 +39,13 @@ export class HealthController {
       include: { settings: true },
     });
 
-    res.status(HttpStatus.OK).json({
-      status: "ready",
+    const maintenance = Boolean(household?.settings?.maintenanceMode);
+    res.status(maintenance ? HttpStatus.SERVICE_UNAVAILABLE : HttpStatus.OK).json({
+      status: maintenance ? "maintenance" : "ready",
       database: "ok",
       latencyMs: db.latencyMs,
       initialized: Boolean(household?.settings?.setupCompletedAt),
-      maintenanceMode: Boolean(household?.settings?.maintenanceMode),
+      maintenanceMode: maintenance,
       version: "3.0.0-alpha.1",
       timestamp: new Date().toISOString(),
     });
