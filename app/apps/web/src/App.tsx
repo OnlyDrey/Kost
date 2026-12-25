@@ -138,6 +138,7 @@ import {
   type ProcessedImageResult,
 } from "./lib/image-processor";
 import { incompatibleWith, WEB_VERSION } from "./api/compatibility";
+import { ReauthDialog } from "./components/ReauthDialog";
 const {
   LayoutDashboard,
   CalendarDays,
@@ -821,6 +822,10 @@ function AppWorkspace({
   // Shown inside the open form until the next attempt; the toast alone disappears.
   const [saveError, setSaveError] = useState("");
   const clearSaveError = useCallback(() => setSaveError(""), []);
+  const [reauthNeeded, setReauthNeeded] = useState(false);
+  const askForReauth = (err: unknown) => {
+    if (isRealMode && err instanceof ApiError && err.code === "REAUTH_REQUIRED") setReauthNeeded(true);
+  };
   const [recoveryCodesModal, setRecoveryCodesModal] = useState<{
     codes: string[];
     generatedAt: string;
@@ -1013,6 +1018,7 @@ function AppWorkspace({
     const message = errorMessage(err, t);
     setToast(message);
     setSaveError(message);
+    askForReauth(err);
   };
   const roleLabel = (role: string) =>
     (
@@ -1156,7 +1162,10 @@ function AppWorkspace({
           }
           setToast(accepted ? t("Endringen er lagret. Last inn siden på nytt for å se den.", "Change saved. Reload to see it.")
             : errorMessage(err, t));
-          if (!accepted) setSaveError(errorMessage(err, t));
+          if (!accepted) {
+            setSaveError(errorMessage(err, t));
+            askForReauth(err);
+          }
         })
         .finally(() => { pendingSave.current = false; });
       return true;
@@ -6754,6 +6763,19 @@ function AppWorkspace({
             {modal.body}
           </SaveError.Provider>
         </Dialog>
+      )}
+      {reauthNeeded && realClient && (
+        <ReauthDialog
+          client={realClient}
+          totpEnabled={Boolean(realMeta?.me.totpEnabled)}
+          t={t}
+          onClose={() => setReauthNeeded(false)}
+          onConfirmed={() => {
+            setReauthNeeded(false);
+            setSaveError("");
+            setToast(t("Bekreftet. Prøv handlingen på nytt.", "Confirmed. Try the action again."));
+          }}
+        />
       )}
       {recoveryCodesModal && (
         <RecoveryCodesModal

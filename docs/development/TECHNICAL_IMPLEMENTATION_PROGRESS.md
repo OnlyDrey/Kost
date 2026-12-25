@@ -108,6 +108,10 @@ Limits: the check runs when the app loads. An already open tab relies on the new
 - **Still locally eligible, broader than a targeted test:** PARITY-05-10, UX-04-05, BACKUP-07-05. CONTRACT-10-02 needs the CI run.
 - **Blocked or owner-only:** Docker/Portainer, real proxy and iPhone, WebKit, publication.
 
+## Reauthentication over open forms (UX-04-05)
+
+A `REAUTH_REQUIRED` answer outside the account dialogs told the user to confirm their password but offered no way to do it, for example when enabling 2FA or changing the role of a participant with a login more than the reauthentication window after sign-in. One dialog now opens over whatever asked, keeps the form underneath, and retries nothing on its own. A render test covers a wrong password, the kept draft and the successful second attempt.
+
 ## Final verification, 2026-12-25
 
 Candidate `6ecc88d`. New results on this source: API 153 passed and 1 opt-in skip; that Chromium test passed on its own; web and shared 174; both typechecks, ESLint and both builds; OpenAPI regenerated with no difference (140 paths); all seven synthetic upgrade and rollback scenarios passed; production dependency audit clean, two moderate advisories in lint tooling. Lockfile SHA-256 starts `e022140bbba54f3a`, OpenAPI `9a9ccac9b556b638`. Gaps and external gates are listed in the [handover](HANDOVER.md#candidate-checkpoint-2026-12-25-latest).

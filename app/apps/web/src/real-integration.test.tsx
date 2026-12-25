@@ -1150,6 +1150,60 @@ describe("real mode save failures", () => {
     expect(document.activeElement).toBe(alert);
     expect((within(dialog).getByLabelText(/Beskrivelse/) as HTMLInputElement).value).toBe("Credit note");
   });
+
+  it("asks for the password over the open form and keeps its values for the next attempt", async () => {
+    const base = makeWorkspaceFetch({ initialized: true, authenticated: true }).fetchMock;
+    let confirmed = false;
+    let corrections = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/auth/reauthenticate")) {
+        if (!String(init?.body).includes("right synthetic password")) {
+          return jsonResponse({ code: "INVALID_CREDENTIALS", message: "Password verification failed." }, 401);
+        }
+        confirmed = true;
+        return jsonResponse({ reauthenticatedAt: "2026-12-25T12:00:00.000Z" });
+      }
+      if (url.includes("/corrections")) {
+        corrections++;
+        return confirmed ? jsonResponse({ id: "c-1" }, 201)
+          : jsonResponse({ code: "REAUTH_REQUIRED", message: "Recent password confirmation is required." }, 403);
+      }
+      if (url.includes("/periods")) return jsonResponse([{ periodKey: "2026-12", status: "CLOSED" }]);
+      if (url.includes("/expenses?")) return jsonResponse({ items: [{
+        id: "e-1", name: "Synthetic closed bill", groupId: "g-shared", periodKey: "2026-12", dueDate: "2026-12-05",
+        finalAmountMinor: "20000", expectedAmountMinor: "20000", version: 1, allocations: [], payments: [],
+      }] });
+      return base(input, init);
+    }));
+    render(<App mode="real" baseUrl="/api/v1" />);
+    await waitFor(() => expect(screen.getByRole("heading", { name: /Oversikt/ })).toBeTruthy());
+    location.hash = "#/month/expenses";
+    fireEvent(window, new HashChangeEvent("hashchange"));
+    fireEvent.click((await screen.findAllByText("Synthetic closed bill"))[0]!);
+    fireEvent.click(await screen.findByRole("button", { name: "Korriger" }));
+    const form = screen.getByRole("dialog", { name: "Korriger avsluttet måned" });
+    fireEvent.change(within(form).getByLabelText(/Beløp/), { target: { value: "50" } });
+    fireEvent.change(within(form).getByLabelText(/Beskrivelse/), { target: { value: "Credit note" } });
+    fireEvent.change(within(form).getByLabelText(/Begrunnelse/), { target: { value: "Supplier refunded" } });
+    fireEvent.submit(form.querySelector("form")!);
+
+    const prompt = await screen.findByRole("dialog", { name: "Bekreft identiteten din" });
+    const password = within(prompt).getByLabelText(/Ditt passord/) as HTMLInputElement;
+    expect(document.activeElement).toBe(password);
+    fireEvent.change(password, { target: { value: "wrong synthetic password" } });
+    fireEvent.submit(prompt.querySelector("form")!);
+    expect((await within(prompt).findByRole("alert")).textContent).toBe("Passordet eller koden er feil.");
+    fireEvent.change(password, { target: { value: "right synthetic password" } });
+    fireEvent.submit(prompt.querySelector("form")!);
+
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Bekreft identiteten din" })).toBeNull());
+    expect(corrections).toBe(1);
+    expect((within(form).getByLabelText(/Beskrivelse/) as HTMLInputElement).value).toBe("Credit note");
+    fireEvent.submit(form.querySelector("form")!);
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Korriger avsluttet måned" })).toBeNull());
+    expect(corrections).toBe(2);
+  });
 });
 
 describe("incompatible server", () => {
