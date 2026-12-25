@@ -1188,9 +1188,13 @@ function AppWorkspace({
         field("description", t("Beskrivelse", "Description"), "textarea"),
         field(
           "auto",
-          t("Automatisk betaling (demo)", "Automatic payment (demo)"),
+          isRealMode ? t("Merk automatisk som betalt", "Automatically mark as paid")
+            : t("Automatisk betaling (demo)", "Automatic payment (demo)"),
           "checkbox",
         ),
+        ...(isRealMode ? [field("responsiblePayerId", t("Ansvarlig betaler", "Responsible payer"), "select", [
+          { value: "", label: t("Velg betaler", "Select payer") }, ...options.person,
+        ])] : []),
       ],
       {
         ...def,
@@ -1224,6 +1228,7 @@ function AppWorkspace({
             due,
             description: val(f, "description"),
             auto: Boolean(f.auto),
+            responsiblePayerId: isRealMode && f.auto ? val(f, "responsiblePayerId") || null : null,
           },
         });
       },

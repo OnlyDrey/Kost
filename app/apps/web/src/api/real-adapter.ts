@@ -793,6 +793,7 @@ export class RealBackendClient {
         period: String(e.periodKey ?? activePeriodKey),
         description: String(e.description ?? ""),
         auto: Boolean(e.autoMarkPaid),
+        responsiblePayerId: typeof e.responsiblePayerId === "string" ? e.responsiblePayerId : null,
         cancelled: String(e.status ?? "").toUpperCase() === "CANCELLED",
         payments: safeArray<Record<string, unknown>>(e.payments).map((p) => ({
           id: String(p.id),
@@ -1140,7 +1141,7 @@ export class RealBackendClient {
             finalAmountMinor: item.amount === null ? null : numToMinor(item.amount),
             expectedAmountMinor: numToMinor(item.expected),
             autoMarkPaid: item.auto,
-            ...(item.auto ? { responsiblePayerId: meta.me.participantId } : {}),
+            responsiblePayerId: item.auto ? item.responsiblePayerId ?? null : null,
           },
           idempotent: true,
         });
@@ -1198,7 +1199,7 @@ export class RealBackendClient {
           finalAmountMinor: item.amount === null ? null : numToMinor(item.amount),
           expectedAmountMinor: numToMinor(item.expected),
           autoMarkPaid: item.auto,
-          ...(item.auto ? { responsiblePayerId: meta.me.participantId } : {}),
+          responsiblePayerId: item.auto ? item.responsiblePayerId ?? null : null,
           version: meta.versions[`expense:${item.id}`] ?? 1,
         },
       });

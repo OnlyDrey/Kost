@@ -69,6 +69,7 @@ export interface Expense {
   period: string;
   description: string;
   auto: boolean;
+  responsiblePayerId?: Id | null;
   cancelled?: boolean;
   payments: Payment[];
   lines: { name: string; amount: Money }[];
