@@ -1,5 +1,6 @@
-import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { basename, extname, resolve, sep } from "node:path";
 import { INestApplication, ValidationPipe } from "@nestjs/common";
 import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
 import cookieParser from "cookie-parser";
@@ -116,14 +117,26 @@ export function configureApp(app: INestApplication, env: AppEnv): void {
     const webDir = resolve(env.STATIC_WEB_DIR);
     const indexHtml = resolve(webDir, "index.html");
     if (existsSync(indexHtml)) {
+      const html = readFileSync(indexHtml, "utf8").replace(/\r\n?/g, "\n");
+      const scriptHashes = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)]
+        .filter(([, attrs]) => !/\bsrc\s*=/i.test(attrs ?? ""))
+        .map(([, , script]) => "'sha256-" + createHash("sha256").update(script ?? "").digest("base64") + "'");
+      const pagePolicy = [
+        "default-src 'self'", "script-src 'self' " + scriptHashes.join(" "),
+        "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:",
+        "font-src 'self' data:", "connect-src 'self'", "object-src 'none'",
+        "base-uri 'self'", "frame-ancestors 'none'", "form-action 'self'",
+      ].join("; ");
       expressApp.use(
         express.static(webDir, {
           index: false,
-          maxAge: "1d",
+          maxAge: 0,
           setHeaders: (res, filePath) => {
-            if (filePath.endsWith("index.html") || filePath.endsWith("manifest.webmanifest")) {
-              res.setHeader("Cache-Control", "no-cache");
-            }
+            if (filePath === indexHtml) res.setHeader("Content-Security-Policy", pagePolicy);
+            const hashedAsset = filePath.startsWith(resolve(webDir, "assets") + sep) &&
+              /-[A-Za-z0-9_-]{8}\.[^.]+$/.test(basename(filePath));
+            res.setHeader("Cache-Control", basename(filePath) === "build.json" ? "no-store"
+              : hashedAsset ? "public, max-age=31536000, immutable" : "no-cache");
           },
         }),
       );
@@ -132,7 +145,14 @@ export function configureApp(app: INestApplication, env: AppEnv): void {
           next();
           return;
         }
+        // Never cache a missing bundle or serve the app shell as CSS/JavaScript.
+        if (req.path.startsWith("/assets/") || extname(req.path) || !req.accepts("html")) {
+          res.setHeader("Cache-Control", "no-store");
+          res.status(404).type("text").send("Not found");
+          return;
+        }
         res.setHeader("Cache-Control", "no-cache");
+        res.setHeader("Content-Security-Policy", pagePolicy);
         res.sendFile(indexHtml);
       });
     }
