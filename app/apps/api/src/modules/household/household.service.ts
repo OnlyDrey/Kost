@@ -2156,8 +2156,16 @@ export class HouseholdService {
         : [...new Set([auth.participantId, ...(dto.memberParticipantIds ?? [])])];
 
     const participants = await this.prisma.participant.findMany({
-      where: { householdId: auth.householdId, id: { in: memberIds } },
+      where: { householdId: auth.householdId, id: { in: memberIds }, isArchived: false },
     });
+    if (participants.length !== memberIds.length) {
+      throw new DomainException(400, "INVALID_GROUP_MEMBER", "Participant unavailable.");
+    }
+    if (dto.defaultAllocationRuleId && !(await this.prisma.allocationRule.findFirst({
+      where: { id: dto.defaultAllocationRuleId, householdId: auth.householdId, isArchived: false, groupId: null },
+    }))) {
+      throw new DomainException(400, "INVALID_ALLOCATION_RULE", "Allocation rule unavailable for this group.");
+    }
 
     const group = await this.prisma.financialGroup.create({
       data: {
@@ -2203,6 +2211,16 @@ export class HouseholdService {
       });
       if (existing.version !== dto.version) {
         throwVersionConflict(existing.version, "FinancialGroup");
+      }
+
+      if (dto.defaultAllocationRuleId) {
+        const rule = await tx.allocationRule.findFirst({
+          where: {
+            id: dto.defaultAllocationRuleId, householdId: auth.householdId, isArchived: false,
+            OR: [{ groupId: null }, { groupId }],
+          },
+        });
+        if (!rule) throw new DomainException(400, "INVALID_ALLOCATION_RULE", "Allocation rule unavailable for this group.");
       }
 
       if (dto.memberParticipantIds) {
@@ -2282,6 +2300,10 @@ export class HouseholdService {
       });
       if (!participant || participant.householdId !== auth.householdId) {
         throw new DomainException(HttpStatus.NOT_FOUND, "PARTICIPANT_NOT_FOUND", "Participant not found.");
+      }
+      // An archived participant can still be removed from a group, but not added.
+      if (participant.isArchived && dto.status !== "INACTIVE") {
+        throw new DomainException(HttpStatus.BAD_REQUEST, "INVALID_GROUP_MEMBER", "Participant unavailable.");
       }
 
       const settings = await tx.householdSettings.findUnique({ where: { householdId: auth.householdId } });
