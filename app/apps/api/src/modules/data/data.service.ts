@@ -30,9 +30,10 @@ import { AuthorizationService } from "../authorization/authorization.service";
 import { SecurityEventsService } from "../security/security-events.service";
 import type { CreateBackupDto, RestoreBackupDto } from "./data.dto";
 import { prepareRestoreCandidate } from "./restore-candidate";
+import { BACKUP_SCHEMA_VERSION } from "./backup-format";
 import { APP_VERSION } from "../../common/version";
 
-const SCHEMA_VERSION = "3.0.0";
+const SCHEMA_VERSION = BACKUP_SCHEMA_VERSION;
 const SQLITE_HEADER = "SQLite format 3\0";
 
 const registerImportItem = z.object({

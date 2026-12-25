@@ -141,6 +141,16 @@ Covered: expenses, templates, loans, cards, participants, groups and the three r
 
 The same work found that the transaction correction dialog replaced the typed amount with the server value after "the transaction changed". Fixed, and the test now requires the typed value to survive.
 
+## Scheduled recovery sets (BACKUP-07-05)
+
+The household settings already held a schedule (03:00) and a retention period (30 days), but nothing ran them. The job, its retention rules and its limits are described in [Backup and restore](../deployment/backup-and-restore.md#scheduled-backup-implemented-behaviour); [regressions](../../app/apps/api/test/scheduled-backup.spec.ts) cover the schedule across the clock changes, verification, upload copies, retention, a recorded and retried failure, and a missing newest copy. The settings endpoint now refuses any schedule that is not a daily time.
+
+Still open: restore of a set on a fresh volume, full-disk behaviour on a real deployment, an off-host copy, and whether scheduled backups must be encrypted, which needs an owner decision on where the password would live.
+
+Found on the way: the `data/` ignore rule also matched the API data module, so `restore-candidate.ts` had never been committed and a clean checkout did not compile. Fixed; a clean-checkout build is now part of the release gates.
+
+Server notifications other than salary changes showed their type code in the interface; each now has Norwegian and English text.
+
 ## Final verification, 2026-12-25
 
 Candidate `f812242`. New results on this source: API 157 passed including the opt-in Chromium test; web and shared 176; both typechecks, ESLint and both builds; OpenAPI regenerated with no difference (140 paths); all seven synthetic upgrade and rollback scenarios passed; production dependency audit clean, two moderate advisories in lint tooling. Lockfile SHA-256 starts `e022140bbba54f3a`, OpenAPI `9a9ccac9b556b638`. Gaps and external gates are listed in the [handover](HANDOVER.md#candidate-checkpoint-2026-12-25-latest).

@@ -7,6 +7,7 @@ import { getEnv } from "../../config/env";
 import { addDaysIso, todayInTimeZone } from "../../domain/dates";
 import { PrismaService } from "../../prisma/prisma.service";
 import { PaymentsService } from "../payments/payments.service";
+import { dueBackupDate, pruneScheduledBackups, writeScheduledBackup } from "../data/scheduled-backup";
 
 interface AutoPaymentWarning {
   code: "AUTO_PAY_PAYER_INVALID" | "AUTO_PAY_FAILED";
@@ -165,9 +166,87 @@ export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestro
         today,
         h.settings?.securityLogRetentionDays ?? 365,
       ));
-      summary[h.id] = { alertResult, autoPayResult, retentionResult };
+      const backupResult = await this.isolated("backup", () => this.runScheduledBackupJob(h.id, {
+        timeZone: tz,
+        cron: h.settings?.backupScheduleCron ?? "0 3 * * *",
+        retentionDays: h.settings?.backupRetentionDays ?? 30,
+      }));
+      summary[h.id] = { alertResult, autoPayResult, retentionResult, backupResult };
     }
     return summary;
+  }
+
+  /**
+   * FR-074: one verified backup per due day, then retention. It uses the real
+   * clock, so a reference date given to the other jobs cannot prune backups.
+   * A failure is recorded, told to administrators and retried next cycle.
+   */
+  async runScheduledBackupJob(
+    householdId: string,
+    opts: { timeZone: string; cron: string; retentionDays: number },
+    now = new Date(),
+  ) {
+    let runKey = `backup:${householdId}:${todayInTimeZone(opts.timeZone, now)}`;
+    try {
+      const due = dueBackupDate(opts.cron, opts.timeZone, now);
+      runKey = `backup:${householdId}:${due}`;
+      const existing = await this.prisma.backgroundJobRun.findUnique({ where: { runKey } });
+      if (existing?.status === "SUCCEEDED") return { skipped: true, reason: "already_succeeded" };
+
+      const record = await writeScheduledBackup(this.store, householdId, now);
+      const prunedCount = await pruneScheduledBackups(this.store, householdId, opts.retentionDays, now);
+      await this.recordBackupRun(householdId, runKey, {
+        status: "SUCCEEDED",
+        summaryJson: JSON.stringify({ backupId: record.id, prunedCount }),
+        errorMessage: null,
+      });
+      return { backupId: record.id, prunedCount };
+    } catch (err: unknown) {
+      // The message may hold server paths; only the error class is stored.
+      await this.recordBackupRun(householdId, runKey, {
+        status: "FAILED",
+        summaryJson: null,
+        errorMessage: err instanceof Error ? err.name : "UnknownError",
+      });
+      await this.notifyBackupFailure(householdId, runKey);
+      throw err;
+    }
+  }
+
+  private async recordBackupRun(
+    householdId: string,
+    runKey: string,
+    outcome: { status: string; summaryJson: string | null; errorMessage: string | null },
+  ) {
+    const data = { ...outcome, finishedAt: new Date() };
+    await this.prisma.backgroundJobRun.upsert({
+      where: { runKey },
+      create: { householdId, jobName: "backup", runKey, ...data },
+      update: data,
+    });
+  }
+
+  private async notifyBackupFailure(householdId: string, runKey: string) {
+    const admins = await this.prisma.user.findMany({
+      where: { isActive: true, userRoles: { some: { role: { householdId, key: "admin" } } } },
+      select: { id: true },
+    });
+    for (const { id } of admins) {
+      const dedupeKey = `BACKUP_FAILED:${runKey}:${id}`;
+      await this.prisma.notification.upsert({
+        where: { dedupeKey },
+        update: {},
+        create: {
+          householdId,
+          userId: id,
+          type: "BACKUP_FAILED",
+          titleKey: "notifications.backupFailed",
+          paramsJson: "{}",
+          deepLink: "/settings/system",
+          dedupeKey,
+        },
+      });
+    }
   }
 
   /** One failing job must not stop the others; the failure stays visible. */

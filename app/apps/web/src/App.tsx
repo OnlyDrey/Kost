@@ -139,6 +139,7 @@ import {
 } from "./lib/image-processor";
 import { incompatibleWith, WEB_VERSION } from "./api/compatibility";
 import { ReauthDialog } from "./components/ReauthDialog";
+import { notificationTitle } from "./components/notificationText";
 import { EditConflictDialog } from "./components/EditConflictDialog";
 import { conflictRows, reapplyDraft, type ConflictChoices, type ConflictField, type ConflictRow } from "./components/editConflict";
 import { ClosedStatement } from "./components/ClosedStatement";
@@ -6881,13 +6882,7 @@ function AppWorkspace({
         >
           <div className="expense-list">
             {(realMeta?.notifications ?? []).map((n) => {
-              const title =
-                n.titleKey === "notifications.salaryChangedByAdmin"
-                  ? t(
-                      `${n.params.actorName || "Administrator"} endret lønnen din`,
-                      `${n.params.actorName || "Administrator"} updated your salary`,
-                    )
-                  : n.type;
+              const title = notificationTitle(n, t);
               const subtitle =
                 n.titleKey === "notifications.salaryChangedByAdmin" &&
                 n.params.validFrom

@@ -4728,7 +4728,8 @@
             "type": "boolean"
           },
           "backupScheduleCron": {
-            "type": "string"
+            "type": "string",
+            "description": "Daily time as \"minute hour * * *\""
           },
           "backupRetentionDays": {
             "type": "number"

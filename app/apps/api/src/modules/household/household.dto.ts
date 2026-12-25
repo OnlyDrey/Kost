@@ -14,6 +14,7 @@ import {
   MinLength,
   ValidateNested,
 } from "class-validator";
+import { DAILY_BACKUP_CRON } from "../data/scheduled-backup";
 
 export class UpdateHouseholdDto {
   @ApiProperty()
@@ -97,9 +98,10 @@ export class UpdateHouseholdSettingsDto {
   @IsBoolean()
   autoPaymentEnabled?: boolean;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ description: 'Daily time as "minute hour * * *"' })
   @IsOptional()
   @IsString()
+  @Matches(DAILY_BACKUP_CRON, { message: 'backupScheduleCron must be a daily time, "minute hour * * *"' })
   backupScheduleCron?: string;
 
   @ApiPropertyOptional()
