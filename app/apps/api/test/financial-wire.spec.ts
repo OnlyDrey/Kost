@@ -264,6 +264,40 @@ describe("financial wire contracts", () => {
     })).toEqual([{ payerParticipantId: person, amountMinor: 1200n }]);
   });
 
+  it("pages only the expenses a member may access", async () => {
+    const server = ctx.app.getHttpServer();
+    const invite = await request(server).post("/api/v1/invitations").set(auth)
+      .send({ displayName: "Paging fixture member", roleKeyOrId: "member" }).expect(201);
+    const member = await request(server).post("/api/v1/invitations/accept").send({
+      token: invite.body.inviteToken, username: "paging_fixture_member",
+      password: "Synthetic-paging-member-password",
+    }).expect(201);
+    await request(server).post("/api/v1/groups/" + group + "/members").set(auth)
+      .send({ participantId: member.body.user.participantId, role: "MEMBER" }).expect(201);
+    const privateGroup = await ctx.prisma.financialGroup.findFirstOrThrow({
+      where: { type: "PRIVATE", ownerParticipantId: person },
+    });
+    const hidden = await request(server).post("/api/v1/expenses").set(auth).send({
+      name: "Owner private fixture", groupId: privateGroup.id, dueDate: period + "-01", finalAmountMinor: "100",
+    }).expect(201);
+    const shared = (await ctx.prisma.expense.findMany({
+      where: { groupId: group, periodKey: period }, select: { id: true },
+    })).map(row => row.id).sort();
+    expect(shared.length).toBeGreaterThan(200);
+    const owner = auth;
+    try {
+      auth = { Authorization: "Bearer " + member.body.accessToken };
+      const seen = (await reload()).data.expenses!.map(row => row.id).sort();
+      expect(seen).toEqual(shared);
+      const page = await request(server).get("/api/v1/expenses?periodKey=" + period + "&pageSize=200&page=2")
+        .set(auth).expect(200);
+      expect(page.body.total).toBe(shared.length);
+      expect(page.body.items.map((row: { id: string }) => row.id)).not.toContain(hidden.body.id);
+    } finally {
+      auth = owner;
+    }
+  });
+
   it("saves group membership changes with the group version", async () => {
     const original = await reload();
     const shared = original.data.groups!.find(row => row.id === group)!;
