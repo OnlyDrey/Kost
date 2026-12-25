@@ -36,6 +36,9 @@ export class BigIntSerializationInterceptor implements NestInterceptor {
   }
 }
 
+/** Beyond this a client cannot hold the amount exactly, and refuses to load it. */
+const MAX_MINOR = BigInt(Number.MAX_SAFE_INTEGER);
+
 /**
  * Parses an integer minor-unit amount from a string, number, or bigint.
  * Rejects floating-point numbers and malformed strings.
@@ -77,6 +80,15 @@ export function parseMinorUnits(
       HttpStatus.BAD_REQUEST,
       "INVALID_MONEY_AMOUNT",
       `${fieldName} is required.`,
+    );
+  }
+
+  if (value > MAX_MINOR || value < -MAX_MINOR) {
+    throw new DomainException(
+      HttpStatus.BAD_REQUEST,
+      "INVALID_MONEY_AMOUNT",
+      `${fieldName} is outside the supported range.`,
+      { fieldErrors: [{ field: fieldName, code: "OUT_OF_RANGE", message: "Amount is too large" }] },
     );
   }
 

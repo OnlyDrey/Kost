@@ -213,6 +213,18 @@ describe("payment and settlement corrections", () => {
     expect(await status()).toBe("PAID");
   });
 
+  it("keeps a negative period correction exact through the response and the stored row", async () => {
+    const created = await post("periods/2026-10/corrections", {
+      referenceType: "EXPENSE", referenceId: "synthetic-credit", deltaMinor: "-101",
+      description: "Synthetic credit", reason: "Synthetic negative correction", groupId: group, participantId: member.id,
+    }).expect(201);
+    const row = await ctx.prisma.periodCorrection.findUniqueOrThrow({ where: { id: created.body.correction.id } });
+    expect(created.body.correction.deltaMinor).toBe("-101");
+    expect(row.deltaMinor).toBe(-101n);
+    const shares = (JSON.parse(row.allocationSharesJson!) as Array<{ deltaMinor: string }>).map((share) => BigInt(share.deltaMinor));
+    expect(shares.reduce((sum, share) => sum + share, 0n)).toBe(-101n);
+  });
+
   it("adjusts an open month's settlement in that month without editing it", async () => {
     await post("contributions/coverage", {
       groupId: group, periodKey: "2027-02", coveredByParticipantId: admin.id,
