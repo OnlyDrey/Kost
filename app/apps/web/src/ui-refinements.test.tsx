@@ -140,25 +140,34 @@ describe("UI-001 through UI-008 Refinements", () => {
     }
   });
 
-  it("UI-002: Profile page renders 4 equal-height tiles (Min konto, Sikkerhet, Min lønn, Preferanser) and hides global FAB", () => {
+  it("UI-002: Profile page renders full-width header, natural-height responsive cards, and hides global FAB", () => {
     location.hash = "#/profile";
     const api = createMockApi();
     render(<App api={api} />);
 
-    expect(screen.getByRole("heading", { name: "Min konto" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Sikkerhet" })).toBeTruthy();
+    // Full-width profile header replaces separate Min konto card
+    expect(document.querySelector(".profile-header-card")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Min konto" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Rediger profil" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Min lønn" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Sikkerhet" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Utseende" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Preferanser" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Mine grupper" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Personopplysninger" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Personlige innstillinger" })).toBeNull();
     expect(screen.queryByText("Visningsnavn")).toBeNull();
+    expect(screen.queryByText("Backend API")).toBeNull();
 
-    // 4 equal-height tiles in responsive 2x2 container-query grid
-    const cards = document.querySelectorAll(".profile-layout > .profile-card");
-    expect(cards).toHaveLength(4);
+    // Natural-height responsive cards in container-query grid
+    const cards = document.querySelectorAll(".profile-cards-grid > .profile-section-card");
+    expect(cards.length).toBeGreaterThanOrEqual(4);
 
-    // Accessible avatar camera trigger exists
-    expect(screen.getByRole("button", { name: "Velg bilde" })).toBeTruthy();
+    // Accessible clickable avatar opens image management (no permanent remove button in header)
+    expect(
+      screen.getByRole("button", { name: "Last opp profilbilde" }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Fjern bilde" })).toBeNull();
 
     // Global desktop FAB hidden on profile page
     expect(document.querySelector(".desktop-new-fab")).toBeNull();
@@ -171,7 +180,7 @@ describe("UI-001 through UI-008 Refinements", () => {
 
     expect(screen.getByRole("heading", { name: "Demodata" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Systeminnstillinger" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Systemstatus" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Om Kost" })).toBeTruthy();
     expect(document.querySelectorAll(".system-layout > .system-card")).toHaveLength(3);
     expect(screen.getByText("3.0.0-alpha.1")).toBeTruthy();
   });

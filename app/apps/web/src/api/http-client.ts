@@ -80,6 +80,7 @@ export class HttpClient {
       body?: unknown;
       headers?: Record<string, string>;
       idempotent?: boolean;
+      signal?: AbortSignal;
     } = {},
   ): Promise<T> {
     const url = `${this.baseUrl}${path.startsWith("/") ? path : "/" + path}`;
@@ -99,23 +100,32 @@ export class HttpClient {
     }
 
     let response: Response;
+    let text: string;
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    if (options.signal?.aborted) abort();
+    options.signal?.addEventListener("abort", abort, { once: true });
+    const deadline = setTimeout(abort, method === "GET" ? 15_000 : 60_000);
     try {
       response = await fetch(url, {
         method,
         credentials: "include",
+        signal: controller.signal,
         headers,
         body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
       });
+      text = await response.text();
     } catch {
       throw new ApiError({
         status: 0,
-        code: "BACKEND_UNREACHABLE",
+        code: controller.signal.aborted ? "REQUEST_INTERRUPTED" : "BACKEND_UNREACHABLE",
         message: "Cannot reach Kost backend API.",
         isNetworkError: true,
       });
+    } finally {
+      clearTimeout(deadline);
+      options.signal?.removeEventListener("abort", abort);
     }
-
-    const text = await response.text();
     let parsed: Record<string, unknown> | undefined;
     if (text) {
       try {
@@ -153,6 +163,9 @@ export class HttpClient {
       });
     }
 
+    if (response.status !== 204 && text && parsed === undefined) {
+      throw new ApiError({ status: 502, code: "INVALID_RESPONSE", message: "Kost returned an invalid response." });
+    }
     return (parsed ?? undefined) as T;
   }
 }

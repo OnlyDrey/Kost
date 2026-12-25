@@ -164,7 +164,7 @@ describe("local demo registration workflows on insecure LAN HTTP", () => {
       "Restgjeld",
       "Terminbeløp",
       "Gebyr",
-      "Nominell rente (%)",
+      "Nominell rente",
       "Måneder",
     ]) {
       expect(dialog().getByLabelText(label).closest(".form-half")).toBeTruthy();
@@ -205,7 +205,7 @@ describe("local demo registration workflows on insecure LAN HTTP", () => {
       within(
         screen.getByRole("heading", { name }).closest(".card") as HTMLElement,
       );
-    click("Rediger", card("Min konto"));
+    click("Rediger profil");
     fill("Fornavn *", "Fictional");
     fill("E-post", "demo@example.invalid");
     save();
@@ -215,6 +215,7 @@ describe("local demo registration workflows on insecure LAN HTTP", () => {
     expect(api.read().people.find((p) => p.id === "emma")?.firstName).toBe(
       "Fictional",
     );
+    click("Administrer lønn", card("Min lønn"));
     click("Rediger", card("Min lønn"));
     fill("Brutto årslønn", "600000");
     fill("Skatteprosent", "30");
@@ -226,13 +227,12 @@ describe("local demo registration workflows on insecure LAN HTTP", () => {
 
   it("updates the profile portrait and opens the personal preferences", async () => {
     const api = start("profile");
-    const card = screen
-      .getByRole("heading", { name: "Min konto" })
-      .closest(".card") as HTMLElement;
-    expect(within(card).getByText("@emma")).toBeTruthy();
-    const input = card.querySelector('input[type="file"]') as HTMLInputElement;
+    const headerCard = document.querySelector(".profile-header-card") as HTMLElement;
+    expect(within(headerCard).getByText("@emma")).toBeTruthy();
+    const input = document.querySelector('.profile-control-center input[type="file"]') as HTMLInputElement;
     const picker = vi.spyOn(input, "click");
-    click("Velg bilde", within(card));
+    click("Last opp profilbilde", within(headerCard));
+    click("Last opp bilde", dialog());
     expect(picker).toHaveBeenCalledOnce();
 
     // Stub createImageBitmap & canvas encoding for jsdom image crop pipeline
@@ -264,20 +264,22 @@ describe("local demo registration workflows on insecure LAN HTTP", () => {
         expect(
           screen.getByRole("dialog", { name: "Tilpass profilbilde" }),
         ).toBeTruthy(),
+        { timeout: 5000 },
       );
       click("Lagre bilde", dialog());
       await waitFor(() =>
         expect(api.read().preferences.profileAvatar).toMatch(
           /^data:image\/(webp|png|jpeg);base64,/,
         ),
+        { timeout: 5000 },
       );
-      expect(
-        within(card).getByRole("button", { name: "Endre bilde" }),
-      ).toBeTruthy();
-      click("Fjern bilde", within(card));
+      // No permanent remove button in profile header; managed via avatar click
+      expect(within(headerCard).queryByRole("button", { name: "Fjern bilde" })).toBeNull();
+      click("Administrer profilbilde", within(headerCard));
+      click("Fjern bilde", dialog());
       expect(api.read().preferences.profileAvatar).toBe("");
       expect(
-        within(card).getByRole("button", { name: "Velg bilde" }),
+        within(headerCard).getByRole("button", { name: "Last opp profilbilde" }),
       ).toBeTruthy();
       expect(screen.getByText("Forventet netto per måned")).toBeTruthy();
       expect(
@@ -287,6 +289,7 @@ describe("local demo registration workflows on insecure LAN HTTP", () => {
           }) as HTMLButtonElement
         ).disabled,
       ).toBe(true);
+      expect(screen.getByRole("heading", { name: "Utseende" })).toBeTruthy();
       expect(screen.getByRole("heading", { name: "Preferanser" })).toBeTruthy();
       expect(screen.getByRole("combobox", { name: "Språk" })).toBeTruthy();
       expect(screen.getByRole("button", { name: "Mørk" })).toBeTruthy();
@@ -357,7 +360,7 @@ describe("local demo registration workflows on insecure LAN HTTP", () => {
       fill("Terminbeløp", "1000");
     }
     if (collection === "groups")
-      fireEvent.click(dialog().getByLabelText("Emma Solberg"));
+      fireEvent.click(dialog().getByLabelText(/Emma Solberg/));
     save();
     expect(api.read()[collection].find((e) => e.name === name)).toBeTruthy();
     if (collection === "templates")

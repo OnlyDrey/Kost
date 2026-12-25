@@ -48,6 +48,7 @@ export async function createTestApp(opts?: {
   setupMode?: "interactive" | "bootstrap";
   setupBootstrapToken?: string;
   trustProxy?: boolean;
+  listenPort?: number;
 }): Promise<TestContext> {
   const { tempDir, dbPath, dbUrl } = createTestDatabase();
 
@@ -75,7 +76,7 @@ export async function createTestApp(opts?: {
   configureApp(app, env);
   // Bind to an ephemeral loopback port so concurrent supertest requests never
   // race on supertest's implicit listen(0)/close() lifecycle.
-  await app.listen(0, "127.0.0.1");
+  await app.listen(opts?.listenPort ?? 0, "127.0.0.1");
 
   const prisma = app.get(PrismaService);
 

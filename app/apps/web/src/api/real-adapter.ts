@@ -89,6 +89,7 @@ export interface RealWorkspaceMeta {
   reconciliationByGroup: Record<
     string,
     {
+      peerDebts?: { from: string; to: string; amount: number }[];
       unmatchedFundingMinor: number;
       settlementSuggestions: {
         fromParticipantId: string;
@@ -120,12 +121,21 @@ export interface RealWorkspaceMeta {
 }
 
 const minorToNum = (v: string | number | null | undefined): number => {
-  if (v === null || v === undefined || v === "") return 0;
-  const n = typeof v === "number" ? v : Number(v);
-  return Number.isFinite(n) ? Math.trunc(n) : 0;
+  const n = typeof v === "number" ? v
+    : typeof v === "string" && /^-?\d+$/.test(v) ? Number(v) : NaN;
+  if (!Number.isSafeInteger(n)) {
+    throw new ApiError({ status: 422, code: "INVALID_MONEY_AMOUNT", message: "Missing or invalid monetary amount." });
+  }
+  return n;
 };
 
-const numToMinor = (v: number): string => String(Math.max(0, Math.round(v)));
+export function householdDate(timeZone: string, date = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-GB", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(date);
+  const get = (type: "year" | "month" | "day") => parts.find(part => part.type === type)!.value;
+  return [get("year"), get("month"), get("day")].join("-");
+}
+
+const numToMinor = (v: number): string => String(minorToNum(v));
 
 const endOfPeriodIso = (periodKey: string): string => {
   const [yStr, mStr] = periodKey.split("-");
@@ -263,6 +273,52 @@ async function optionalGet<T>(fn: () => Promise<T>, fallback: T): Promise<T> {
 }
 
 export class RealBackendClient {
+  private async loadPages(path: string, signal?: AbortSignal, onCapability?: (canWrite: boolean) => void): Promise<unknown[]> {
+    const result: unknown[] = [];
+    const ids = new Set<string>();
+    let total: number | undefined;
+    let pages: number | undefined;
+    for (let page = 1; ; page++) {
+      const response = await this.http.request<{ items: unknown[]; totalPages?: number; page?: number; total?: number; canWrite?: boolean } | unknown[]>(
+        "GET", path + (path.includes("?") ? "&" : "?") + "page=" + page, { signal },
+      ).catch((error: unknown) => {
+        if (page === 1) throw error;
+        throw new ApiError({ status: 502, code: "PAGE_LOAD_FAILED", message: "Could not load a complete collection." });
+      });
+      if (page === 1 && Array.isArray(response)) return response;
+      if (!response || Array.isArray(response) || !Array.isArray(response.items)) {
+        throw new ApiError({ status: 502, code: "INVALID_PAGE", message: "Invalid collection response." });
+      }
+      const reportedPages = response.totalPages ?? 1;
+      if (!Number.isSafeInteger(reportedPages) || reportedPages < 1 || reportedPages > 10_000) {
+        throw new ApiError({ status: 502, code: "INVALID_PAGE", message: "Invalid pagination metadata." });
+      }
+      if (page === 1) {
+        onCapability?.(response.canWrite === true);
+        total = response.total;
+        pages = reportedPages;
+      }
+      const changed = () => new ApiError({
+        status: 409, code: "COLLECTION_CHANGED", message: "The collection changed while loading. Reload to see a complete view.",
+      });
+      if (reportedPages !== pages || response.total !== total || (response.page !== undefined && response.page !== page)) {
+        throw changed();
+      }
+      for (const item of response.items) {
+        const id = (item as { id?: unknown } | null)?.id;
+        if (typeof id === "string") {
+          if (ids.has(id)) throw changed();
+          ids.add(id);
+        }
+        result.push(item);
+      }
+      if (page >= reportedPages) {
+        if (total !== undefined && result.length !== total) throw changed();
+        return result;
+      }
+    }
+  }
+
   readonly http: HttpClient;
 
   constructor(baseUrl: string) {
@@ -400,6 +456,7 @@ export class RealBackendClient {
       groupId?: string;
     }>;
     canCloseWithConfirmation: boolean;
+    checklistVersion?: string;
   }> {
     return this.http.request(
       "GET",
@@ -417,6 +474,183 @@ export class RealBackendClient {
 
   async revokeSession(sessionId: string): Promise<void> {
     await this.http.request("DELETE", `/sessions/${encodeURIComponent(sessionId)}`);
+  }
+
+  async checkUsernameAvailability(
+    username: string,
+    excludeUserId?: string,
+  ): Promise<{
+    valid: boolean;
+    available: boolean;
+    normalized: string;
+    reason?: "EMPTY" | "TOO_SHORT" | "TOO_LONG" | "INVALID_CHARS" | "RESERVED" | "TAKEN";
+  }> {
+    const params = new URLSearchParams({ username });
+    if (excludeUserId !== undefined) {
+      params.set("excludeUserId", excludeUserId);
+    }
+    return this.http.request("GET", `/users/username-availability?${params.toString()}`);
+  }
+
+  async createParticipantAccount(
+    participantId: string,
+    payload: {
+      username: string;
+      email?: string;
+      roleKeyOrId?: string;
+      expiresInHours?: number;
+    },
+  ): Promise<{
+    id: string;
+    participantId: string;
+    username: string;
+    email: string | null;
+    displayName: string;
+    role: { id: string; key: string; name: string };
+    accountStatus: "PENDING_ACTIVATION";
+    version: number;
+    activationToken: string;
+    activationExpiresAt: string;
+    activationPath: string;
+  }> {
+    return this.http.request(
+      "POST",
+      `/participants/${encodeURIComponent(participantId)}/account`,
+      { body: payload },
+    );
+  }
+
+  async reissueAccountActivation(
+    userId: string,
+    expiresInHours?: number,
+  ): Promise<{
+    userId: string;
+    username: string;
+    activationToken: string;
+    activationExpiresAt: string;
+    activationPath: string;
+  }> {
+    return this.http.request(
+      "POST",
+      `/users/${encodeURIComponent(userId)}/activation/reissue`,
+      { body: expiresInHours ? { expiresInHours } : {} },
+    );
+  }
+
+  async revokeAccountActivation(
+    userId: string,
+  ): Promise<{ revoked: boolean; userId: string; revokedCount: number }> {
+    return this.http.request(
+      "POST",
+      `/users/${encodeURIComponent(userId)}/activation/revoke`,
+      { body: {} },
+    );
+  }
+
+  async activateAccount(
+    token: string,
+    newPassword: string,
+  ): Promise<{ activated: boolean; userId: string; username: string }> {
+    return this.http.request("POST", "/auth/activate-account", {
+      body: { token, newPassword },
+    });
+  }
+
+  async adminUpdateUser(
+    userId: string,
+    payload: { username?: string; email?: string | null; version?: number },
+  ): Promise<{
+    id: string;
+    participantId: string;
+    username: string;
+    email: string | null;
+    isActive: boolean;
+    accountStatus: string;
+    version: number;
+  }> {
+    return this.http.request("PATCH", `/users/${encodeURIComponent(userId)}`, {
+      body: payload,
+    });
+  }
+
+  async updateMyProfile(payload: {
+    firstName?: string;
+    middleName?: string;
+    lastName?: string;
+    displayName?: string;
+    username?: string;
+    email?: string | null;
+  }): Promise<{
+    id: string;
+    username: string;
+    email: string | null;
+    version: number;
+  }> {
+    return this.http.request("PATCH", "/me/profile", { body: payload });
+  }
+
+  async updateUserStatus(
+    userId: string,
+    isActive: boolean,
+  ): Promise<{ id: string; version: number; isActive: boolean; deactivatedAt: string | null; accountStatus: string }> {
+    return this.http.request("PATCH", `/users/${encodeURIComponent(userId)}/status`, {
+      body: { isActive },
+    });
+  }
+
+  async issuePasswordReset(
+    userId: string,
+    expiresInMinutes?: number,
+  ): Promise<{ userId: string; resetToken: string; expiresAt: string; resetPath: string }> {
+    return this.http.request("POST", "/auth/password-reset/issue", {
+      body: { userId, ...(expiresInMinutes ? { expiresInMinutes } : {}) },
+    });
+  }
+
+  async confirmPasswordReset(
+    token: string,
+    newPassword: string,
+  ): Promise<{ reset: boolean }> {
+    return this.http.request("POST", "/auth/password-reset/confirm", {
+      body: { token, newPassword },
+    });
+  }
+
+  async adminResetTotp(
+    userId: string,
+    reason?: string,
+  ): Promise<{
+    reset: boolean;
+    version: number;
+    userId: string;
+    sessionsRevokedCount: number;
+    passwordResetRequired: boolean;
+    resetToken?: string;
+    resetExpiresAt?: string;
+    resetPath?: string;
+  }> {
+    return this.http.request("POST", `/users/${encodeURIComponent(userId)}/totp/reset`, {
+      body: { confirmReset: true, ...(reason ? { reason } : {}) },
+    });
+  }
+
+  async listUserSessions(userId: string): Promise<RealSessionSummary[]> {
+    const raw = await this.http.request<unknown>(
+      "GET",
+      `/users/${encodeURIComponent(userId)}/sessions`,
+    );
+    return safeArray<Record<string, unknown>>(raw)
+      .filter((s) => s.isActive !== false && !s.revokedAt)
+      .map((s) => ({
+        id: String(s.id),
+        deviceLabel: s.deviceLabel ? String(s.deviceLabel) : null,
+        ipAddress: s.ipAddress ? String(s.ipAddress) : null,
+        rememberMe: Boolean(s.rememberMe),
+        createdAt: String(s.createdAt ?? ""),
+        lastSeenAt: String(s.lastActiveAt ?? s.lastSeenAt ?? s.createdAt ?? ""),
+        expiresAt: String(s.expiresAt ?? ""),
+        isCurrent: Boolean(s.isCurrent),
+      }));
   }
 
   async createInvitation(payload: {
@@ -442,8 +676,30 @@ export class RealBackendClient {
     return mapRegistry(raw);
   }
 
-  async getMe(): Promise<RealUserIdentity> {
-    const raw = await this.http.request<Record<string, unknown>>("GET", "/auth/me");
+  async getLoanInstallments(loanId: string, signal?: AbortSignal) {
+    const loan = await this.http.request<{ scheduleVersions: Array<{
+      installments: Array<{
+        installmentNumber: number; dueDate: string; interestMinor: string;
+        principalMinor: string; feeMinor: string; closingBalanceMinor: string;
+      }>;
+    }> }>("GET", "/loans/" + encodeURIComponent(loanId), { signal });
+    if (!Array.isArray(loan.scheduleVersions)) {
+      throw new ApiError({ status: 502, code: "INVALID_SCHEDULE", message: "Kost returned an invalid schedule." });
+    }
+    return (loan.scheduleVersions[0]?.installments ?? []).map(row => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(row.dueDate) || !Number.isSafeInteger(row.installmentNumber)) {
+        throw new ApiError({ status: 502, code: "INVALID_SCHEDULE", message: "Kost returned an invalid installment." });
+      }
+      return {
+        date: row.dueDate, i: row.installmentNumber, interest: minorToNum(row.interestMinor),
+        principal: minorToNum(row.principalMinor), fee: minorToNum(row.feeMinor),
+        balance: minorToNum(row.closingBalanceMinor),
+      };
+    });
+  }
+
+  async getMe(signal?: AbortSignal): Promise<RealUserIdentity> {
+    const raw = await this.http.request<Record<string, unknown>>("GET", "/auth/me", { signal });
     const user = (raw.user as Record<string, unknown>) ?? raw;
     const rawRoles = Array.isArray(raw.roleKeys)
       ? raw.roleKeys
@@ -476,12 +732,14 @@ export class RealBackendClient {
     };
   }
 
-  async loadWorkspace(requestedPeriod?: string): Promise<{
+  async loadWorkspace(requestedPeriod?: string, signal?: AbortSignal): Promise<{
     data: Data;
     meta: RealWorkspaceMeta;
     activePeriodKey: string;
   }> {
-    const me = await this.getMe();
+    const read = <T>(method: "GET", path: string) => this.http.request<T>(method, path, { signal });
+    const me = await this.getMe(signal);
+    let canCreateVendor = false;
 
     const salaryAsOfQuery =
       requestedPeriod && /^\d{4}-\d{2}$/.test(requestedPeriod)
@@ -511,42 +769,43 @@ export class RealBackendClient {
       systemStatusRaw,
       backupsRaw,
     ] = await Promise.all([
-      optionalGet(() => this.http.request<Record<string, unknown>>("GET", "/household"), {}),
-      optionalGet(() => this.http.request<Record<string, unknown>>("GET", "/household/settings"), {}),
-      optionalGet(() => this.http.request<Record<string, unknown>>("GET", "/me/preferences"), {}),
-      optionalGet(() => this.http.request<unknown>("GET", "/participants?pageSize=100"), []),
-      optionalGet(() => this.http.request<unknown>("GET", "/users?pageSize=100"), []),
-      optionalGet(() => this.http.request<unknown>("GET", "/groups"), []),
-      optionalGet(() => this.http.request<unknown>("GET", "/registers/categories?pageSize=100"), []),
-      optionalGet(() => this.http.request<unknown>("GET", "/registers/vendors?pageSize=100"), []),
-      optionalGet(() => this.http.request<unknown>("GET", "/registers/methods?pageSize=100"), []),
-      optionalGet(() => this.http.request<unknown>("GET", "/allocation-rules"), []),
+      optionalGet(() => read<Record<string, unknown>>("GET", "/household"), {}),
+      optionalGet(() => read<Record<string, unknown>>("GET", "/household/settings"), {}),
+      optionalGet(() => read<Record<string, unknown>>("GET", "/me/preferences"), {}),
+      optionalGet(() => this.loadPages("/participants?pageSize=100", signal), []),
+      optionalGet(() => this.loadPages("/users?pageSize=100", signal), []),
+      optionalGet(() => read<unknown>("GET", "/groups"), []),
+      optionalGet(() => this.loadPages("/registers/categories?pageSize=100", signal), []),
+      optionalGet(() => this.loadPages("/registers/vendors?pageSize=100", signal, canWrite => { canCreateVendor = canWrite; }), []),
+      optionalGet(() => this.loadPages("/registers/methods?pageSize=100", signal), []),
+      optionalGet(() => read<unknown>("GET", "/allocation-rules"), []),
       optionalGet(
-        () => this.http.request<Record<string, unknown>>("GET", `/salaries/me${salaryAsOfQuery}`),
+        () => read<Record<string, unknown>>("GET", `/salaries/me${salaryAsOfQuery}`),
         {},
       ),
-      optionalGet(() => this.http.request<unknown>("GET", "/periods"), []),
-      optionalGet(() => this.http.request<unknown>("GET", "/recurring-templates"), []),
-      optionalGet(() => this.http.request<unknown>("GET", "/subscriptions"), []),
-      optionalGet(() => this.http.request<Record<string, unknown> | unknown[]>("GET", "/loans"), []),
-      optionalGet(() => this.http.request<unknown>("GET", "/credit-cards"), []),
-      optionalGet(() => this.http.request<unknown>("GET", "/private-loans"), []),
-      optionalGet(() => this.http.request<unknown>("GET", "/audit?pageSize=100"), []),
-      optionalGet(() => this.http.request<unknown>("GET", "/sessions"), []),
-      optionalGet(() => this.http.request<unknown>("GET", "/notifications"), []),
-      optionalGet(() => this.http.request<Record<string, unknown> | null>("GET", "/system/status"), null),
-      optionalGet(() => this.http.request<unknown>("GET", "/backups"), []),
+      optionalGet(() => read<unknown>("GET", "/periods"), []),
+      optionalGet(() => read<unknown>("GET", "/recurring-templates"), []),
+      optionalGet(() => read<unknown>("GET", "/subscriptions"), []),
+      optionalGet(() => read<Record<string, unknown> | unknown[]>("GET", "/loans"), []),
+      optionalGet(() => read<unknown>("GET", "/credit-cards"), []),
+      optionalGet(() => read<unknown>("GET", "/private-loans"), []),
+      optionalGet(() => this.loadPages("/audit?pageSize=100", signal), []),
+      optionalGet(() => read<unknown>("GET", "/sessions"), []),
+      optionalGet(() => read<unknown>("GET", "/notifications"), []),
+      optionalGet(() => read<Record<string, unknown> | null>("GET", "/system/status"), null),
+      optionalGet(() => read<unknown>("GET", "/backups"), []),
     ]);
 
     const periodsList = safeArray<Record<string, unknown>>(periodsRaw);
     const periods: Period[] = periodsList.map((p) => ({
       id: String(p.periodKey ?? p.id),
-      status: String(p.status).toUpperCase() === "CLOSED" ? "closed" : "open",
+      // The UI contract treats frozen periods as read-only, just like closed ones.
+      status: String(p.status).toUpperCase() === "OPEN" ? "open" : "closed",
     }));
     const openPeriod =
       periods.find((p) => p.status === "open")?.id ??
       periods.at(-1)?.id ??
-      new Date().toISOString().slice(0, 7);
+      householdDate(String(settingsRaw.timeZone ?? "Europe/Oslo")).slice(0, 7);
     const activePeriodKey =
       requestedPeriod && periods.some((p) => p.id === requestedPeriod)
         ? requestedPeriod
@@ -556,15 +815,12 @@ export class RealBackendClient {
     const [expensesRaw, contributionsRaw, settlementsRaw] = await Promise.all([
       optionalGet(
         () =>
-          this.http.request<unknown>(
-            "GET",
-            `/expenses?periodKey=${encodeURIComponent(activePeriodKey)}&pageSize=200`,
-          ),
+          this.loadPages(`/expenses?periodKey=${encodeURIComponent(activePeriodKey)}&pageSize=200`, signal),
         [],
       ),
       optionalGet(
         () =>
-          this.http.request<unknown>(
+          read<unknown>(
             "GET",
             `/contributions?periodKey=${encodeURIComponent(activePeriodKey)}`,
           ),
@@ -572,7 +828,7 @@ export class RealBackendClient {
       ),
       optionalGet(
         () =>
-          this.http.request<unknown>(
+          read<unknown>(
             "GET",
             `/settlements?periodKey=${encodeURIComponent(activePeriodKey)}`,
           ),
@@ -613,7 +869,7 @@ export class RealBackendClient {
         preAccountIds.map(async (pid) => {
           const salRaw = await optionalGet(
             () =>
-              this.http.request<Record<string, unknown>>(
+              read<Record<string, unknown>>(
                 "GET",
                 `/salaries/${encodeURIComponent(pid)}${salaryAsOfQuery}`,
               ),
@@ -652,24 +908,87 @@ export class RealBackendClient {
       const taxPct = activeSal
         ? Math.round(Number(activeSal.taxPercentBps ?? 0)) / 100
         : 0;
+      const salComponents = safeArray<Record<string, unknown>>(
+        activeSal?.components,
+      ).map((c) => {
+        const rawAmount = minorToNum(c.amountMinor as string | number | undefined);
+        const kind =
+          String(c.kind ?? "").toUpperCase() === "DEDUCTION"
+            ? ("DEDUCTION" as const)
+            : ("ADDITION" as const);
+        const taxTreatment =
+          String(c.taxTreatment ?? "").toUpperCase() === "PRE_TAX"
+            ? ("PRE_TAX" as const)
+            : ("POST_TAX" as const);
+        return {
+          name: String(c.name ?? ""),
+          amount: kind === "DEDUCTION" ? -Math.abs(rawAmount) : Math.abs(rawAmount),
+          kind,
+          taxTreatment,
+        };
+      });
       const displayName = String(p.displayName ?? p.name ?? "");
       const firstName = String(p.firstName ?? (isMe ? me.firstName : "") ?? "").trim();
       const middleName = String(p.middleName ?? (isMe ? me.middleName : "") ?? "").trim();
       const lastName = String(p.lastName ?? (isMe ? me.lastName : "") ?? "").trim();
       const effectiveDisplayName = firstName || displayName;
+      const rawAccountStatus = String(
+        p.accountStatus ?? user?.accountStatus ?? "",
+      ).toUpperCase();
+      const accountStatus: Person["accountStatus"] =
+        rawAccountStatus === "ACTIVE"
+          ? "active"
+          : rawAccountStatus === "PENDING_ACTIVATION"
+            ? "pending_activation"
+            : rawAccountStatus === "DISABLED"
+              ? "disabled"
+              : rawAccountStatus === "PARTICIPANT_ONLY"
+                ? "participant_only"
+                : isMe
+                  ? "active"
+                  : user
+                    ? user.isActive === false
+                      ? user.deactivatedAt
+                        ? "disabled"
+                        : "pending_activation"
+                      : "active"
+                    : "participant_only";
+      const totpEnabled = isMe
+        ? me.totpEnabled
+        : Boolean(
+            user?.totpEnabled ??
+              (user?.totpSecret as { isEnabled?: boolean } | null | undefined)?.isEnabled,
+          );
       return {
         id,
+        userId: isMe ? me.userId : user?.id ? String(user.id) : undefined,
         name: effectiveDisplayName,
         firstName: effectiveDisplayName,
         middleName,
         lastName,
         hasAccount,
+        accountStatus,
         role: roleDisplayFromKeys(roleKeys),
-        username: isMe ? me.username : String(user?.username ?? ""),
+        username: (isMe ? me.username : String(user?.username ?? ""))
+          .trim()
+          .replace(/^@+/, ""),
         email: isMe ? (me.email ?? undefined) : user?.email ? String(user.email) : undefined,
+        totpEnabled,
+        activeSessionCount:
+          typeof user?.activeSessionCount === "number"
+            ? user.activeSessionCount
+            : undefined,
+        pendingActivationExpiresAt:
+          typeof user?.pendingActivationExpiresAt === "string"
+            ? user.pendingActivationExpiresAt
+            : null,
+        lastLoginAt:
+          typeof user?.lastLoginAt === "string" ? user.lastLoginAt : null,
+        userVersion:
+          typeof user?.version === "number" ? user.version : undefined,
         salary: grossAnnual,
         tax: taxPct,
-        components: [],
+        components: salComponents,
         active: !p.isArchived && String(p.status ?? "ACTIVE").toUpperCase() === "ACTIVE",
       };
     });
@@ -701,7 +1020,7 @@ export class RealBackendClient {
         .map(async (g) => {
           const rec = await optionalGet(
             () =>
-              this.http.request<Record<string, unknown>>(
+              read<Record<string, unknown>>(
                 "GET",
                 `/groups/${encodeURIComponent(g.id)}/reconciliation?periodKey=${encodeURIComponent(activePeriodKey)}`,
               ),
@@ -709,6 +1028,10 @@ export class RealBackendClient {
           );
           if (rec) {
             reconciliationByGroup[g.id] = {
+              peerDebts: safeArray<Record<string, unknown>>(rec.peerDebts).map(debt => ({
+                from: String(debt.fromParticipantId), to: String(debt.toParticipantId),
+                amount: minorToNum(debt.amountMinor as string),
+              })),
               unmatchedFundingMinor: minorToNum(rec.unmatchedFundingMinor as string),
               settlementSuggestions: safeArray<Record<string, unknown>>(
                 rec.settlementSuggestions,
@@ -776,7 +1099,7 @@ export class RealBackendClient {
       recordVersion("expense", id, e.version);
       const shareMap: Record<string, number> = {};
       for (const a of safeArray<Record<string, unknown>>(e.allocations)) {
-        shareMap[String(a.participantId)] = minorToNum(a.amountMinor as string);
+        shareMap[String(a.participantId)] = minorToNum(a.shareMinor as string);
       }
       if (Object.keys(shareMap).length > 0) {
         expenseServerShares[id] = shareMap;
@@ -788,25 +1111,26 @@ export class RealBackendClient {
       return {
         id,
         name: String(e.name ?? ""),
+        loanLinked: Boolean(e.loanInstallmentId),
         group: String(e.groupId ?? ""),
         category: e.categoryId ? String(e.categoryId) : null,
         vendor: e.vendorId ? String(e.vendorId) : "",
         method: e.paymentMethodId ? String(e.paymentMethodId) : "",
         rule: e.allocationRuleId ? String(e.allocationRuleId) : "",
         amount: finalAmt,
-        expected: minorToNum(e.expectedAmountMinor as string),
+        expected: minorToNum((e.expectedAmountMinor ?? "0") as string),
         due: String(e.dueDate ?? `${activePeriodKey}-15`),
         period: String(e.periodKey ?? activePeriodKey),
         description: String(e.description ?? ""),
         auto: Boolean(e.autoMarkPaid),
         responsiblePayerId: typeof e.responsiblePayerId === "string" ? e.responsiblePayerId : null,
-        cancelled: String(e.status ?? "").toUpperCase() === "CANCELLED",
+        cancelled: e.isCancelled === true,
         payments: safeArray<Record<string, unknown>>(e.payments).map((p) => ({
           id: String(p.id),
           amount: minorToNum(p.amountMinor as string),
           date: String(p.paymentDate ?? ""),
           payer: String(p.payerParticipantId ?? ""),
-          reversed: String(p.status ?? "").toUpperCase() === "REVERSED",
+          reversed: p.isReversed === true,
         })),
         lines: safeArray<Record<string, unknown>>(e.lines).map((l) => ({
           name: String(l.name ?? ""),
@@ -882,6 +1206,9 @@ export class RealBackendClient {
     const refinancingWarnings = Array.isArray(loansContainer?.warnings)
       ? (loansContainer.warnings as RealWorkspaceMeta["refinancingWarnings"])
       : [];
+    for (const loan of loansList) recordVersion("loan", String(loan.id), loan.version);
+    const cardRows = safeArray<Record<string, unknown>>(cardsRaw);
+    for (const card of cardRows) recordVersion("card", String(card.id), card.version);
     const loans: Loan[] = loansList.map((l) => ({
       id: String(l.id),
       name: String(l.name ?? ""),
@@ -890,7 +1217,7 @@ export class RealBackendClient {
       principal: minorToNum(l.originalPrincipalMinor as string),
       balance: minorToNum(l.currentActualBalanceMinor as string),
       rate: Number(l.nominalRateBps ?? 0) / 100,
-      fee: minorToNum(l.termFeeMinor as string),
+      fee: minorToNum((l.termFeeMinor ?? "0") as string),
       term: minorToNum(l.scheduledTermMinor as string),
       months: Number(l.remainingMonths ?? 0),
       day: Number(l.dueDay ?? 15),
@@ -900,7 +1227,7 @@ export class RealBackendClient {
       active: String(l.status ?? "ACTIVE").toUpperCase() === "ACTIVE",
     }));
 
-    const cards: CreditCard[] = safeArray<Record<string, unknown>>(cardsRaw).map((c) => ({
+    const cards: CreditCard[] = cardRows.map((c) => ({
       id: String(c.id),
       name: String(c.name ?? ""),
       vendor: c.vendorId ? String(c.vendorId) : "",
@@ -990,7 +1317,7 @@ export class RealBackendClient {
     };
 
     const meta: RealWorkspaceMeta = {
-      canCreateVendor: (vendorsRaw as { canWrite?: boolean } | null)?.canWrite === true,
+      canCreateVendor,
       me,
       householdName: String(householdRaw.name ?? "Kost"),
       versions,
@@ -1081,7 +1408,9 @@ export class RealBackendClient {
     currentData: Data,
     meta: RealWorkspaceMeta,
     activePeriod: string,
+    intentKey?: string,
   ): Promise<void> {
+    const replayHeaders = intentKey ? { "Idempotency-Key": intentKey } : undefined;
     if (command.type === "preferences") {
       await this.http.request("PATCH", "/me/preferences", {
         body: {
@@ -1116,7 +1445,7 @@ export class RealBackendClient {
       await this.http.request(
         "POST",
         `/periods/${encodeURIComponent(command.period)}/close`,
-        { body: { acknowledgeWarnings: true } },
+        { body: { acknowledgeWarnings: true, checklistVersion: command.checklistVersion } },
       );
       return;
     }
@@ -1150,14 +1479,15 @@ export class RealBackendClient {
             autoMarkPaid: item.auto,
             responsiblePayerId: item.auto ? item.responsiblePayerId ?? null : null,
           },
-          idempotent: true,
+          headers: replayHeaders,
+          idempotent: !replayHeaders,
         });
         return;
       }
       // Detect cancellation
       if (item.cancelled && !existing.cancelled) {
         await this.http.request("POST", `/expenses/${encodeURIComponent(item.id)}/cancel`, {
-          body: { reason: "Cancelled by user" },
+          body: { reason: "Cancelled by user", version: meta.versions["expense:" + item.id] },
         });
         return;
       }
@@ -1172,8 +1502,11 @@ export class RealBackendClient {
               amountMinor: numToMinor(added.amount),
               paymentDate: added.date,
               payerParticipantId: added.payer || meta.me.participantId,
+              creditAsContribution: added.creditAsContribution || undefined,
+              loanPrincipalMinor: added.loanPrincipal === undefined ? undefined : numToMinor(added.loanPrincipal),
             },
-            idempotent: true,
+            headers: replayHeaders,
+            idempotent: !replayHeaders,
           },
         );
         return;
@@ -1291,7 +1624,8 @@ export class RealBackendClient {
           contributionDate: item.date,
           description: item.description || undefined,
         },
-        idempotent: true,
+        headers: replayHeaders,
+        idempotent: !replayHeaders,
       });
       return;
     }
@@ -1317,14 +1651,32 @@ export class RealBackendClient {
           settlementDate: item.date,
           description: item.description || undefined,
         },
-        idempotent: true,
+        headers: replayHeaders,
+        idempotent: !replayHeaders,
       });
       return;
     }
 
     if (command.collection === "loans") {
       const item = command.item;
+      const previous = currentData.loans.find(row => row.id === item.id);
+      if (previous || command.intent !== "create") {
+        const version = meta.versions[`loan:${item.id}`];
+        if (!previous || !version || command.intent === "create") {
+          throw new ApiError({ status: 409, code: "VERSION_CONFLICT", message: "Reload this record before editing." });
+        }
+        if ((["principal", "balance", "term", "fee", "months", "day", "rate", "rule", "debtRule", "type", "group", "active"] as const)
+          .some(key => item[key] !== previous[key])) {
+          throw new ApiError({ status: 400, code: "UNSUPPORTED_EDIT", message: "Use a dedicated financial operation." });
+        }
+        await this.http.request("PATCH", `/loans/${encodeURIComponent(item.id)}`, {
+          body: { version, name: item.name, vendorId: item.lender || null,
+          },
+        });
+        return;
+      }
       await this.http.request("POST", "/loans", {
+        headers: replayHeaders,
         body: {
           name: item.name,
           loanType: "OTHER",
@@ -1348,7 +1700,24 @@ export class RealBackendClient {
 
     if (command.collection === "cards") {
       const item = command.item;
+      const previous = currentData.cards.find(row => row.id === item.id);
+      if (previous || command.intent !== "create") {
+        const version = meta.versions[`card:${item.id}`];
+        if (!previous || !version || command.intent === "create") {
+          throw new ApiError({ status: 409, code: "VERSION_CONFLICT", message: "Reload this record before editing." });
+        }
+        if (item.person !== previous.person || item.balance !== previous.balance) {
+          throw new ApiError({ status: 400, code: "UNSUPPORTED_EDIT", message: "Use a dedicated financial operation." });
+        }
+        await this.http.request("PATCH", `/credit-cards/${encodeURIComponent(item.id)}`, {
+          body: { version, name: item.name, vendorId: item.vendor || null,
+            creditLimitMinor: numToMinor(item.limit), nominalRateBps: Math.round(item.rate * 100), dueDay: item.day,
+          },
+        });
+        return;
+      }
       await this.http.request("POST", "/credit-cards", {
+        headers: replayHeaders,
         body: {
           name: item.name,
           vendorId: item.vendor || undefined,
@@ -1372,13 +1741,15 @@ export class RealBackendClient {
           {
             body: {
               amountMinor: numToMinor(delta),
-              paymentDate: new Date().toISOString().slice(0, 10),
+              paymentDate: householdDate(currentData.systemSettings.timeZone),
             },
-            idempotent: true,
+            headers: replayHeaders,
+            idempotent: !replayHeaders,
           },
         );
         return;
       }
+      if (existing) throw new ApiError({ status: 400, code: "UNSUPPORTED_EDIT", message: "Use the repayment action to adjust principal." });
       await this.http.request("POST", "/private-loans", {
         body: {
           name: item.name,
@@ -1405,6 +1776,16 @@ export class RealBackendClient {
           ...(method === "WEIGHT" ? { weight: String(v) } : {}),
           ...(method === "SINGLE" ? { isPrimary: true } : {}),
         }));
+      const existing = currentData.rules.find(rule => rule.id === item.id);
+      if (existing) {
+        if (existing.name !== item.name || !item.effectiveFrom) {
+          throw new ApiError({ status: 400, code: "UNSUPPORTED_EDIT", message: "A rule revision requires an effective date and retains the original name." });
+        }
+        await this.http.request("POST", `/allocation-rules/${encodeURIComponent(item.id)}/versions`, {
+          body: { method, effectiveFrom: item.effectiveFrom, members },
+        });
+        return;
+      }
       await this.http.request("POST", "/allocation-rules", {
         body: {
           name: item.name,
@@ -1487,10 +1868,14 @@ export class RealBackendClient {
         });
         return;
       }
+      if (item.private !== existing.private) {
+        throw new ApiError({ status: 400, code: "GROUP_TYPE_FIXED", message: "An existing group cannot change its privacy type." });
+      }
       await this.http.request("PATCH", `/groups/${encodeURIComponent(item.id)}`, {
         body: {
           name: item.name,
-          version: meta.versions[`group:${item.id}`] ?? 1,
+          version: meta.versions["group:" + item.id],
+          ...(!item.private ? { memberParticipantIds: item.members } : {}),
         },
       });
       return;

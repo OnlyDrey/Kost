@@ -155,11 +155,166 @@ export function nextPeriod(period: string) {
     ? String(y! + 1) + "-01"
     : y + "-" + String(m! + 1).padStart(2, "0");
 }
-export function expectedNet(p: Person) {
-  return (
-    Math.round((p.salary / 12) * (1 - p.tax / 100)) +
-    p.components.reduce((s, c) => s + c.amount, 0)
+const SalaryDecimal = Decimal.clone({
+  precision: 28,
+  rounding: Decimal.ROUND_HALF_UP,
+});
+
+export interface SalaryPreviewComponent {
+  name?: string;
+  amount: Money;
+  kind?: "ADDITION" | "DEDUCTION";
+  taxTreatment?: "PRE_TAX" | "POST_TAX";
+}
+
+export interface ExpectedMonthlyNetPreview {
+  grossAnnualMinor: Money;
+  grossMonthlyMinor: Money;
+  preTaxAdjustmentsMinor: Money;
+  taxableMonthlyMinor: Money;
+  estimatedTaxMinor: Money;
+  postTaxAdjustmentsMinor: Money;
+  expectedNetMonthlyMinor: Money;
+}
+
+/**
+ * Mirrors backend `calculateExpectedMonthlyNet` (`apps/api/src/domain/salary.ts`)
+ * using precision-28 Decimal arithmetic and ROUND_HALF_UP so the UI preview
+ * matches authoritative persisted calculations to the exact minor unit.
+ */
+export function calculateExpectedMonthlyNetPreview(input: {
+  grossAnnualMinor: Money;
+  taxPercent: number;
+  components?: SalaryPreviewComponent[];
+}): ExpectedMonthlyNetPreview {
+  const grossAnnualMinor =
+    Number.isSafeInteger(input.grossAnnualMinor) && input.grossAnnualMinor >= 0
+      ? input.grossAnnualMinor
+      : 0;
+  const safeTax = Number.isFinite(input.taxPercent)
+    ? Math.max(0, Math.min(100, input.taxPercent))
+    : 0;
+  const taxPercentBps = Math.round(safeTax * 100);
+
+  const grossMonthlyDec = new SalaryDecimal(grossAnnualMinor).div(12);
+  const grossMonthlyMinor = grossMonthlyDec
+    .toDecimalPlaces(0, SalaryDecimal.ROUND_HALF_UP)
+    .toNumber();
+
+  let preTaxAdjustmentsMinor = 0;
+  let postTaxAdjustmentsMinor = 0;
+
+  for (const comp of input.components ?? []) {
+    if (!Number.isSafeInteger(comp.amount)) continue;
+    const signed =
+      comp.kind === "DEDUCTION"
+        ? -Math.abs(comp.amount)
+        : comp.kind === "ADDITION"
+          ? Math.abs(comp.amount)
+          : comp.amount;
+    if (comp.taxTreatment === "PRE_TAX") {
+      preTaxAdjustmentsMinor += signed;
+    } else {
+      postTaxAdjustmentsMinor += signed;
+    }
+  }
+
+  const taxableDec = SalaryDecimal.max(
+    0,
+    grossMonthlyDec.plus(preTaxAdjustmentsMinor),
   );
+  const taxableMonthlyMinor = taxableDec
+    .toDecimalPlaces(0, SalaryDecimal.ROUND_HALF_UP)
+    .toNumber();
+
+  const taxDec = taxableDec.times(taxPercentBps).div(10000);
+  const estimatedTaxMinor = taxDec
+    .toDecimalPlaces(0, SalaryDecimal.ROUND_HALF_UP)
+    .toNumber();
+
+  const netDec = grossMonthlyDec
+    .plus(preTaxAdjustmentsMinor)
+    .minus(taxDec)
+    .plus(postTaxAdjustmentsMinor);
+  const expectedNetMonthlyMinor = netDec
+    .toDecimalPlaces(0, SalaryDecimal.ROUND_HALF_UP)
+    .toNumber();
+
+  return {
+    grossAnnualMinor,
+    grossMonthlyMinor,
+    preTaxAdjustmentsMinor,
+    taxableMonthlyMinor,
+    estimatedTaxMinor,
+    postTaxAdjustmentsMinor,
+    expectedNetMonthlyMinor,
+  };
+}
+
+export function expectedNet(p: Person) {
+  return calculateExpectedMonthlyNetPreview({
+    grossAnnualMinor: p.salary,
+    taxPercent: p.tax,
+    components: p.components,
+  }).expectedNetMonthlyMinor;
+}
+
+export const USERNAME_MIN_LENGTH = 3;
+export const USERNAME_MAX_LENGTH = 40;
+export const USERNAME_PATTERN = /^[a-zA-Z0-9._-]+$/;
+
+export const RESERVED_USERNAMES = new Set([
+  "system",
+  "root",
+  "support",
+  "kost",
+  "anonymous",
+  "null",
+  "undefined",
+  "api",
+  "auth",
+  "setup",
+  "login",
+  "logout",
+  "invite",
+  "invitations",
+  "reset",
+  "health",
+  "ready",
+  "everyone",
+  "all",
+]);
+
+export type UsernameValidationReason =
+  | "EMPTY"
+  | "TOO_SHORT"
+  | "TOO_LONG"
+  | "INVALID_CHARS"
+  | "RESERVED";
+
+export type UsernameValidationResult =
+  | { valid: true; username: string; usernameNorm: string }
+  | { valid: false; reason: UsernameValidationReason; normalized: string };
+
+export function validateUsername(raw: string | null | undefined): UsernameValidationResult {
+  const trimmed = (raw ?? "").trim();
+  const normalized = trimmed.toLowerCase();
+  if (!trimmed) {
+    return { valid: false, reason: "EMPTY", normalized };
+  }
+  if (trimmed.length < USERNAME_MIN_LENGTH) {
+    return { valid: false, reason: "TOO_SHORT", normalized };
+  }
+  if (trimmed.length > USERNAME_MAX_LENGTH) {
+    return { valid: false, reason: "TOO_LONG", normalized };
+  }
+  if (!USERNAME_PATTERN.test(trimmed)) {
+    return { valid: false, reason: "INVALID_CHARS", normalized };
+  }
+  if (RESERVED_USERNAMES.has(normalized)) {
+    return { valid: false, reason: "RESERVED", normalized };
+  }
+  return { valid: true, username: trimmed, usernameNorm: normalized };
 }
 export function schedule(loan: Loan) {
   let balance = loan.balance;

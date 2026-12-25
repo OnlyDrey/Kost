@@ -94,7 +94,42 @@ export function Input(props: InputHTMLAttributes<HTMLInputElement>) {
   return <input {...props} className={cn("input", props.className)} />;
 }
 
+export {
+  composeFullName,
+  getFirstName,
+  formatUserIdentityParts,
+  buildDisambiguatedShortNames,
+  getUserInitials,
+  UserAvatar,
+  UserDisplayName,
+  UserIdentity,
+  UserPicker,
+} from "./user-identity";
+export type {
+  UserNameSource,
+  UserAvatarSize,
+  UserPickerOption,
+} from "./user-identity";
+
 export type UiLocale = "nb" | "en";
+export type NumericInputWidth = "sm" | "md" | "lg" | "full";
+
+/**
+ * Determines whether a currency symbol should be rendered as a prefix (e.g. "$1,250.50")
+ * or a suffix (e.g. "641 138,28 kr") for the active locale.
+ */
+export function isCurrencyPrefix(
+  currency: string,
+  locale: UiLocale = "nb",
+): boolean {
+  const trimmed = currency.trim();
+  if (!trimmed || trimmed === "kr" || /^(NOK|SEK|DKK)$/i.test(trimmed)) {
+    return false;
+  }
+  if (trimmed === "$" || trimmed === "£") return true;
+  if (trimmed === "€") return locale === "en";
+  return false;
+}
 
 /**
  * Parses a localized currency/amount string into exact integer minor units.
@@ -115,6 +150,11 @@ export function parseMoneyInput(
   let normalized = cleaned;
   if (locale === "en" && /^\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?$/.test(cleaned)) {
     normalized = cleaned.replaceAll(",", "");
+  } else if (
+    locale === "nb" &&
+    /^\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?$/.test(cleaned)
+  ) {
+    normalized = cleaned.replaceAll(".", "");
   }
 
   const match = /^(\d+)(?:[.,](\d{1,2}))?$/.exec(normalized);
@@ -146,11 +186,64 @@ export function formatMoneyInputValue(
   return `${sign}${intFormatted}${decimalSep}${frac}`;
 }
 
+/**
+ * Parses a localized decimal number string (percentages, interest rates, weights, counts).
+ * Returns NaN for empty or malformed inputs.
+ */
+export function parseDecimalInput(
+  input: string,
+  locale: UiLocale = "nb",
+): number {
+  const cleaned = input
+    .replace(/%/g, "")
+    .replace(/[\s\u00A0\u202F]+/g, "")
+    .trim();
+  if (!cleaned) return NaN;
+
+  let normalized = cleaned;
+  if (locale === "en" && /^-?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(cleaned)) {
+    normalized = cleaned.replaceAll(",", "");
+  } else if (
+    locale === "nb" &&
+    /^-?\d{1,3}(?:\.\d{3})+(?:,\d+)?$/.test(cleaned)
+  ) {
+    normalized = cleaned.replaceAll(".", "");
+  }
+
+  const match = /^(-?\d+)(?:[.,](\d+))?$/.exec(normalized);
+  if (!match) return NaN;
+  const parsed = Number(match[2] ? `${match[1]}.${match[2]}` : match[1]);
+  return Number.isFinite(parsed) ? parsed : NaN;
+}
+
+/**
+ * Formats a numeric value for localized editing (e.g. "5,29" in nb, "5.29" in en).
+ */
+export function formatDecimalInputValue(
+  value: number,
+  locale: UiLocale = "nb",
+  options?: {
+    minimumFractionDigits?: number;
+    maximumFractionDigits?: number;
+    useGrouping?: boolean;
+  },
+): string {
+  if (!Number.isFinite(value)) return "";
+  return new Intl.NumberFormat(locale === "en" ? "en-US" : "nb-NO", {
+    minimumFractionDigits: options?.minimumFractionDigits ?? 0,
+    maximumFractionDigits: options?.maximumFractionDigits ?? 2,
+    useGrouping: options?.useGrouping ?? false,
+  })
+    .format(value)
+    .replace(/[\u00A0\u202F]/g, " ");
+}
+
 export function CurrencyInput({
   value,
   onChange,
   currency,
   locale = "nb",
+  width = "full",
   placeholder,
   className,
   onBlur,
@@ -162,9 +255,11 @@ export function CurrencyInput({
   onChange: (value: string) => void;
   currency: string;
   locale?: UiLocale;
+  width?: NumericInputWidth;
 }) {
   const focusedRef = useRef(false);
   const lastLocaleRef = useRef(locale);
+  const prefix = isCurrencyPrefix(currency, locale);
 
   useEffect(() => {
     if (lastLocaleRef.current === locale) return;
@@ -177,15 +272,35 @@ export function CurrencyInput({
     }
   }, [locale, value, onChange]);
 
+  const adornment = (
+    <span
+      className={cn(
+        "currency-adornment",
+        prefix ? "is-prefix" : "is-suffix",
+      )}
+      data-currency={currency}
+      aria-hidden="true"
+    />
+  );
+
   return (
-    <div className={cn("currency-input-wrap", className)}>
+    <div
+      className={cn(
+        "currency-input-wrap",
+        "numeric-input-box",
+        `numeric-width-${width}`,
+        prefix ? "has-prefix" : "has-suffix",
+        className,
+      )}
+    >
+      {prefix && adornment}
       <input
         {...rest}
         type="text"
         inputMode="decimal"
         placeholder={placeholder}
         value={value}
-        className="input currency-input"
+        className="input currency-input numeric-input-field"
         onFocus={(event) => {
           focusedRef.current = true;
           onFocus?.(event);
@@ -221,11 +336,205 @@ export function CurrencyInput({
           onBlur?.(event);
         }}
       />
+      {!prefix && adornment}
+    </div>
+  );
+}
+
+export function PercentageInput({
+  value,
+  onChange,
+  locale = "nb",
+  min,
+  max,
+  maxFractionDigits = 2,
+  width = "sm",
+  placeholder,
+  className,
+  onBlur,
+  onFocus,
+  onPaste,
+  ...rest
+}: Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "onChange" | "type"> & {
+  value: string;
+  onChange: (value: string) => void;
+  locale?: UiLocale;
+  min?: number;
+  max?: number;
+  maxFractionDigits?: number;
+  width?: NumericInputWidth;
+}) {
+  const focusedRef = useRef(false);
+  const lastLocaleRef = useRef(locale);
+
+  useEffect(() => {
+    if (lastLocaleRef.current === locale) return;
+    lastLocaleRef.current = locale;
+    if (focusedRef.current || !value.trim()) return;
+    const prevLocale: UiLocale = locale === "en" ? "nb" : "en";
+    const parsed = parseDecimalInput(value, prevLocale);
+    if (Number.isFinite(parsed)) {
+      onChange(
+        formatDecimalInputValue(parsed, locale, {
+          maximumFractionDigits: maxFractionDigits,
+          useGrouping: false,
+        }),
+      );
+    }
+  }, [locale, value, onChange, maxFractionDigits]);
+
+  const parsedCurrent = value.trim() ? parseDecimalInput(value, locale) : NaN;
+  const outOfRange =
+    value.trim().length > 0 &&
+    (!Number.isFinite(parsedCurrent) ||
+      (min !== undefined && parsedCurrent < min) ||
+      (max !== undefined && parsedCurrent > max));
+
+  return (
+    <div
+      className={cn(
+        "percentage-input-wrap",
+        "numeric-input-box",
+        `numeric-width-${width}`,
+        "has-suffix",
+        outOfRange && "is-invalid",
+        className,
+      )}
+    >
+      <input
+        {...rest}
+        type="text"
+        inputMode="decimal"
+        aria-invalid={outOfRange || rest["aria-invalid"] || undefined}
+        placeholder={placeholder}
+        value={value}
+        className="input percentage-input numeric-input-field"
+        onFocus={(event) => {
+          focusedRef.current = true;
+          onFocus?.(event);
+        }}
+        onChange={(event) => onChange(event.target.value)}
+        onPaste={(event) => {
+          onPaste?.(event);
+          if (event.defaultPrevented) return;
+          const pasted = event.clipboardData?.getData("text") ?? "";
+          if (!pasted) return;
+          const parsed = parseDecimalInput(pasted, locale);
+          if (Number.isFinite(parsed)) {
+            event.preventDefault();
+            onChange(
+              formatDecimalInputValue(parsed, locale, {
+                maximumFractionDigits: maxFractionDigits,
+                useGrouping: false,
+              }),
+            );
+          }
+        }}
+        onBlur={(event) => {
+          focusedRef.current = false;
+          const trimmed = value.trim();
+          if (trimmed) {
+            const parsed = parseDecimalInput(trimmed, locale);
+            if (Number.isFinite(parsed)) {
+              const formatted = formatDecimalInputValue(parsed, locale, {
+                maximumFractionDigits: maxFractionDigits,
+                useGrouping: false,
+              });
+              if (formatted !== value) onChange(formatted);
+            }
+          }
+          onBlur?.(event);
+        }}
+      />
       <span
-        className="currency-adornment"
-        data-currency={currency}
+        className="percentage-adornment numeric-adornment is-suffix"
+        data-unit="%"
         aria-hidden="true"
       />
+    </div>
+  );
+}
+
+export function NumberInput({
+  value,
+  onChange,
+  locale = "nb",
+  min,
+  max,
+  integerOnly = false,
+  maxFractionDigits = 2,
+  useGrouping = false,
+  suffix,
+  width = "sm",
+  placeholder,
+  className,
+  onBlur,
+  onFocus,
+  ...rest
+}: Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "onChange" | "type"> & {
+  value: string;
+  onChange: (value: string) => void;
+  locale?: UiLocale;
+  min?: number;
+  max?: number;
+  integerOnly?: boolean;
+  maxFractionDigits?: number;
+  useGrouping?: boolean;
+  suffix?: string;
+  width?: NumericInputWidth;
+}) {
+  const parsedCurrent = value.trim() ? parseDecimalInput(value, locale) : NaN;
+  const outOfRange =
+    value.trim().length > 0 &&
+    (!Number.isFinite(parsedCurrent) ||
+      (integerOnly && !Number.isInteger(parsedCurrent)) ||
+      (min !== undefined && parsedCurrent < min) ||
+      (max !== undefined && parsedCurrent > max));
+
+  return (
+    <div
+      className={cn(
+        "number-input-wrap",
+        "numeric-input-box",
+        `numeric-width-${width}`,
+        suffix ? "has-suffix" : "no-adornment",
+        outOfRange && "is-invalid",
+        className,
+      )}
+    >
+      <input
+        {...rest}
+        type="text"
+        inputMode={integerOnly ? "numeric" : "decimal"}
+        aria-invalid={outOfRange || rest["aria-invalid"] || undefined}
+        placeholder={placeholder}
+        value={value}
+        className="input number-input numeric-input-field"
+        onFocus={onFocus}
+        onChange={(event) => onChange(event.target.value)}
+        onBlur={(event) => {
+          const trimmed = value.trim();
+          if (trimmed) {
+            const parsed = parseDecimalInput(trimmed, locale);
+            if (Number.isFinite(parsed)) {
+              const normalized = integerOnly ? Math.round(parsed) : parsed;
+              const formatted = formatDecimalInputValue(normalized, locale, {
+                maximumFractionDigits: integerOnly ? 0 : maxFractionDigits,
+                useGrouping,
+              });
+              if (formatted !== value) onChange(formatted);
+            }
+          }
+          onBlur?.(event);
+        }}
+      />
+      {suffix && (
+        <span
+          className="numeric-adornment is-suffix"
+          data-unit={suffix}
+          aria-hidden="true"
+        />
+      )}
     </div>
   );
 }
@@ -498,6 +807,12 @@ export type SelectOption = {
   shortLabel?: string;
   /** Optional secondary metadata shown in the dropdown option (e.g. "2026-12"). */
   meta?: string;
+  /** Optional section heading grouping adjacent options (e.g. "Personer", "Grupper"). */
+  group?: string;
+  /** Optional leading icon or avatar rendered inside the option (and trigger when enabled). */
+  leading?: ReactNode;
+  /** Optional tooltip text (e.g. full user name when shortened). */
+  tooltip?: string;
 };
 
 export function Select({
@@ -508,7 +823,10 @@ export function Select({
   className,
   popoverClassName,
   minPopoverWidth,
+  maxPopoverWidth,
   search,
+  variant = "default",
+  showTriggerLeading = false,
 }: {
   value: string;
   options: SelectOption[];
@@ -517,7 +835,10 @@ export function Select({
   className?: string;
   popoverClassName?: string;
   minPopoverWidth?: number;
+  maxPopoverWidth?: number;
   search?: { placeholder: string; emptyLabel: string };
+  variant?: "default" | "menu";
+  showTriggerLeading?: boolean;
 }) {
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -554,11 +875,12 @@ export function Select({
     const vw = vv?.width ?? window.innerWidth;
     const vh = vv?.height ?? window.innerHeight;
     const isCompact = vw <= 760;
-    const rowHeight = isCompact ? 50 : 42;
-    const optionGap = 6;
-    const chromeHeight = 20 + (search ? 52 : 0);
+    const isMenu = variant === "menu";
+    const rowHeight = isCompact ? 52 : 44;
+    const optionGap = isMenu ? 4 : 6;
+    const chromeHeight = 24 + (search ? 52 : 0);
     const estimated = Math.min(
-      320,
+      360,
       Math.max(
         64,
         options.length * rowHeight +
@@ -570,10 +892,66 @@ export function Select({
     const above = Math.max(0, rect.top - 12);
     const upward = below < estimated && above > below;
     const available = upward ? above : below;
-    const maxHeight = Math.max(72, Math.min(320, available));
+    const maxHeight = Math.max(96, Math.min(360, available));
+    const margin = isCompact ? 12 : 12;
+
+    if (isMenu && isCompact) {
+      // On mobile, allow menu dropdown to expand nearly full available viewport width with safe-area margins.
+      const mobileWidth = Math.max(0, vw - margin * 2);
+      setPosition(
+        upward
+          ? {
+              left: `max(${margin}px, env(safe-area-inset-left))`,
+              right: `max(${margin}px, env(safe-area-inset-right))`,
+              bottom: Math.max(8, vh - rect.top + 6),
+              width: "auto",
+              maxWidth: mobileWidth,
+              maxHeight,
+            }
+          : {
+              left: `max(${margin}px, env(safe-area-inset-left))`,
+              right: `max(${margin}px, env(safe-area-inset-right))`,
+              top: Math.max(8, rect.bottom + 6),
+              width: "auto",
+              maxWidth: mobileWidth,
+              maxHeight,
+            },
+      );
+      return;
+    }
+
+    if (isMenu) {
+      // On desktop/tablet, allow menu dropdown to grow beyond trigger width to fit long group names within viewport.
+      const minW = Math.min(vw - margin * 2, Math.max(rect.width, minPopoverWidth ?? 260));
+      const maxW = Math.min(vw - margin * 2, Math.max(minW, maxPopoverWidth ?? 420));
+      const left =
+        rect.left + minW <= vw - margin
+          ? Math.max(margin, rect.left)
+          : Math.max(margin, Math.min(rect.right - minW, vw - margin - minW));
+      setPosition(
+        upward
+          ? {
+              left,
+              bottom: Math.max(8, vh - rect.top + 6),
+              minWidth: minW,
+              maxWidth: maxW,
+              width: "max-content",
+              maxHeight,
+            }
+          : {
+              left,
+              top: Math.max(8, rect.bottom + 6),
+              minWidth: minW,
+              maxWidth: maxW,
+              width: "max-content",
+              maxHeight,
+            },
+      );
+      return;
+    }
+
     const desiredWidth = Math.max(rect.width, minPopoverWidth ?? 168);
     const width = Math.min(vw - 16, desiredWidth);
-    // Align with right edge of trigger when aligning left would overflow the viewport.
     const left =
       rect.left + width <= vw - 8
         ? Math.max(8, rect.left)
@@ -584,6 +962,25 @@ export function Select({
         : { left, top: Math.max(8, rect.bottom + 6), width, maxHeight },
     );
   };
+
+  useLayoutEffect(() => {
+    if (!open || variant !== "menu" || !panel.current || !trigger.current) return;
+    const vv = typeof window !== "undefined" ? window.visualViewport : null;
+    const vw = vv?.width ?? window.innerWidth;
+    if (vw <= 760) return;
+    const margin = 12;
+    const panelRect = panel.current.getBoundingClientRect();
+    const triggerRect = trigger.current.getBoundingClientRect();
+    if (panelRect.right > vw - margin) {
+      const clampedLeft = Math.max(
+        margin,
+        Math.min(triggerRect.right - panelRect.width, vw - margin - panelRect.width),
+      );
+      setPosition((prev) =>
+        prev.left === clampedLeft ? prev : { ...prev, left: clampedLeft },
+      );
+    }
+  }, [open, variant, filtered.length]);
 
   const show = () => {
     setQuery("");
@@ -655,8 +1052,9 @@ export function Select({
         aria-activedescendant={
           open && filtered[active] ? id + "-" + active : undefined
         }
-        className={cn("select-control", className)}
+        className={cn("select-control", showTriggerLeading && "select-control-with-leading", className)}
         data-value={value}
+        title={currentOption?.tooltip}
         ref={trigger}
         onClick={() => (open ? setOpen(false) : show())}
         onKeyDown={(event) => {
@@ -707,14 +1105,25 @@ export function Select({
           }
         }}
       >
-        <span>{triggerText}</span>
+        <span className="select-trigger-value">
+          {showTriggerLeading && currentOption?.leading && (
+            <span className="select-trigger-leading" aria-hidden="true">
+              {currentOption.leading}
+            </span>
+          )}
+          <span className="select-trigger-label">{triggerText}</span>
+        </span>
         <ChevronDown size={17} aria-hidden="true" />
       </button>
       {open &&
         createPortal(
           <div
             ref={panel}
-            className={cn("select-popover", popoverClassName)}
+            className={cn(
+              "select-popover",
+              variant === "menu" && "select-popover-menu",
+              popoverClassName,
+            )}
             style={position}
           >
             {search && (
@@ -766,29 +1175,56 @@ export function Select({
               aria-label={label}
               className="select-options"
             >
-              {filtered.map((option, index) => (
-                <div
-                  key={option.value}
-                  id={id + "-" + index}
-                  role="option"
-                  aria-selected={option.value === value}
-                  data-value={option.value}
-                  data-active={index === active}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => choose(index)}
-                  className="select-option"
-                >
-                  <span className="select-option-text">
-                    <span>{option.label}</span>
-                    {option.meta && (
-                      <small className="select-option-meta">{option.meta}</small>
+              {filtered.map((option, index) => {
+                const prevGroup = index > 0 ? filtered[index - 1]?.group : undefined;
+                const showGroupHeader = Boolean(
+                  option.group && option.group !== prevGroup,
+                );
+                return (
+                  <div key={option.value} className="select-option-wrap">
+                    {showGroupHeader && (
+                      <div
+                        className={cn(
+                          "select-group-label",
+                          index > 0 && "has-divider",
+                        )}
+                        role="presentation"
+                      >
+                        {option.group}
+                      </div>
                     )}
-                  </span>
-                  {option.value === value && (
-                    <Check size={16} aria-hidden="true" />
-                  )}
-                </div>
-              ))}
+                    <div
+                      id={id + "-" + index}
+                      role="option"
+                      aria-selected={option.value === value}
+                      data-value={option.value}
+                      data-active={index === active}
+                      title={option.tooltip}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => choose(index)}
+                      className={cn(
+                        "select-option",
+                        variant === "menu" && "select-option-menu",
+                      )}
+                    >
+                      {option.leading && (
+                        <span className="select-option-leading" aria-hidden="true">
+                          {option.leading}
+                        </span>
+                      )}
+                      <span className="select-option-text">
+                        <span>{option.label}</span>
+                        {option.meta && (
+                          <small className="select-option-meta">{option.meta}</small>
+                        )}
+                      </span>
+                      {option.value === value && (
+                        <Check size={16} aria-hidden="true" className="select-option-check" />
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
             {search && !filtered.length && (
               <div role="status" className="select-empty">
@@ -1380,22 +1816,35 @@ export function MobileFilterDrawer({
   );
 }
 
+export type DialogSize = "sm" | "md" | "lg" | "xl" | "fullscreen";
+
 export function Dialog({
   title,
+  description,
   children,
   footer,
   layout,
+  size,
+  stableSize = false,
+  className,
+  closeLabel = "Close / Lukk",
   anchorQuick = false,
   onClose,
 }: {
   title: string;
+  description?: string;
   children: ReactNode;
   footer?: ReactNode;
   layout?: "form" | "full" | "quick" | "wide" | "center";
+  size?: DialogSize;
+  stableSize?: boolean;
+  className?: string;
+  closeLabel?: string;
   anchorQuick?: boolean;
   onClose: () => void;
 }) {
   const ref = useRef<HTMLElement>(null);
+  const descId = useId();
   const vv = useVisualViewportOverlay(true);
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
@@ -1405,40 +1854,48 @@ export function Dialog({
       ?.focus({ preventScroll: true });
     return () => previous?.focus({ preventScroll: true });
   }, []);
+
+  const overlayClass = cn(
+    "overlay",
+    layout === "quick" && "overlay-quick",
+    layout === "center" && "overlay-center",
+    layout && layout !== "wide" && layout !== "quick" && layout !== "center" && "overlay-form",
+    size && !layout && "overlay-center",
+    size === "fullscreen" && "overlay-fullscreen",
+    anchorQuick && "overlay-quick-flow",
+  );
+
+  const dialogClass = cn(
+    "dialog",
+    layout === "quick" && "dialog-quick",
+    layout === "center" && "dialog-center",
+    layout === "wide" && "dialog-wide",
+    layout && layout !== "wide" && layout !== "quick" && layout !== "center" && "dialog-form",
+    layout === "full" && "dialog-full",
+    size && `dialog-size-${size}`,
+    stableSize && "dialog-stable",
+    anchorQuick && "dialog-quick-flow",
+    className,
+  );
+
   return (
     <div
       style={vv.style}
       data-keyboard-open={vv.keyboardOpen ? "true" : undefined}
-      className={
-        (layout === "quick"
-          ? "overlay overlay-quick"
-          : layout === "center"
-            ? "overlay overlay-center"
-            : layout && layout !== "wide"
-              ? "overlay overlay-form"
-              : "overlay") + (anchorQuick ? " overlay-quick-flow" : "")
-      }
+      className={overlayClass}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <section
         ref={ref}
-        className={
-          (layout === "quick"
-            ? "dialog dialog-quick"
-            : layout === "center"
-              ? "dialog dialog-center"
-              : layout === "wide"
-                ? "dialog dialog-wide"
-                : layout
-                  ? "dialog dialog-form" +
-                    (layout === "full" ? " dialog-full" : "")
-                  : "dialog") + (anchorQuick ? " dialog-quick-flow" : "")
-        }
+        className={dialogClass}
         role="dialog"
         aria-modal="true"
         aria-label={title}
+        aria-describedby={description ? descId : undefined}
+        data-dialog-size={size}
+        data-dialog-stable={stableSize ? "true" : undefined}
         onKeyDown={(e) => {
           if (e.key === "Escape") {
             e.stopPropagation();
@@ -1463,10 +1920,17 @@ export function Dialog({
         }}
       >
         <header>
-          <h2>{title}</h2>
+          <div className="dialog-header-copy">
+            <h2>{title}</h2>
+            {description && (
+              <p id={descId} className="dialog-description muted">
+                {description}
+              </p>
+            )}
+          </div>
           <Button
             className="icon-btn"
-            aria-label="Close / Lukk"
+            aria-label={closeLabel}
             onClick={onClose}
           >
             <X size={19} />

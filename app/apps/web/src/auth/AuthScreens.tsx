@@ -1846,6 +1846,373 @@ export function LoginScreen({
             </Button>
           </div>
         )}
+        {!needsTotp && (
+          <div className="auth-secondary-actions">
+            <button
+              type="button"
+              className="auth-inline-link"
+              onClick={() => {
+                location.hash = "#/activate-account";
+              }}
+            >
+              {t("Aktiver konto", "Activate account")}
+            </button>
+            <button
+              type="button"
+              className="auth-inline-link"
+              onClick={() => {
+                location.hash = "#/reset-password";
+              }}
+            >
+              {t("Tilbakestill passord", "Reset password")}
+            </button>
+          </div>
+        )}
+      </form>
+    </AuthShell>
+  );
+}
+
+export function ActivateAccountScreen({
+  client,
+  initialToken = "",
+  onDone,
+  ...chrome
+}: AuthChromeProps & {
+  client: RealBackendClient;
+  initialToken?: string;
+  onDone: () => void;
+}) {
+  const { t } = chrome;
+  const [token, setToken] = useState(initialToken);
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [activatedUsername, setActivatedUsername] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (initialToken) setToken(initialToken);
+  }, [initialToken]);
+
+  const minLengthOk = newPassword.length >= 15;
+  const matchesConfirm = newPassword.length > 0 && newPassword === confirmPassword;
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (busy) return;
+    const cleanToken = token.trim();
+    if (!cleanToken) {
+      setError(t("Skriv inn eller lim inn aktiveringskoden.", "Enter or paste your activation token."));
+      return;
+    }
+    if (!minLengthOk) {
+      setError(
+        t(
+          "Passordet må være minst 15 tegn langt.",
+          "Password must be at least 15 characters long.",
+        ),
+      );
+      return;
+    }
+    if (!matchesConfirm) {
+      setError(t("Passordene samsvarer ikke.", "Passwords do not match."));
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const res = await client.activateAccount(cleanToken, newPassword);
+      setActivatedUsername(res.username);
+      setToken("");
+      setNewPassword("");
+      setConfirmPassword("");
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? err.code === "INVALID_ACTIVATION_TOKEN"
+            ? t(
+                "Aktiveringslenken eller koden er ugyldig, utløpt eller allerede brukt. Be administratoren om en ny lenke.",
+                "The activation link or token is invalid, expired, or already used. Ask your administrator for a new link.",
+              )
+            : err.message
+          : t("Kunne ikke aktivere kontoen.", "Could not activate the account."),
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (activatedUsername) {
+    return (
+      <AuthShell
+        {...chrome}
+        title={t("Kontoen er aktivert", "Account activated")}
+        subtitle={t(
+          `Kontoen @${activatedUsername} er nå klar til bruk.`,
+          `Account @${activatedUsername} is now ready to use.`,
+        )}
+      >
+        <div className="auth-form">
+          <p className="muted">
+            {t(
+              "Logg inn med brukernavnet ditt og passordet du nettopp valgte. Du kan aktivere tofaktorautentisering inne på profilsiden.",
+              "Sign in with your username and the password you just chose. You can enable two-factor authentication from your profile page.",
+            )}
+          </p>
+          <Button
+            tone="primary"
+            className="auth-submit-btn"
+            onClick={() => {
+              location.hash = "#/login";
+              onDone();
+            }}
+          >
+            <ArrowRight size={16} aria-hidden="true" />
+            {t("Gå til innlogging", "Go to sign in")}
+          </Button>
+        </div>
+      </AuthShell>
+    );
+  }
+
+  return (
+    <AuthShell
+      {...chrome}
+      title={t("Aktiver brukerkonto", "Activate user account")}
+      subtitle={t(
+        "Velg ditt personlige passord for å aktivere Kost-kontoen din.",
+        "Choose your personal password to activate your Kost account.",
+      )}
+    >
+      <form className="auth-form" onSubmit={handleSubmit}>
+        <MaskedField
+          label={t("Aktiveringskode", "Activation token")}
+          value={token}
+          onChange={setToken}
+          autoComplete="off"
+          showLabel={t("Vis aktiveringskode", "Show activation token")}
+          hideLabel={t("Skjul aktiveringskode", "Hide activation token")}
+          required
+        />
+
+        <MaskedField
+          label={t("Nytt passord", "New password")}
+          value={newPassword}
+          onChange={setNewPassword}
+          autoComplete="new-password"
+          showLabel={t("Vis passord", "Show password")}
+          hideLabel={t("Skjul passord", "Hide password")}
+          required
+        />
+        <p className={`auth-field-help${minLengthOk ? " is-ok" : ""}`}>
+          {minLengthOk
+            ? t("Passordkrav oppfylt (minst 15 tegn).", "Password requirement met (at least 15 characters).")
+            : t(
+                `Passordet må være minst 15 tegn (${newPassword.length}/15).`,
+                `Password must be at least 15 characters (${newPassword.length}/15).`,
+              )}
+        </p>
+
+        <MaskedField
+          label={t("Bekreft passord", "Confirm password")}
+          value={confirmPassword}
+          onChange={setConfirmPassword}
+          autoComplete="new-password"
+          showLabel={t("Vis passord", "Show password")}
+          hideLabel={t("Skjul passord", "Hide password")}
+          required
+        />
+
+        {error && (
+          <div className="auth-alert" role="alert">
+            <AlertTriangle size={16} aria-hidden="true" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        <Button tone="primary" type="submit" disabled={busy} className="auth-submit-btn">
+          <Check size={16} aria-hidden="true" />
+          {busy ? t("Aktiverer…", "Activating…") : t("Aktiver konto", "Activate account")}
+        </Button>
+
+        <div className="auth-secondary-actions">
+          <Button
+            tone="ghost"
+            className="auth-secondary-action-btn"
+            disabled={busy}
+            onClick={() => {
+              location.hash = "#/login";
+              onDone();
+            }}
+          >
+            <ArrowLeft size={15} aria-hidden="true" />
+            <span>{t("Tilbake til innlogging", "Back to sign in")}</span>
+          </Button>
+        </div>
+      </form>
+    </AuthShell>
+  );
+}
+
+export function ResetPasswordScreen({
+  client,
+  initialToken = "",
+  onDone,
+  ...chrome
+}: AuthChromeProps & {
+  client: RealBackendClient;
+  initialToken?: string;
+  onDone: () => void;
+}) {
+  const { t } = chrome;
+  const [token, setToken] = useState(initialToken);
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [completed, setCompleted] = useState(false);
+
+  useEffect(() => {
+    if (initialToken) setToken(initialToken);
+  }, [initialToken]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (busy) return;
+    const cleanToken = token.trim();
+    if (!cleanToken) {
+      setError(t("Skriv inn eller lim inn tilbakestillingskoden.", "Enter or paste your reset token."));
+      return;
+    }
+    if (newPassword.length < 8) {
+      setError(
+        t(
+          "Passordet er for kort (minst 15 tegn uten 2FA, eller minst 8 tegn med 2FA).",
+          "Password is too short (at least 15 characters without 2FA, or 8 characters with 2FA).",
+        ),
+      );
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setError(t("Passordene samsvarer ikke.", "Passwords do not match."));
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      await client.confirmPasswordReset(cleanToken, newPassword);
+      setCompleted(true);
+      setToken("");
+      setNewPassword("");
+      setConfirmPassword("");
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? err.code === "INVALID_RESET_TOKEN"
+            ? t(
+                "Tilbakestillingslenken eller koden er ugyldig, utløpt eller allerede brukt.",
+                "The reset link or token is invalid, expired, or already used.",
+              )
+            : err.message
+          : t("Kunne ikke tilbakestille passordet.", "Could not reset password."),
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (completed) {
+    return (
+      <AuthShell
+        {...chrome}
+        title={t("Passordet er oppdatert", "Password updated")}
+        subtitle={t(
+          "Tidligere aktive økter er avsluttet. Du kan nå logge inn med ditt nye passord.",
+          "Previous active sessions have been revoked. You can now sign in with your new password.",
+        )}
+      >
+        <Button
+          tone="primary"
+          className="auth-submit-btn"
+          onClick={() => {
+            location.hash = "#/login";
+            onDone();
+          }}
+        >
+          <ArrowRight size={16} aria-hidden="true" />
+          {t("Gå til innlogging", "Go to sign in")}
+        </Button>
+      </AuthShell>
+    );
+  }
+
+  return (
+    <AuthShell
+      {...chrome}
+      title={t("Tilbakestill passord", "Reset password")}
+      subtitle={t(
+        "Bruk engangskoden fra administratoren for å velge et nytt passord.",
+        "Use the one-time token from your administrator to choose a new password.",
+      )}
+    >
+      <form className="auth-form" onSubmit={handleSubmit}>
+        <MaskedField
+          label={t("Tilbakestillingskode", "Reset token")}
+          value={token}
+          onChange={setToken}
+          autoComplete="off"
+          showLabel={t("Vis tilbakestillingskode", "Show reset token")}
+          hideLabel={t("Skjul tilbakestillingskode", "Hide reset token")}
+          required
+        />
+
+        <MaskedField
+          label={t("Nytt passord", "New password")}
+          value={newPassword}
+          onChange={setNewPassword}
+          autoComplete="new-password"
+          showLabel={t("Vis passord", "Show password")}
+          hideLabel={t("Skjul passord", "Hide password")}
+          required
+        />
+
+        <MaskedField
+          label={t("Bekreft passord", "Confirm password")}
+          value={confirmPassword}
+          onChange={setConfirmPassword}
+          autoComplete="new-password"
+          showLabel={t("Vis passord", "Show password")}
+          hideLabel={t("Skjul passord", "Hide password")}
+          required
+        />
+
+        {error && (
+          <div className="auth-alert" role="alert">
+            <AlertTriangle size={16} aria-hidden="true" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        <Button tone="primary" type="submit" disabled={busy} className="auth-submit-btn">
+          <KeyRound size={16} aria-hidden="true" />
+          {busy ? t("Lagrer…", "Saving…") : t("Oppdater passord", "Update password")}
+        </Button>
+
+        <div className="auth-secondary-actions">
+          <Button
+            tone="ghost"
+            className="auth-secondary-action-btn"
+            disabled={busy}
+            onClick={() => {
+              location.hash = "#/login";
+              onDone();
+            }}
+          >
+            <ArrowLeft size={15} aria-hidden="true" />
+            <span>{t("Tilbake til innlogging", "Back to sign in")}</span>
+          </Button>
+        </div>
       </form>
     </AuthShell>
   );

@@ -14,19 +14,36 @@ export interface RegistryItem {
   description: string;
   artwork: Artwork;
 }
+export type AccountStatus =
+  | "participant_only"
+  | "pending_activation"
+  | "active"
+  | "disabled";
 export interface Person {
   id: Id;
+  userId?: Id;
   name: string;
   firstName?: string;
   middleName?: string;
   lastName?: string;
   hasAccount?: boolean;
+  accountStatus?: AccountStatus;
   role: string;
   username: string;
   email?: string;
+  totpEnabled?: boolean;
+  activeSessionCount?: number;
+  pendingActivationExpiresAt?: string | null;
+  lastLoginAt?: string | null;
+  userVersion?: number;
   salary: Money;
   tax: number;
-  components: { name: string; amount: Money }[];
+  components: {
+    name: string;
+    amount: Money;
+    kind?: "ADDITION" | "DEDUCTION";
+    taxTreatment?: "PRE_TAX" | "POST_TAX";
+  }[];
   active: boolean;
 }
 export interface Group {
@@ -36,6 +53,7 @@ export interface Group {
   private: boolean;
 }
 export interface Rule {
+  effectiveFrom?: string;
   id: Id;
   name: string;
   mode:
@@ -54,8 +72,11 @@ export interface Payment {
   date: string;
   payer: Id;
   reversed?: boolean;
+  creditAsContribution?: boolean;
+  loanPrincipal?: Money;
 }
 export interface Expense {
+  loanLinked?: boolean;
   id: Id;
   name: string;
   group: Id;
@@ -207,11 +228,11 @@ export type Collection = Exclude<
 export type Item<K extends Collection> = Data[K][number];
 export type Command =
   | {
-      [K in Collection]: { type: "save"; collection: K; item: Item<K> };
+      [K in Collection]: { type: "save"; collection: K; item: Item<K>; intent?: "create" | "update" };
     }[Collection]
   | { type: "preferences"; value: Preferences }
   | { type: "systemSettings"; value: SystemSettings }
-  | { type: "close"; period: string }
+  | { type: "close"; period: string; checklistVersion?: string }
   | { type: "open"; period: string }
   | { type: "reset" }
   | { type: "restore"; data: Data };

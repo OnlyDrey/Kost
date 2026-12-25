@@ -2,6 +2,7 @@ import {
   useState,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   type ReactNode,
   type CSSProperties,
@@ -22,17 +23,31 @@ import {
   Input,
   ListToolbar,
   MobileFilterDrawer,
+  NumberInput,
   PageActionToolbar,
+  PercentageInput,
   ResponsiveListItem,
   ResponsiveTabs,
   Select,
+  UserAvatar,
+  UserIdentity,
+  buildDisambiguatedShortNames,
+  composeFullName,
+  formatDecimalInputValue,
   formatLocalizedDate,
   formatMoneyInputValue,
+  parseDecimalInput,
   parseFlexibleDateInput,
   parseMoneyInput,
   type ActiveFilterChip,
+  type DialogSize,
+  type NumericInputWidth,
+  type SelectOption,
   type UiLocale,
 } from "@kost/ui";
+import { SalaryModal } from "./components/SalaryModal";
+import { GroupEditor } from "./components/GroupEditor";
+import { IllustrationPicker } from "./components/IllustrationPicker";
 import { createMockApi, uid, fixtures } from "@kost/mock-api";
 import {
   allocate,
@@ -75,19 +90,29 @@ import {
   resolveApiMode,
   type ApiMode,
 } from "./api/config";
-import { ApiError } from "./api/http-client";
+import { householdDate } from "./api/real-adapter";
+import { BuildUpdateNotice } from "./components/BuildUpdateNotice";
+import { BuildDiagnostics } from "./components/BuildDiagnostics";
+import { RefinanceEditor } from "./components/RefinanceEditor";
+import { ApiError, randomIdempotencyKey } from "./api/http-client";
 import {
   RealBackendClient,
   type RealWorkspaceMeta,
   type SetupStatus,
 } from "./api/real-adapter";
 import {
+  ActivateAccountScreen,
   ActivationScreen,
   AuthLoadingScreen,
   BackendUnavailableScreen,
   LoginScreen,
+  ResetPasswordScreen,
   SetupScreen,
 } from "./auth/AuthScreens";
+import { EditProfileModal } from "./components/EditProfileModal";
+import { RoleIndicator } from "./components/RoleIndicator";
+import { UserAccountModal } from "./components/UserAccountModal";
+import { AccountStatusIndicator, AccountStatusLegend } from "./components/AccountStatus";
 import {
   applyThemeToDocument,
   readStoredLanguage,
@@ -143,9 +168,6 @@ const {
   CreditCard,
   SlidersHorizontal,
   Trash2,
-  Image,
-  Type,
-  Shapes,
   PanelLeftClose,
   PanelLeftOpen,
   ArrowUpDown,
@@ -162,7 +184,7 @@ const defaultApi = createMockApi(
     }
   })(),
 );
-const today = "2026-12-20";
+const demoToday = "2026-12-20";
 const registryLabels = {
   categories: ["Kategorier", "Categories"],
   vendors: ["Leverandører", "Vendors"],
@@ -304,6 +326,16 @@ const palette = [
   "#a54e68",
   "#367b83",
 ];
+const paletteNames: Record<string, [string, string]> = {
+  "#356953": ["Skoggrønn", "Forest green"],
+  "#42698f": ["Fjordblå", "Fjord blue"],
+  "#7662a6": ["Lavendel", "Lavender"],
+  "#a65d46": ["Terrakotta", "Terracotta"],
+  "#a58036": ["Rav", "Amber"],
+  "#596c78": ["Skifer", "Slate"],
+  "#a54e68": ["Bær", "Berry"],
+  "#367b83": ["Sjøgrønn", "Teal"],
+};
 const statusLabels: Record<string, [string, string]> = {
   paid: ["Betalt", "Paid"],
   partial: ["Delbetalt", "Part paid"],
@@ -332,18 +364,32 @@ const availableTimeZones = () =>
 type FormField = {
   key: string;
   label: string;
-  type?: "number" | "amount" | "date" | "select" | "textarea" | "checkbox";
+  type?:
+    | "number"
+    | "percent"
+    | "amount"
+    | "date"
+    | "select"
+    | "textarea"
+    | "checkbox";
   options?: { value: string; label: string }[];
   pair?: string;
   placeholder?: string;
   helper?: string;
   pairHelper?: string;
+  min?: number;
+  max?: number;
+  integerOnly?: boolean;
+  width?: NumericInputWidth;
 };
 type Modal = {
   title: string;
+  description?: string;
   body: ReactNode;
   footer?: ReactNode;
   layout?: "form" | "full" | "wide" | "center";
+  size?: DialogSize;
+  stableSize?: boolean;
   fromQuick?: boolean;
 };
 const expenseColumnsStyle: CSSProperties = {
@@ -433,6 +479,9 @@ export function App({
 
 function RealAppGate({ baseUrl }: { baseUrl: string }) {
   const [client] = useState(() => new RealBackendClient(baseUrl));
+  const workspaceGeneration = useRef(0);
+  const workspaceRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => workspaceRequest.current?.abort(), []);
   const [stage, setStage] = useState<
     "loading" | "unavailable" | "activate" | "setup" | "login" | "ready"
   >("loading");
@@ -514,10 +563,25 @@ function RealAppGate({ baseUrl }: { baseUrl: string }) {
     }
   };
 
+  const [authHash, setAuthHash] = useState(() => location.hash);
+
   useEffect(() => {
     void bootstrap();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [client]);
+
+  useEffect(() => {
+    // Keep the one-time credential in memory, not in the browser history entry.
+    if (authHash === location.hash && /^#\/?(activate-account|reset-password)\?/.test(authHash)) {
+      history.replaceState(history.state, "", authHash.split("?")[0]);
+    }
+  }, [authHash]);
+
+  useEffect(() => {
+    const onHash = () => setAuthHash(location.hash);
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
 
   const chrome = {
     lang: authLang,
@@ -586,6 +650,31 @@ function RealAppGate({ baseUrl }: { baseUrl: string }) {
     );
   }
   if (stage === "login" || !workspace) {
+    const hashBody = authHash.replace(/^#\/?/, "");
+    const [hashPath, hashQuery] = hashBody.split("?");
+    const tokenParam = hashQuery
+      ? new URLSearchParams(hashQuery).get("token") ?? ""
+      : "";
+    if (hashPath === "activate-account") {
+      return (
+        <ActivateAccountScreen
+          {...chrome}
+          client={client}
+          initialToken={tokenParam}
+          onDone={() => setAuthHash("#/login")}
+        />
+      );
+    }
+    if (hashPath === "reset-password") {
+      return (
+        <ResetPasswordScreen
+          {...chrome}
+          client={client}
+          initialToken={tokenParam}
+          onDone={() => setAuthHash("#/login")}
+        />
+      );
+    }
     return (
       <LoginScreen
         {...chrome}
@@ -606,11 +695,26 @@ function RealAppGate({ baseUrl }: { baseUrl: string }) {
       initialData={workspace.data}
       initialPeriod={workspace.activePeriodKey}
       onReloadWorkspace={async (periodKey) => {
-        const loaded = await client.loadWorkspace(periodKey);
-        setWorkspace(loaded);
-        return loaded;
+        workspaceRequest.current?.abort();
+        const request = new AbortController();
+        workspaceRequest.current = request;
+        const generation = ++workspaceGeneration.current;
+        try {
+          const loaded = await client.loadWorkspace(periodKey, request.signal);
+          if (generation === workspaceGeneration.current) {
+            setWorkspace(loaded);
+            return loaded;
+          }
+        } catch (error) {
+          if (generation === workspaceGeneration.current) throw error;
+        } finally {
+          if (workspaceRequest.current === request) workspaceRequest.current = null;
+        }
+        throw new ApiError({ status: 409, code: "WORKSPACE_SUPERSEDED", message: "A newer workspace request is active." });
       }}
       onSignedOut={() => {
+        workspaceGeneration.current++;
+        workspaceRequest.current?.abort();
         setWorkspace(null);
         location.hash = "#/home";
         setStage("login");
@@ -656,21 +760,43 @@ function AppWorkspace({
       "2026-12",
   );
   const setPeriod = (next: string) => {
-    setPeriodState(next);
     if (isRealMode && onReloadWorkspace) {
-      void onReloadWorkspace(next).catch((err) => {
-        setToast(err instanceof Error ? err.message : String(err));
+      void onReloadWorkspace(next).then(loaded => setPeriodState(loaded.activePeriodKey)).catch((err: unknown) => {
+        if (err instanceof ApiError && err.code === "WORKSPACE_SUPERSEDED") return;
+        if (err instanceof ApiError && err.status === 401) onSignedOut?.();
+        else setToast(err instanceof Error ? err.message : String(err));
       });
+    } else {
+      setPeriodState(next);
     }
   };
   const [scope, setScope] = useState("mine");
   const [modal, setModalState] = useState<Modal | null>(null);
   const openingQuick = useRef(false);
+  const editorDirty = useRef(false);
+  useEffect(() => {
+    if (!isRealMode) return;
+    const protectDraft = (event: BeforeUnloadEvent) => {
+      if (editorDirty.current) {
+        event.preventDefault();
+        event.returnValue = "";
+      }
+    };
+    window.addEventListener("beforeunload", protectDraft);
+    return () => window.removeEventListener("beforeunload", protectDraft);
+  }, [isRealMode]);
   function setModal(next: Modal | null) {
+    editorDirty.current = false;
     const fromQuick = openingQuick.current;
     setModalState((previous) =>
       next ? { ...next, fromQuick: fromQuick || previous?.fromQuick } : null,
     );
+  }
+  function closeEditor() {
+    if (isRealMode && pendingSave.current) return;
+    if (isRealMode && editorDirty.current &&
+        !window.confirm(t("Forkaste ulagrede endringer?", "Discard unsaved changes?"))) return;
+    setModal(null);
   }
   const [toast, setToast] = useState("");
   const [recoveryCodesModal, setRecoveryCodesModal] = useState<{
@@ -845,6 +971,7 @@ function AppWorkspace({
   const defaultSharedGroupId =
     data.groups.find((g) => !g.private)?.id ?? data.groups[0]?.id ?? "house";
   const profile = data.people.find((p) => p.id === currentParticipantId);
+  const profileName = profile ? composeFullName({ ...profile, username: "" }) : "";
   const isAdmin = realMeta
     ? realMeta.me.isAdmin
     : profile?.role === "Administrator";
@@ -879,14 +1006,23 @@ function AppWorkspace({
     data.systemSettings.currency === "kr"
       ? fmt(a, dec) + " kr"
       : data.systemSettings.currency + fmt(a, dec);
+  const shortNames = useMemo(
+    () => buildDisambiguatedShortNames(data.people),
+    [data.people],
+  );
   const person = (id: string) =>
-    data.people.find((p) => p.id === id)?.name ?? id;
+    shortNames.get(id) ?? data.people.find((p) => p.id === id)?.name ?? id;
+  const personFullName = (id: string) => {
+    const found = data.people.find((p) => p.id === id);
+    return found ? composeFullName(found) : id;
+  };
   const groupName = (id: string) =>
     data.groups.find((g) => g.id === id)?.name ?? id;
   const page = nav.find((n) => n.id === route.page) ?? nav[0];
   const pageTabs = tabsFor(page);
   const tab =
     pageTabs.find((x) => x[0] === route.tab)?.[0] ?? pageTabs[0]?.[0] ?? "";
+  const today = isRealMode ? householdDate(data.systemSettings.timeZone) : demoToday;
   const open = data.periods.find((p) => p.id === period)?.status === "open";
   const navigate = (p: string, s = "", category?: string) => {
     if (
@@ -957,25 +1093,44 @@ function AppWorkspace({
     const timer = setTimeout(() => setToast(""), 4000);
     return () => clearTimeout(timer);
   }, [toast]);
+  const pendingSave = useRef(false);
+  const canReloadApplication = () =>
+    !editorDirty.current && !pendingSave.current && !document.querySelector('[role="dialog"], form');
+  const unconfirmedSave = useRef<{ signature: string; key: string } | undefined>(undefined);
   const run = (c: Command, close = true) => {
     if (isRealMode && realClient && realMeta && onReloadWorkspace) {
+      if (pendingSave.current) return false;
+      pendingSave.current = true;
+      let accepted = false;
+      // UI-generated IDs can change between clicks even though the draft did not.
+      const signature = JSON.stringify(c.type === "save" && c.collection === "expenses"
+        ? { ...c, item: { ...c.item, payments: c.item.payments.map(payment => ({ ...payment, id: undefined })) } }
+        : c);
+      const prior = unconfirmedSave.current;
+      const key = prior?.signature === signature ? prior.key : randomIdempotencyKey();
+      unconfirmedSave.current = { signature, key };
       const targetPeriod = c.type === "open" ? c.period : period;
       void realClient
-        .executeCommand(c, data, realMeta, period)
+        .executeCommand(c, data, realMeta, period, key)
         .then(async () => {
+          accepted = true;
+          unconfirmedSave.current = undefined;
+          if (close) setModal(null);
           const refreshed = await onReloadWorkspace(targetPeriod);
           setData(refreshed.data);
           setPeriodState(refreshed.activePeriodKey);
-          if (close) setModal(null);
           setToast(t("Endring lagret", "Changes saved"));
         })
         .catch((err) => {
+          if (err instanceof ApiError && err.status >= 400 && err.status < 500) unconfirmedSave.current = undefined;
           if (err instanceof ApiError && err.status === 401) {
             onSignedOut?.();
             return;
           }
-          setToast(err instanceof Error ? err.message : String(err));
-        });
+          setToast(accepted ? t("Endringen er lagret. Last inn siden på nytt for å se den.", "Change saved. Reload to see it.")
+            : err instanceof Error ? err.message : String(err));
+        })
+        .finally(() => { pendingSave.current = false; });
       return true;
     }
     try {
@@ -1022,9 +1177,9 @@ function AppWorkspace({
     .filter(
       (e) =>
         !e.cancelled &&
-        (statusOf(e) === "overdue" ||
+        (statusOf(e, today) === "overdue" ||
           (e.due >= today && (e.amount === null || paidOf(e) < e.amount)) ||
-          (e.due < today && statusOf(e) === "partial")),
+          (e.due < today && statusOf(e, today) === "partial")),
     )
     .sort((a, b) => a.due.localeCompare(b.due));
   const scoped = {
@@ -1036,7 +1191,8 @@ function AppWorkspace({
   const activeSharedGroupId =
     scope !== "mine" && scope !== "all" ? scope : defaultSharedGroupId;
   const shared = periodSummary(data, period, activeSharedGroupId);
-  const debts = illustrativeDebts(shared.balances)
+  const debts = isRealMode ? realMeta?.reconciliationByGroup[activeSharedGroupId]?.peerDebts ?? []
+    : illustrativeDebts(shared.balances)
     .map((d) => ({
       ...d,
       amount: Math.max(
@@ -1118,7 +1274,8 @@ function AppWorkspace({
             setData(api.execute({ type: "save", collection: "vendors", item: vendor }));
             return vendor;
           } : undefined}
-          close={() => setModal(null)}
+          close={closeEditor}
+          onDirty={dirty => { editorDirty.current = dirty; }}
           currency={currencySymbol}
           locale={uiLocale}
           t={t}
@@ -1163,7 +1320,7 @@ function AppWorkspace({
       category: null,
       vendor: data.vendors[0]?.id ?? "",
       method: data.methods[0]?.id ?? "",
-      rule: data.rules[0]?.id ?? "",
+      rule: isRealMode ? "" : data.rules[0]?.id ?? "",
       amount: null,
       expected: 0,
       due: period + "-20",
@@ -1283,6 +1440,10 @@ function AppWorkspace({
         field("amount", t("Beløp", "Amount"), "amount"),
         field("date", t("Betalingsdato", "Payment date"), "date"),
         field("payer", t("Betaler", "Payer"), "select", options.person),
+        ...(isRealMode ? [
+          field("creditAsContribution", t("Registrer også som innbetaling", "Also record as a contribution"), "checkbox"),
+          ...(e.loanLinked ? [field("loanPrincipal", t("Avdragsdel ved delbetaling", "Principal for a partial payment"), "amount")] : []),
+        ] : []),
       ],
       {
         amount: moneyInput(Math.max(0, amountOf(e) - paidOf(e))),
@@ -1306,6 +1467,9 @@ function AppWorkspace({
                 amount: cent(f, "amount"),
                 date: val(f, "date"),
                 payer: val(f, "payer"),
+                creditAsContribution: isRealMode ? Boolean(f.creditAsContribution) : undefined,
+                loanPrincipal: isRealMode && e.loanLinked && val(f, "loanPrincipal").trim()
+                  ? cent(f, "loanPrincipal") : undefined,
               },
             ],
           },
@@ -1479,7 +1643,7 @@ function AppWorkspace({
     });
   }
   function Status({ expense: e }: { expense: Expense }) {
-    const status = statusOf(e);
+    const status = statusOf(e, today);
     const labels = statusLabels[status]!;
     return (
       <Chip
@@ -1711,66 +1875,78 @@ function AppWorkspace({
       }
     };
 
-    edit(
-      isOtherPerson
-        ? t(`Definer lønn · ${p.name}`, `Set salary · ${p.name}`)
-        : t("Registrer lønn", "Record salary"),
-      [
-        field("salary", t("Brutto årslønn", "Gross annual salary"), "amount"),
-        field("tax", t("Skatteprosent", "Tax percentage"), "number"),
-      ],
-      { salary: moneyInput(p.salary), tax: String(p.tax) },
-      (f) => {
-        const taxNum = Number(f.tax);
-        if (!Number.isFinite(taxNum) || taxNum < 0 || taxNum > 100) {
-          setToast(t("Ugyldig skatt", "Invalid tax"));
-          return;
-        }
-        const salaryMinor = cent(f, "salary");
-        if (requiresMemberConfirmation) {
-          edit(
-            t("Bekreft lønnsendring for medlem", "Confirm member salary change"),
-            [
-              field(
-                "reason",
-                t("Begrunnelse (valgfritt)", "Reason (optional)"),
-              ),
-            ],
-            { reason: "" },
-            (confirmForm) => {
-              persistSalary(salaryMinor, taxNum, {
-                adminConfirmed: true,
-                reason: val(confirmForm, "reason").trim() || undefined,
-              });
-            },
-            <div className="confirm-callout" role="alert">
-              <strong>
-                {t(
-                  `Du er i ferd med å endre lønn for ${p.name} (${roleLabel(p.role)}).`,
-                  `You are about to change salary for ${p.name} (${roleLabel(p.role)}).`,
-                )}
-              </strong>
-              <p className="muted">
-                {t(
-                  `Ny brutto årslønn: ${money(salaryMinor)} · Skatt: ${taxNum}%. Endringen blir loggført i endringsloggen, og brukeren vil få et varsel om at en administrator har endret lønnen.`,
-                  `New gross annual salary: ${money(salaryMinor)} · Tax: ${taxNum}%. This change will be recorded in the audit log, and the user will be notified that an administrator changed their salary.`,
-                )}
-              </p>
-            </div>,
-            t("Bekreft og lagre", "Confirm and save"),
-          );
-          return;
-        }
-        persistSalary(salaryMinor, taxNum);
-      },
-    );
+    const isEditingExisting = p.salary > 0 || p.tax > 0;
+    const targetFullName = composeFullName(p);
+    const salaryTitle = isOtherPerson
+      ? isEditingExisting
+        ? t(`Rediger lønn · ${targetFullName}`, `Edit salary · ${targetFullName}`)
+        : t(`Definer lønn · ${targetFullName}`, `Set salary · ${targetFullName}`)
+      : isEditingExisting
+        ? t("Rediger lønn", "Edit salary")
+        : t("Registrer lønn", "Register salary");
+
+    setModal({
+      title: salaryTitle,
+      layout: "form",
+      size: "md",
+      body: (
+        <SalaryModal
+          person={p}
+          currency={currencySymbol}
+          locale={uiLocale}
+          money={money}
+          t={t}
+          onClose={() => setModal(null)}
+          onSave={(salaryMinor, taxNum) => {
+            if (requiresMemberConfirmation) {
+              edit(
+                t("Bekreft lønnsendring for medlem", "Confirm member salary change"),
+                [
+                  field(
+                    "reason",
+                    t("Begrunnelse (valgfritt)", "Reason (optional)"),
+                  ),
+                ],
+                { reason: "" },
+                (confirmForm) => {
+                  persistSalary(salaryMinor, taxNum, {
+                    adminConfirmed: true,
+                    reason: val(confirmForm, "reason").trim() || undefined,
+                  });
+                },
+                <div className="confirm-callout" role="alert">
+                  <strong>
+                    {t(
+                      `Du er i ferd med å endre lønn for ${targetFullName} (${roleLabel(p.role)}).`,
+                      `You are about to change salary for ${targetFullName} (${roleLabel(p.role)}).`,
+                    )}
+                  </strong>
+                  <p className="muted">
+                    {t(
+                      `Ny brutto årslønn: ${money(salaryMinor)} · Skatt: ${formatDecimalInputValue(taxNum, uiLocale)} %. Endringen blir loggført i endringsloggen, og brukeren vil få et varsel om at en administrator har endret lønnen.`,
+                      `New gross annual salary: ${money(salaryMinor)} · Tax: ${formatDecimalInputValue(taxNum, uiLocale)}%. This change will be recorded in the audit log, and the user will be notified that an administrator changed their salary.`,
+                    )}
+                  </p>
+                </div>,
+                t("Bekreft og lagre", "Confirm and save"),
+              );
+              return;
+            }
+            persistSalary(salaryMinor, taxNum);
+          }}
+        />
+      ),
+    });
   }
   function editRule(r?: Rule) {
     const a = r ?? { id: uid(), name: "", mode: "equal", shares: {} };
+    const revising = isRealMode && Boolean(r);
+    const isPercentMode = a.mode === "percent";
     edit(
       t("Fordelingsregel", "Allocation rule"),
       [
-        field("name", t("Navn", "Name")),
+        ...(revising ? [field("effectiveFrom", t("Gjelder fra", "Effective from"), "date")]
+          : [field("name", t("Navn", "Name"))]),
         field(
           "mode",
           t("Metode", "Method"),
@@ -1785,14 +1961,29 @@ function AppWorkspace({
           ].map(([value, label]) => ({ value: value!, label: label! })),
         ),
         ...data.people
-          .filter((p) => p.salary > 0)
-          .map((p) => field(p.id, p.name, "number")),
+          .filter((p) => isRealMode ? p.active : p.salary > 0)
+          .map((p) => ({
+            ...field(
+              p.id,
+              person(p.id),
+              isPercentMode ? "percent" : "number",
+            ),
+            min: 0,
+            max: isPercentMode ? 100 : undefined,
+          })),
       ],
       {
         name: a.name,
+        effectiveFrom: today,
         mode: a.mode,
         ...Object.fromEntries(
-          data.people.map((p) => [p.id, String(a.shares[p.id] ?? 0)]),
+          data.people.map((p) => [
+            p.id,
+            formatDecimalInputValue(a.shares[p.id] ?? 0, uiLocale, {
+              maximumFractionDigits: 2,
+              useGrouping: false,
+            }),
+          ]),
         ),
       },
       (f) =>
@@ -1801,16 +1992,33 @@ function AppWorkspace({
           collection: "rules",
           item: {
             ...a,
-            name: val(f, "name"),
+            name: revising ? a.name : val(f, "name"),
+            effectiveFrom: revising ? val(f, "effectiveFrom") : undefined,
             mode: val(f, "mode") as Rule["mode"],
             shares: Object.fromEntries(
-              data.people.map((p) => [p.id, Number(f[p.id] ?? 0)]),
+              data.people.map((p) => {
+                const parsed = parseDecimalInput(String(f[p.id] ?? "0"), uiLocale);
+                return [p.id, Number.isFinite(parsed) ? parsed : 0];
+              }),
             ),
           },
         }),
     );
   }
-  function editLoan(l?: Loan) {
+  function editLoan(l?: Loan, creating = !l) {
+    if (isRealMode && l && !creating) {
+      edit(t("Rediger lån", "Edit loan"), [
+        field("name", t("Navn", "Name")),
+        field("lender", t("Långiver", "Lender"), "select", options.vendor),
+      ], { ...l }, (f) => run({
+        type: "save", collection: "loans", intent: "update",
+        item: { ...l, name: val(f, "name"), lender: val(f, "lender") },
+      }), <p className="muted">{t(
+        "Saldo og lånevilkår endres med egne historikkførte handlinger.",
+        "Balance and loan terms require separate, recorded operations.",
+      )}</p>);
+      return;
+    }
     const a = l ?? {
       id: uid(),
       name: "",
@@ -1849,10 +2057,23 @@ function AppWorkspace({
         })),
         ...pair(
           "terms",
-          field("rate", t("Nominell rente (%)", "Nominal rate (%)"), "number"),
-          field("months", t("Måneder", "Months"), "number"),
+          {
+            ...field("rate", t("Nominell rente", "Nominal rate"), "percent"),
+            min: 0,
+          },
+          {
+            ...field("months", t("Måneder", "Months"), "number"),
+            min: 1,
+            max: 1200,
+            integerOnly: true,
+          },
         ),
-        field("day", t("Forfallsdag", "Due day"), "number"),
+        {
+          ...field("day", t("Forfallsdag", "Due day"), "number"),
+          min: 1,
+          max: 31,
+          integerOnly: true,
+        },
         field(
           "rule",
           t("Terminfordeling", "Installment rule"),
@@ -1872,7 +2093,10 @@ function AppWorkspace({
         balance: moneyInput(a.balance),
         term: moneyInput(a.term),
         fee: moneyInput(a.fee),
-        rate: String(a.rate),
+        rate: formatDecimalInputValue(a.rate, uiLocale, {
+          maximumFractionDigits: 2,
+          useGrouping: false,
+        }),
         months: String(a.months),
         day: String(a.day),
       },
@@ -1880,6 +2104,7 @@ function AppWorkspace({
         run({
           type: "save",
           collection: "loans",
+          intent: creating ? "create" : "update",
           item: {
             ...a,
             name: val(f, "name"),
@@ -1889,9 +2114,9 @@ function AppWorkspace({
             balance: cent(f, "balance"),
             term: cent(f, "term"),
             fee: cent(f, "fee"),
-            rate: Number(f.rate),
-            months: Number(f.months),
-            day: Number(f.day),
+            rate: parseDecimalInput(val(f, "rate"), uiLocale),
+            months: Math.round(parseDecimalInput(val(f, "months"), uiLocale)),
+            day: Math.round(parseDecimalInput(val(f, "day"), uiLocale)),
             rule: val(f, "rule"),
             debtRule: val(f, "debtRule"),
           },
@@ -1971,50 +2196,109 @@ function AppWorkspace({
       [
         field("name", t("Navn", "Name")),
         field("vendor", t("Leverandør", "Vendor"), "select", options.vendor),
-        field("person", t("Ansvarlig", "Owner"), "select", options.person),
-        ...pair(
+        ...(!isRealMode ? [field("person", t("Ansvarlig", "Owner"), "select", options.person)] : []),
+        ...(isRealMode && c ? [field("limit", t("Kredittgrense", "Credit limit"), "amount")] : pair(
           "credit",
           field("limit", t("Kredittgrense", "Credit limit"), "amount"),
           field("balance", t("Videreført gjeld", "Carried debt"), "amount"),
-        ),
+        )),
         ...pair(
           "terms",
-          field("rate", t("Rente (%)", "Interest (%)"), "number"),
-          field("day", t("Forfallsdag", "Due day"), "number"),
+          {
+            ...field("rate", t("Rente", "Interest"), "percent"),
+            min: 0,
+          },
+          {
+            ...field("day", t("Forfallsdag", "Due day"), "number"),
+            min: 1,
+            max: 31,
+            integerOnly: true,
+          },
         ),
       ],
       {
         ...a,
         limit: moneyInput(a.limit),
         balance: moneyInput(a.balance),
-        rate: String(a.rate),
+        rate: formatDecimalInputValue(a.rate, uiLocale, {
+          maximumFractionDigits: 2,
+          useGrouping: false,
+        }),
         day: String(a.day),
       },
       (f) =>
         run({
           type: "save",
           collection: "cards",
+          intent: c ? "update" : "create",
           item: {
             ...a,
             name: val(f, "name"),
             vendor: val(f, "vendor"),
-            person: val(f, "person"),
+            person: isRealMode ? a.person : val(f, "person"),
             limit: cent(f, "limit"),
-            balance: cent(f, "balance"),
-            rate: Number(f.rate),
-            day: Number(f.day),
+            balance: isRealMode && c ? c.balance : cent(f, "balance"),
+            rate: parseDecimalInput(val(f, "rate"), uiLocale),
+            day: Math.round(parseDecimalInput(val(f, "day"), uiLocale)),
           },
         }),
     );
   }
   function editPerson(p?: Person) {
-    const a = p ?? {
+    if (p) {
+      let participantMeta = realMeta;
+      setModal({
+        layout: "form",
+        size: "md",
+        title: t("Rediger bruker", "Edit user"),
+        body: (
+          <UserAccountModal
+            person={p}
+            people={data.people}
+            isRealMode={isRealMode}
+            isCurrentUser={p.id === currentParticipantId}
+            actorTotpEnabled={Boolean(realMeta?.me.totpEnabled)}
+            avatarSrc={
+              p.id === profile?.id ? data.preferences.profileAvatar : undefined
+            }
+            realClient={realClient}
+            roleLabel={roleLabel}
+            t={t}
+            onSavePersonal={async (updated) => {
+              const command: Command = { type: "save", collection: "people", item: updated };
+              if (realClient && participantMeta && onReloadWorkspace) {
+                await realClient.executeCommand(command, data, participantMeta, period);
+                await onReloadWorkspace(period);
+                setModal(null);
+              } else {
+                setData(api.execute(command));
+                setModal(null);
+              }
+            }}
+            onRefreshWorkspace={
+              onReloadWorkspace
+                ? async () => {
+                    const loaded = await onReloadWorkspace(period);
+                    participantMeta = loaded.meta;
+                    setData(loaded.data);
+                  }
+                : undefined
+            }
+            onToast={(message) => setToast(message)}
+            onClose={() => setModal(null)}
+          />
+        ),
+      });
+      return;
+    }
+    const a: Person = {
       id: uid(),
       name: "",
       firstName: "",
       middleName: "",
       lastName: "",
       hasAccount: false,
+      accountStatus: "participant_only",
       role: "Participant",
       username: "",
       salary: 0,
@@ -2022,11 +2306,8 @@ function AppWorkspace({
       components: [],
       active: true,
     };
-    const initialFirst = a.firstName?.trim() || a.name.trim().split(/\s+/)[0] || "";
-    const initialMiddle = a.middleName ?? "";
-    const initialLast = a.lastName ?? "";
     edit(
-      p ? t("Rediger deltaker", "Edit participant") : t("Ny deltaker", "New participant"),
+      t("Ny deltaker", "New participant"),
       [
         field("firstName", t("Fornavn *", "First name *")),
         ...pair(
@@ -2049,9 +2330,9 @@ function AppWorkspace({
         field("active", t("Aktiv", "Active"), "checkbox"),
       ],
       {
-        firstName: initialFirst,
-        middleName: initialMiddle,
-        lastName: initialLast,
+        firstName: "",
+        middleName: "",
+        lastName: "",
         role: a.role,
         active: a.active,
       },
@@ -2081,42 +2362,46 @@ function AppWorkspace({
   }
   function editGroup(g?: Group) {
     const a = g ?? { id: uid(), name: "", members: [], private: false };
-    edit(
-      t("Økonomisk gruppe", "Financial group"),
-      [
-        field("name", t("Navn", "Name")),
-        field("private", t("Privat", "Private"), "checkbox"),
-        ...data.people.map((p) => field(p.id, p.name, "checkbox")),
-      ],
-      {
-        name: a.name,
-        private: a.private,
-        ...Object.fromEntries(
-          data.people.map((p) => [p.id, a.members.includes(p.id)]),
-        ),
-      },
-      (f) =>
-        run({
-          type: "save",
-          collection: "groups",
-          item: {
-            ...a,
-            name: val(f, "name"),
-            private: Boolean(f.private),
-            members: data.people.filter((p) => f[p.id]).map((p) => p.id),
-          },
-        }),
-    );
+    setModal({
+      layout: "form",
+      size: "md",
+      title: g
+        ? t("Rediger økonomisk gruppe", "Edit economic group")
+        : t("Ny økonomisk gruppe", "New economic group"),
+      body: (
+        <GroupEditor
+          initial={a}
+          people={data.people}
+          currentParticipantId={currentParticipantId}
+          profileAvatar={data.preferences.profileAvatar}
+          roleLabel={roleLabel}
+          t={t}
+          onClose={() => setModal(null)}
+          onSave={(group) => run({ type: "save", collection: "groups", item: group })}
+        />
+      ),
+    });
   }
   function editRegistry(type: RegistryType, item?: RegistryItem) {
+    const entityTitle =
+      type === "categories"
+        ? item
+          ? t("Rediger kategori", "Edit category")
+          : t("Ny kategori", "New category")
+        : type === "vendors"
+          ? item
+            ? t("Rediger leverandør", "Edit vendor")
+            : t("Ny leverandør", "New vendor")
+          : item
+            ? t("Rediger betalingsmetode", "Edit payment method")
+            : t("Ny betalingsmetode", "New payment method");
     setModal({
-      layout: "full",
-      title: t(
-        item ? "Rediger element" : "Nytt element",
-        item ? "Edit item" : "New item",
-      ),
+      layout: "form",
+      size: "lg",
+      stableSize: true,
+      title: entityTitle,
       body: (
-        <RegistryEditor
+        <IllustrationPicker
           registryType={type}
           initial={
             item ?? {
@@ -2126,9 +2411,18 @@ function AppWorkspace({
               artwork: { kind: "auto", value: "", color: "auto" },
             }
           }
+          iconMap={iconMap}
+          palette={palette}
+          renderPreview={(previewItem) => (
+            <ArtworkItem
+              item={previewItem}
+              category={type === "categories" ? previewItem : undefined}
+              showName
+            />
+          )}
           t={t}
-          close={() => setModal(null)}
-          save={(item) => run({ type: "save", collection: type, item })}
+          onClose={() => setModal(null)}
+          onSave={(saved) => run({ type: "save", collection: type, item: saved })}
         />
       ),
     });
@@ -2311,7 +2605,7 @@ function AppWorkspace({
         return (
           (route.category === undefined ||
             matchesCategory(e, route.category)) &&
-          (filter === "all" || filter === statusOf(e)) &&
+          (filter === "all" || filter === statusOf(e, today)) &&
           (!term ||
             [e.name, e.description, vendor?.name, category?.name].some(
               (value) => value?.toLocaleLowerCase().includes(term),
@@ -2330,8 +2624,8 @@ function AppWorkspace({
             ? amountOf(a) - amountOf(b)
             : key === "status"
               ? collator.compare(
-                  statusLabels[statusOf(a)]![en ? 1 : 0],
-                  statusLabels[statusOf(b)]![en ? 1 : 0],
+                  statusLabels[statusOf(a, today)]![en ? 1 : 0],
+                  statusLabels[statusOf(b, today)]![en ? 1 : 0],
                 )
               : key === "due"
                 ? a.due.localeCompare(b.due)
@@ -3014,11 +3308,13 @@ function AppWorkspace({
     );
     const actorKey = (h: Data["history"][number]) =>
       h.actorId ? "id:" + h.actorId : "legacy:" + h.actor;
+    const actorName = (h: Data["history"][number]) =>
+      h.actorId ? personFullName(h.actorId) : h.actor;
     const actors = Array.from(
       new Map(
         data.history.map((h) => [
           actorKey(h),
-          { value: actorKey(h), label: h.actor },
+          { value: actorKey(h), label: actorName(h) },
         ]),
       ).values(),
     ).sort((a, b) => a.label.localeCompare(b.label));
@@ -3261,7 +3557,7 @@ function AppWorkspace({
               <span className="history-summary-copy">
                 <strong>{historyAction(h.action)}</strong>
                 <small>
-                  {h.subject} · {h.actor}
+                  {h.subject} · {actorName(h)}
                 </small>
               </span>
               <time dateTime={h.date} className="date-value">
@@ -3279,7 +3575,7 @@ function AppWorkspace({
                 label={t("Objekttype", "Object type")}
                 value={collectionLabel(collectionKey(h))}
               />
-              <Line label={t("Utført av", "Performed by")} value={h.actor} />
+              <Line label={t("Utført av", "Performed by")} value={actorName(h)} />
               <Line
                 label={
                   t("Tidspunkt", "Timestamp") +
@@ -3921,64 +4217,60 @@ function AppWorkspace({
     </Card>
   );
   function editProfile(p: Person) {
-    const initialFirst = p.firstName?.trim() || p.name.trim().split(/\s+/)[0] || "";
-    const initialMiddle = p.middleName ?? "";
-    const initialLast = p.lastName ?? "";
-    edit(
-      t("Rediger profil", "Edit profile"),
-      [
-        field("firstName", t("Fornavn *", "First name *")),
-        ...pair(
-          "profile-extra-names",
-          field("middleName", t("Mellomnavn", "Middle name")),
-          field("lastName", t("Etternavn", "Last name")),
-        ),
-        field("email", t("E-post", "Email")),
-      ],
-      {
-        firstName: initialFirst,
-        middleName: initialMiddle,
-        lastName: initialLast,
-        email: p.email ?? "",
-      },
-      (f) => {
-        const firstName = val(f, "firstName").trim();
-        const middleName = val(f, "middleName").trim();
-        const lastName = val(f, "lastName").trim();
-        const email = val(f, "email").trim();
-        if (!firstName || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
-          setToast(
-            !firstName
-              ? t("Fornavn er påkrevd", "First name is required")
-              : t("Kontroller e-postadressen", "Check email address"),
-          );
-          return;
-        }
-        run({
-          type: "save",
-          collection: "people",
-          item: { ...p, firstName, middleName, lastName, name: firstName, email },
-        });
-      },
-    );
+    setModal({
+      layout: "form",
+      size: "md",
+      title: t("Rediger profil", "Edit profile"),
+      body: (
+        <EditProfileModal
+          person={p}
+          people={data.people}
+          isRealMode={isRealMode}
+          totpEnabled={Boolean(realMeta?.me.totpEnabled)}
+          realClient={realClient}
+          t={t}
+          onSaveMock={(updated) => {
+            run({
+              type: "save",
+              collection: "people",
+              item: updated,
+            });
+          }}
+          onSavedReal={
+            onReloadWorkspace
+              ? async () => {
+                  const loaded = await onReloadWorkspace(period);
+                  setData(loaded.data);
+                }
+              : undefined
+          }
+          onToast={(message) => setToast(message)}
+          onClose={() => setModal(null)}
+        />
+      ),
+    });
   }
-  const profileEntry = (className: string) =>
+  const profileEntry = (placement: "sidebar-person" | "more-profile") =>
     profile && (
       <button
         type="button"
-        className={className}
+        className={`${placement} profile-entry`}
         aria-label={t("Åpne min profil", "Open my profile")}
+        aria-describedby={`${placement}-identity`}
         onClick={() => navigate("profile")}
       >
-        <ProfileAvatar
-          name={profile.name}
-          image={data.preferences.profileAvatar}
+        <UserAvatar
+          user={profile}
+          src={data.preferences.profileAvatar}
+          size="sm"
         />
-        <span className="grow">
-          <strong>{profile.name}</strong>
-          <small>{roleLabel(profile.role)}</small>
+        <span className="grow" id={`${placement}-identity`}>
+          <strong>{profileName}</strong>
+          <small>
+            <RoleIndicator role={profile.role} label={roleLabel(profile.role)} />
+          </small>
         </span>
-        <ChevronRight className="profile-chevron" size={17} />
+        <ChevronRight className="profile-chevron" size={17} aria-hidden="true" />
       </button>
     );
   const handleProfileImageSelected = async (file: File) => {
@@ -4041,103 +4333,182 @@ function AppWorkspace({
     }
     prefs({ profileAvatar: "" });
   };
-  const profileView = () =>
-    !profile ? (
-      empty(t("Ingen demoprofil", "No demo profile"))
-    ) : (
-      <div className="three-col-shell profile-layout-shell">
-        <div className="profile-layout">
-          <Card className="profile-card profile-account-card">
-            {head(
-              t("Min konto", "My account"),
-              editButton(() => editProfile(profile)),
-            )}
-            <div className="profile-identity profile-identity-compact">
-              <div className="profile-avatar-control">
-                <ProfileAvatar
-                  name={profile.name}
-                  image={data.preferences.profileAvatar}
-                  large
-                />
-                <button
-                  type="button"
-                  className="profile-avatar-camera-btn"
-                  aria-label={
-                    data.preferences.profileAvatar
-                      ? t("Endre bilde", "Change image")
-                      : t("Velg bilde", "Choose image")
-                  }
-                  title={
-                    data.preferences.profileAvatar
-                      ? t("Endre profilbilde", "Change profile picture")
-                      : t("Velg profilbilde", "Choose profile picture")
-                  }
-                  onClick={() => profileFile.current?.click()}
-                >
-                  <Icons.Camera size={15} aria-hidden="true" />
-                </button>
-              </div>
-              <div className="profile-identity-info">
-                <h3>{profile.name}</h3>
-                <div className="profile-identity-meta">
-                  <small>@{profile.username}</small>
-                  <Chip>{roleLabel(profile.role)}</Chip>
-                </div>
-                {data.preferences.profileAvatar && (
-                  <button
-                    type="button"
-                    className="profile-avatar-remove-link"
-                    aria-label={t("Fjern bilde", "Remove image")}
-                    onClick={handleRemoveAvatar}
-                  >
-                    <Trash2 size={13} aria-hidden="true" />
-                    <span>{t("Fjern bilde", "Remove image")}</span>
-                  </button>
-                )}
-              </div>
-              <input
-                ref={profileFile}
-                hidden
-                type="file"
-                accept="image/png,image/jpeg,image/webp,image/heic,image/heif"
-                onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  event.target.value = "";
-                  if (!file) return;
-                  void handleProfileImageSelected(file);
+  const openAvatarDialog = () => {
+    if (!profile) return;
+    const hasAvatar = Boolean(data.preferences.profileAvatar);
+    setModal({
+      title: t("Profilbilde", "Profile picture"),
+      layout: "center",
+      size: "sm",
+      body: (
+        <div className="avatar-manage-modal">
+          <div className="avatar-manage-preview">
+            <UserAvatar
+              user={profile}
+              src={data.preferences.profileAvatar}
+              size="xl"
+            />
+            <p className="muted">
+              {hasAvatar
+                ? t(
+                    "Bytt til et nytt bilde eller fjern gjeldende profilbilde.",
+                    "Replace with a new image or remove your current profile picture.",
+                  )
+                : t(
+                    "Last opp et profilbilde. Initialene dine vises hvis du ikke velger et bilde.",
+                    "Upload a profile picture. Your initials are shown when no picture is set.",
+                  )}
+            </p>
+          </div>
+          <div className="avatar-manage-actions">
+            <Button
+              tone="primary"
+              onClick={() => {
+                setModal(null);
+                profileFile.current?.click();
+              }}
+            >
+              <Upload size={16} aria-hidden="true" />
+              {hasAvatar
+                ? t("Bytt profilbilde", "Replace picture")
+                : t("Last opp bilde", "Upload picture")}
+            </Button>
+            {hasAvatar && (
+              <Button
+                tone="danger"
+                onClick={() => {
+                  handleRemoveAvatar();
+                  setModal(null);
                 }}
+              >
+                <Trash2 size={16} aria-hidden="true" />
+                {t("Fjern bilde", "Remove image")}
+              </Button>
+            )}
+          </div>
+        </div>
+      ),
+    });
+  };
+  const profileView = () => {
+    if (!profile) return empty(t("Ingen demoprofil", "No demo profile"));
+    const myGroups = data.groups.filter((g) =>
+      g.members.includes(currentParticipantId),
+    );
+    const formattedTax = `${formatDecimalInputValue(profile.tax, uiLocale, {
+      maximumFractionDigits: 2,
+      useGrouping: false,
+    })} %`;
+
+    return (
+      <div className="profile-control-center">
+        <input
+          ref={profileFile}
+          hidden
+          type="file"
+          accept="image/png,image/jpeg,image/webp,image/heic,image/heif"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = "";
+            if (!file) return;
+            void handleProfileImageSelected(file);
+          }}
+        />
+
+        <Card className="profile-header-card">
+          <div className="profile-header-content">
+            <div className="profile-header-identity">
+              <UserAvatar
+                user={profile}
+                src={data.preferences.profileAvatar}
+                size="xl"
+                interactive
+                onClick={openAvatarDialog}
+                ariaLabel={
+                  data.preferences.profileAvatar
+                    ? t("Administrer profilbilde", "Manage profile picture")
+                    : t("Last opp profilbilde", "Upload profile picture")
+                }
+                badge={<Icons.Camera size={14} />}
               />
+              <div className="profile-header-details">
+                <h2 className="profile-header-name">{profileName}</h2>
+                <div className="profile-header-meta">
+                  {profile.username && (
+                    <span className="profile-header-username">
+                      @{profile.username}
+                    </span>
+                  )}
+                  <span className="profile-header-role">
+                    {profile.username && (
+                      <span className="profile-meta-sep" aria-hidden="true">·</span>
+                    )}
+                    <RoleIndicator role={profile.role} label={roleLabel(profile.role)} variant="badge" />
+                  </span>
+                </div>
+                <p className="profile-header-email muted">
+                  {profile.email || t("Ingen e-post registrert", "No email set")}
+                </p>
+              </div>
             </div>
+            <div className="profile-header-actions">
+              <Button
+                tone="secondary"
+                className="profile-edit-btn"
+                onClick={() => editProfile(profile)}
+              >
+                <Pencil size={15} aria-hidden="true" />
+                {t("Rediger profil", "Edit profile")}
+              </Button>
+            </div>
+          </div>
+        </Card>
 
-            <dl className="profile-facts">
-              <div>
-                <dt>{t("Fornavn", "First name")}</dt>
-                <dd>{profile.firstName?.trim() || profile.name}</dd>
+        <div className="profile-grid-shell">
+          <div className="profile-cards-grid">
+            <Card className="profile-section-card profile-salary-card">
+              <div className="profile-card-head">
+                <span className="profile-card-title">
+                  <Wallet size={17} aria-hidden="true" />
+                  <h2>{t("Min lønn", "My salary")}</h2>
+                </span>
               </div>
-              {profile.middleName?.trim() && (
-                <div>
-                  <dt>{t("Mellomnavn", "Middle name")}</dt>
-                  <dd>{profile.middleName}</dd>
-                </div>
-              )}
-              {profile.lastName?.trim() && (
-                <div>
-                  <dt>{t("Etternavn", "Last name")}</dt>
-                  <dd>{profile.lastName}</dd>
-                </div>
-              )}
-              <div>
-                <dt>{t("E-post", "Email")}</dt>
-                <dd>{profile.email || t("Ikke registrert", "Not set")}</dd>
+              <div className="profile-salary">
+                <span className="muted">
+                  {t("Forventet netto per måned", "Expected monthly net")}
+                </span>
+                <strong>{money(expectedNet(profile))}</strong>
               </div>
-            </dl>
-          </Card>
+              <dl className="profile-facts profile-salary-facts">
+                <div>
+                  <dt>{t("Brutto årslønn", "Gross annual salary")}</dt>
+                  <dd>{money(profile.salary)}</dd>
+                </div>
+                <div>
+                  <dt>{t("Skatteprosent", "Tax percentage")}</dt>
+                  <dd>{formattedTax}</dd>
+                </div>
+              </dl>
+              <Button
+                tone="secondary"
+                className="profile-card-action-btn"
+                onClick={() => navigate("income", "salary")}
+              >
+                <Wallet size={16} aria-hidden="true" />
+                <span>{t("Administrer lønn", "Manage salary")}</span>
+                <ChevronRight size={16} aria-hidden="true" />
+              </Button>
+            </Card>
 
-          <Card className="profile-card profile-security-card">
-            {head(t("Sikkerhet", "Security"))}
-            <div className="profile-security-body">
-              {isRealMode && realClient && realMeta ? (
-                <>
+            <Card className="profile-section-card profile-security-card">
+              <div className="profile-card-head">
+                <span className="profile-card-title">
+                  <Shield size={17} aria-hidden="true" />
+                  <h2>{t("Sikkerhet", "Security")}</h2>
+                </span>
+              </div>
+              <div className="profile-security-body">
+                {isRealMode && realClient && realMeta ? (
                   <div className="profile-settings-list">
                     <Button
                       tone="ghost"
@@ -4179,9 +4550,27 @@ function AppWorkspace({
                         )
                       }
                     >
-                      <Icons.KeyRound size={17} />
-                      <span>{t("Endre passord", "Change password")}</span>
-                      <ChevronRight size={16} aria-hidden="true" />
+                      <span className="profile-security-row-inner">
+                        <Icons.KeyRound
+                          size={17}
+                          className="profile-security-leading-icon"
+                          aria-hidden="true"
+                        />
+                        <span className="profile-security-row-copy">
+                          <span className="profile-security-row-label">
+                            {t("Endre passord", "Change password")}
+                          </span>
+                        </span>
+                        <span
+                          className="profile-security-trailing"
+                          aria-hidden="true"
+                        />
+                        <ChevronRight
+                          size={16}
+                          className="profile-security-chevron"
+                          aria-hidden="true"
+                        />
+                      </span>
                     </Button>
                     <Button
                       tone="ghost"
@@ -4262,19 +4651,56 @@ function AppWorkspace({
                         }
                       }}
                     >
-                      <Shield size={17} />
-                      <span>
-                        {t(
-                          "Tofaktorautentisering (2FA)",
-                          "Two-factor authentication (2FA)",
-                        )}
-                        <small>
-                          {realMeta.me.totpEnabled
-                            ? t("Aktivert", "Enabled")
-                            : t("Ikke aktivert", "Not enabled")}
-                        </small>
+                      <span className="profile-security-row-inner">
+                        <Shield
+                          size={17}
+                          className="profile-security-leading-icon"
+                          aria-hidden="true"
+                        />
+                        <span className="profile-security-row-copy">
+                          <span className="profile-security-row-label">
+                            {t(
+                              "Tofaktorautentisering (2FA)",
+                              "Two-factor authentication (2FA)",
+                            )}
+                          </span>
+                          <span
+                            className={`profile-security-status ${
+                              realMeta.me.totpEnabled
+                                ? "is-enabled"
+                                : "is-disabled"
+                            }`}
+                          >
+                            {realMeta.me.totpEnabled ? (
+                              <Icons.CheckCircle2
+                                size={13}
+                                className="profile-security-status-icon"
+                                aria-hidden="true"
+                              />
+                            ) : (
+                              <Icons.CircleOff
+                                size={13}
+                                className="profile-security-status-icon"
+                                aria-hidden="true"
+                              />
+                            )}
+                            <span className="profile-security-status-text">
+                              {realMeta.me.totpEnabled
+                                ? t("Aktivert", "Enabled")
+                                : t("Deaktivert", "Disabled")}
+                            </span>
+                          </span>
+                        </span>
+                        <span
+                          className="profile-security-trailing"
+                          aria-hidden="true"
+                        />
+                        <ChevronRight
+                          size={16}
+                          className="profile-security-chevron"
+                          aria-hidden="true"
+                        />
                       </span>
-                      <ChevronRight size={16} aria-hidden="true" />
                     </Button>
                     <Button
                       tone="ghost"
@@ -4283,6 +4709,7 @@ function AppWorkspace({
                       onClick={() =>
                         setModal({
                           title: t("Aktive økter", "Active sessions"),
+                          size: "md",
                           body: (
                             <div className="stack">
                               {realMeta.sessions.map((s) => (
@@ -4340,157 +4767,257 @@ function AppWorkspace({
                         })
                       }
                     >
-                      <Monitor size={17} />
-                      <span>
-                        {t("Aktive økter", "Active sessions")} ({realMeta.sessions.length})
+                      <span className="profile-security-row-inner">
+                        <Monitor
+                          size={17}
+                          className="profile-security-leading-icon"
+                          aria-hidden="true"
+                        />
+                        <span className="profile-security-row-copy">
+                          <span className="profile-security-row-label">
+                            {t("Aktive økter", "Active sessions")}
+                          </span>
+                        </span>
+                        <span className="profile-security-count">
+                          {realMeta.sessions.length}
+                        </span>
+                        <ChevronRight
+                          size={16}
+                          className="profile-security-chevron"
+                          aria-hidden="true"
+                        />
                       </span>
-                      <ChevronRight size={16} aria-hidden="true" />
                     </Button>
                   </div>
-                  <div className="profile-logout-row">
-                    <Button
-                      tone="ghost"
-                      className="profile-logout-btn"
+                ) : (
+                  <>
+                    <div className="profile-settings-list">
+                      {(
+                        [
+                          [Icons.KeyRound, t("Endre passord", "Change password")],
+                          [
+                            Shield,
+                            t(
+                              "Tofaktorautentisering (2FA)",
+                              "Two-factor authentication (2FA)",
+                            ),
+                          ],
+                          [Monitor, t("Aktive økter", "Active sessions")],
+                        ] as const
+                      ).map(([Icon, label]) => (
+                        <Button
+                          key={label}
+                          disabled
+                          tone="ghost"
+                          className="profile-link profile-security-row"
+                          aria-label={label}
+                        >
+                          <span className="profile-security-row-inner">
+                            <Icon
+                              size={17}
+                              className="profile-security-leading-icon"
+                              aria-hidden="true"
+                            />
+                            <span className="profile-security-row-copy">
+                              <span className="profile-security-row-label">
+                                {label}
+                              </span>
+                            </span>
+                            <span
+                              className="profile-security-trailing"
+                              aria-hidden="true"
+                            />
+                            <Icons.LockKeyhole
+                              size={15}
+                              className="profile-security-chevron"
+                              aria-hidden="true"
+                            />
+                          </span>
+                        </Button>
+                      ))}
+                    </div>
+                    <small className="profile-note">
+                      {t(
+                        "Passord, 2FA og økter krever ekte innlogging og er ikke tilgjengelig i demoen.",
+                        "Passwords, 2FA and sessions require real sign-in and are unavailable in the demo.",
+                      )}
+                    </small>
+                  </>
+                )}
+              </div>
+            </Card>
+
+            <Card className="profile-section-card profile-appearance-card">
+              <div className="profile-card-head">
+                <span className="profile-card-title">
+                  <Icons.Palette size={17} aria-hidden="true" />
+                  <h2>{t("Utseende", "Appearance")}</h2>
+                </span>
+              </div>
+              <Field label={t("Tema", "Theme")} group>
+                <div className="segmented profile-theme-segmented" role="group" aria-label={t("Tema", "Theme")}>
+                  {(
+                    [
+                      ["system", Monitor, t("System", "System")],
+                      ["light", Sun, t("Lys", "Light")],
+                      ["dark", Moon, t("Mørk", "Dark")],
+                    ] as const
+                  ).map(([id, Icon, label]) => (
+                    <button
+                      type="button"
+                      key={id}
+                      aria-pressed={data.preferences.theme === id}
+                      onClick={() => prefs({ theme: id })}
+                    >
+                      <Icon size={16} aria-hidden="true" />
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </Field>
+              <Field label={t("Aksentfarge", "Accent color")} group>
+                <div
+                  className="swatches profile-accent-swatches"
+                  role="group"
+                  aria-label={t("Aksentfarge", "Accent color")}
+                >
+                  {palette.map((c) => {
+                    const colorLabel = paletteNames[c]
+                      ? t(paletteNames[c][0], paletteNames[c][1])
+                      : c;
+                    return (
+                      <button
+                        type="button"
+                        key={c}
+                        title={colorLabel}
+                        aria-label={colorLabel}
+                        aria-pressed={data.preferences.accent === c}
+                        style={{ background: c }}
+                        onClick={() => prefs({ accent: c })}
+                      >
+                        {data.preferences.accent === c && (
+                          <Check size={16} strokeWidth={2.75} />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </Field>
+            </Card>
+
+            <Card className="profile-section-card profile-preferences-card">
+              <div className="profile-card-head">
+                <span className="profile-card-title">
+                  <Icons.SlidersHorizontal size={17} aria-hidden="true" />
+                  <h2>{t("Preferanser", "Preferences")}</h2>
+                </span>
+              </div>
+              <Field label={t("Språk", "Language")} group>
+                <Select
+                  label={t("Språk", "Language")}
+                  value={data.preferences.language}
+                  onChange={(v) =>
+                    prefs({ language: v as Preferences["language"] })
+                  }
+                  options={[
+                    { value: "nb", label: "Norsk bokmål" },
+                    { value: "en", label: "English" },
+                  ]}
+                />
+              </Field>
+              <Button
+                tone="ghost"
+                className="profile-link profile-security-row"
+                onClick={customize}
+              >
+                <span className="profile-security-row-inner">
+                  <Icons.LayoutGrid
+                    size={17}
+                    className="profile-security-leading-icon"
+                    aria-hidden="true"
+                  />
+                  <span className="profile-security-row-copy">
+                    <span className="profile-security-row-label">
+                      {t("Tilpass dashboard", "Customize dashboard")}
+                    </span>
+                  </span>
+                  <ChevronRight
+                    size={16}
+                    className="profile-security-chevron"
+                    aria-hidden="true"
+                  />
+                </span>
+              </Button>
+            </Card>
+
+            {myGroups.length > 0 && (
+              <Card className="profile-section-card profile-groups-card">
+                <div className="profile-card-head">
+                  <span className="profile-card-title">
+                    <Users size={17} aria-hidden="true" />
+                    <h2>{t("Mine grupper", "My groups")}</h2>
+                  </span>
+                </div>
+                <div className="profile-settings-list">
+                  {myGroups.map((g) => (
+                    <button
+                      type="button"
+                      key={g.id}
+                      className="btn btn-ghost profile-link profile-group-row"
                       onClick={() => {
-                        void realClient
-                          .logout()
-                          .then(() => onSignedOut?.())
-                          .catch((err) =>
-                            setToast(err instanceof Error ? err.message : String(err)),
-                          );
+                        setScope(g.id);
+                        navigate("home");
                       }}
                     >
-                      <Icons.LogOut size={16} aria-hidden="true" />
-                      {t("Logg ut", "Sign out")}
-                    </Button>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div className="profile-settings-list">
-                    {(
-                      [
-                        [Icons.KeyRound, t("Endre passord", "Change password")],
-                        [
-                          Shield,
-                          t(
-                            "Tofaktorautentisering (2FA)",
-                            "Two-factor authentication (2FA)",
-                          ),
-                        ],
-                        [Monitor, t("Aktive økter", "Active sessions")],
-                      ] as const
-                    ).map(([Icon, label]) => (
-                      <Button
-                        key={label}
-                        disabled
-                        tone="ghost"
-                        className="profile-link profile-security-row"
-                        aria-label={label}
-                      >
-                        <Icon size={17} />
-                        <span>{label}</span>
-                        <Icons.LockKeyhole size={15} aria-hidden="true" />
-                      </Button>
-                    ))}
-                  </div>
-                  <small className="profile-note">
-                    {t(
-                      "Passord, 2FA og økter krever ekte innlogging og er ikke tilgjengelig i demoen.",
-                      "Passwords, 2FA and sessions require real sign-in and are unavailable in the demo.",
-                    )}
-                  </small>
-                </>
-              )}
-            </div>
-          </Card>
-
-          <Card className="profile-card profile-salary-card">
-            {head(
-              t("Min lønn", "My salary"),
-              editButton(() => editSalary(profile)),
+                      {g.private ? (
+                        <Icons.Lock size={15} aria-hidden="true" />
+                      ) : (
+                        <Users size={15} aria-hidden="true" />
+                      )}
+                      <span className="profile-security-row-copy">
+                        {g.name}
+                        <small>
+                          {g.private
+                            ? t("Privat", "Private")
+                            : t("Felles", "Shared")}{" "}
+                          ·{" "}
+                          {t(
+                            `${g.members.length} ${g.members.length === 1 ? "medlem" : "medlemmer"}`,
+                            `${g.members.length} ${g.members.length === 1 ? "member" : "members"}`,
+                          )}
+                        </small>
+                      </span>
+                      <ChevronRight size={16} aria-hidden="true" />
+                    </button>
+                  ))}
+                </div>
+              </Card>
             )}
-            <div className="profile-salary">
-              <span className="muted">
-                {t("Forventet netto per måned", "Expected monthly net")}
-              </span>
-              <strong>{money(expectedNet(profile))}</strong>
-            </div>
-            <dl className="profile-facts profile-salary-facts">
-              <div>
-                <dt>{t("Brutto årslønn", "Gross annual salary")}</dt>
-                <dd>{money(profile.salary)}</dd>
-              </div>
-              <div>
-                <dt>{t("Fast skatt", "Fixed tax")}</dt>
-                <dd>{profile.tax}%</dd>
-              </div>
-            </dl>
-            <Button
-              tone="ghost"
-              className="profile-link"
-              onClick={() => navigate("income", "salary")}
-            >
-              <Wallet size={18} />
-              <span>{t("Se lønn", "View salary")}</span>
-              <ChevronRight size={17} />
-            </Button>
-          </Card>
-
-          <Card className="profile-card">
-            {head(t("Preferanser", "Preferences"))}
-            <Field label={t("Tema", "Theme")}>
-              <div className="segmented">
-                {(
-                  [
-                    ["system", Monitor, t("System", "System")],
-                    ["light", Sun, t("Lys", "Light")],
-                    ["dark", Moon, t("Mørk", "Dark")],
-                  ] as const
-                ).map(([id, Icon, label]) => (
-                  <button
-                    key={id}
-                    aria-pressed={data.preferences.theme === id}
-                    onClick={() => prefs({ theme: id })}
-                  >
-                    <Icon size={18} />
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </Field>
-            <Field label={t("Aksentfarge", "Accent color")}>
-              <div className="swatches">
-                {palette.map((c) => (
-                  <button
-                    key={c}
-                    aria-label={c}
-                    aria-pressed={data.preferences.accent === c}
-                    style={{ background: c }}
-                    onClick={() => prefs({ accent: c })}
-                  >
-                    {data.preferences.accent === c && <Check size={20} />}
-                  </button>
-                ))}
-              </div>
-            </Field>
-            <Field label={t("Språk", "Language")}>
-              <Select
-                label={t("Språk", "Language")}
-                value={data.preferences.language}
-                onChange={(v) =>
-                  prefs({ language: v as Preferences["language"] })
-                }
-                options={[
-                  { value: "nb", label: "Norsk bokmål" },
-                  { value: "en", label: "English" },
-                ]}
-              />
-            </Field>
-          </Card>
+          </div>
         </div>
+
+        {isRealMode && realClient && (
+          <div className="profile-account-footer">
+            <Button
+              tone="secondary"
+              className="profile-signout-btn"
+              onClick={() => {
+                void realClient
+                  .logout()
+                  .then(() => onSignedOut?.())
+                  .catch((err) =>
+                    setToast(err instanceof Error ? err.message : String(err)),
+                  );
+              }}
+            >
+              <Icons.LogOut size={16} aria-hidden="true" />
+              {t("Logg ut", "Sign out")}
+            </Button>
+          </div>
+        )}
       </div>
     );
+  };
   const salaryView = () => (
     <Card className="compact-card profile-card">
       {head(
@@ -4500,11 +5027,12 @@ function AppWorkspace({
       {profile && (
         <>
           <div className="profile-identity">
-            <ProfileAvatar
-              name={profile.name}
-              image={data.preferences.profileAvatar}
+            <UserAvatar
+              user={profile}
+              src={data.preferences.profileAvatar}
+              size="md"
             />
-            <strong>{profile.name}</strong>
+            <strong>{composeFullName(profile)}</strong>
           </div>
           <div className="profile-salary">
             <span className="muted">
@@ -4518,14 +5046,20 @@ function AppWorkspace({
               <dd>{money(profile.salary)}</dd>
             </div>
             <div>
-              <dt>{t("Fast skatt", "Fixed tax")}</dt>
-              <dd>{profile.tax}%</dd>
+              <dt>{t("Skatteprosent", "Tax percentage")}</dt>
+              <dd>
+                {formatDecimalInputValue(profile.tax, uiLocale, {
+                  maximumFractionDigits: 2,
+                  useGrouping: false,
+                })}{" "}
+                %
+              </dd>
             </div>
           </dl>
           <small className="profile-note">
             {t(
-              "Forenklet lønnsestimat. Skattebehandling av tillegg og trekk er ikke ferdig avklart.",
-              "Simplified salary estimate. Tax treatment of components remains unresolved.",
+              "Beregnes fra brutto årslønn, skattesats og eventuelle faste tillegg og trekk.",
+              "Calculated from gross annual salary, tax rate and any recurring adjustments.",
             )}
           </small>
         </>
@@ -4681,7 +5215,7 @@ function AppWorkspace({
                       title: l.name,
                       layout: "wide",
                       body: (
-                        <LoanSchedule loan={l} money={money} t={t} en={en} />
+                        <LoanSchedule referenceDate={today} loan={l} client={realClient} money={money} t={t} en={en} />
                       ),
                       footer: (
                         <Button onClick={() => editLoan(l)}>
@@ -4779,7 +5313,7 @@ function AppWorkspace({
                       <Plus size={15} aria-hidden="true" />
                       {t("Avdrag", "Repay")}
                     </Button>
-                    {editButton(() => editPrivate(l))}
+                    {!isRealMode && editButton(() => editPrivate(l))}
                   </>
                 }
               />
@@ -4832,7 +5366,16 @@ function AppWorkspace({
           {!data.cards.length && empty(t("Ingen kredittkort", "No credit cards"))}
         </Card>
       </>
-    ) : tab === "refinance" ? (
+    ) : tab === "refinance" ? isRealMode ? (
+      (() => {
+        const group = data.groups.find(item => item.id === activeSharedGroupId);
+        return group && realClient && onReloadWorkspace ? (
+          <RefinanceEditor key={group.id} client={realClient} group={group} loans={data.loans}
+            t={t} person={person} today={today} locale={uiLocale}
+            onSaved={async () => { await onReloadWorkspace(period); }} />
+        ) : empty(t("Velg en tilgjengelig gruppe.", "Select an available group."));
+      })()
+    ) : (
       <Refinance
         t={t}
         money={money}
@@ -4855,7 +5398,7 @@ function AppWorkspace({
             debtRule: "equal",
             type: "annuity",
             active: true,
-          })
+          }, true)
         }
       />
     ) : tab === "forecast" ? (
@@ -4863,6 +5406,12 @@ function AppWorkspace({
         {data.loans
           .filter((l) => groups.includes(l.group))
           .map((l) => {
+            if (isRealMode && realClient) return (
+              <Card key={l.id} className="debt-forecast-card">
+                {head(l.name)}
+                <LoanSchedule referenceDate={today} loan={l} client={realClient} money={money} t={t} en={en} />
+              </Card>
+            );
             const milestones = schedule(l).filter(
               (r) => r.i === 1 || r.i % 12 === 0 || r.i === l.months,
             );
@@ -4984,15 +5533,14 @@ function AppWorkspace({
             )}
           </p>
         )}
-        <Card>
-          {head(
-            t("Brukere og deltakere", "Users and participants"),
-            isAdmin
-              ? newButton(t("Ny deltaker", "New participant"), () =>
-                  editPerson(),
-                )
-              : undefined,
-          )}
+        <Card className="user-admin">
+          <div className="section-head">
+            <div className="user-admin-heading">
+              <h2>{t("Brukere og deltakere", "Users and participants")}</h2>
+              <AccountStatusLegend t={t} />
+            </div>
+            {isAdmin && newButton(t("Ny deltaker", "New participant"), () => editPerson())}
+          </div>
           <SearchList
             items={
               isAdmin
@@ -5011,24 +5559,28 @@ function AppWorkspace({
                 isAdmin &&
                 p.id !== currentParticipantId &&
                 (isRealMode ? !p.hasAccount : !p.username);
+              const fullName = composeFullName(p);
               return (
                 <div className="list-row" key={p.id}>
-                  <ProfileAvatar
-                    name={p.name}
-                    image={
-                      p.id === profile?.id
-                        ? data.preferences.profileAvatar
-                        : undefined
-                    }
-                  />
                   <div className="grow">
-                    <strong>{p.name}</strong>
-                    <small>
-                      {roleLabel(p.role)}
-                      {canAdminSetSalary && p.salary > 0
-                        ? ` · ${money(p.salary)}`
-                        : ""}
-                    </small>
+                    <UserIdentity
+                      user={p}
+                      avatarSrc={
+                        p.id === profile?.id
+                          ? data.preferences.profileAvatar
+                          : undefined
+                      }
+                      avatarSize="md"
+                      nameFormat="full"
+                      showUsername
+                      secondary={<RoleIndicator role={p.role} label={roleLabel(p.role)} />}
+                      wrap
+                      avatarStatus={
+                        p.accountStatus && (
+                          <AccountStatusIndicator status={p.accountStatus} name={fullName} t={t} />
+                        )
+                      }
+                    />
                   </div>
                   {isAdmin && (
                     <div className="list-row-actions">
@@ -5036,7 +5588,7 @@ function AppWorkspace({
                         <Button
                           tone="ghost"
                           className="icon-btn"
-                          aria-label={t(`Definer lønn for ${p.name}`, `Set salary for ${p.name}`)}
+                          aria-label={t(`Definer lønn for ${fullName}`, `Set salary for ${fullName}`)}
                           title={t("Definer lønn", "Set salary")}
                           onClick={() => editSalary(p)}
                         >
@@ -5251,11 +5803,15 @@ function AppWorkspace({
             </p>
           </Card>
           <Card className="system-card">
-            {head(t("Systemstatus", "System status"))}
+            {head(t("Om Kost", "About Kost"))}
             <div className="system-status-rows">
               <Line
                 label={t("Versjon", "Version")}
                 value={realMeta?.systemStatus?.version ?? "3.0.0-alpha.1"}
+              />
+              <Line
+                label={t("Frontendbygg", "Frontend build")}
+                value={document.querySelector<HTMLMetaElement>('meta[name="kost-build-id"]')?.content ?? t("Ukjent", "Unknown")}
               />
               <Line
                 label="API"
@@ -5280,6 +5836,19 @@ function AppWorkspace({
                 }
               />
             </div>
+            <Button onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(JSON.stringify({
+                  frontendBuild: document.querySelector<HTMLMetaElement>('meta[name="kost-build-id"]')?.content ?? null,
+                  backendVersion: realMeta?.systemStatus?.version ?? null,
+                  mode: isRealMode ? "real" : "demo",
+                }, null, 2));
+                setToast(t("Diagnostikk kopiert", "Diagnostics copied"));
+              } catch {
+                setToast(t("Kunne ikke kopiere diagnostikk", "Could not copy diagnostics"));
+              }
+            }}>{t("Kopier diagnostikk", "Copy diagnostics")}</Button>
+            {isRealMode && <BuildDiagnostics t={t} canReload={canReloadApplication} />}
           </Card>
         </div>
       </div>
@@ -5593,7 +6162,7 @@ function AppWorkspace({
         </div>
 
         <nav>{allowedNav.filter((n) => n.id !== "profile").map(navItem)}</nav>
-        {profileEntry("sidebar-person profile-entry")}
+        {profileEntry("sidebar-person")}
       </aside>
       <div className="workspace">
         <header className={"topbar" + (headerCompact ? " topbar-compact" : "")}>
@@ -5612,28 +6181,112 @@ function AppWorkspace({
             <div className="scope">
               <Select
                 label={t("Økonomisk omfang", "Financial scope")}
+                variant="menu"
+                showTriggerLeading
+                minPopoverWidth={276}
+                maxPopoverWidth={420}
+                popoverClassName="select-popover-context"
                 value={scope}
                 onChange={setScope}
-                options={[
-                  { value: "mine", label: t("Min økonomi", "My finances") },
-                  { value: "all", label: t("Husholdning", "Household") },
-                  ...data.groups
-                    .filter(
-                      (g) =>
-                        g.id !== defaultSharedGroupId &&
-                        (!g.private ||
-                          g.members.includes(currentParticipantId)),
-                    )
-                    .map((g) => ({ value: g.id, label: g.name })),
-                  ...(data.groups.some((g) => g.id === defaultSharedGroupId)
-                    ? [
-                        {
-                          value: defaultSharedGroupId,
-                          label: t("Felles økonomi", "Shared finances"),
-                        },
-                      ]
-                    : []),
-                ]}
+                options={(() => {
+                  const accessibleGroups = data.groups.filter(
+                    (g) =>
+                      !g.private || g.members.includes(currentParticipantId),
+                  );
+                  const ownSection = t("Min økonomi", "My economy");
+                  const peopleSection = t("Personer", "People");
+                  const groupsSection = t("Grupper", "Groups");
+
+                  const result: SelectOption[] = [
+                    {
+                      value: "mine",
+                      label: t("Min økonomi", "My economy"),
+                      group: ownSection,
+                      leading: (
+                        <UserAvatar
+                          user={profile}
+                          src={data.preferences.profileAvatar}
+                          size="xs"
+                        />
+                      ),
+                      tooltip: profile ? composeFullName(profile) : undefined,
+                    },
+                  ];
+
+                  // Other people's accessible single-member personal contexts (only shown when permitted)
+                  const otherPersonalGroupIds = new Set<string>();
+                  for (const g of accessibleGroups) {
+                    if (
+                      g.members.length === 1 &&
+                      g.members[0] !== currentParticipantId
+                    ) {
+                      const owner = data.people.find(
+                        (p) => p.id === g.members[0],
+                      );
+                      if (owner) {
+                        otherPersonalGroupIds.add(g.id);
+                        const shortLabel = person(owner.id);
+                        const fullLabel = composeFullName(owner);
+                        result.push({
+                          value: g.id,
+                          label: shortLabel,
+                          group: peopleSection,
+                          leading: <UserAvatar user={owner} size="xs" />,
+                          tooltip: fullLabel !== shortLabel ? fullLabel : undefined,
+                        });
+                      }
+                    }
+                  }
+
+                  // Household + accessible shared/private groups (no duplicates)
+                  result.push({
+                    value: "all",
+                    label: t("Husholdning", "Household"),
+                    group: groupsSection,
+                    leading: (
+                      <span className="context-icon-badge">
+                        <Icons.House size={14} />
+                      </span>
+                    ),
+                  });
+
+                  const seenGroupLabels = new Set<string>([
+                    t("Husholdning", "Household").toLocaleLowerCase(),
+                  ]);
+
+                  for (const g of accessibleGroups) {
+                    if (otherPersonalGroupIds.has(g.id)) continue;
+                    const isDefaultShared = g.id === defaultSharedGroupId;
+                    let label = g.name.trim();
+                    if (
+                      isDefaultShared &&
+                      seenGroupLabels.has(label.toLocaleLowerCase())
+                    ) {
+                      label = t("Felles økonomi", "Shared finances");
+                    }
+                    const meta = g.private
+                      ? t("Privat gruppe", "Private group")
+                      : undefined;
+                    seenGroupLabels.add(label.toLocaleLowerCase());
+                    result.push({
+                      value: g.id,
+                      label,
+                      meta,
+                      group: groupsSection,
+                      leading: (
+                        <span className="context-icon-badge">
+                          {g.private ? (
+                            <Icons.Lock size={13} />
+                          ) : (
+                            <Users size={14} />
+                          )}
+                        </span>
+                      ),
+                    });
+                  }
+
+                  return result;
+                })()}
               />
             </div>
             <Select
@@ -5808,15 +6461,9 @@ function AppWorkspace({
             />
           )}
           <div className="page-content">{content}</div>
-          <footer className="app-footer">
-            Kost 3.0.0-alpha.1 ·{" "}
-            {isRealMode ? (
-              <span className="mode-pill mode-real">
-                {t("Backend API", "Backend API")}
-              </span>
-            ) : (
-              t("Fiktive demodata", "Fictional demo data")
-            )}
+          <footer className="app-footer" data-api-mode={isRealMode ? "real" : "mock"}>
+            Kost 3.0.0-alpha.1
+            {!isRealMode && ` · ${t("Fiktive demodata", "Fictional demo data")}`}
           </footer>
         </main>
       </div>
@@ -5918,7 +6565,7 @@ function AppWorkspace({
                   ))}
               </div>
             ))}
-          {profileEntry("more-profile profile-entry")}
+          {profileEntry("more-profile")}
         </Dialog>
       )}
       {newOpen && (
@@ -6008,10 +6655,13 @@ function AppWorkspace({
         <Dialog
           key={modal.title}
           title={modal.title}
+          description={modal.description}
           layout={modal.layout}
+          size={modal.size}
+          stableSize={modal.stableSize}
           anchorQuick={modal.fromQuick}
           footer={modal.footer}
-          onClose={() => setModal(null)}
+          onClose={closeEditor}
         >
           {modal.body}
         </Dialog>
@@ -6046,7 +6696,7 @@ function AppWorkspace({
           isRealMode={isRealMode}
           localMetrics={{
             unpaidCount: visibleExpenses.filter(
-              (e) => !["paid", "overpaid", "cancelled"].includes(statusOf(e)),
+              (e) => !["paid", "overpaid", "cancelled"].includes(statusOf(e, today)),
             ).length,
             unknownAmountCount: visibleExpenses.filter((e) => e.amount === null)
               .length,
@@ -6062,10 +6712,10 @@ function AppWorkspace({
               ? () => realClient.getPeriodCloseChecklist(period)
               : undefined
           }
-          onConfirm={async () => {
+          onConfirm={async (checklistVersion) => {
             if (isRealMode && realClient && realMeta) {
               await realClient.executeCommand(
-                { type: "close", period },
+                { type: "close", period, checklistVersion },
                 data,
                 realMeta,
                 period,
@@ -6082,6 +6732,7 @@ function AppWorkspace({
           onClose={() => setClosePeriodOpen(false)}
         />
       )}
+      {isRealMode && !toast && <BuildUpdateNotice t={t} canReload={canReloadApplication} />}
       {toast && (
         <div role="status" className="toast">
           {toast}
@@ -6140,17 +6791,42 @@ function formatMonthName(year: string, month: string, en: boolean) {
 }
 
 function LoanSchedule({
+  referenceDate,
   loan,
+  client,
   money,
   t,
   en,
 }: {
+  referenceDate: string;
   loan: Loan;
+  client?: RealBackendClient;
   money: (amount: number) => string;
   t: Translate;
   en: boolean;
 }) {
-  const years = groupLoanSchedule(loan, today);
+  const [installments, setInstallments] = useState<Awaited<ReturnType<RealBackendClient["getLoanInstallments"]>>>();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!client) return;
+    const request = new AbortController();
+    void client.getLoanInstallments(loan.id, request.signal)
+      .then(rows => { if (!request.signal.aborted) setInstallments(rows); })
+      .catch(() => { if (!request.signal.aborted) setFailed(true); });
+    return () => request.abort();
+  }, [client, loan.id]);
+
+  if (client && failed) return <p role="alert">{t("Kunne ikke hente terminplan.", "Could not load the installment schedule.")}</p>;
+  if (client && !installments) return <p role="status">{t("Henter terminplan…", "Loading installments…")}</p>;
+  const grouped = new Map<string, Array<NonNullable<typeof installments>[number] & { month: string }>>();
+  for (const row of installments ?? []) {
+    const year = row.date.slice(0, 4);
+    const rows = grouped.get(year) ?? [];
+    rows.push({ ...row, month: row.date.slice(5, 7) });
+    grouped.set(year, rows);
+  }
+  const years = client ? Array.from(grouped, ([year, rows]) => ({ year, rows }))
+    : groupLoanSchedule(loan, referenceDate);
   const columns = [
     t("Måned", "Month"),
     t("Rente", "Interest"),
@@ -6168,7 +6844,7 @@ function LoanSchedule({
           <FinancialAmount>{money(loan.balance)}</FinancialAmount>
         </h2>
         <p className="muted">
-          {t(
+          {client ? t("Gjeldende terminplan fra Kost.", "Current installment schedule from Kost.") : t(
             "Illustrativ terminplan fra neste beregnede forfall.",
             "Illustrative schedule from the next estimated due date.",
           )}
@@ -6367,37 +7043,6 @@ function displayDate(value: string) {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   return match ? match[3] + "." + match[2] + "." + match[1] : value || "—";
 }
-function ProfileAvatar({
-  name,
-  image,
-  large = false,
-}: {
-  name: string;
-  image?: string;
-  large?: boolean;
-}) {
-  const [failed, setFailed] = useState("");
-  const letters =
-    name
-      .trim()
-      .split(/\s+/)
-      .slice(0, 2)
-      .map((part) => part[0] ?? "")
-      .join("")
-      .toUpperCase() || "?";
-  return (
-    <div
-      className={"avatar" + (large ? " avatar-large" : "")}
-      aria-hidden="true"
-    >
-      {image && failed !== image ? (
-        <img src={image} alt="" onError={() => setFailed(image)} />
-      ) : (
-        letters
-      )}
-    </div>
-  );
-}
 function Line({ label, value }: { label: ReactNode; value: ReactNode }) {
   return (
     <div className="line">
@@ -6531,6 +7176,7 @@ function Editor({
   save,
   createVendor,
   close,
+  onDirty,
   currency,
   locale,
   t,
@@ -6542,6 +7188,7 @@ function Editor({
   save: (v: Record<string, string | boolean>) => void;
   createVendor?: (name: string) => Promise<RegistryItem>;
   close: () => void;
+  onDirty?: (dirty: boolean) => void;
   currency: string;
   locale: UiLocale;
   t: Translate;
@@ -6560,8 +7207,11 @@ function Editor({
     ...(isVendor(f) ? newVendors.map(v => ({ value: v.id, label: v.name })) : []),
   ];
   const hasFirstNameField = fields.some((f) => f.key === "firstName");
-  const set = (k: string, v: string | boolean) =>
-    setForm((f) => ({ ...f, [k]: v }));
+  const set = (k: string, v: string | boolean) => {
+    const next = { ...form, [k]: v };
+    onDirty?.(Object.keys(initial).some(key => next[key] !== initial[key]));
+    setForm(next);
+  };
   const saveVendor = async () => {
     const name = vendorName.trim();
     if (!name || !vendorField || !createVendor || vendorBusy.current) return;
@@ -6573,6 +7223,7 @@ function Editor({
       setNewVendors(current => [...current, vendor]);
       // Preserve values even if a different field was edited while this request ran.
       setForm(current => ({ ...current, [vendorField]: vendor.id }));
+      onDirty?.(true);
       setVendorField(undefined);
     } catch (reason) {
       setVendorError(reason instanceof Error ? reason.message : t("Kunne ikke opprette leverandør.", "Could not create the vendor."));
@@ -6589,22 +7240,28 @@ function Editor({
         if (vendorBusy.current || vendorField) return;
         for (const field of fields) {
           const value = String(form[field.key] ?? "");
+          const parsedNumeric =
+            field.type === "number" || field.type === "percent"
+              ? parseDecimalInput(value, locale)
+              : NaN;
           if (
             (field.key === "firstName" && !value.trim()) ||
             (field.key === "name" && !hasFirstNameField && !value.trim()) ||
             (field.type === "date" && !parseFlexibleDateInput(value)) ||
             (field.type === "amount" &&
               !Number.isSafeInteger(parseMoneyInput(value, locale))) ||
-            (field.type === "number" &&
+            ((field.type === "number" || field.type === "percent") &&
               (!value.trim() ||
-                !Number.isFinite(Number(value)) ||
-                Number(value) < 0)) ||
+                !Number.isFinite(parsedNumeric) ||
+                parsedNumeric < (field.min ?? 0) ||
+                (field.max !== undefined && parsedNumeric > field.max) ||
+                (field.integerOnly && !Number.isInteger(parsedNumeric)))) ||
             (field.type === "number" &&
               ["day", "months", "interval"].includes(field.key) &&
-              (!Number.isInteger(Number(value)) ||
-                Number(value) < 1 ||
-                (field.key === "day" && Number(value) > 31) ||
-                (field.key === "months" && Number(value) > 1200))) ||
+              (!Number.isInteger(parsedNumeric) ||
+                parsedNumeric < 1 ||
+                (field.key === "day" && parsedNumeric > 31) ||
+                (field.key === "months" && parsedNumeric > 1200))) ||
             (field.type === "select" &&
               !fieldOptions(field).some((o) => o.value === value))
           ) {
@@ -6666,6 +7323,28 @@ function Editor({
                       placeholder={f.placeholder ?? formatMoneyInputValue(0, locale)}
                       currency={currency}
                       locale={locale}
+                      width={f.width ?? "full"}
+                      value={String(form[f.key] ?? "")}
+                      onChange={(v) => set(f.key, v)}
+                    />
+                  ) : f.type === "percent" ? (
+                    <PercentageInput
+                      placeholder={f.placeholder}
+                      locale={locale}
+                      min={f.min}
+                      max={f.max}
+                      width={f.width ?? "full"}
+                      value={String(form[f.key] ?? "")}
+                      onChange={(v) => set(f.key, v)}
+                    />
+                  ) : f.type === "number" ? (
+                    <NumberInput
+                      placeholder={f.placeholder}
+                      locale={locale}
+                      min={f.min ?? 0}
+                      max={f.max}
+                      integerOnly={f.integerOnly}
+                      width={f.width ?? "full"}
                       value={String(form[f.key] ?? "")}
                       onChange={(v) => set(f.key, v)}
                     />
@@ -6681,9 +7360,7 @@ function Editor({
                         (f.key === "name" && !hasFirstNameField)
                       }
                       placeholder={f.placeholder}
-                      type={f.type === "number" ? "number" : "text"}
-                      min={f.type === "number" ? 0 : undefined}
-                      step={f.type === "number" ? "any" : undefined}
+                      type="text"
                       value={String(form[f.key] ?? "")}
                       onChange={(e) => set(f.key, e.target.value)}
                     />
@@ -6791,337 +7468,6 @@ function SearchList<T extends { id: string; name: string }>({
         </div>
       )}
     </div>
-  );
-}
-function ArtworkColorPicker({
-  color,
-  hex,
-  change,
-  changeHex,
-  t,
-}: {
-  color: string;
-  hex: string;
-  change: (color: string) => void;
-  changeHex: (hex: string) => void;
-  t: Translate;
-}) {
-  const custom = isHexColor(color);
-  const valid = isHexColor(hex);
-  const choices = [
-    {
-      mode: "auto",
-      label: t("Auto", "Auto"),
-      name: t("Automatisk bakgrunn", "Automatic background"),
-      Icon: Icons.WandSparkles,
-    },
-    {
-      mode: "transparent",
-      label: t("Transparent", "Transparent"),
-      name: t("Transparent bakgrunn", "Transparent background"),
-      Icon: Icons.SquareDashed,
-    },
-    {
-      mode: "custom",
-      label: t("Egendefinert", "Custom"),
-      name: t("Egendefinert bakgrunn", "Custom background"),
-      Icon: Icons.Palette,
-    },
-  ];
-  const mode = custom
-    ? "custom"
-    : color === "transparent"
-      ? "transparent"
-      : "auto";
-  return (
-    <div className="artwork-color-settings">
-      <div className="field">
-        <span>{t("Bakgrunnsfarge", "Background color")}</span>
-        <div
-          className="segmented artwork-background-options"
-          role="group"
-          aria-label={t("Bakgrunnsfarge", "Background color")}
-        >
-          {choices.map(({ mode: id, label, name, Icon }) => (
-            <button
-              type="button"
-              key={id}
-              aria-label={name}
-              aria-pressed={mode === id}
-              onClick={() => {
-                if (id === "custom") {
-                  const next = valid ? hex : palette[0]!;
-                  changeHex(next);
-                  change(next.toUpperCase());
-                } else change(id);
-              }}
-            >
-              <Icon size={16} />
-              {label}
-            </button>
-          ))}
-        </div>
-      </div>
-      {custom && (
-        <>
-          <div
-            className="swatches artwork-swatches"
-            role="group"
-            aria-label={t("Fargepalett", "Color palette")}
-          >
-            {[...palette, "#FFFFFF", "#000000"].map((swatch) => {
-              const selected = color.toLowerCase() === swatch.toLowerCase();
-              return (
-                <button
-                  type="button"
-                  key={swatch}
-                  aria-label={swatch.toUpperCase()}
-                  aria-pressed={selected}
-                  style={{ background: swatch, color: artworkInk(swatch) }}
-                  onClick={() => {
-                    changeHex(swatch.toUpperCase());
-                    change(swatch.toUpperCase());
-                  }}
-                >
-                  {selected && <Check size={18} />}
-                </button>
-              );
-            })}
-          </div>
-          <div className="artwork-hex-row">
-            <Field label={t("Fargevelger", "Color picker")}>
-              <Input
-                type="color"
-                className="artwork-native-color"
-                value={valid ? hex : color}
-                onChange={(e) => {
-                  const next = e.target.value.toUpperCase();
-                  changeHex(next);
-                  change(next);
-                }}
-              />
-            </Field>
-            <Field label={t("HEX-farge", "HEX color")}>
-              <Input
-                value={hex}
-                maxLength={7}
-                autoCapitalize="characters"
-                spellCheck={false}
-                aria-invalid={!valid}
-                placeholder="#356953"
-                onChange={(e) => {
-                  const next = e.target.value.toUpperCase();
-                  changeHex(next);
-                  if (isHexColor(next)) change(next);
-                }}
-              />
-            </Field>
-          </div>
-          {!valid && (
-            <small className="negative" role="alert">
-              {t(
-                "Angi en gyldig HEX-farge, f.eks. #356953.",
-                "Enter a valid HEX color, e.g. #356953.",
-              )}
-            </small>
-          )}
-        </>
-      )}
-    </div>
-  );
-}
-function RegistryEditor({
-  registryType,
-  initial,
-  t,
-  close,
-  save,
-}: {
-  registryType: RegistryType;
-  initial: RegistryItem;
-  t: Translate;
-  close: () => void;
-  save: (i: RegistryItem) => void;
-}) {
-  const [item, setItem] = useState(initial);
-  const [hex, setHex] = useState(() =>
-    isHexColor(initial.artwork.color)
-      ? initial.artwork.color.toUpperCase()
-      : palette[0]!.toUpperCase(),
-  );
-  const invalidColor =
-    item.artwork.kind !== "auto" &&
-    isHexColor(item.artwork.color) &&
-    !isHexColor(hex);
-  const [query, setQuery] = useState("");
-  const [error, setError] = useState("");
-  const art = (change: Partial<RegistryItem["artwork"]>) =>
-    setItem((v) => ({ ...v, artwork: { ...v.artwork, ...change } }));
-  return (
-    <form
-      className="registration-form"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (!invalidColor) save(item);
-      }}
-    >
-      <div className="registration-fields registry-fields">
-        <Field label={t("Navn", "Name")}>
-          <Input
-            required
-            value={item.name}
-            onChange={(e) => setItem((v) => ({ ...v, name: e.target.value }))}
-          />
-        </Field>
-        <Field label={t("Beskrivelse", "Description")}>
-          <textarea
-            value={item.description}
-            onChange={(e) =>
-              setItem((v) => ({ ...v, description: e.target.value }))
-            }
-          />
-        </Field>
-        <div className="field">
-          <span>{t("Illustrasjon", "Artwork")}</span>
-          <div
-            className="segmented artwork-options"
-            role="group"
-            aria-label={t("Illustrasjon", "Artwork")}
-          >
-            {(
-              [
-                ["auto", Icons.WandSparkles, t("Auto", "Auto")],
-                ["icon", Shapes, t("Ikon", "Icon")],
-                ["text", Type, t("Initialer", "Initials")],
-                ["image", Image, t("Bilde", "Image")],
-              ] as const
-            ).map(([kind, I, label]) => (
-              <button
-                type="button"
-                key={kind}
-                aria-pressed={item.artwork.kind === kind}
-                onClick={() =>
-                  item.artwork.kind !== kind &&
-                  art({ kind, value: kind === "icon" ? "house" : "" })
-                }
-              >
-                <I size={16} />
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
-        {item.artwork.kind === "icon" && (
-          <>
-            <Input
-              placeholder={t("Søk Lucide-ikoner…", "Search Lucide icons…")}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-            <div className="icon-picker">
-              {Object.entries(iconMap)
-                .filter(([key]) => key.includes(query.toLowerCase()))
-                .map(([key, I]) => (
-                  <button
-                    type="button"
-                    title={key}
-                    aria-label={key}
-                    aria-pressed={item.artwork.value === key}
-                    key={key}
-                    onClick={() => art({ value: key })}
-                  >
-                    <I size={21} />
-                  </button>
-                ))}
-            </div>
-          </>
-        )}
-        {item.artwork.kind === "text" && (
-          <Input
-            maxLength={2}
-            placeholder="AB"
-            value={item.artwork.value}
-            onChange={(e) => art({ value: e.target.value })}
-          />
-        )}
-        {item.artwork.kind === "image" && (
-          <>
-            <label className="btn btn-secondary">
-              <Upload size={17} />
-              {t("Velg bilde", "Choose image")}
-              <input
-                hidden
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (!file) return;
-                  if (file.size > 500000) {
-                    setError(t("Maks 500 kB i demo", "Max 500 kB in demo"));
-                    return;
-                  }
-                  const r = new FileReader();
-                  r.onload = () => {
-                    art({ value: String(r.result) });
-                    setError("");
-                  };
-                  r.readAsDataURL(file);
-                }}
-              />
-            </label>
-            {item.artwork.value && (
-              <Button tone="danger" onClick={() => art({ value: "" })}>
-                <Trash2 size={16} />
-                {t("Fjern bilde", "Remove image")}
-              </Button>
-            )}
-            {error && <p className="negative">{error}</p>}
-          </>
-        )}
-        {item.artwork.kind !== "auto" && (
-          <ArtworkColorPicker
-            color={item.artwork.color}
-            hex={hex}
-            change={(color) => art({ color })}
-            changeHex={setHex}
-            t={t}
-          />
-        )}
-        <div className="field">
-          <span>{t("Forhåndsvisning", "Preview")}</span>
-          <div className="artwork-previews">
-            {(["light", "dark"] as const).map((theme) => (
-              <div
-                className="preview-art"
-                data-artwork-preview-theme={theme}
-                key={theme}
-              >
-                <small>
-                  {theme === "light"
-                    ? t("Lyst tema", "Light theme")
-                    : t("Mørkt tema", "Dark theme")}
-                </small>
-                <ArtworkItem
-                  item={item}
-                  category={registryType === "categories" ? item : undefined}
-                  showName
-                />
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-      <div className="form-actions">
-        <Button onClick={close}>
-          <X size={17} />
-          {t("Avbryt", "Cancel")}
-        </Button>
-        <Button tone="primary" type="submit" disabled={invalidColor}>
-          <Check size={17} />
-          {t("Lagre", "Save")}
-        </Button>
-      </div>
-    </form>
   );
 }
 function WidgetEditor({

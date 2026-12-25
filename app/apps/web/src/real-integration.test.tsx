@@ -5,6 +5,7 @@ import {
   fireEvent,
   cleanup,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { beforeEach, afterEach, describe, it, expect, vi } from "vitest";
 import { App } from "./App";
@@ -196,7 +197,7 @@ function makeWorkspaceFetch(opts: {
         items: [{ id: "p-nora", displayName: "Nora Nord", status: "ACTIVE", version: 1 }],
       });
     }
-    if (url.includes("/groups")) {
+    if (url.includes("/reconciliation")) return jsonResponse({ unmatchedFundingMinor: "0", participantBalances: [], peerDebts: [] });    if (url.includes("/groups")) {
       return jsonResponse([
         {
           id: "g-shared",
@@ -400,7 +401,9 @@ describe("dual-mode real backend & redesigned auth/onboarding experience", () =>
     expect(String(capturedPayload?.initialPeriodKey)).toMatch(
       /^\d{4}-(0[1-9]|1[0-2])$/,
     );
-    expect(screen.getByText("Backend API")).toBeTruthy();
+    expect(
+      document.querySelector('.app-footer[data-api-mode="real"]'),
+    ).toBeTruthy();
   });
 
   it("prevents duplicate setup submissions and handles invalid bootstrap token gracefully while preserving values", async () => {
@@ -885,7 +888,7 @@ describe("dual-mode real backend & redesigned auth/onboarding experience", () =>
           unreadCount: 1,
         });
       }
-      if (url.includes("/groups")) {
+      if (url.includes("/reconciliation")) return jsonResponse({ unmatchedFundingMinor: "0", participantBalances: [], peerDebts: [] });      if (url.includes("/groups")) {
         return jsonResponse([
           {
             id: "g-shared",
@@ -916,16 +919,37 @@ describe("dual-mode real backend & redesigned auth/onboarding experience", () =>
     );
     fireEvent.keyDown(window, { key: "Escape" });
 
-    // 2. Profile page shows segregated first/middle/last names WITHOUT a separate Visningsnavn row,
+    // 2. Profile page shows full composed name in Profile Header (no separate read-only name rows),
+    //    keeps structured First/Middle/Last fields separate in the Edit Profile modal,
     //    uses firstName as display name across the app, and renders Sikkerhet as its own tile
     fireEvent.click(screen.getByRole("button", { name: "Åpne min profil" }));
-    await waitFor(() => expect(screen.getByText("Fornavn")).toBeTruthy());
-    expect(screen.getByText("Mellomnavn")).toBeTruthy();
-    expect(screen.getByText("Marie")).toBeTruthy();
-    expect(screen.getByText("Etternavn")).toBeTruthy();
-    expect(screen.getByText("Nord")).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "Nora Marie Nord" })).toBeTruthy(),
+    );
     expect(screen.queryByText("Visningsnavn")).toBeNull();
-    expect(screen.getByRole("heading", { name: "Sikkerhet" })).toBeTruthy();
+    const securityCard = screen
+      .getByRole("heading", { name: "Sikkerhet" })
+      .closest(".card") as HTMLElement;
+    expect(securityCard).toBeTruthy();
+    // UI-001: Security card uses secondary status below 2FA label & compact numeric count without oversized pills
+    expect(securityCard.querySelector(".chip")).toBeNull();
+    const allProfileNavRows = Array.from(document.querySelectorAll(".profile-security-row"));
+    expect(allProfileNavRows.length).toBeGreaterThanOrEqual(4);
+    for (const row of allProfileNavRows) {
+      expect(row.querySelector(":scope > .profile-security-row-inner")).toBeTruthy();
+      expect(row.querySelector(".profile-security-chevron")).toBeTruthy();
+    }
+    expect(securityCard.querySelector(".profile-security-status-icon")).toBeTruthy();
+    expect(securityCard.querySelector(".profile-security-status-text")?.textContent).toBe("Deaktivert");
+    expect(securityCard.querySelector(".profile-security-count")?.textContent).toBe("0");
+    expect(within(securityCard).queryByRole("button", { name: "Logg ut" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Logg ut" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Rediger profil" }));
+    const editDialog = screen.getByRole("dialog", { name: "Rediger profil" });
+    expect((within(editDialog).getByLabelText("Fornavn *") as HTMLInputElement).value).toBe("Nora");
+    expect((within(editDialog).getByLabelText("Mellomnavn") as HTMLInputElement).value).toBe("Marie");
+    expect((within(editDialog).getByLabelText("Etternavn") as HTMLInputElement).value).toBe("Nord");
+    fireEvent.click(within(editDialog).getByRole("button", { name: "Avbryt" }));
 
     // 3. Settings -> Household -> Add pre-account Member (only firstName required)
     location.hash = "#/settings/household";

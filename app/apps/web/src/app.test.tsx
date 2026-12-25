@@ -38,7 +38,7 @@ describe("frontend shell", () => {
     expect(
       screen.getByRole("heading", { name: "Oversikt, Emma" }),
     ).toBeTruthy();
-    expect(screen.getByText("Jon Solberg → Emma Solberg")).toBeTruthy();
+    expect(screen.getByText("Jon → Emma")).toBeTruthy();
   });
   it("drills into the exact category and clears the filter in the month register", () => {
     render(<App api={createMockApi()} />);
@@ -142,9 +142,11 @@ describe("frontend shell", () => {
     );
     expect(screen.getByRole("heading", { name: "Min profil" })).toBeTruthy();
     expect(
-      screen.getByRole("heading", { name: "Min konto" }),
+      screen.getByRole("button", { name: "Rediger profil" }),
     ).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Min lønn" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Sikkerhet" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Utseende" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Preferanser" })).toBeTruthy();
     expect(
       (
@@ -210,7 +212,7 @@ describe("frontend shell", () => {
     fireEvent.click(
       within(card("Leverandører")).getByRole("button", { name: "Legg til" }),
     );
-    expect(screen.getByRole("dialog", { name: "Nytt element" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Ny leverandør" })).toBeTruthy();
   });
   it("uses the themed registry selector on compact screens", () => {
     location.hash = "#/settings/registers";
@@ -666,7 +668,7 @@ describe("frontend shell", () => {
       screen.getByRole("textbox", { name: "Søk i register…" }),
     ).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Legg til" }));
-    const dialog = screen.getByRole("dialog", { name: "Nytt element" });
+    const dialog = screen.getByRole("dialog", { name: "Ny kategori" });
     for (const name of ["Auto", "Ikon", "Initialer", "Bilde"]) {
       expect(within(dialog).getByRole("button", { name })).toBeTruthy();
     }
@@ -681,7 +683,7 @@ describe("frontend shell", () => {
     location.hash = "#/settings/registers";
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: "Legg til" }));
-    const dialog = screen.getByRole("dialog", { name: "Nytt element" });
+    const dialog = screen.getByRole("dialog", { name: "Ny kategori" });
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Navn" }), {
       target: { value: "Fargetest" },
     });
@@ -763,7 +765,7 @@ describe("frontend shell", () => {
     location.hash = "#/settings/registers";
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: "Legg til" }));
-    const dialog = screen.getByRole("dialog", { name: "Nytt element" });
+    const dialog = screen.getByRole("dialog", { name: "Ny kategori" });
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Navn" }), {
       target: { value: "Testlogo" },
     });

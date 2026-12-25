@@ -405,7 +405,7 @@ describe("UI-009 through UI-015 Round 2 Mobile & Form Refinements", () => {
     const loanDialog = screen.getByRole("dialog");
     expect(
       within(loanDialog)
-        .getByLabelText("Nominell rente (%)")
+        .getByLabelText("Nominell rente")
         .closest(".currency-input-wrap"),
     ).toBeNull();
     expect(
