@@ -1044,3 +1044,36 @@ describe("dual-mode real backend & redesigned auth/onboarding experience", () =>
     }
   });
 });
+
+describe("real mode settlement figures", () => {
+  const open = async (reconciliation: () => Response) => {
+    const base = makeWorkspaceFetch({ initialized: true, authenticated: true }).fetchMock;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).includes("/reconciliation") ? reconciliation() : base(input, init)));
+    render(<App mode="real" baseUrl="/api/v1" />);
+    await waitFor(() => expect(screen.getByRole("heading", { name: /Oversikt/ })).toBeTruthy());
+    location.hash = "#/settlements/settlement";
+    fireEvent(window, new HashChangeEvent("hashchange"));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Oppgjørssaldo" })).toBeTruthy());
+    return screen.getByRole("heading", { name: "Oppgjørssaldo" }).closest(".card") as HTMLElement;
+  };
+
+  it("says figures are unavailable instead of estimating them in the browser", async () => {
+    const card = await open(() => jsonResponse({ code: "FORBIDDEN", message: "No access" }, 403));
+    expect(card.textContent).toContain("Serverberegningen er ikke tilgjengelig");
+    expect(card.textContent).not.toContain("Ingen beregnet gjeld");
+    expect(card.textContent).not.toContain("Illustrativt");
+    expect(card.textContent).not.toContain("Bidrag minus ansvar");
+  });
+
+  it("shows the server's balances without calling them illustrative", async () => {
+    const card = await open(() => jsonResponse({
+      unmatchedFundingMinor: "0", peerDebts: [],
+      participantBalances: [{ participantId: "p-nora", closingBalanceMinor: "12300", contributionsMinor: "12300", periodShareMinor: "0" }],
+    }));
+    expect(card.textContent).toContain("Beregnet av serveren");
+    expect(card.textContent).not.toContain("Illustrativt");
+    expect(card.textContent).toMatch(/Saldo/);
+    expect(card.textContent).toContain("123");
+  });
+});

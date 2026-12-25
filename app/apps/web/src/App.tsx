@@ -1191,7 +1191,10 @@ function AppWorkspace({
   const activeSharedGroupId =
     scope !== "mine" && scope !== "all" ? scope : defaultSharedGroupId;
   const shared = periodSummary(data, period, activeSharedGroupId);
-  const debts = isRealMode ? realMeta?.reconciliationByGroup[activeSharedGroupId]?.peerDebts ?? []
+  // Real mode shows only server figures; a missing reconciliation is stated, never estimated here.
+  const serverRec = realMeta?.reconciliationByGroup[activeSharedGroupId];
+  const reconciliationUnavailable = isRealMode && !serverRec;
+  const debts = isRealMode ? serverRec?.peerDebts ?? []
     : illustrativeDebts(shared.balances)
     .map((d) => ({
       ...d,
@@ -3186,10 +3189,11 @@ function AppWorkspace({
           ),
       )}
       <p className="muted">
-        {t(
-          "Illustrativt oppgjør basert på bidrag og ansvar, ikke banktransaksjoner.",
-          "Illustrative settlement based on contributions and responsibility, not bank transactions.",
-        )}
+        {reconciliationUnavailable
+          ? t("Serverberegningen er ikke tilgjengelig for denne gruppen.", "The server calculation is not available for this group.")
+          : isRealMode
+            ? t("Beregnet av serveren fra bidrag og ansvar, ikke banktransaksjoner.", "Calculated by the server from contributions and responsibility, not bank transactions.")
+            : t("Illustrativt oppgjør basert på bidrag og ansvar, ikke banktransaksjoner.", "Illustrative settlement based on contributions and responsibility, not bank transactions.")}
       </p>
       {debts.map((d) => (
         <div className="list-row finance-list-row" key={d.from + d.to}>
@@ -3211,20 +3215,23 @@ function AppWorkspace({
           )}
         </div>
       ))}
-      {!debts.length &&
+      {!debts.length && !reconciliationUnavailable &&
         empty(
           t(
             "Ingen beregnet gjeld mellom deltakere",
             "No calculated participant debt",
           ),
         )}
-      {Object.entries(shared.balances).map(([p, v]) => (
+      {(isRealMode
+        ? (serverRec?.participants ?? []).map((p) => [p.participantId, p.closingBalanceMinor] as const)
+        : Object.entries(shared.balances)
+      ).map(([p, v]) => (
         <Line
           key={p}
           label={
             person(p) +
             " · " +
-            t("Bidrag minus ansvar", "Contribution less share")
+            (isRealMode ? t("Saldo", "Balance") : t("Bidrag minus ansvar", "Contribution less share"))
           }
           value={money(v)}
         />
@@ -3628,16 +3635,16 @@ function AppWorkspace({
     (s, e) => s + Math.max(0, amountOf(e) - paidOf(e)),
     0,
   );
-  const serverGroupRec = realMeta?.reconciliationByGroup[activeSharedGroupId];
-  const serverMeRec = serverGroupRec?.participants.find(
+  const serverMeRec = serverRec?.participants.find(
     (p) => p.participantId === currentParticipantId,
   );
-  const myBalance = serverMeRec
-    ? serverMeRec.closingBalanceMinor
+  const myBalance = isRealMode
+    ? serverMeRec?.closingBalanceMinor ?? 0
     : (shared.balances[currentParticipantId] ?? 0);
-  const myFunded = serverMeRec
-    ? serverMeRec.contributionsMinor
+  const myFunded = isRealMode
+    ? serverMeRec?.contributionsMinor ?? 0
     : (shared.funded[currentParticipantId] ?? 0);
+  const reconciled = (value: string) => reconciliationUnavailable ? "–" : value;
   const remainingContribution = Math.max(0, -myBalance);
   const cards: {
     id: string;
@@ -3677,7 +3684,7 @@ function AppWorkspace({
     {
       id: "contributions",
       label: t("Innbetalt", "Contributed"),
-      value: money(myFunded, 0),
+      value: reconciled(money(myFunded, 0)),
       icon: ArrowDownLeft,
       tone: "default",
       go: () => navigate("settlements"),
@@ -3685,8 +3692,8 @@ function AppWorkspace({
     {
       id: "settlement",
       label: t("Oppgjørssaldo", "Settlement balance"),
-      value:
-        (settlementNet > 0 ? "+" : "") + money(settlementNet, 0),
+      value: reconciled(
+        (settlementNet > 0 ? "+" : "") + money(settlementNet, 0)),
       icon: ArrowLeftRight,
       tone:
         settlementNet > 0
@@ -3723,9 +3730,9 @@ function AppWorkspace({
     {
       id: "categories",
       label: t("Gjenstående innbetaling", "Remaining contribution"),
-      value: money(remainingContribution, 0),
+      value: reconciled(money(remainingContribution, 0)),
       icon: ChartNoAxesCombined,
-      tone: remainingContribution > 0 ? "warning" : "positive",
+      tone: reconciliationUnavailable ? "muted" : remainingContribution > 0 ? "warning" : "positive",
       go: () => navigate("settlements"),
     },
   ];
@@ -3861,14 +3868,16 @@ function AppWorkspace({
                     {person(d.from)} → {person(d.to)}
                   </strong>
                   <small>
-                    {t("Illustrativt oppgjør", "Illustrative settlement")}
+                    {isRealMode ? t("Oppgjørsforslag", "Suggested settlement") : t("Illustrativt oppgjør", "Illustrative settlement")}
                   </small>
                 </div>
                 <strong>{money(d.amount)}</strong>
               </div>
             ))}
             {!debts.length &&
-              empty(t("Ingen beregnet gjeld", "No calculated debt"))}
+              empty(reconciliationUnavailable
+                ? t("Serverberegningen er ikke tilgjengelig", "The server calculation is not available")
+                : t("Ingen beregnet gjeld", "No calculated debt"))}
           </Card>
           <Card className="dashboard-upcoming">
             {head(t("Kommende betalinger", "Upcoming payments"))}
