@@ -66,6 +66,20 @@ SETUP_BOOTSTRAP_TOKEN=<32-to-64-random-chars>
 - Setting `KOST_SETUP_MODE=bootstrap` without a valid `SETUP_BOOTSTRAP_TOKEN` (minimum 16 characters) fails safely at startup.
 - Existing initialized installations are unaffected by setup mode changes and reject all further setup or activation attempts (`409 ALREADY_INITIALIZED`).
 
+## Candidate upgrade safeguards
+
+The integrated entrypoint checks an existing SQLite schema before deploying migrations. If migrations are pending, it stages a restricted recovery directory under the backup volume with a verified SQLite snapshot, uploads and a manifest. A staging failure aborts the migration. Save the previous image digest, deployment configuration and encryption key separately, and protect access to the backup volumes. This set is not an off-host backup or a certified restore. Rehearse recovery with disposable volumes and the previous image before using this workflow with household data.
+
+### Isolated Compose and Portainer acceptance
+
+Use a disposable host or separate isolated stack with no access to household volumes. Do not run the integrated Compose smoke with the production project name or container name. The CI smoke builds from the repository root with `docker build --platform linux/amd64 -t kost-ci -f app/apps/api/Dockerfile .` and publishes nothing.
+
+| Preconditions | Action | Expected result | If it fails |
+|---|---|---|---|
+| Candidate image digest, synthetic volumes and a separate test origin | Validate the Compose environment locally, then use the same digest in the Portainer stack template. Set a fresh secret through the environment store, not the stack document. | Container starts non-root and can write only required mounted paths; `/api/v1/ready` reports 200. | Retain the disposable logs and inspect ownership, schema and mounts. Do not reuse actual volumes. |
+| A private HTTPS test ingress forwarding only the required origin | Complete setup with a synthetic admin, sign in and create a test expense. Use the intended CORS origin and secure cookie settings. | Financial requests work same-origin and the built shell and hashed assets load without CSP errors. | Check ingress trust and cookie attributes before changing app settings; never disable them to make production pass. |
+| Verified synthetic pre-upgrade bundle plus previous image digest and uploads | Recreate the container with the same named test volumes. Rehearse interrupted migration and then restore into a stopped compatible stack. | Original receipt, user ID, period and uploads survive; restore invalidates old sessions. During maintenance readiness returns 503. | Keep the failed volume and restore into a new test volume with the previous compatible digest. Treat missing data or an unusable verification result as a release blocker. |
+
 ## Operational CLI inside the container
 
 - Generate first-run activation code: `kost setup-code`

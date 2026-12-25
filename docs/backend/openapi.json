@@ -296,6 +296,89 @@
         ]
       }
     },
+    "/api/v1/auth/activate-account": {
+      "post": {
+        "operationId": "AuthController_activateAccount",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ActivateAccountDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Activate a newly created user account using a one-time activation token and choose a password",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/users/{id}/totp/reset": {
+      "post": {
+        "operationId": "AuthController_adminResetTotp",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminResetTotpDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Administrator resets a user's two-factor authentication (requires explicit confirmation + re-auth)",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/users/{id}/sessions": {
+      "get": {
+        "operationId": "AuthController_listUserSessions",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List active and recent sessions for a household user (admin)",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/api/v1/auth/totp/setup": {
       "post": {
         "operationId": "AuthController_setupTotp",
@@ -848,6 +931,72 @@
         ]
       }
     },
+    "/api/v1/participants/{id}/account": {
+      "post": {
+        "operationId": "HouseholdController_createParticipantAccount",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateParticipantAccountDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Create a login account for an existing participant and issue a one-time activation link (admin + re-auth)",
+        "tags": [
+          "household-and-access"
+        ]
+      }
+    },
+    "/api/v1/users/username-availability": {
+      "get": {
+        "operationId": "HouseholdController_checkUsernameAvailability",
+        "parameters": [
+          {
+            "name": "username",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "excludeUserId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Validate and check case-insensitive username availability (authenticated)",
+        "tags": [
+          "household-and-access"
+        ]
+      }
+    },
     "/api/v1/users": {
       "get": {
         "operationId": "HouseholdController_listUsers",
@@ -886,6 +1035,98 @@
         ]
       }
     },
+    "/api/v1/users/{id}": {
+      "patch": {
+        "operationId": "HouseholdController_updateUser",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminUpdateUserDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Admin updates a user's username or email (requires re-auth)",
+        "tags": [
+          "household-and-access"
+        ]
+      }
+    },
+    "/api/v1/users/{id}/activation/reissue": {
+      "post": {
+        "operationId": "HouseholdController_reissueActivation",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReissueActivationDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Reissue a one-time account activation link for a pending user account (admin + re-auth)",
+        "tags": [
+          "household-and-access"
+        ]
+      }
+    },
+    "/api/v1/users/{id}/activation/revoke": {
+      "post": {
+        "operationId": "HouseholdController_revokeActivation",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Revoke pending activation credentials for an unactivated user account (admin + re-auth)",
+        "tags": [
+          "household-and-access"
+        ]
+      }
+    },
     "/api/v1/users/{id}/status": {
       "patch": {
         "operationId": "HouseholdController_updateUserStatus",
@@ -914,7 +1155,7 @@
             "description": ""
           }
         },
-        "summary": "Activate or deactivate a user account (protects last admin; revokes sessions)",
+        "summary": "Activate or deactivate a user account (requires re-auth; protects last admin; revokes sessions)",
         "tags": [
           "household-and-access"
         ]
@@ -1890,7 +2131,16 @@
       },
       "post": {
         "operationId": "ExpensesController_createExpense",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -2375,7 +2625,16 @@
       },
       "post": {
         "operationId": "LoansController_createLoan",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -2416,6 +2675,72 @@
           }
         },
         "summary": "Get loan details, active amortization schedule, term/debt allocations, and principal history",
+        "tags": [
+          "loans-credit-cards-private-loans"
+        ]
+      },
+      "patch": {
+        "operationId": "LoansController_updateLoan",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateLoanDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Edit loan metadata; amounts and terms use separate event commands",
+        "tags": [
+          "loans-credit-cards-private-loans"
+        ]
+      }
+    },
+    "/api/v1/credit-cards/{id}": {
+      "patch": {
+        "operationId": "LoansController_updateCard",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateCreditCardDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Edit a credit card without changing ownership or carried debt",
         "tags": [
           "loans-credit-cards-private-loans"
         ]
@@ -2497,6 +2822,14 @@
             "name": "id",
             "required": true,
             "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
             "schema": {
               "type": "string"
             }
@@ -2657,7 +2990,16 @@
       },
       "post": {
         "operationId": "LoansController_createCreditCard",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -2721,6 +3063,14 @@
             "name": "id",
             "required": true,
             "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
             "schema": {
               "type": "string"
             }
@@ -2802,6 +3152,14 @@
             "name": "id",
             "required": true,
             "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
             "schema": {
               "type": "string"
             }
@@ -3943,6 +4301,18 @@
             "type": "string",
             "example": "Emma Solberg"
           },
+          "adminFirstName": {
+            "type": "string",
+            "example": "Emma"
+          },
+          "adminMiddleName": {
+            "type": "string",
+            "example": ""
+          },
+          "adminLastName": {
+            "type": "string",
+            "example": "Solberg"
+          },
           "adminUsername": {
             "type": "string",
             "example": "emma"
@@ -4083,6 +4453,40 @@
         "required": [
           "token",
           "newPassword"
+        ]
+      },
+      "ActivateAccountDto": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "One-time account activation token issued by an administrator"
+          },
+          "newPassword": {
+            "type": "string",
+            "minLength": 15,
+            "description": "Initial account password (minimum 15 characters for password-only authentication, PD-14)"
+          }
+        },
+        "required": [
+          "token",
+          "newPassword"
+        ]
+      },
+      "AdminResetTotpDto": {
+        "type": "object",
+        "properties": {
+          "confirmReset": {
+            "type": "boolean",
+            "description": "Explicit confirmation required to reset a user's two-factor authentication"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Optional administrative reason recorded in audit logs"
+          }
+        },
+        "required": [
+          "confirmReset"
         ]
       },
       "VerifyTotpDto": {
@@ -4326,11 +4730,26 @@
       "UpdateProfileDto": {
         "type": "object",
         "properties": {
+          "firstName": {
+            "type": "string"
+          },
+          "middleName": {
+            "type": "string"
+          },
+          "lastName": {
+            "type": "string"
+          },
           "displayName": {
             "type": "string"
           },
+          "username": {
+            "type": "string",
+            "description": "New username (requires recent re-authentication)"
+          },
           "email": {
-            "type": "string"
+            "type": "object",
+            "nullable": true,
+            "description": "Email address (null or empty string clears email; requires recent re-authentication when changed)"
           }
         }
       },
@@ -4349,33 +4768,105 @@
       "CreateParticipantDto": {
         "type": "object",
         "properties": {
+          "firstName": {
+            "type": "string",
+            "example": "Nora"
+          },
+          "middleName": {
+            "type": "string",
+            "example": ""
+          },
+          "lastName": {
+            "type": "string",
+            "example": "Solberg"
+          },
           "displayName": {
             "type": "string",
             "example": "Nora Solberg"
+          },
+          "designatedRoleKey": {
+            "type": "string",
+            "enum": [
+              "participant",
+              "member",
+              "viewer",
+              "group_manager",
+              "admin"
+            ],
+            "default": "participant"
           }
-        },
-        "required": [
-          "displayName"
-        ]
+        }
       },
       "UpdateParticipantDto": {
         "type": "object",
         "properties": {
+          "firstName": {
+            "type": "string"
+          },
+          "middleName": {
+            "type": "string"
+          },
+          "lastName": {
+            "type": "string"
+          },
           "displayName": {
             "type": "string"
+          },
+          "designatedRoleKey": {
+            "type": "string",
+            "enum": [
+              "participant",
+              "member",
+              "viewer",
+              "group_manager",
+              "admin"
+            ]
           },
           "version": {
             "type": "number"
           }
         },
         "required": [
-          "displayName",
           "version"
+        ]
+      },
+      "CreateParticipantAccountDto": {
+        "type": "object",
+        "properties": {
+          "username": {
+            "type": "string",
+            "example": "mina"
+          },
+          "email": {
+            "type": "string",
+            "example": "mina@example.test"
+          },
+          "roleKeyOrId": {
+            "type": "string",
+            "description": "Role ID or key (member, viewer, group_manager, admin). Defaults to participant's designated role if valid for login, otherwise member."
+          },
+          "expiresInHours": {
+            "type": "number",
+            "default": 72,
+            "description": "Hours until the one-time activation link expires (1..720)"
+          }
+        },
+        "required": [
+          "username"
         ]
       },
       "AdminCreateUserDto": {
         "type": "object",
         "properties": {
+          "firstName": {
+            "type": "string"
+          },
+          "middleName": {
+            "type": "string"
+          },
+          "lastName": {
+            "type": "string"
+          },
           "displayName": {
             "type": "string"
           },
@@ -4403,6 +4894,34 @@
           "password",
           "roleKeyOrId"
         ]
+      },
+      "AdminUpdateUserDto": {
+        "type": "object",
+        "properties": {
+          "username": {
+            "type": "string",
+            "example": "mina_n"
+          },
+          "email": {
+            "type": "object",
+            "nullable": true,
+            "example": "mina@example.test"
+          },
+          "version": {
+            "type": "number",
+            "description": "Optional optimistic concurrency version"
+          }
+        }
+      },
+      "ReissueActivationDto": {
+        "type": "object",
+        "properties": {
+          "expiresInHours": {
+            "type": "number",
+            "default": 72,
+            "description": "Hours until the reissued one-time activation link expires (1..720)"
+          }
+        }
       },
       "UpdateUserStatusDto": {
         "type": "object",
@@ -4467,6 +4986,12 @@
       "UpdateGroupDto": {
         "type": "object",
         "properties": {
+          "memberParticipantIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "name": {
             "type": "string"
           },
@@ -4919,6 +5444,10 @@
           },
           "reason": {
             "type": "string"
+          },
+          "adminConfirmed": {
+            "type": "boolean",
+            "description": "Explicit administrator confirmation required when an administrator modifies a member's salary."
           },
           "components": {
             "type": "array",
@@ -5657,6 +6186,56 @@
         "required": [
           "effectiveFrom",
           "amountMinor"
+        ]
+      },
+      "UpdateLoanDto": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "number"
+          },
+          "name": {
+            "type": "string"
+          },
+          "vendorId": {
+            "type": "object",
+            "nullable": true
+          }
+        },
+        "required": [
+          "version",
+          "name"
+        ]
+      },
+      "UpdateCreditCardDto": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "number"
+          },
+          "name": {
+            "type": "string"
+          },
+          "vendorId": {
+            "type": "object",
+            "nullable": true
+          },
+          "creditLimitMinor": {
+            "type": "string"
+          },
+          "nominalRateBps": {
+            "type": "number"
+          },
+          "dueDay": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "version",
+          "name",
+          "creditLimitMinor",
+          "nominalRateBps",
+          "dueDay"
         ]
       },
       "CreateLoanDto": {
@@ -6425,6 +7004,10 @@
             "type": "boolean",
             "default": false,
             "description": "Must be true if warnings exist in close checklist"
+          },
+          "checklistVersion": {
+            "type": "string",
+            "description": "Fingerprint from the reviewed close checklist"
           },
           "note": {
             "type": "string"

@@ -85,7 +85,7 @@ Production implications for single-household Docker/Portainer deployments:
 - **API**: `POST /api/v1/backups/restore` (admin + re-auth + `confirmRestore: true`). Automatically takes a `PRE_RESTORE` safety backup, enters maintenance mode, verifies `PRAGMA integrity_check`, revokes stale sessions, and automatically rolls back on any failure.
 - **CLI**:
   ```sh
-  pnpm --filter @kost/api cli:restore --file /backups/manual.sqlite.kostenc --password "<pass>"
+  pnpm --filter @kost/api cli:restore --confirm-stopped --file /backups/manual.sqlite.kostenc --password "<pass>"
   ```
 
 ### Upgrade & Rollback

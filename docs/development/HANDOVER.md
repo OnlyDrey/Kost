@@ -1,8 +1,76 @@
 # Development handover
 
+## Technical remediation checkpoint
+
+Use the [implementation plan](TECHNICAL_IMPLEMENTATION_PLAN.md) and [progress record](TECHNICAL_IMPLEMENTATION_PROGRESS.md) before resuming. Both P0 regressions passed on synthetic SQLite; release remains **NOT READY**. Broader verification, real financial feature parity and production recovery/device acceptance remain open. No local instance upgrade, live restore, commit, push or release.
+
+Vendor follow-up: the DTO fix, inline creation, and field layout work in the built-app Chromium smoke. A new expense now relies on the group's allocation default unless a rule is explicitly selected. The verified artwork contract, its regression and its contract documentation are staged separately; Git rejected the commit because no author identity is configured. See the [resumed checkpoint](TECHNICAL_IMPLEMENTATION_PROGRESS.md#resumed-checkpoint--vendor-and-checklist-verification). No schema change or managed restart.
+
 Branch: `v3.0.0` (independent root history). Version: `3.0.0-alpha.1`.
 
-## Current phase
+## UI-011 / UI-012 — roles and account names, 2026-12-24
+
+Account navigation uses the registered full name (including middle names) in More and the sidebar. The shared [RoleIndicator](../../app/apps/web/src/components/RoleIndicator.tsx) accepts the resolved role and existing translated label. Administrator → ShieldCheck, Member → UserRound, Viewer → Eye, Group Manager → Users; Participant and unmapped labels → Shield. The profile uses the neutral Chip; administration uses the UserIdentity secondary slot. The edit banner uses the same inline role. UI-009, financial selectors, privileges and role resolution are unchanged. Switch account is a sign-in action without a role label.
+
+From `app/`: `pnpm.cmd typecheck`, `pnpm.cmd exec eslint apps/web packages`, `pnpm.cmd build`, and `pnpm.cmd exec vitest run apps/web/src/component-standardization.test.tsx apps/web/src/app.test.tsx apps/web/src/real-integration.test.tsx apps/web/src/user-account-lifecycle.test.tsx --maxWorkers=2 --minWorkers=1 --testTimeout=30000 --reporter=dot` passed (83/83). Verified role and status markers in the hashed JS/CSS referenced by the built HTML; compiled role text contrast was at least 4.84:1 in the default themes. Vite's large chunk warning remains. Isolated mock Chromium at 320, 375, 390, 430, 768, 1024 and 1440 px covered both languages/themes, long names/custom labels, status and legend, profile navigation and editing. No WebKit installed. No backend suite or service-worker changes.
+
+Next: physical iPhone Safari and installed PWA verification. From the repository root, if a local refresh is needed: `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\kost-local.ps1 restart`. Close the installed app in the app switcher, reload the same Kost origin in Safari, then reopen the Home Screen app online. Verify the full name in More, neutral profile badge, and status tap/dismissal. If stale, check the served version and any reverse proxy cache before changing local storage.
+
+## UI-009 — administration account indicators, 2026-12-24
+
+Only the household administration directory opts into the shared UserIdentity avatar overlay. Its accountStatus comes from the participant record, never from the username, role, membership or online activity. Missing status leaves a plain avatar. The demo fixtures declare their states. The account dialog retains its details; salary editing remains a separate action. The bilingual legend and avatar use the same definitions and a read-only anchored portal with visual viewport bounds.
+
+From `app/`: `pnpm.cmd typecheck`, `pnpm.cmd exec eslint apps/web packages`, `pnpm.cmd build` passed. Root lint traversal was blocked by the protected API backups directory; frontend and shared packages were linted directly. `pnpm.cmd exec vitest run apps/web/src/component-standardization.test.tsx apps/web/src/user-account-lifecycle.test.tsx apps/web/src/real-integration.test.tsx apps/web/src/app.test.tsx --maxWorkers=2 --minWorkers=1 --testTimeout=30000 --reporter=dot` passed 75/75; 22/22 passed on the component and lifecycle rerun. Isolated mock Chromium: 320, 375, 390, 430, 768 and 1440 px, both languages/themes, all four states, long identities, edit dialog, touch, keyboard, hover and dismissal. Next: physical iPhone Safari/PWA acceptance; WebKit was not installed. No API, database, migration or dependency changes for UI-009.
+
+## Account lifecycle checkpoint, 2026-12-24
+
+Working tree on `v3.0.0`, base `c4df78feee72e30391af3c2b8b646e7ed34dc831`. No release, commit or production cutover. This checkpoint supersedes the historical phase summaries below. WP numbers here refer to the account handoff, not the original implementation plan.
+
+- **WP-01–02:** Recovered the existing implementation. A financial participant can acquire a login without changing participant ID or replacing financial relationships. The association transaction creates one pending user, preferences, role and credential, retains existing groups and provisions a private group if absent. A legacy invitation without a user can be superseded.
+- **WP-03–04:** Central username validation, admin/self edits, guarded status changes, activation and recovery. Fixed write-time version checks, last-admin races, pending disable/re-enable bypass, archived-account checks, stale credential/session races, recovery-code reuse and TOTP re-enrollment bypass. Other members no longer receive email in the participant directory. See [account API](../api/api-specification.md), [OpenAPI](../backend/openapi.json) and [credential handling](../backend/security-and-threat-model.md).
+- **WP-05:** Bilingual account/profile dialogs, identity and status presentation, group picker, activation/reset routes. Corrected narrow-screen username wrapping, stale modal versions, premature save confirmation, reauthentication on personal edits and credential fragments in history.
+- **WP-06:** Isolated SQLite and Chromium verification below. Recovery harness updated to avoid waiting on redirected server handles and to clean only its own worktree with long-path support. No household mutations. Ordinary services remained on 3001/5173. Verification listeners on 3009/5182 and 3191/5191 stopped.
+- **WP-07:** Documentation and owner handoff. Next: owner acceptance, physical iPhone PWA, CI release gate and live container checks. No Docker, Portainer, ARM64 or production acceptance claimed.
+
+### Verification evidence
+
+From `app/` in Windows PowerShell 5.1, use `pnpm.cmd` to avoid the locally blocked PowerShell shim:
+
+```powershell
+pnpm.cmd api:typecheck
+pnpm.cmd api:build
+pnpm.cmd typecheck
+pnpm.cmd lint
+pnpm.cmd build
+pnpm.cmd api:test
+pnpm.cmd test --maxWorkers=2 --minWorkers=1 --testTimeout=30000
+pnpm.cmd --filter @kost/api exec vitest run test/user-account-lifecycle.spec.ts test/participant-usernames.spec.ts test/household-authz.spec.ts test/auth.spec.ts --reporter=dot
+pnpm.cmd exec vitest run apps/web/src/user-account-lifecycle.test.tsx apps/web/src/real-integration.test.tsx --testTimeout=30000 --reporter=dot
+```
+
+Both typechecks, lint and both production builds passed. Vite warns about a >500 kB chunk; Node warns about shell argument handling in the existing Prisma test helper. OpenAPI regenerated with a temporary DATABASE_URL (139 paths). Full gate before final focused additions: backend Vitest 91/91 in 21 files (the filtered PowerShell pipeline returned 1 despite the passing summary, so not a verified zero-exit full command); web/shared 128/128 in 11 files (117 web, 5 domain, 6 mock API). No skipped tests reported. Final targeted tests: 20/20 API in four files, 17/17 web in two, including six lifecycle tests on each side. These overlap the full runs; do not add the counts. CI should run the full gate without output filtering.
+
+Real API checks include participant identity, group membership, allocation, notification delivery, credential expiry/reissue/revocation, concurrent activation and creation, login switchover, stale reauthentication, same-version edits, cross-household refusal, private-group denial, session rejection after reactivation, password reset, short-password TOTP recovery and last-admin races. Broader financial, snapshot, migration and backup regression suites passed; not every financial model was separately seeded in the account fixture.
+
+Temporary Playwright harness used Chromium, production assets and a loopback Nest test app with disposable SQLite. Checked 320/375/390/430/768/1024/1440 px, alternating nb/light and en/dark, household administration, create/edit and profile forms, group picker, security rows, long identities, duplicate feedback, overflow and scroll behavior. Created and activated a synthetic account and completed reset and login at 1440 px. No WebKit executable installed. All seven synthetic upgrade/recovery scenarios passed across two runs of the harness (1–6 plus 1/2/7 after fixing live rollback capture), including health, readiness, proxy, checksum rejection, preserved failed state and reuse of the compatible 600d23f worktree. Reproduce from root with `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-upgrade-recovery.ps1`.
+
+### Owner refresh and acceptance
+
+No new schema, migration, environment variable or Compose service. Read-only metadata confirmed all four existing migrations and the unique participant_id, username_norm and email_norm indexes. Keep the existing database, uploads, keys and environment; back up before refreshing. The local upgrade stops managed services, creates and verifies a recovery bundle, runs migrate deploy and restarts. Only proceed if the dry run shows the expected database and **no pending migrations** for this installation. These commands are for the owner, not performed on the household:
+
+```powershell
+Set-Location C:\Git\Kost
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\kost-local.ps1 upgrade -DryRun
+# After verifying the plan:
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\kost-local.ps1 upgrade
+if ($LASTEXITCODE -ne 0) { throw 'Upgrade failed; inspect recovery output before continuing.' }
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\kost-local.ps1 backup-list
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\kost-local.ps1 status
+```
+
+In Settings → Household & access, record the participant's existing memberships and representative historical amounts. Edit that participant's existing row (not New participant), choose Create user account, enter the agreed username and optional email, verify the intended role and confirm. Reauthenticate if prompted. Verify pending status and share the single-use link privately. For a localhost link, use a signed-out browser on the same computer or provide the token for the recipient's trusted Kost activation page. The recipient chooses their own password and signs in. Verify @username in the directory and group picker, rename in Edit user → Save account details, then sign out and test new and old usernames. Check the same single participant, groups, distribution rules, expenses, payments, loans, settlements and closed reports. No account was created in the real household.
+
+## Historical phase
 
 WP-00 foundation and initial WP-01–WP-05 frontend implementation; **WP-06 review checkpoint reached, acceptance pending**. Do not mark all requirements complete. No backend or stable release. The product owner requested work through phase 6, then handoff to Antigravity.
 

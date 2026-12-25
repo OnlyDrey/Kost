@@ -14,6 +14,35 @@ REST JSON with OpenAPI generated and verified from real server DTOs. Frontend-fi
 - Optimistic mutation version, idempotency key for repeated commands, server validates all fields, membership, ownership, private visibility and open-period state. `409` for version/idempotency conflict; re-auth required structured error; field validation codes, permission denied and unauthenticated distinct. Ensure hidden objects not exposed through lookup/errors.
 - Aggregations returned by server are authorization-scoped with visibility context; derived fields and status authoritative. API operations require per-action capabilities to display controls, but capability hint does not substitute server-side checks.
 
+## Financial commands (remediation candidate)
+
+- `PATCH /loans/:id`: requires the current `version` and `name`, accepts nullable `vendorId`. Principal, schedules, history and allocation links stay unchanged; use recorded rate-change, deferral, reconcile or repayment commands for financial changes.
+- `PATCH /credit-cards/:id`: accepts the same metadata plus limit, nominal rate and due day. Ownership, carried debt and invoice links stay unchanged.
+- `PATCH /groups/:id`: a shared group accepts the desired active `memberParticipantIds` and current version. Removed members remain in history with an end date. Private membership cannot be replaced.
+- On close, submit the `checklistVersion` returned by the reviewed checklist. A supplied stale value returns a conflict. Legacy callers may still submit the acknowledgement boolean.
+- For financial posting, retry the same request with the same `Idempotency-Key`. A distinct intent needs a different key. Current authorization still applies to replay.
+- Expense, loan and card creation consume a keyed receipt with the record and audit event. Allocation edits append a version effective on the supplied date; the previous rule identity and allocated expense history stay intact. The real refinancing editor submits a reviewed server preview. Existing loans remain open unless closure is explicitly selected; stale principal is rejected instead of closing a changed balance.
+- Real expense reads use `isCancelled`, `isReversed` and `shareMinor`; cancellation sends the current expense `version`.
+- The paged vendor response includes `canWrite` for inline creation. Register artwork uses the lowercase `artworkKind` values and the field `artworkColor`. Creation still requires `registers:write`; the capability is not authorization to bypass the server.
+
+## Implemented account lifecycle (December 2026)
+
+These routes are live under `/api/v1`; see [generated OpenAPI](../backend/openapi.json). A participant ID is not a user ID. `GET /participants` returns the financial identity, `accountStatus` and nullable linked user. An outstanding legacy invitation can be pending without a user. Only admins see session counts, TOTP state and pending expiry. Other members' email addresses are not participant directory fields.
+
+| Route | Contract |
+| --- | --- |
+| POST /participants/:id/account | Admin, recent verification. Supply username, optional email, roleKeyOrId and expiresInHours. Links the participant once, provisions preferences/role and a private group if absent, supersedes invitations, returns user ID, version and one-time activation path/token. |
+| POST /users/:id/activation/reissue or /revoke | Admin, recent verification, pending account only. Reissue replaces previous credentials; revocation does not enable or delete the account. |
+| POST /auth/activate-account or /auth/password-reset/confirm | Public, throttled. Submit token and newPassword. Only the appropriate account state is accepted. Sign in separately. |
+| GET /users/username-availability | Authenticated hint only; username and optional excludeUserId. The database decides conflicts on save. |
+| PATCH /users/:id or /me/profile | Admin or self respectively. Send changed username/email only; null or empty email clears it. Use the returned user version for subsequent admin edits. Recent verification for identity changes. |
+| PATCH /users/:id/status | Admin, recent verification, isActive boolean. Cannot bypass activation, enable an archived participant, disable oneself or remove the last active admin. |
+| POST /auth/password-reset/issue | Admin, recent verification, active userId. Returns a one-time reset path/token. |
+| POST /users/:id/totp/reset | Admin, recent verification and confirmReset. Clears recovery codes, revokes sessions and returns passwordResetRequired; deliver the replacement credential if present. |
+| GET /users/:id/sessions; DELETE /sessions/:id | Admin session inventory; revoke one's own session or, as administrator, one in the same household. Session IDs are not bearer tokens. |
+
+Handle `REAUTH_REQUIRED` with `POST /auth/reauthenticate` (password plus TOTP if enabled), then retry the intended operation. Refresh before retrying version conflicts. Never log response bodies containing credentials.
+
 ## Candidate resources and commands
 
 | Resource | Candidate operations |

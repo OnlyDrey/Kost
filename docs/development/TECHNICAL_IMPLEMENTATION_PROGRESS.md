@@ -1,0 +1,149 @@
+# Technical remediation progress
+
+## Verified follow-up
+
+- Scoped lint and both typechecks passed. Vendor/checklist/financial-boundary tests 13/13, exit 0. Real SQLite financial-wire 13/13, exit 0: stale checklist refusal, reviewed-checklist acceptance, payer preserved on rename, missing payer rejected and explicit transfer. PERIOD-05-14 is verified. WRITE-05-19 still needs a second authorized editor and the departed-payer/due-day job matrix. READ-05-11 now additionally covers a denied later page, repeated row and changed total, not the full paging permission matrix.
+- Finding count: 7 verified, 16 implemented awaiting remaining verification, 10 in progress, 2 planned, 3 blocked, 5 deferred, 1 not applicable. The earlier full suites predate this follow-up.
+- Commit checkpoint: Git author identity missing (exit 128). The three-file artwork-contract patch is still the only staged work; no commit hash. After the owner supplies the intended repo-local identity, commit this patch before staging another verified change. Keep broader inline editor and checklist work separate from unrelated unstaged changes.
+- Exact next verification: run WRITE-05-19 with two authorized editors and execute the due-day scheduled job on the same isolated fixture. Then review READ-05-11 against multiple populated register pages and filtered access. Use the final regression only once candidate changes are complete.
+- Focused escalation: PERIOD-05-13 / AUDIT-09-03 require a two-connection close-versus-post test with failed audit writes and checks on original revision bytes, ledger and audit consistency. RESTORE-07-06 requires cross-process fencing and interruption capture on disposable Docker volumes. CISEC-08-06 remains open until a supported Prisma dependency set or tooling split is verified; the two high findings are not waived.
+
+## Resumed checkpoint — vendor and checklist verification
+
+- Vendor: the flex layout corrected overlapping controls. Chromium then exposed an expense default that selected the first rule instead of respecting the group default. Real mode now uses the group default until an explicit rule is selected. Production build and focused Chromium passed (1/1, exit 0, including inline creation, retained draft and saved expense).
+- Commit checkpoint: only the artwork wire correction, its standalone regression and API documentation are staged. The local commit failed with exit 128 because Git author identity is not configured. No commit hash was created. Supply the intended repo-local identity before retrying; do not stage the rest of the working tree.
+- PERIOD-05-14: the dialog can retry an unavailable checklist and loads fresh warnings after a stale acknowledgement. It respects the server's close capability. Focused checklist, UI refinements and vendor contract tests passed 10/10 with web typecheck.
+- READ-05-09: 8/8 household-date and unsafe/missing schedule value tests passed. Added READ-05-11 rejection cases for a denied subsequent page, duplicate rows and changed total. Broader aggregates and paging permissions remain open.
+- Next: collect the focused paging and real close-checklist tests. Then verify the outstanding payer, transaction/audit and parity criteria before final regression. Preserve the current staged patch and unrelated unstaged work. No migration, household writes, push or deployment.
+
+## Paused checkpoint — 2026-12-25
+
+Paused in Phase 19, at the real-browser vendor follow-up (Phase 11/12). The register payload fix and permission-gated inline creation are present. Typechecks, scoped lint, the targeted draft workflow (1 passed) and financial wire tests (12 passed) passed. The production web and API builds passed. The later Chromium follow-up failed: the inline vendor button is visible but the neighboring amount field intercepts clicks. The interrupted layout patch is not present. No new tests or implementation were run for this pause.
+
+Resume by fixing the inline field layout and running only the affected workflow and built-app Chromium test. The earlier pre-vendor baseline was 141 web/shared and 108 API tests passing, with Chromium included in the API count; it does not clear the new browser regression. The finding register still contains 6 verified, 17 implemented awaiting verification, 10 in progress, 2 planned, 3 blocked, 5 deferred, and 1 not applicable. Release remains NOT READY. No migration was added; no household changes, commit, push or deployment.
+
+## Candidate verification and handover — 2026-12-25
+
+**NOT READY.** See the [44-row finding register](TECHNICAL_IMPLEMENTATION_PLAN.md) for previous/current status, evidence, dependency and remaining verification per finding.
+
+| Phase | Result and remaining action |
+|---|---|
+| 09 | Recovered the branch and re-ran both P0 cases plus keyed loan/card creation, distinct payloads, retries and injected audit failures. |
+| 10 | Verified concurrent repayments, audit atomicity, scoped replay, keyed expense/loan/card creation, and linked payment posting/reversal. Operational retry for non-keyed commands and browser-session interruption is not complete. |
+| 11 | Expense/state reads, group edits, allocation revisions, guarded checklist, signed opening balances and historical refusal checks have real fixture coverage. Added authoritative installments and server refinancing preview/confirmation. Broader real-mode parity, numerical extremes and historical data compatibility on owner-supplied copies remain open. |
+| 12 | Added deadlines, obsolete read cancellation, transaction outcome messages and draft protection in the ordinary editor. All specialist form flows and full fault-injection/keyboard handling still need review. |
+| 13 | Checked generated metadata references and static asset behavior. Added update deferral and in-app check/refresh. Real TLS proxy, multi-client/physical-iPhone upgrade acceptance remains blocked locally. |
+| 14 | Verified synthetic backup checks, isolated offline/API restore, maintenance admission and carry-forward safeguards. Scheduled recovery-set retention, cross-process fencing and interruption rehearsal are not complete. |
+| 15 | Browser policy and actor/resource replay controls tightened. Registry audit finds two unresolved high Prisma tooling advisories; the current lockfile and checked latest Prisma manifests do not provide a verified drop-in fix for both. Container SBOM, image, ingress and secret scanning remain release gates. |
+| 16 | Integrated readiness/rotation and a private acceptance procedure are in place. Docker and Portainer runtime unavailable locally. No deploy proficiency is inferred from configuration alone. |
+| 17 | Representative 36-month report and mixed-request metrics collected. Remaining optimization proposals reassessed below; retain justification rather than turning them into speculative refactors. |
+| 18 | CI has deployment triggers, integrated disposable smoke and dependency-audit definitions. No remote CI run, release publication or registry mutation. |
+| 19 | Current web/shared **141/141 exit 0**, typechecks, lint, both production builds and OpenAPI 140 paths. The initial API candidate run was 106 pass, 1 fail, 1 browser-skip (exit 1). The benchmark fixture incorrectly used bare CLOSED flags; it now seeds revisions through actual API closure. Corrected benchmark + browser **3/3 exit 0**; clean API rerun below. |
+| 20 | Traceability and owner-only recovery/deployment procedures are recorded. The release checklist remains open until security, production recovery, device and remaining feature parity checks pass. |
+
+**Commands:** from `app/`, `pnpm.cmd typecheck`, `pnpm.cmd api:typecheck`, `pnpm.cmd exec eslint apps/web packages apps/api/src apps/api/test`, `pnpm.cmd build`, and `pnpm.cmd --filter '@kost/api' openapi:generate` with a disposable database URL. Run `pnpm.cmd test --maxWorkers=2 --minWorkers=1 --testTimeout=30000 --reporter=dot` and `pnpm.cmd api:test --testTimeout=60000 --hookTimeout=60000 --reporter=dot`. With Playwright available and 3009 free, point `KOST_PLAYWRIGHT_PATH` to the installed module to include the isolated supported Chromium check; otherwise its skip is explicit. For the production lockfile, `pnpm.cmd audit --prod --audit-level high` completed with exit 1. Do not substitute old test counts for current evidence.
+
+**Resume:** preserve the branch and all uncommitted changes; continue from the current findings, starting with missed real-mode parity and scheduled recovery verification. Keep the release blocked on a supported, verified tooling remediation and isolated production/physical-device acceptance. No migration or household data operation was performed.
+
+**Integrated API rerun:** `pnpm.cmd api:test --testTimeout=60000 --hookTimeout=60000 --reporter=dot` with the opt-in Chromium path completed **108/108, exit 0** after correcting the closed-period benchmark fixture. This is the pre-vendor-follow-up checkpoint. The 141-test web/shared run and validated production artifact also preceded that focused change.
+
+**Vendor follow-up:** the real registry adapter now sends the DTO's lowercase `artworkKind` and correct `artworkColor` for create/edit. The server publishes the vendor write capability in the paged vendor response. Authorized users can add and select a supplier from expense/loan/card editors without discarding the draft; the API still checks current permissions. No migration. Verify with the focused registration workflow and financial wire suite.
+
+## Continuation — phases 09–15
+
+- **09 baseline:** branch `v3.0.0`, HEAD `c4df78f`, existing working tree preserved. The previously interrupted four-file API command passed **16/16, exit 0**. Loan/card keyed creation tests exercise concurrent same-key POSTs through the browser adapter, mismatched payloads, retry after rejected mandatory audit writes, distinct intents and audit count. Both original P0 regressions passed again.
+- **10–11:** expense creation consumes its receipt in the same transaction as expense, shares and audit. Added versioned rule editing through the existing effective-dated API, preserved prior shares, read frozen periods as read-only. A second isolated run of financial-wire, household-authz and three-month-acceptance passed **16/16, exit 0**. Later stable ordering and changed-result pagination checks require candidate rerun.
+- **13:** foreground update polling also listens for focus. Added a user-controlled deferral/open-form component regression.
+- **14:** live restore now validates recorded checksums, SQLite integrity, foreign keys and migration compatibility on a staging copy before any replacement. Full admission/drain coordination and production rehearsal remain open. Prefer the tested stopped-copy operator flow for acceptance.
+- **15:** tightened current authorization and intent checks for additional replay paths; no reproduction details in the register. Current full API and frontend phase-boundary runs in progress.
+- **Next:** verify recent writes; continue real-mode parity and targeted release gates. No household access or schema migration.
+
+### Current phase-boundary evidence
+
+- Full web/shared: first 138/140 exit 1 (About heading assertion and a timing-sensitive portrait test). Updated the heading assertion for the intended UI and confirmed the portrait test in isolation. After corrections and new refinancing coverage, **141/141 exit 0**. This run predates workspace-request cancellation.
+- API: first 102/104 exit 1 because two authorization unit stubs did not expose the transaction-aware client. Corrected the stubs without changing the assertions. Second run was **102/104 exit 1**, with one migration timeout under parallel load and one static test whose revised CSP assertion was loaded after the old app factory had already been cached by the running suite. Verify both on a fresh, isolated run. Do not claim the full API gate passed.
+- Backup/import and financial-wire focused run **13/13 exit 0** after adding staged restore validation. Real refinancing uses server preview, explicit confirmation and an unchanged retry key. Opt-in old-loan closure independently rechecks principal. Other financial parity and recovery coordination remain in progress.
+- Built the remediation frontend (606.08 kB JS before compression; Vite large-chunk warning), both typechecks, scoped ESLint and API build/OpenAPI generation passed. Backend benchmark in the API phase run: simulated 36-month report ~58 ms, dashboard p95 ~47 ms, 30 mixed requests with zero errors. These measurements do not justify immediate database redesign or speculative tuning.
+- Browser acceptance is restricted to synthetic fixtures. Local Chromium is available, WebKit and Docker are not. Deployment/Portainer procedure is described in the [Docker guide](../deployment/docker.md). Scan and actual device/ingress validation remain separate mandatory gates.
+
+**2026-12-25 continuation:** Fresh static/migration/PD regression passed 8 tests; the browser in that combined batch first failed because the random fixture origin was not in the allow-list. Retested Chromium at the checked-free isolated port 3009 with an explicit fixture origin: **1/1 exit 0**, real login, seven dashboard widths without horizontal overflow, and household account-status legend. This is not the whole cross-language/theme or financial workflow matrix. Kept a documented opt-in test; it skips when `KOST_PLAYWRIGHT_PATH` is absent. Fixed its CommonJS typecheck issue before the integrated gate. Guarded real registration drafts on dismissal/unload and cancelled superseded workspace reads.
+
+Registry audit resumed with authorized network access and reported two high findings in the unchanged Prisma tooling dependency chain (exit 1). Existing exposure and upgrade constraints are recorded in [dependency advisory assessment](../backend/dependency-advisory-assessment.md#3-prisma-dependency-security-prisma6193--prismaclient6193). No lockfile override, container, ingress, image scan or physical device result is claimed. Blanketing those failures as “tests passed” would be incorrect.
+
+### Phase 17 reassessment
+
+| Finding | Disposition and reason |
+|---|---|
+| 06-03 | Defer bundle splitting until a slow-phone profile identifies a meaningful cold-path target. The web payload is about 188 kB gzipped, while the existing Vite size warning is based on the larger uncompressed chunk. |
+| 06-04 | Superseded workspace fan-outs now abort instead of applying stale results. Keep broader caching/revalidation changes deferred until they can be measured and safely keyed to authorization, period and mutation generation. |
+| 06-05 | Keep new indexes and SQL refactoring deferred. A 36-month report completed in roughly 30–58 ms and mixed requests produced no errors in the synthetic phase runs. Use a representative host and query plan before changing storage strategy. |
+| 06-06 | Keep ingress resource compression pending a real deployment trace; Vite build ratios are not evidence of actual proxy negotiation or serving headers. |
+| 10-06 | Keep quality-gate cost optimization deferred; the runtime and verification gates are not yet stable enough to justify caching or dropping checks. |
+
+### Integrated verification checkpoint
+
+Sequential run from `app/`: `pnpm.cmd typecheck`, `pnpm.cmd api:typecheck`, `pnpm.cmd exec eslint apps/web packages apps/api/src apps/api/test`, `pnpm.cmd test --maxWorkers=2 --minWorkers=1 --testTimeout=30000 --reporter=dot` (**141 passed, exit 0**), `pnpm.cmd api:test --testTimeout=60000 --reporter=dot` (**104 passed, 1 opt-in browser skip, exit 0**), `pnpm.cmd build`, and OpenAPI generation with an isolated unused database URL (140 paths) all completed. The migration timeout and static-header snapshot failure from the preceding run did not recur. No final integrated gate is claimed for modifications after this run.
+
+**Recovery follow-up:** the restore command now closes in-process API/job admission, drains active operations or times out without replacing the database, and renames a flushed staging copy instead of overwriting the live file in place. Offline CLI still requires stopped service. Re-run targeted maintenance-admission, backup/import, static, browser and financial-wire tests, then apply the fully integrated final release gate. Cross-process volume fencing is an operator deployment requirement; interrupted replacement and upload consistency require external rehearsal.
+
+### Financial write inventory (phase 10)
+
+In this candidate, the financial entry points below join a Prisma transaction, including required audit writes. This does not make every operation safe to repeat after an uncertain response.
+
+| Operation family | Scope and concurrency | Retry / recovery |
+|---|---|---|
+| Expense creation, update and cancellation | Group write authorization; period checks and recorded version on update/cancel; keyed creation with atomic shares and audit. | Reuse the original create intent; reload and review on a version conflict. |
+| Expense payment, contribution and reversal | Group and payer scope; installment principal, payment, optional linked contribution and reversal remain atomic. Existing reversal and immutable period restrictions still apply. | Keyed submission or identity of the original payment. Recheck the outcome before repeating a reversal. Standalone contribution reversal parity still requires review. |
+| Loan, private loan, and credit card | Group or participant ownership/grants; version checks for metadata edits and serialized transaction-local principal. Financial term changes use separate events rather than metadata patch. | Keyed standard loan/card creation and supported repayments. Older unkeyed write clients, card invoice creation and private loan creation require outcome review, not blind retries. |
+| Refinancing | Target and linked loan scope, exact server allocation, explicit opt-in closure with balance rechecked; all resulting loans, rules and audit commit together. | Canonical preview inputs and fixed intent key in the editor. New preview after a known balance conflict. Uncertain retries use the same reviewed request. |
+| Settlement, salary, rule and historical period | Group or private scope, existing reauthentication and period rules. Settlement and correction commands use durable identities; salary recalculation and versioned rules are transaction-aware. Checklist fingerprint prevents stale acknowledgement. | Reopen or correct with existing approved commands only. Do not retry salary/rule/closure blindly; independent fault injection and active-vs-closed races remain release tests. |
+
+Baseline 2026-12-24: v3.0.0 at c4df78feee72e30391af3c2b8b646e7ed34dc831; 27 tracked modifications and 19 untracked files before remediation. Preserve the UI, lifecycle and local recovery work. Ordinary managed API/web 3001/5173 are off limits. Use test/test-app.ts disposable file databases and ephemeral loopback ports. No commits, push, installation upgrade or publication.
+
+## Phase 01 — in progress
+
+Start: real adapter → Nest → Prisma contract tests, then versioned loan/card metadata and serialized repayments. [Task register](TECHNICAL_IMPLEMENTATION_PLAN.md) and [manual gates](RELEASE_READINESS.md). No migration planned. Ordinary household configuration and data must not be used by tests.
+
+## 01 — CONTRACT baseline, WRITE-05-06, BAL-05-07, VERIFY-01
+
+Added app/apps/api/test/financial-wire.spec.ts. Red run: 3/3 failed on existing ID saves and 8000 vs 7000 with real SQLite. Fixed a Prisma getter binding issue in initial implementation, and asserted audit events by payment IDs (not parent loan ID). From app/apps/api: pnpm.cmd exec vitest run test/financial-wire.spec.ts test/pd-financial-regression.spec.ts test/api-and-lifecycle-integrity.spec.ts test/cli-verify-db.spec.ts --reporter=dot → 12/12 exit 0, including actual HTTP adapter edit/stale/unknown tests, parallel repayments, replay, audit failure rollback and read-only aggregate checks. No migration: existing idempotency records carry references only. P0 evidence pending final gate and extended debt-history checks.
+Changed loans service/controller/DTO, Prisma service, audit/security/authorization/allocation service client binding, common/financial-intent.ts, cli/verify-db.ts (--financial on copies), contracts, App and real-adapter. Loan metadata may be edited, principal/terms require recorded commands. Do not infer corruption from opening adjustments. Next: READ response/paging/date, WRITE memberships and payer. Keep tests isolated.
+
+## Follow-up checkpoint — 2026-12-24
+
+**Release remains NOT READY.** The task register links every audit finding and records the latest disposition. Do not upgrade an installation from this unfinished tree. No migrations were added or applied to the household.
+
+| Phase | Delivered | Still open |
+|---|---|---|
+| 01 | Both P0 regressions pass through real HTTP, the adapter (for edits), Prisma and file-backed SQLite. Read-only verifier recognizes an injected imbalance without changing the record. | Re-run final regressions after the keyed creation extension; add installment/history checks and do not infer duplicate real records. |
+| 02 | Correct expense shares, reversals, cancellation and version. Real adapter follows page metadata; 202 expenses round-trip. Reject unsafe money conversions. Use household date for shared forms/repayments. Group membership edits persist atomically; stale version is rejected. Carry explicit payer and use server peer debt in real mode. | Required/optional response semantics in remaining views; authoritative loan schedules, refinance and other approved workflow parity. Real refinance is explicitly unavailable rather than submitting a normal loan. Existing allocation-rule edits refuse creation but still need an effective-dated editor. |
+| 03 | Shared transaction for key financial writes, recalculation, period changes and mandatory audit. Scoped payload receipts for core posting; existing write authorization still applies. Checklist fingerprint guards stale confirmation; failure to load blocks close. Scheduled automatic payment read/write now shares a transaction. | Complete command coverage, lifecycle of ambiguous writes across sessions, legacy checklist API compatibility, targeted races/rollback for all paths, carry-forward validation and auto-pay loan principal behavior. |
+| 04 | Root render recovery, request and response-body deadlines, malformed success handling, stale workspace response guard and duplicate-submit guard in ordinary saving. Distinguish saved-but-reload-failed. | Localized persistent form errors, route-specific recovery, broader draft/abort handling and browser coverage. |
+| 05 | Asset 404/MIME/cache policy and HTTP test; distinct build IDs with unchanged hashed assets stable; build notice, manual reload/deferral, entry-load fallback and sanitized About diagnostics. No service worker. | Frontend/backend compatibility contract, mixed-generation rollout, tab coordination, actual reverse proxy and installed iPhone. |
+| 06 | Container pre-migration verification and recovery staging, bounded logs, offline CLI stages and validates copies before swapping files, independent verification of original on rejected input. | Live API restore coordination, scheduled backups, remote recovery/durability, private security and supply-chain assurance, Docker/Portainer runtime tests. |
+| 07 | Less silent truncation, no speculative optimizations. | Deferred tuning until representative measurements; record baseline on final data shape. |
+| 08 | CI path filters cover deployment/scripts; disposable integrated-image smoke job added. Local OpenAPI regenerated (140 paths). | CI execution, container and full backend/web release suites on the exact candidate, browser matrix, physical iPhone, Portainer and owner acceptance. |
+
+### Evidence and continuation
+
+- From `app/apps/api`: `pnpm.cmd exec vitest run test/financial-wire.spec.ts --reporter=dot` → **7/7, exit 0**. Covers stable IDs, stale or missing edit, group membership, 202 expense rows, reversal/allocation, changed checklist, offline restore on stopped copy, repayment concurrency/replay/audit rollback. The injected audit insert failure is expected. The subsequent create-intent extension was not exercised in this run.
+- Earlier boundary batches: **20 API, 16 API, 41 web**, exit 0, not additive; they cover overlapping code. Two earlier frontend failures were unrealistic reconciliation responses in mocks, corrected to match the API; the 41-test rerun passed. The broader four-file API rerun after checklist changes was not executed because automatic approval review reached its usage limit. Do not count it as a test failure or a pass.
+- API and frontend typechecks, scoped ESLint, production builds, OpenAPI generation passed on the checked snapshot. Consecutive unchanged builds had different build IDs and stable asset names. Bundle size warning remains. Rerun affected tests/build gates after subsequent edits. No browser/device or Docker runtime acceptance in this remediation session.
+- Implementation: API transaction context, loan/expense/payment/period/salary/group/notification services, loan DTO/controller, financial intent helper, database verifier, static handler, offline restore and pre-migrate CLI; frontend command transport, App, close modal, render boundary/update notice, Vite and startup HTML; Compose, container entrypoint, CI and documentation. See [write-boundary ADR](../architecture/decisions/0003-financial-write-boundary.md) and `git status --short` for the pre-existing and new files. No temporary servers are retained from tests.
+- **Exact next action:** in `app/apps/api`, rerun `pnpm.cmd exec vitest run test/financial-wire.spec.ts test/static-delivery.spec.ts test/cli-verify-db.spec.ts test/pd-financial-regression.spec.ts --reporter=dot` once approval capacity permits. Add and verify same-intent create contract tests for loan/card. Then take the remaining Phase 02/03 tasks in the plan before release sign-off. The test harness uses disposable file databases and loopback ports; never use the actual configuration/database.
+
+Final local non-escalated checks after the keyed creation changes: from `app/`, `pnpm.cmd typecheck`, `pnpm.cmd api:typecheck`, `pnpm.cmd exec eslint apps/web packages apps/api/src apps/api/test`, and `pnpm.cmd api:build` all returned **0**. Git diff whitespace check also returned **0**. No check requires touching the ordinary servers.
+
+### Eventual owner-only local application
+
+Do **not** apply this checkpoint. Once the release conditions pass, run these commands from the repository root in Windows PowerShell 5.1. Inspect the dry-run plan and stop if the source database or intended backup directory is wrong. The verified upgrade creates its own pre-migration backup and restarts the managed application.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\kost-local.ps1 upgrade -DryRun
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\kost-local.ps1 upgrade
+if ($LASTEXITCODE -ne 0) { throw 'Upgrade failed; inspect recovery output before restarting.' }
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\kost-local.ps1 backup-list
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\kost-local.ps1 status
+```
+
+For an independent financial verification, run `pnpm.cmd --filter '@kost/api' cli:verify-db --file '<verified-snapshot-path>' --financial` from `app/`. Review anomaly counts, not matching names/amounts. Do not attempt automatic reconciliation. For a normal managed bounce after confirming installation health, use `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\kost-local.ps1 restart`. If recovery is required, select the verified pre-upgrade backup from `backup-list`, then use `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\kost-local.ps1 rollback -BackupId '<verified-backup-id>' -ConfirmRollback`; this replaces live files and is owner-only. Run status and compare the recovered identity, period and ledger with the acceptance record.

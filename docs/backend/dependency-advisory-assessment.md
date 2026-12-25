@@ -49,6 +49,10 @@ Because the local integration server is externally accessible behind `https://ko
 
 ## 3. Prisma Dependency Security (`prisma@6.19.3` / `@prisma/client@6.19.3`)
 
+**Remediation continuation, 2026-12-25:** A registry-backed `pnpm audit --prod --audit-level high` completed with exit 1 and confirmed the two existing high findings below. The initial sandbox-only query was denied network access; it is not the scan result. The unchanged `app/pnpm-lock.yaml` SHA-256 is `ee1ee8cc9ffac956ee36af18df7f6cf3e4a7b77f20f84941e0dccab6483a9007`. Both affected copies are pinned through the Prisma config/CLI path. They are still shipped for startup migrations, so the application endpoint reachability analysis is not a blanket container exemption. No unsupported override or advisory bypass was added. A verified compatible upstream upgrade, verified isolation of a patched migration image/toolchain, or an explicit recorded release decision is required. The new read-only CI dependency audit is unrun until a candidate is submitted to CI.
+
+Public npm manifests confirmed that the newest stable 6.x config available in the checked registry is 6.19.3. At the same check the 7.10.1 latest tag points to `deepmerge-ts@8.0.2` (above the fixed floor) but `effect@3.20.0` (still below the fixed floor). A blind Prisma major bump would not resolve both findings. Recheck before selecting a patch, and verify client generation, SQLite migrations, backup, restore and the Docker entrypoint on that exact dependency set.
+
 ### Resolved in this pass
 - **`GHSA-38f7-945m-qr2g`** (`effect < 3.20.0`, High — `AsyncLocalStorage` context leak): **Resolved** by upgrading `prisma` and `@prisma/client` from `6.19.1` → `6.19.3`, which officially updates `@prisma/config@6.19.3` → `effect@3.21.0`.
 

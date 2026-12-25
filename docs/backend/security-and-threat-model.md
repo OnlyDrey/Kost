@@ -1,5 +1,13 @@
 # Security Architecture & Lightweight Threat Model (Kost v3.0.0 Backend)
 
+## Participant accounts and credential delivery
+
+The financial participant remains the owner of all existing financial references. Creating a login is not creating a second participant. Account states are participant-only, pending activation, active and disabled; a disabled account keeps its user ID. The original migration enforces unique participant, normalized username and normalized email keys. New usernames are trimmed, 3–40 ASCII letters, digits, dots, underscores or hyphens, excluding reserved names. The leading @ is display-only. Existing logins are not renamed. Email and username login are case-insensitive.
+
+Activation (72 hours by default) and password reset (30 minutes by default) use random credentials stored as hashes, not SMTP. Share the one-time link directly with the verified recipient over a confidential channel. Use a trusted HTTPS origin and a signed-out browser. The token travels in the URL fragment and is removed from the current history entry; reopening the original link is necessary after a reload. Never paste it into tickets or logs. Reissue if lost. Issuance, revocation and use are audited by stable IDs. Redemption checks expiry, non-use and account state inside the transaction. No separate refresh token exists: remember-me extends the same revocable session.
+
+Disabling revokes sessions and outstanding credentials without archiving the participant. Reactivation does not restore sessions. Administrative TOTP reset deletes the factor and recovery codes, revokes sessions and outstanding reset credentials, and replaces a password marked insufficient for password-only login with an unknown random one. In that case deliver the new reset link before asking the user to sign in. Re-enroll TOTP and store new recovery codes privately. Account administration grants no new financial permissions. As with any manually delivered reset, an administrator controlling recovery credentials is a trusted operator; protect the admin session and review security events.
+
 ## 1. Control Ownership Matrix
 
 | Security Control | Application (`@kost/api`) | Deployment / Reverse Proxy |
