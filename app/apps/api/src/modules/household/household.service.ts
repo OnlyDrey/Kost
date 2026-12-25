@@ -24,7 +24,7 @@ import {
 } from "../../common/username";
 import { getEnv } from "../../config/env";
 import { todayInTimeZone } from "../../domain/dates";
-import { PrismaService } from "../../prisma/prisma.service";
+import { Atomic, PrismaService } from "../../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import {
   generateSecureToken,
@@ -62,8 +62,12 @@ import type {
 
 @Injectable()
 export class HouseholdService {
+  private get prisma() {
+    return this.store.current();
+  }
+
   constructor(
-    private readonly prisma: PrismaService,
+    readonly store: PrismaService,
     private readonly authz: AuthorizationService,
     private readonly audit: AuditService,
     private readonly securityEvents: SecurityEventsService,
@@ -76,6 +80,7 @@ export class HouseholdService {
     });
   }
 
+  @Atomic
   async updateHousehold(auth: AuthContext, dto: UpdateHouseholdDto) {
     if (!auth.isAdmin) {
       throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Administrator role required.");
@@ -111,6 +116,7 @@ export class HouseholdService {
     });
   }
 
+  @Atomic
   async updateSettings(auth: AuthContext, dto: UpdateHouseholdSettingsDto) {
     if (!auth.isAdmin) {
       throw new DomainException(
@@ -342,6 +348,7 @@ export class HouseholdService {
     throw err;
   }
 
+  @Atomic
   async updateProfile(auth: AuthContext, dto: UpdateProfileDto) {
     const currentUser = await this.prisma.user.findUniqueOrThrow({
       where: { id: auth.userId },
@@ -415,7 +422,7 @@ export class HouseholdService {
       : null;
 
     try {
-      await this.prisma.$transaction(async (tx) => {
+      await this.store.atomic(async (tx) => {
         if (usernameChanged || emailChanged) {
           await tx.user.update({
             where: { id: auth.userId, version: currentUser.version },
@@ -575,21 +582,39 @@ export class HouseholdService {
 
     writeFileSync(fullPath, validated.buffer);
 
-    let updatedVersion = 1;
+    let updatedVersion: number;
     try {
-      const updated = await this.prisma.userPreferences.upsert({
-        where: { userId: auth.userId },
-        create: {
-          userId: auth.userId,
-          profileAvatarPath: fileName,
-        },
-        update: {
-          profileAvatarPath: fileName,
-          version: { increment: 1 },
-        },
-        select: { version: true },
+      updatedVersion = await this.store.atomic(async (tx) => {
+        const updated = await tx.userPreferences.upsert({
+          where: { userId: auth.userId },
+          create: {
+            userId: auth.userId,
+            profileAvatarPath: fileName,
+          },
+          update: {
+            profileAvatarPath: fileName,
+            version: { increment: 1 },
+          },
+          select: { version: true },
+        });
+        await this.audit.record({
+          householdId: auth.householdId,
+          actorUserId: auth.userId,
+          actorName: auth.displayName,
+          module: "profile",
+          entityType: "user_avatar",
+          entityId: auth.userId,
+          action: "UPDATE",
+          subject: "Profile avatar updated",
+          after: {
+            contentType: validated.contentType,
+            sizeBytes: validated.sizeBytes,
+            width: validated.width,
+            height: validated.height,
+          },
+        });
+        return updated.version;
       });
-      updatedVersion = updated.version;
     } catch (err) {
       if (existsSync(fullPath)) unlinkSync(fullPath);
       throw err;
@@ -605,23 +630,6 @@ export class HouseholdService {
         }
       }
     }
-
-    await this.audit.record({
-      householdId: auth.householdId,
-      actorUserId: auth.userId,
-      actorName: auth.displayName,
-      module: "profile",
-      entityType: "user_avatar",
-      entityId: auth.userId,
-      action: "UPDATE",
-      subject: "Profile avatar updated",
-      after: {
-        contentType: validated.contentType,
-        sizeBytes: validated.sizeBytes,
-        width: validated.width,
-        height: validated.height,
-      },
-    });
 
     return {
       avatarUrl: `/api/v1/me/avatar?v=${updatedVersion}`,
@@ -639,6 +647,25 @@ export class HouseholdService {
       select: { profileAvatarPath: true },
     });
 
+    await this.store.atomic(async (tx) => {
+      await tx.userPreferences.upsert({
+        where: { userId: auth.userId },
+        create: { userId: auth.userId, profileAvatarPath: null },
+        update: { profileAvatarPath: null, version: { increment: 1 } },
+      });
+
+      await this.audit.record({
+        householdId: auth.householdId,
+        actorUserId: auth.userId,
+        actorName: auth.displayName,
+        module: "profile",
+        entityType: "user_avatar",
+        entityId: auth.userId,
+        action: "DELETE",
+        subject: "Profile avatar removed",
+      });
+    });
+
     if (existing?.profileAvatarPath) {
       const env = getEnv();
       const prevPath = join(env.UPLOAD_DIR, "avatars", basename(existing.profileAvatarPath));
@@ -650,23 +677,6 @@ export class HouseholdService {
         }
       }
     }
-
-    await this.prisma.userPreferences.upsert({
-      where: { userId: auth.userId },
-      create: { userId: auth.userId, profileAvatarPath: null },
-      update: { profileAvatarPath: null, version: { increment: 1 } },
-    });
-
-    await this.audit.record({
-      householdId: auth.householdId,
-      actorUserId: auth.userId,
-      actorName: auth.displayName,
-      module: "profile",
-      entityType: "user_avatar",
-      entityId: auth.userId,
-      action: "DELETE",
-      subject: "Profile avatar removed",
-    });
 
     return { removed: true };
   }
@@ -786,6 +796,7 @@ export class HouseholdService {
     return buildPaginatedResult(items, total, params);
   }
 
+  @Atomic
   async createParticipant(auth: AuthContext, dto: CreateParticipantDto) {
     await this.authz.assertPermission(auth, { module: "participants", action: "write" });
     const normalized = normalizeParticipantNames({
@@ -832,6 +843,7 @@ export class HouseholdService {
     return participant;
   }
 
+  @Atomic
   async updateParticipant(auth: AuthContext, id: string, dto: UpdateParticipantDto) {
     await this.authz.assertPermission(auth, { module: "participants", action: "write" });
     const existing = await this.prisma.participant.findUnique({
@@ -886,7 +898,7 @@ export class HouseholdService {
       await this.assertRecentReauth(auth);
     }
 
-    const updated = await this.prisma.$transaction(async (tx) => {
+    const updated = await this.store.atomic(async (tx) => {
       if (roleChanged && existing.user && nextRoleKey !== "admin") {
         await this.assertNotLastAdmin(tx, auth.householdId, existing.user.id);
       }
@@ -941,6 +953,7 @@ export class HouseholdService {
     return updated;
   }
 
+  @Atomic
   async archiveParticipant(auth: AuthContext, id: string) {
     if (!auth.isAdmin) {
       throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Administrator role required.");
@@ -954,7 +967,7 @@ export class HouseholdService {
     }
     if (existing.user) await this.assertRecentReauth(auth);
 
-    const updated = await this.prisma.$transaction(async (tx) => {
+    const updated = await this.store.atomic(async (tx) => {
       const linked = await tx.user.findUnique({ where: { participantId: id }, select: { id: true } });
       if (linked?.id !== existing.user?.id) {
         throw new DomainException(HttpStatus.CONFLICT, "VERSION_CONFLICT", "Participant account changed.");
@@ -1034,7 +1047,7 @@ export class HouseholdService {
       );
     }
 
-    await this.prisma.$transaction(async (tx) => {
+    await this.store.atomic(async (tx) => {
       const linked = await tx.user.findUnique({ where: { participantId: id }, select: { id: true } });
       if (linked?.id !== existing.user?.id) {
         throw new DomainException(HttpStatus.CONFLICT, "VERSION_CONFLICT", "Participant account changed.");
@@ -1117,6 +1130,7 @@ export class HouseholdService {
     };
   }
 
+  @Atomic
   async createParticipantAccount(
     auth: AuthContext,
     participantId: string,
@@ -1222,7 +1236,7 @@ export class HouseholdService {
     };
 
     try {
-      createdUser = await this.prisma.$transaction(async (tx) => {
+      createdUser = await this.store.atomic(async (tx) => {
         const alreadyLinked = await tx.user.findUnique({
           where: { participantId },
           select: { id: true },
@@ -1377,6 +1391,7 @@ export class HouseholdService {
     };
   }
 
+  @Atomic
   async reissueAccountActivation(
     auth: AuthContext,
     userId: string,
@@ -1411,7 +1426,7 @@ export class HouseholdService {
     const rawActivationToken = generateSecureToken(32);
     const expiresAt = new Date(now.getTime() + (dto.expiresInHours ?? 72) * 3600 * 1000);
 
-    await this.prisma.$transaction(async (tx) => {
+    await this.store.atomic(async (tx) => {
       const pending = await tx.user.findFirst({
         where: { id: userId, isActive: false, deactivatedAt: null, participant: { isArchived: false } },
         select: { id: true },
@@ -1472,6 +1487,7 @@ export class HouseholdService {
     };
   }
 
+  @Atomic
   async revokeAccountActivation(auth: AuthContext, userId: string) {
     if (!auth.isAdmin) {
       throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Administrator role required.");
@@ -1530,6 +1546,7 @@ export class HouseholdService {
     return { revoked: true, userId: target.id, revokedCount: result.count };
   }
 
+  @Atomic
   async adminUpdateUser(auth: AuthContext, userId: string, dto: AdminUpdateUserDto) {
     if (!auth.isAdmin) {
       throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Administrator role required.");
@@ -1764,6 +1781,7 @@ export class HouseholdService {
     return buildPaginatedResult(items, total, params);
   }
 
+  @Atomic
   async adminCreateUser(auth: AuthContext, dto: AdminCreateUserDto) {
     if (!auth.isAdmin) {
       throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Administrator role required.");
@@ -1828,7 +1846,7 @@ export class HouseholdService {
 
     let created: { user: { id: string; username: string; email: string | null }; participant: { id: string; displayName: string } };
     try {
-      created = await this.prisma.$transaction(async (tx) => {
+      created = await this.store.atomic(async (tx) => {
         const normalized = normalizeParticipantNames({
           firstName: dto.firstName,
           middleName: dto.middleName,
@@ -1937,6 +1955,7 @@ export class HouseholdService {
     };
   }
 
+  @Atomic
   async updateUserStatus(auth: AuthContext, userId: string, dto: UpdateUserStatusDto) {
     if (!auth.isAdmin) {
       throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Administrator role required.");
@@ -1952,7 +1971,7 @@ export class HouseholdService {
       throw new DomainException(HttpStatus.CONFLICT, "PARTICIPANT_ARCHIVED", "Participant is archived.");
     }
     const now = new Date();
-    const updated = await this.prisma.$transaction(async (tx) => {
+    const updated = await this.store.atomic(async (tx) => {
       if (!dto.isActive) {
         await this.assertNotLastAdmin(tx, auth.householdId, userId);
         if (userId === auth.userId) {
@@ -2059,7 +2078,7 @@ export class HouseholdService {
     }
 
     const willStillBeAdmin = roles.some((r) => r.key === "admin");
-    await this.prisma.$transaction(async (tx) => {
+    await this.store.atomic(async (tx) => {
       if (!willStillBeAdmin) {
         await this.assertNotLastAdmin(tx, auth.householdId, userId);
       }
@@ -2122,6 +2141,7 @@ export class HouseholdService {
     });
   }
 
+  @Atomic
   async createGroup(auth: AuthContext, dto: CreateGroupDto) {
     if (dto.type === "SHARED") {
       await this.authz.assertPermission(auth, { module: "groups", action: "write" });
@@ -2177,7 +2197,7 @@ export class HouseholdService {
 
   async updateGroup(auth: AuthContext, groupId: string, dto: UpdateGroupDto) {
     await this.authz.assertGroupAccess(auth, groupId, "groups", "write");
-    return this.prisma.atomic(async (tx) => {
+    return this.store.atomic(async (tx) => {
       const existing = await tx.financialGroup.findUniqueOrThrow({
         where: { id: groupId },
       });
@@ -2247,7 +2267,7 @@ export class HouseholdService {
   }
 
   async upsertGroupMember(auth: AuthContext, groupId: string, dto: UpsertGroupMemberDto) {
-    return this.prisma.atomic(async (tx) => {
+    return this.store.atomic(async (tx) => {
       const group = await this.authz.assertGroupAccess(auth, groupId, "groups", "write");
       if (group.type === "PRIVATE") {
         throw new DomainException(
@@ -2468,7 +2488,7 @@ export class HouseholdService {
       }
     }
 
-    const updated = await this.prisma.$transaction(async (tx) => {
+    const updated = await this.store.atomic(async (tx) => {
       const reviewed = await tx.accessRequest.update({
         where: { id: requestId },
         data: {
@@ -2508,6 +2528,7 @@ export class HouseholdService {
     return updated;
   }
 
+  @Atomic
   async grantTemporaryAdminAccess(
     auth: AuthContext,
     dto: GrantTemporaryAdminAccessDto,
@@ -2593,6 +2614,7 @@ export class HouseholdService {
     };
   }
 
+  @Atomic
   async reviewTemporaryAdminWriteAccess(
     auth: AuthContext,
     id: string,
@@ -2671,6 +2693,7 @@ export class HouseholdService {
 
   // ---- OWNER-CONTROLLED PRIVATE RESOURCE SHARING (PD-07) ----
 
+  @Atomic
   async createPrivateShare(auth: AuthContext, dto: CreatePrivateShareDto) {
     const recipient = await this.prisma.user.findUnique({
       where: { id: dto.targetUserId },
@@ -2795,6 +2818,7 @@ export class HouseholdService {
     return { items };
   }
 
+  @Atomic
   async revokePrivateShare(auth: AuthContext, grantId: string) {
     const grant = await this.prisma.accessGrant.findUnique({ where: { id: grantId } });
     if (!grant || grant.householdId !== auth.householdId) {

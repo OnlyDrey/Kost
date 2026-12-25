@@ -1006,6 +1006,7 @@ export class ExpensesService {
     return updated;
   }
 
+  @Atomic
   async setTemplateStatus(
     auth: AuthContext,
     id: string,

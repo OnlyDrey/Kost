@@ -47,9 +47,15 @@ The owner decides any correction:
 - Fixed: `expenses/bulk-status` ran all items in one transaction and caught per-item errors, so a failed item could commit half its writes. Each item is now its own transaction and raw internal error text is no longer returned.
 - Verified: mid-generation and mid-salary-recalculation write failures persist nothing and succeed on retry.
 
+### Partial-failure recovery — audit atomicity (AUDIT-09-03)
+
+- Every mutation now writes its audit row, and any required security event, inside the business transaction: household, account administration, setup, password reset, activation, TOTP reset, registers, salary profile, templates, auth policy and import.
+- Avatar files are outside the database transaction, so the previous file is removed only after the change commits.
+- Checks: full API suite 141 passed, 1 opt-in browser skip.
+
 ### Remaining work
 
-- **Escalated, each on its own:** PERIOD-05-13 / AUDIT-09-03 two-connection close-versus-post with failed audit writes; RESTORE-07-06 / BACKUP-07-05 cross-process fencing, interruption and retention; SEC-08-05 and OPS-09-05 security and log-privacy review; CISEC-08-06 dependency findings.
+- **Escalated, each on its own:** RESTORE-07-06 / BACKUP-07-05 cross-process fencing, interruption and retention; SEC-08-05 and OPS-09-05 security and log-privacy review; CISEC-08-06 dependency findings.
 - **Still locally eligible, broader than a targeted test:** PARITY-05-10, UX-04-05, CONTRACT-10-02, DEL-03-01.
 - **Blocked or owner-only:** Docker/Portainer, real proxy and iPhone, WebKit, publication.
 

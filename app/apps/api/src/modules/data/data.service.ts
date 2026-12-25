@@ -228,19 +228,19 @@ export class DataManagementService {
         }
       }
 
-      return { categoriesCreated, vendorsCreated, methodsCreated };
-    });
-
-    await this.audit.record({
-      householdId: auth.householdId,
-      actorUserId: auth.userId,
-      actorName: auth.displayName,
-      module: "data",
-      entityType: "import",
-      entityId: auth.householdId,
-      action: "IMPORT_APPLIED",
-      subject: "Own-format data import",
-      after: counts,
+      const created = { categoriesCreated, vendorsCreated, methodsCreated };
+      await this.audit.record({
+        householdId: auth.householdId,
+        actorUserId: auth.userId,
+        actorName: auth.displayName,
+        module: "data",
+        entityType: "import",
+        entityId: auth.householdId,
+        action: "IMPORT_APPLIED",
+        subject: "Own-format data import",
+        after: created,
+      }, tx);
+      return created;
     });
 
     return { applied: true, ...counts };

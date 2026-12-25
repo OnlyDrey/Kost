@@ -179,6 +179,7 @@ export class SalariesService {
     };
   }
 
+  @Atomic
   async upsertProfile(
     auth: AuthContext,
     participantId: string,
@@ -414,6 +415,7 @@ export class SalariesService {
     };
   }
 
+  @Atomic
   async confirmExpiredBasis(
     auth: AuthContext,
     participantId: string,

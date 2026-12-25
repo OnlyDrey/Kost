@@ -6,7 +6,7 @@ import type { AuthContext } from "../../common/decorators";
 import { DomainException, throwVersionConflict } from "../../common/errors";
 import { buildPaginatedResult, normalizePagination } from "../../common/pagination";
 import { getEnv } from "../../config/env";
-import { PrismaService } from "../../prisma/prisma.service";
+import { Atomic, PrismaService } from "../../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { AuthorizationService } from "../authorization/authorization.service";
 import type {
@@ -46,8 +46,12 @@ function detectImageExtension(buf: Buffer): "png" | "jpg" | "webp" | null {
 
 @Injectable()
 export class RegistersService {
+  private get prisma() {
+    return this.store.current();
+  }
+
   constructor(
-    private readonly prisma: PrismaService,
+    readonly store: PrismaService,
     private readonly authz: AuthorizationService,
     private readonly audit: AuditService,
   ) {}
@@ -135,6 +139,7 @@ export class RegistersService {
     return buildPaginatedResult(items, total, params);
   }
 
+  @Atomic
   async create(auth: AuthContext, rawType: string, dto: CreateRegisterItemDto) {
     const type = this.assertValidType(rawType);
     await this.authz.assertPermission(auth, { module: "registers", action: "write" });
@@ -175,6 +180,7 @@ export class RegistersService {
     return created;
   }
 
+  @Atomic
   async update(auth: AuthContext, rawType: string, id: string, dto: UpdateRegisterItemDto) {
     const type = this.assertValidType(rawType);
     await this.authz.assertPermission(auth, { module: "registers", action: "write" });

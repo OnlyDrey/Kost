@@ -167,53 +167,56 @@ export class AuthService {
       );
     }
 
-    const updated = await this.prisma.authSecurityPolicy.update({
-      where: { id: "default" },
-      data: {
-        minPasswordOnlyLength: nextMinPasswordOnly,
-        minPasswordWithTotpLength: nextMinWithTotp,
-        maxFailedLoginAttempts: nextMaxAttempts,
-        lockoutDurationMinutes: nextLockoutMins,
-        updatedByUserId: auth.userId,
-        version: { increment: 1 },
-      },
-    });
-
-    await this.securityEvents.record({
-      householdId: auth.householdId,
-      actorUserId: auth.userId,
-      actorName: auth.displayName,
-      eventType: "AUTH_SECURITY_POLICY_UPDATED",
-      severity: "HIGH",
-      ipAddress: meta.ipAddress,
-      userAgent: meta.userAgent,
-      metadata: {
-        before: {
-          minPasswordOnlyLength: existing.minPasswordOnlyLength,
-          minPasswordWithTotpLength: existing.minPasswordWithTotpLength,
-          maxFailedLoginAttempts: existing.maxFailedLoginAttempts,
-          lockoutDurationMinutes: existing.lockoutDurationMinutes,
+    const updated = await this.prisma.atomic(async (tx) => {
+      const updated = await tx.authSecurityPolicy.update({
+        where: { id: "default" },
+        data: {
+          minPasswordOnlyLength: nextMinPasswordOnly,
+          minPasswordWithTotpLength: nextMinWithTotp,
+          maxFailedLoginAttempts: nextMaxAttempts,
+          lockoutDurationMinutes: nextLockoutMins,
+          updatedByUserId: auth.userId,
+          version: { increment: 1 },
         },
-        after: {
-          minPasswordOnlyLength: updated.minPasswordOnlyLength,
-          minPasswordWithTotpLength: updated.minPasswordWithTotpLength,
-          maxFailedLoginAttempts: updated.maxFailedLoginAttempts,
-          lockoutDurationMinutes: updated.lockoutDurationMinutes,
-        },
-      },
-    });
+      });
 
-    await this.audit.record({
-      householdId: auth.householdId,
-      actorUserId: auth.userId,
-      actorName: auth.displayName,
-      module: "settings",
-      entityType: "auth_security_policy",
-      entityId: updated.id,
-      action: "UPDATE",
-      subject: "Authentication security policy",
-      before: existing,
-      after: updated,
+      await this.securityEvents.record({
+        householdId: auth.householdId,
+        actorUserId: auth.userId,
+        actorName: auth.displayName,
+        eventType: "AUTH_SECURITY_POLICY_UPDATED",
+        severity: "HIGH",
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+        metadata: {
+          before: {
+            minPasswordOnlyLength: existing.minPasswordOnlyLength,
+            minPasswordWithTotpLength: existing.minPasswordWithTotpLength,
+            maxFailedLoginAttempts: existing.maxFailedLoginAttempts,
+            lockoutDurationMinutes: existing.lockoutDurationMinutes,
+          },
+          after: {
+            minPasswordOnlyLength: updated.minPasswordOnlyLength,
+            minPasswordWithTotpLength: updated.minPasswordWithTotpLength,
+            maxFailedLoginAttempts: updated.maxFailedLoginAttempts,
+            lockoutDurationMinutes: updated.lockoutDurationMinutes,
+          },
+        },
+      });
+
+      await this.audit.record({
+        householdId: auth.householdId,
+        actorUserId: auth.userId,
+        actorName: auth.displayName,
+        module: "settings",
+        entityType: "auth_security_policy",
+        entityId: updated.id,
+        action: "UPDATE",
+        subject: "Authentication security policy",
+        before: existing,
+        after: updated,
+      });
+      return updated;
     });
 
     return {
@@ -298,7 +301,7 @@ export class AuthService {
 
     let created;
     try {
-      created = await this.prisma.$transaction(async (tx) => {
+      created = await this.prisma.atomic(async (tx) => {
         if (await isInstallationInitialized(tx)) {
           throw new DomainException(
             HttpStatus.CONFLICT,
@@ -504,7 +507,29 @@ export class AuthService {
       // Atomically invalidate all setup activation codes and restricted setup sessions
       await invalidateAllSetupArtifacts(tx);
 
-      return { household, settings, participant, user, privateGroup, sharedGroup, period };
+      const created = { household, settings, participant, user, privateGroup, sharedGroup, period };
+
+      await this.securityEvents.record({
+        householdId: created.household.id,
+        actorUserId: created.user.id,
+        actorName: created.participant.displayName,
+        eventType: "SETUP_INITIALIZED",
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+        metadata: { householdId: created.household.id },
+      });
+
+      await this.audit.record({
+        householdId: created.household.id,
+        actorUserId: created.user.id,
+        actorName: created.participant.displayName,
+        module: "setup",
+        entityType: "household",
+        entityId: created.household.id,
+        action: "CREATE",
+        subject: created.household.name,
+      });
+      return created;
     });
     } catch (err) {
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
@@ -526,26 +551,6 @@ export class AuthService {
       "Initial setup",
     );
 
-    await this.securityEvents.record({
-      householdId: created.household.id,
-      actorUserId: created.user.id,
-      actorName: created.participant.displayName,
-      eventType: "SETUP_INITIALIZED",
-      ipAddress: meta.ipAddress,
-      userAgent: meta.userAgent,
-      metadata: { householdId: created.household.id },
-    });
-
-    await this.audit.record({
-      householdId: created.household.id,
-      actorUserId: created.user.id,
-      actorName: created.participant.displayName,
-      module: "setup",
-      entityType: "household",
-      entityId: created.household.id,
-      action: "CREATE",
-      subject: created.household.name,
-    });
 
     return {
       household: created.household,
@@ -1048,7 +1053,7 @@ export class AuthService {
     const rawToken = generateSecureToken(32);
     const expiresAt = new Date(now.getTime() + (dto.expiresInMinutes ?? 30) * 60 * 1000);
 
-    await this.prisma.$transaction(async (tx) => {
+    await this.prisma.atomic(async (tx) => {
       const active = await tx.user.findFirst({
         where: { id: target.id, version: target.version, isActive: true, participant: { isArchived: false } },
         select: { id: true },
@@ -1066,38 +1071,38 @@ export class AuthService {
           createdByUserId: auth.userId,
         },
       });
-    });
 
-    await this.audit.record({
-      householdId: auth.householdId,
-      actorUserId: auth.userId,
-      actorName: auth.displayName,
-      module: "users",
-      entityType: "user",
-      entityId: target.id,
-      action: "ISSUE_PASSWORD_RESET",
-      subject: target.participant.displayName,
-      after: {
-        userId: target.id,
-        participantId: target.participantId,
-        expiresAt: expiresAt.toISOString(),
-      },
-    });
+      await this.audit.record({
+        householdId: auth.householdId,
+        actorUserId: auth.userId,
+        actorName: auth.displayName,
+        module: "users",
+        entityType: "user",
+        entityId: target.id,
+        action: "ISSUE_PASSWORD_RESET",
+        subject: target.participant.displayName,
+        after: {
+          userId: target.id,
+          participantId: target.participantId,
+          expiresAt: expiresAt.toISOString(),
+        },
+      });
 
-    await this.securityEvents.record({
-      householdId: auth.householdId,
-      actorUserId: auth.userId,
-      actorName: auth.displayName,
-      targetUserId: target.id,
-      eventType: "PASSWORD_RESET_ISSUED",
-      severity: "WARN",
-      ipAddress: meta.ipAddress,
-      userAgent: meta.userAgent,
-      metadata: {
-        userId: target.id,
-        participantId: target.participantId,
-        expiresAt: expiresAt.toISOString(),
-      },
+      await this.securityEvents.record({
+        householdId: auth.householdId,
+        actorUserId: auth.userId,
+        actorName: auth.displayName,
+        targetUserId: target.id,
+        eventType: "PASSWORD_RESET_ISSUED",
+        severity: "WARN",
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+        metadata: {
+          userId: target.id,
+          participantId: target.participantId,
+          expiresAt: expiresAt.toISOString(),
+        },
+      });
     });
 
     return {
@@ -1142,7 +1147,7 @@ export class AuthService {
 
     const newHash = await hashPassword(dto.newPassword);
     const meetsPwOnly = meetsPasswordOnlyPolicy(dto.newPassword, policy.minPasswordOnlyLength);
-    await this.prisma.$transaction(async (tx) => {
+    await this.prisma.atomic(async (tx) => {
       const consumed = await tx.passwordResetToken.updateMany({
         where: {
           id: record.id,
@@ -1177,28 +1182,28 @@ export class AuthService {
         where: { userId: record.userId, revokedAt: null },
         data: { revokedAt: now },
       });
-    });
 
-    await this.audit.record({
-      householdId: record.user.participant.householdId,
-      actorUserId: record.userId,
-      actorName: record.user.participant.displayName,
-      module: "users",
-      entityType: "user",
-      entityId: record.userId,
-      action: "PASSWORD_RESET_COMPLETED",
-      subject: record.user.participant.displayName,
-      after: { userId: record.userId, participantId: record.user.participantId },
-    });
+      await this.audit.record({
+        householdId: record.user.participant.householdId,
+        actorUserId: record.userId,
+        actorName: record.user.participant.displayName,
+        module: "users",
+        entityType: "user",
+        entityId: record.userId,
+        action: "PASSWORD_RESET_COMPLETED",
+        subject: record.user.participant.displayName,
+        after: { userId: record.userId, participantId: record.user.participantId },
+      });
 
-    await this.securityEvents.record({
-      householdId: record.user.participant.householdId,
-      targetUserId: record.userId,
-      actorName: record.user.participant.displayName,
-      eventType: "PASSWORD_RESET_COMPLETED",
-      severity: "WARN",
-      ipAddress: meta.ipAddress,
-      userAgent: meta.userAgent,
+      await this.securityEvents.record({
+        householdId: record.user.participant.householdId,
+        targetUserId: record.userId,
+        actorName: record.user.participant.displayName,
+        eventType: "PASSWORD_RESET_COMPLETED",
+        severity: "WARN",
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+      });
     });
 
     return { reset: true };
@@ -1238,7 +1243,7 @@ export class AuthService {
     const newHash = await hashPassword(dto.newPassword);
     const meetsPwOnly = meetsPasswordOnlyPolicy(dto.newPassword, policy.minPasswordOnlyLength);
 
-    await this.prisma.$transaction(async (tx) => {
+    await this.prisma.atomic(async (tx) => {
       const consumed = await tx.passwordResetToken.updateMany({
         where: {
           id: record.id,
@@ -1285,38 +1290,38 @@ export class AuthService {
         record.user.participantId,
         record.userId,
       );
-    });
 
-    await this.audit.record({
-      householdId: record.user.participant.householdId,
-      actorUserId: record.userId,
-      actorName: record.user.participant.displayName,
-      module: "users",
-      entityType: "user",
-      entityId: record.userId,
-      action: "ACTIVATE_ACCOUNT",
-      subject: record.user.participant.displayName,
-      after: {
-        userId: record.userId,
-        participantId: record.user.participantId,
-        username: record.user.username,
-        accountStatus: "ACTIVE",
-      },
-    });
+      await this.audit.record({
+        householdId: record.user.participant.householdId,
+        actorUserId: record.userId,
+        actorName: record.user.participant.displayName,
+        module: "users",
+        entityType: "user",
+        entityId: record.userId,
+        action: "ACTIVATE_ACCOUNT",
+        subject: record.user.participant.displayName,
+        after: {
+          userId: record.userId,
+          participantId: record.user.participantId,
+          username: record.user.username,
+          accountStatus: "ACTIVE",
+        },
+      });
 
-    await this.securityEvents.record({
-      householdId: record.user.participant.householdId,
-      actorUserId: record.userId,
-      targetUserId: record.userId,
-      actorName: record.user.participant.displayName,
-      eventType: "ACCOUNT_ACTIVATED",
-      severity: "INFO",
-      ipAddress: meta.ipAddress,
-      userAgent: meta.userAgent,
-      metadata: {
-        userId: record.userId,
-        participantId: record.user.participantId,
-      },
+      await this.securityEvents.record({
+        householdId: record.user.participant.householdId,
+        actorUserId: record.userId,
+        targetUserId: record.userId,
+        actorName: record.user.participant.displayName,
+        eventType: "ACCOUNT_ACTIVATED",
+        severity: "INFO",
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+        metadata: {
+          userId: record.userId,
+          participantId: record.user.participantId,
+        },
+      });
     });
 
     return {
@@ -1378,7 +1383,7 @@ export class AuthService {
       ? await hashPassword(generateSecureToken(32))
       : null;
 
-    const sessionsRevokedCount = await this.prisma.$transaction(async (tx) => {
+    const sessionsRevokedCount = await this.prisma.atomic(async (tx) => {
       await tx.user.update({
         where: { id: userId, version: target.version, isActive: true },
         data: { version: { increment: 1 }, ...(replacementHash ? { passwordHash: replacementHash } : {}) },
@@ -1403,43 +1408,44 @@ export class AuthService {
           },
         });
       }
-      return revoked.count;
-    });
+      const sessionsRevokedCount = revoked.count;
 
-    await this.audit.record({
-      householdId: auth.householdId,
-      actorUserId: auth.userId,
-      actorName: auth.displayName,
-      module: "users",
-      entityType: "user",
-      entityId: target.id,
-      action: "RESET_TOTP",
-      subject: target.participant.displayName,
-      reason: dto.reason?.trim() || undefined,
-      after: {
-        userId: target.id,
-        participantId: target.participantId,
-        totpEnabled: false,
-        sessionsRevokedCount,
-        passwordResetRequired,
-      },
-    });
+      await this.audit.record({
+        householdId: auth.householdId,
+        actorUserId: auth.userId,
+        actorName: auth.displayName,
+        module: "users",
+        entityType: "user",
+        entityId: target.id,
+        action: "RESET_TOTP",
+        subject: target.participant.displayName,
+        reason: dto.reason?.trim() || undefined,
+        after: {
+          userId: target.id,
+          participantId: target.participantId,
+          totpEnabled: false,
+          sessionsRevokedCount,
+          passwordResetRequired,
+        },
+      });
 
-    await this.securityEvents.record({
-      householdId: auth.householdId,
-      actorUserId: auth.userId,
-      actorName: auth.displayName,
-      targetUserId: target.id,
-      eventType: "ADMIN_TOTP_RESET",
-      severity: "HIGH",
-      ipAddress: meta.ipAddress,
-      userAgent: meta.userAgent,
-      metadata: {
-        userId: target.id,
-        participantId: target.participantId,
-        sessionsRevokedCount,
-        passwordResetRequired,
-      },
+      await this.securityEvents.record({
+        householdId: auth.householdId,
+        actorUserId: auth.userId,
+        actorName: auth.displayName,
+        targetUserId: target.id,
+        eventType: "ADMIN_TOTP_RESET",
+        severity: "HIGH",
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+        metadata: {
+          userId: target.id,
+          participantId: target.participantId,
+          sessionsRevokedCount,
+          passwordResetRequired,
+        },
+      });
+      return sessionsRevokedCount;
     });
 
     return {
