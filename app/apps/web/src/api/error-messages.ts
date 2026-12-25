@@ -28,6 +28,11 @@ const messages: Record<string, [nb: string, en: string]> = {
   PAYMENT_HAS_CORRECTIONS: ["Betalingen er korrigert. Korriger den på nytt i stedet for å reversere den.", "This payment has been corrected. Correct it again instead of reversing it."],
   CHECKLIST_CHANGED: ["Kontrollisten er endret. Gå gjennom den på nytt.", "The checklist changed. Review it again."],
   IDEMPOTENCY_KEY_REUSED: ["Denne innsendingen er allerede brukt. Lukk skjemaet og prøv på nytt.", "This submission was already used. Close the form and try again."],
+  EXTRA_REPAYMENT_EXCEEDS_BALANCE: ["Avdraget er større enn restgjelden.", "The repayment is larger than the remaining debt."],
+  REPAYMENT_EXCEEDS_CARRIED_DEBT: ["Nedbetalingen er større enn den videreførte gjelden.", "The repayment is larger than the carried debt."],
+  TERM_PAYMENT_BELOW_INTEREST: ["Terminbeløpet dekker ikke renter og gebyr. Velg å endre terminbeløpet.", "The installment does not cover interest and fees. Choose to change the installment."],
+  PARTICIPANT_NOT_IN_GROUP: ["Alle deltakere må tilhøre gruppen.", "Every participant must belong to the group."],
+  GROUP_ACCESS_DENIED: ["Du har ikke tilgang til denne gruppen.", "You do not have access to this group."],
   ALLOCATION_RULE_REQUIRED: ["Velg en fordelingsregel.", "Choose an allocation rule."],
   SALARY_EMPLOYMENT_EXPIRED: ["Et lønnsgrunnlag er utløpt og må oppdateres.", "A salary basis has expired and must be updated."],
 };
