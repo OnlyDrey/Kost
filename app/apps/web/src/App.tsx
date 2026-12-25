@@ -1198,10 +1198,13 @@ function AppWorkspace({
       if (pendingSave.current) return false;
       pendingSave.current = true;
       let accepted = false;
-      // UI-generated IDs can change between clicks even though the draft did not.
-      const signature = JSON.stringify(c.type === "save" && c.collection === "expenses"
-        ? { ...c, item: { ...c.item, payments: c.item.payments.map(payment => ({ ...payment, id: undefined })) } }
-        : c);
+      // UI-generated IDs can change between clicks even though the draft did not, so a new record
+      // or payment is identified by its content. A retry then reaches the server as the same operation.
+      const signature = JSON.stringify(c.type !== "save" ? c : { ...c, item: {
+        ...c.item,
+        id: (data[c.collection] as Array<{ id: string }>).some((row) => row.id === c.item.id) ? c.item.id : undefined,
+        payments: c.collection === "expenses" ? c.item.payments.map((payment) => ({ ...payment, id: undefined })) : undefined,
+      } });
       const prior = unconfirmedSave.current;
       const key = prior?.signature === signature ? prior.key : randomIdempotencyKey();
       unconfirmedSave.current = { signature, key };

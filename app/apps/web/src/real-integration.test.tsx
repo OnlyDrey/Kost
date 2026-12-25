@@ -1330,6 +1330,47 @@ describe("about and diagnostics", () => {
 });
 
 describe("real mode save failures", () => {
+  it("repeats an unanswered settlement under the same operation identity, and a changed one under another", async () => {
+    const base = makeWorkspaceFetch({ initialized: true, authenticated: true }).fetchMock;
+    const sent: Array<{ key: string | undefined; amount: string }> = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/settlements") && init?.method === "POST") {
+        sent.push({
+          key: (init.headers as Record<string, string>)["Idempotency-Key"],
+          amount: (JSON.parse(String(init.body)) as { amountMinor: string }).amountMinor,
+        });
+        if (sent.length < 3) throw new TypeError("connection lost");
+        return jsonResponse({ id: "s-1" }, 201);
+      }
+      if (String(input).includes("/participants")) return jsonResponse({ items: [
+        { id: "p-nora", displayName: "Nora Nord", status: "ACTIVE", version: 1 },
+        { id: "p-ola", displayName: "Ola Nord", status: "ACTIVE", version: 1 },
+      ] });
+      return base(input, init);
+    }));
+    render(<App mode="real" baseUrl="/api/v1" />);
+    await waitFor(() => expect(screen.getByRole("heading", { name: /Oversikt/ })).toBeTruthy());
+    location.hash = "#/settlements/settlement";
+    fireEvent(window, new HashChangeEvent("hashchange"));
+    fireEvent.click(await screen.findByRole("button", { name: "Registrer oppgjør" }));
+    const dialog = screen.getByRole("dialog", { name: "Registrer oppgjør" });
+    const amount = within(dialog).getByRole("textbox", { name: /Beløp/ });
+    const submit = () => fireEvent.submit(dialog.querySelector("form")!);
+    fireEvent.change(amount, { target: { value: "50" } });
+    submit();
+    await within(dialog).findByRole("alert");
+    submit();
+    await waitFor(() => expect(sent).toHaveLength(2));
+    await within(dialog).findByRole("alert");
+    fireEvent.change(amount, { target: { value: "60" } });
+    submit();
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Registrer oppgjør" })).toBeNull());
+    expect(sent.map((call) => call.amount)).toEqual(["5000", "5000", "6000"]);
+    expect(sent[0]!.key).toBeTruthy();
+    expect(sent[1]!.key).toBe(sent[0]!.key);
+    expect(sent[2]!.key).not.toBe(sent[0]!.key);
+  });
+
   it("keeps the form and its values, and explains the failure in the user's language inside it", async () => {
     const base = makeWorkspaceFetch({ initialized: true, authenticated: true }).fetchMock;
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
