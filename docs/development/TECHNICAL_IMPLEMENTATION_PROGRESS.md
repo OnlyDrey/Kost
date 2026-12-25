@@ -72,9 +72,17 @@ The owner decides any correction:
 - Startup failures keep their message; configuration errors quote only non-secret choice values.
 - Checks: full API suite 146 passed, 1 opt-in skip. Open: log rotation on a real deployment.
 
+### Security review, HTTP boundary (SEC-08-05)
+
+- Fixed: unreadable request bodies were quoted back to the client; oversized bodies and foreign origins returned 500; the API description was public in production; the code default trusted one external origin.
+- Now: `INVALID_REQUEST_BODY`, 413, 403 `ORIGIN_NOT_ALLOWED`, no API description in production, localhost-only default origin.
+- Checks: full API suite 150 passed, 1 opt-in skip.
+- Owner decisions, unchanged: `deploy/docker-compose.yml` and `portainer-stack.yml` default `CORS_ORIGINS` to the owner's domain, so another operator must override it. `TRUST_PROXY=true` is safe only behind a proxy; a directly exposed API would let clients forge the address used for rate limiting.
+- Open: real ingress and TLS check, independent security acceptance.
+
 ### Remaining work
 
-- **Escalated, each on its own:** RESTORE-07-06 / BACKUP-07-05 cross-process fencing, uploads in backups and retention; SEC-08-05 and OPS-09-05 security and log-privacy review.
+- **Escalated, each on its own:** RESTORE-07-06 / BACKUP-07-05 cross-process fencing, uploads in backups and retention; SEC-08-05 ingress and independent acceptance.
 - **Still locally eligible, broader than a targeted test:** PARITY-05-10, UX-04-05, CONTRACT-10-02, DEL-03-01.
 - **Blocked or owner-only:** Docker/Portainer, real proxy and iPhone, WebKit, publication.
 

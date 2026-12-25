@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, extname, resolve, sep } from "node:path";
-import { INestApplication, ValidationPipe } from "@nestjs/common";
+import { HttpStatus, INestApplication, ValidationPipe } from "@nestjs/common";
 import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
 import cookieParser from "cookie-parser";
 import express from "express";
 import { databaseAdmission } from "./common/maintenance-admission";
 import helmet from "helmet";
-import { AllExceptionsFilter } from "./common/errors";
+import { AllExceptionsFilter, DomainException } from "./common/errors";
 import { RequestCorrelationMiddleware, StructuredLogger } from "./common/logger";
 import { BigIntSerializationInterceptor } from "./common/money";
 import type { AppEnv } from "./config/env";
@@ -27,9 +27,22 @@ export function configureApp(app: INestApplication, env: AppEnv): void {
       crossOriginResourcePolicy: { policy: "same-site" },
     }),
   );
+  // First, so that every later rejection carries a request ID.
+  const correlation = new RequestCorrelationMiddleware();
+  app.use((req: express.Request, res: express.Response, next: express.NextFunction) =>
+    correlation.use(req as express.Request & { requestId?: string }, res, next),
+  );
+
   app.use(cookieParser());
   app.use(express.json({ limit: env.JSON_BODY_LIMIT }));
   app.use(express.urlencoded({ extended: true, limit: env.JSON_BODY_LIMIT }));
+  // Parser messages quote the request body, which may hold a password or amounts.
+  app.use((error: unknown, _req: express.Request, _res: express.Response, next: express.NextFunction) => {
+    const tooLarge = (error as { status?: number }).status === 413;
+    next(tooLarge
+      ? new DomainException(HttpStatus.PAYLOAD_TOO_LARGE, "PAYLOAD_TOO_LARGE", "The request is too large.")
+      : new DomainException(HttpStatus.BAD_REQUEST, "INVALID_REQUEST_BODY", "The request body could not be read."));
+  });
 
   // Prevent browsers, proxies, and PWA caches from caching authenticated API responses.
   app.use("/api", (_req: express.Request, res: express.Response, next: express.NextFunction) => {
@@ -49,11 +62,6 @@ export function configureApp(app: INestApplication, env: AppEnv): void {
     admission.run(next);
   });
 
-  const correlation = new RequestCorrelationMiddleware();
-  app.use((req: express.Request, res: express.Response, next: express.NextFunction) =>
-    correlation.use(req as express.Request & { requestId?: string }, res, next),
-  );
-
   const allowedOrigins = env.CORS_ORIGINS.split(",")
     .map((origin) => origin.trim())
     .filter(Boolean);
@@ -67,7 +75,7 @@ export function configureApp(app: INestApplication, env: AppEnv): void {
         callback(null, true);
         return;
       }
-      callback(new Error("CORS origin not allowed"), false);
+      callback(new DomainException(HttpStatus.FORBIDDEN, "ORIGIN_NOT_ALLOWED", "This origin is not allowed."), false);
     },
     credentials: true,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
@@ -97,20 +105,23 @@ export function configureApp(app: INestApplication, env: AppEnv): void {
   app.useGlobalInterceptors(new BigIntSerializationInterceptor());
   app.enableShutdownHooks();
 
-  const swaggerConfig = new DocumentBuilder()
-    .setTitle("Kost v3.0.0 API")
-    .setDescription(
-      "Self-hosted household finance planning and administration API. Monetary values are serialized as signed integer minor-unit strings.",
-    )
-    .setVersion("3.0.0-alpha.1")
-    .addCookieAuth("kost_session")
-    .addBearerAuth()
-    .build();
+  // The route inventory is a development aid; production does not publish it.
+  if (env.NODE_ENV !== "production") {
+    const swaggerConfig = new DocumentBuilder()
+      .setTitle("Kost v3.0.0 API")
+      .setDescription(
+        "Self-hosted household finance planning and administration API. Monetary values are serialized as signed integer minor-unit strings.",
+      )
+      .setVersion("3.0.0-alpha.1")
+      .addCookieAuth("kost_session")
+      .addBearerAuth()
+      .build();
 
-  const document = SwaggerModule.createDocument(app, swaggerConfig);
-  SwaggerModule.setup("api/docs", app, document, {
-    jsonDocumentUrl: "api/openapi.json",
-  });
+    const document = SwaggerModule.createDocument(app, swaggerConfig);
+    SwaggerModule.setup("api/docs", app, document, {
+      jsonDocumentUrl: "api/openapi.json",
+    });
+  }
 
   // Optional production static frontend serving (used by single-container Docker deployment).
   if (env.STATIC_WEB_DIR) {

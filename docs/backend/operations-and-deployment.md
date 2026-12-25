@@ -25,6 +25,7 @@ pnpm api:db:seed
 pnpm api:dev
 ```
 
+- The two OpenAPI routes below are served only outside `NODE_ENV=production`.
 - **OpenAPI interactive docs**: `http://127.0.0.1:3001/api/docs`
 - **OpenAPI JSON contract**: `http://127.0.0.1:3001/api/openapi.json` (and static generated snapshot at [openapi.json](openapi.json))
 - **Health / Readiness**: `GET /api/v1/health`, `GET /api/v1/ready`
