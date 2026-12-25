@@ -1,0 +1,116 @@
+[
+  {
+    "name": "even salary",
+    "grossAnnualMinor": 60000000,
+    "taxPercentBps": 3000,
+    "components": [],
+    "expected": {
+      "grossAnnualMinor": 60000000,
+      "grossMonthlyMinor": 5000000,
+      "preTaxAdjustmentsMinor": 0,
+      "taxableMonthlyMinor": 5000000,
+      "estimatedTaxMinor": 1500000,
+      "postTaxAdjustmentsMinor": 0,
+      "expectedNetMonthlyMinor": 3500000
+    }
+  },
+  {
+    "name": "rounding on both month and tax",
+    "grossAnnualMinor": 55555555,
+    "taxPercentBps": 3333,
+    "components": [],
+    "expected": {
+      "grossAnnualMinor": 55555555,
+      "grossMonthlyMinor": 4629630,
+      "preTaxAdjustmentsMinor": 0,
+      "taxableMonthlyMinor": 4629630,
+      "estimatedTaxMinor": 1543056,
+      "postTaxAdjustmentsMinor": 0,
+      "expectedNetMonthlyMinor": 3086574
+    }
+  },
+  {
+    "name": "every component combination",
+    "grossAnnualMinor": 72000007,
+    "taxPercentBps": 3450,
+    "components": [
+      {
+        "name": "Fixture",
+        "kind": "ADDITION",
+        "taxTreatment": "PRE_TAX",
+        "amountMinor": 12345
+      },
+      {
+        "name": "Fixture",
+        "kind": "DEDUCTION",
+        "taxTreatment": "PRE_TAX",
+        "amountMinor": 23456
+      },
+      {
+        "name": "Fixture",
+        "kind": "ADDITION",
+        "taxTreatment": "POST_TAX",
+        "amountMinor": 34567
+      },
+      {
+        "name": "Fixture",
+        "kind": "DEDUCTION",
+        "taxTreatment": "POST_TAX",
+        "amountMinor": 45678
+      }
+    ],
+    "expected": {
+      "grossAnnualMinor": 72000007,
+      "grossMonthlyMinor": 6000001,
+      "preTaxAdjustmentsMinor": -11111,
+      "taxableMonthlyMinor": 5988890,
+      "estimatedTaxMinor": 2066167,
+      "postTaxAdjustmentsMinor": -11111,
+      "expectedNetMonthlyMinor": 3911612
+    }
+  },
+  {
+    "name": "deductions beyond the taxable amount",
+    "grossAnnualMinor": 1200000,
+    "taxPercentBps": 5000,
+    "components": [
+      {
+        "name": "Fixture",
+        "kind": "DEDUCTION",
+        "taxTreatment": "PRE_TAX",
+        "amountMinor": 500000
+      }
+    ],
+    "expected": {
+      "grossAnnualMinor": 1200000,
+      "grossMonthlyMinor": 100000,
+      "preTaxAdjustmentsMinor": -500000,
+      "taxableMonthlyMinor": 0,
+      "estimatedTaxMinor": 0,
+      "postTaxAdjustmentsMinor": 0,
+      "expectedNetMonthlyMinor": -400000
+    }
+  },
+  {
+    "name": "no income",
+    "grossAnnualMinor": 0,
+    "taxPercentBps": 10000,
+    "components": [
+      {
+        "name": "Fixture",
+        "kind": "DEDUCTION",
+        "taxTreatment": "POST_TAX",
+        "amountMinor": 100
+      }
+    ],
+    "expected": {
+      "grossAnnualMinor": 0,
+      "grossMonthlyMinor": 0,
+      "preTaxAdjustmentsMinor": 0,
+      "taxableMonthlyMinor": 0,
+      "estimatedTaxMinor": 0,
+      "postTaxAdjustmentsMinor": -100,
+      "expectedNetMonthlyMinor": -100
+    }
+  }
+]
