@@ -703,6 +703,7 @@ export class PaymentsService {
     await this.authz.assertGroupAccess(auth, dto.groupId, "contributions", "write");
     const intent = await claimFinancialIntent(this.prisma, auth, "coverage-attribution", key, dto);
     if (intent.replay) return this.prisma.coverageAttribution.findUniqueOrThrow({ where: { id: intent.id } });
+    await this.assertGroupParticipants(dto.groupId, [dto.coveredByParticipantId, dto.coveredForParticipantId]);
     assertValidPeriodKey(dto.periodKey, "periodKey");
     if (dto.coveredByParticipantId === dto.coveredForParticipantId) {
       throw new DomainException(
@@ -983,11 +984,24 @@ export class PaymentsService {
 
   // ---- BALANCE ADJUSTMENTS & REPAYMENT PLANS ----
 
+  /** A balance, cover or plan may only name people who belong, or have belonged, to the group. */
+  private async assertGroupParticipants(groupId: string, participantIds: string[]) {
+    const [group, memberships] = await Promise.all([
+      this.prisma.financialGroup.findUniqueOrThrow({ where: { id: groupId }, select: { ownerParticipantId: true } }),
+      this.prisma.groupMembership.findMany({ where: { groupId, participantId: { in: participantIds } }, select: { participantId: true } }),
+    ]);
+    const known = new Set([group.ownerParticipantId, ...memberships.map((m) => m.participantId)]);
+    if (participantIds.some((id) => !known.has(id))) {
+      throw new DomainException(HttpStatus.BAD_REQUEST, "PARTICIPANT_NOT_IN_GROUP", "Every participant must belong to the group.");
+    }
+  }
+
   @Atomic
   async createBalanceAdjustment(auth: AuthContext, dto: CreateBalanceAdjustmentDto, key?: string) {
     await this.authz.assertGroupAccess(auth, dto.groupId, "settlements", "write");
     const intent = await claimFinancialIntent(this.prisma, auth, "balance-adjustment", key, dto);
     if (intent.replay) return this.prisma.balanceAdjustment.findUniqueOrThrow({ where: { id: intent.id } });
+    await this.assertGroupParticipants(dto.groupId, [dto.participantId]);
     assertValidPeriodKey(dto.periodKey, "periodKey");
     const period = await this.prisma.period.findUnique({
       where: { householdId_periodKey: { householdId: auth.householdId, periodKey: dto.periodKey } },
@@ -1049,11 +1063,12 @@ export class PaymentsService {
     await this.authz.assertGroupAccess(auth, dto.groupId, "settlements", "write");
     const intent = await claimFinancialIntent(this.prisma, auth, "repayment-plan", key, dto);
     if (intent.replay) return this.prisma.repaymentPlan.findUniqueOrThrow({ where: { id: intent.id } });
+    await this.assertGroupParticipants(dto.groupId, [dto.fromParticipantId, dto.toParticipantId]);
     assertValidPeriodKey(dto.startPeriodKey, "startPeriodKey");
     const total = parseMinorUnits(dto.totalAmountMinor, "totalAmountMinor", { allowZero: false });
     const monthly = parseMinorUnits(dto.monthlyAmountMinor, "monthlyAmountMinor", { allowZero: false });
 
-    return this.prisma.repaymentPlan.create({
+    const plan = await this.prisma.repaymentPlan.create({
       data: {
         id: intent.id,
         householdId: auth.householdId,
@@ -1067,6 +1082,19 @@ export class PaymentsService {
         description: dto.description?.trim() ?? "",
       },
     });
+
+    await this.audit.record({
+      householdId: auth.householdId,
+      actorUserId: auth.userId,
+      actorName: auth.displayName,
+      module: "settlements",
+      entityType: "repayment_plan",
+      entityId: plan.id,
+      action: "CREATE",
+      subject: `Repayment plan from ${plan.startPeriodKey}`,
+      metadata: { groupId: plan.groupId },
+    });
+    return plan;
   }
 
   async listRepaymentPlans(auth: AuthContext, groupId?: string) {
