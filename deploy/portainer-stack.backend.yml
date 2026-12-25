@@ -21,7 +21,7 @@ services:
       UPLOAD_DIR: "/data/uploads"
       # REQUIRED: 64-char hex key (generate via `openssl rand -hex 32`)
       APP_ENCRYPTION_KEY: "${APP_ENCRYPTION_KEY}"
-      CORS_ORIGINS: "${CORS_ORIGINS:-https://kost.example.com}"
+      CORS_ORIGINS: "${CORS_ORIGINS:?Set CORS_ORIGINS to the exact HTTPS origin the app is opened from}"
       COOKIE_SECURE: "true"
       COOKIE_SAME_SITE: "lax"
       TRUST_PROXY: "true"

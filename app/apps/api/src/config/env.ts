@@ -90,6 +90,10 @@ export function loadEnv(raw?: Record<string, string | undefined>): AppEnv {
       "Refusing to start in production with the default development APP_ENCRYPTION_KEY.",
     );
   }
+  // The development origin is never assumed for a real installation.
+  if (parsed.NODE_ENV === "production" && !source.CORS_ORIGINS?.trim()) {
+    throw new Error("CORS_ORIGINS must name the origin the app is opened from in production.");
+  }
   if (
     parsed.KOST_SETUP_MODE === "bootstrap" &&
     parsed.SETUP_BOOTSTRAP_TOKEN.trim().length < 16

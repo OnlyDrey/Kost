@@ -49,7 +49,7 @@ describe("HTTP hardening", () => {
   it("does not publish the API description in production", async () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
     const app = moduleRef.createNestApplication();
-    configureApp(app, loadEnv({ ...process.env, NODE_ENV: "production" }));
+    configureApp(app, loadEnv({ ...process.env, NODE_ENV: "production", CORS_ORIGINS: "https://kost.example.com" }));
     await app.init();
     try {
       for (const path of ["/api/openapi.json", "/api/docs"]) {

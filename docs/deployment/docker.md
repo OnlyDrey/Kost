@@ -41,7 +41,7 @@ External HTTPS/TLS termination should be handled by your reverse proxy (setting 
 
 ## Quick start — Portainer
 
-1. Create a new Stack using [`deploy/portainer-stack.yml`](../../deploy/portainer-stack.yml) and set `APP_ENCRYPTION_KEY` (64 hex chars) and `CORS_ORIGINS` (e.g. `https://kost.example.com`) in Portainer's stack environment variables.
+1. Create a new Stack using [`deploy/portainer-stack.yml`](../../deploy/portainer-stack.yml) and set `APP_ENCRYPTION_KEY` (64 hex chars) and `CORS_ORIGINS` (the exact origin the app is opened from, e.g. `https://kost.example.com`) in Portainer's stack environment variables. Both are required: the templates have no default and the server refuses to start in production without them. An installation that relied on an earlier template default must set `CORS_ORIGINS` before upgrading.
 2. Deploy the stack and wait until container `kost-app` (service `kost`) is `healthy`.
 3. Open the **Console** of the `kost` container in Portainer and run:
 

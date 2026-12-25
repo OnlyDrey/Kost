@@ -72,7 +72,7 @@ jobs:
           set -euo pipefail
           trap 'docker rm -fv kost-ci >/dev/null 2>&1 || true' EXIT
           export APP_ENCRYPTION_KEY="$(openssl rand -hex 32)"
-          docker run -d --name kost-ci -e APP_ENCRYPTION_KEY -p 127.0.0.1:33001:3001 kost-ci
+          docker run -d --name kost-ci -e APP_ENCRYPTION_KEY -e CORS_ORIGINS=http://127.0.0.1:33001 -p 127.0.0.1:33001:3001 kost-ci
           curl --retry 12 --retry-all-errors --retry-delay 2 -fsS http://127.0.0.1:33001/api/v1/ready
           test "$(docker exec kost-ci id -u)" != 0
           curl -fsS http://127.0.0.1:33001/build.json

@@ -58,6 +58,14 @@ describe("WP-01 Backend foundation", () => {
     expect(res.body.paths["/api/v1/health"]).toBeDefined();
   });
 
+  it("requires the allowed origins to be configured in production", () => {
+    const production = { NODE_ENV: "production", APP_ENCRYPTION_KEY: "ab".repeat(32) };
+    expect(() => loadEnv(production)).toThrow(/CORS_ORIGINS/);
+    expect(() => loadEnv({ ...production, CORS_ORIGINS: "  " })).toThrow(/CORS_ORIGINS/);
+    expect(loadEnv({ ...production, CORS_ORIGINS: "https://kost.example.com" }).CORS_ORIGINS)
+      .toBe("https://kost.example.com");
+  });
+
   it("refuses default encryption key in production environment", () => {
     expect(() =>
       loadEnv({
