@@ -1770,6 +1770,178 @@ describe("real mode draft protection", () => {
   });
 });
 
+describe("real mode expired session", () => {
+  const password = "right synthetic password";
+  async function editBill() {
+    const base = makeWorkspaceFetch({ initialized: true, authenticated: true }).fetchMock;
+    const server = {
+      session: true, userId: "u-nora", participantId: "p-nora", isAdmin: true,
+      record: {
+        id: "e-1", name: "Synthetic bill", description: "", groupId: "g-shared", periodKey: "2026-12",
+        dueDate: "2026-12-05", finalAmountMinor: "20000", expectedAmountMinor: "20000", amountState: "CONFIRMED",
+        version: 1, allocations: [], payments: [],
+      } as Record<string, unknown>,
+      patches: [] as Array<Record<string, unknown>>,
+    };
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/setup/status")) return base(input, init);
+      if (url.endsWith("/auth/login")) {
+        if (!String(init?.body).includes(password)) {
+          return jsonResponse({ code: "INVALID_CREDENTIALS", message: "Invalid credentials." }, 401);
+        }
+        server.session = true;
+        return jsonResponse({ csrfToken: "csrf-again" });
+      }
+      if (url.endsWith("/auth/logout")) {
+        server.session = false;
+        return jsonResponse({ loggedOut: true });
+      }
+      if (init?.method === "PATCH" && url.endsWith("/expenses/e-1")) server.patches.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+      if (!server.session) return jsonResponse({ code: "SESSION_INVALID", message: "Session expired." }, 401);
+      if (url.endsWith("/auth/me")) {
+        return jsonResponse({
+          user: { id: server.userId, participantId: server.participantId, householdId: "h-1", username: "nora", displayName: "Nora Nord" },
+          isAdmin: server.isAdmin,
+          roleKeys: [server.isAdmin ? "admin" : "member"],
+        });
+      }
+      if (init?.method === "PATCH" && url.endsWith("/expenses/e-1")) {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        return body.version === server.record.version
+          ? jsonResponse({ ...server.record })
+          : jsonResponse({ code: "VERSION_CONFLICT", message: "Changed.", currentVersion: server.record.version }, 409);
+      }
+      if (url.includes("/periods")) return jsonResponse([{ periodKey: "2026-12", status: "OPEN" }]);
+      if (url.includes("/expenses?")) return jsonResponse({ items: [{ ...server.record }] });
+      return base(input, init);
+    }));
+    render(<App mode="real" baseUrl="/api/v1" />);
+    await waitFor(() => expect(screen.getByRole("heading", { name: /Oversikt/ })).toBeTruthy());
+    location.hash = "#/month/expenses";
+    fireEvent(window, new HashChangeEvent("hashchange"));
+    fireEvent.click((await screen.findAllByText("Synthetic bill"))[0]!);
+    fireEvent.click(await screen.findByRole("button", { name: "Rediger" }));
+    const dialog = screen.getByRole("dialog", { name: "Rediger utgift" });
+    const name = within(dialog).getByRole("textbox", { name: /^Navn/ }) as HTMLInputElement;
+    fireEvent.change(name, { target: { value: "My rename" } });
+    const save = () => fireEvent.submit(dialog.querySelector("form")!);
+    return { server, dialog, name, save };
+  }
+  const expire = async (form: Awaited<ReturnType<typeof editBill>>) => {
+    form.server.session = false;
+    form.save();
+    await screen.findByRole("heading", { name: "Logg inn" });
+  };
+  const signIn = (secret = password) => {
+    fireEvent.change(screen.getByLabelText("Passord"), { target: { value: secret } });
+    fireEvent.click(screen.getByRole("button", { name: "Logg inn" }));
+  };
+  const stored = () => [localStorage, sessionStorage]
+    .flatMap((store) => Array.from({ length: store.length }, (_, i) => `${store.key(i)}=${store.getItem(store.key(i)!)}`))
+    .join("\n");
+
+  it("keeps the draft in memory through a failed and a successful sign-in, and sends nothing by itself", async () => {
+    const form = await editBill();
+    await expire(form);
+    expect(screen.getByText(/Økten er utløpt/)).toBeTruthy();
+    expect((screen.getByLabelText("Brukernavn eller e-post") as HTMLInputElement).value).toBe("nora");
+    // Still there, but neither visible nor reachable.
+    expect(form.name.isConnected).toBe(true);
+    expect(form.dialog.closest("[inert]")).not.toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Rediger utgift" })).toBeNull();
+
+    signIn("wrong synthetic password");
+    await screen.findByRole("alert");
+    expect(form.name.value).toBe("My rename");
+    expect(stored()).not.toContain("My rename");
+
+    // Someone else saves while this session is out.
+    Object.assign(form.server.record, { name: "Their rename", version: 2 });
+    signIn();
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "Logg inn" })).toBeNull());
+    expect(screen.getByRole("dialog", { name: "Rediger utgift" })).toBe(form.dialog);
+    expect(form.name.value).toBe("My rename");
+    await screen.findByText(/Logget inn igjen/);
+    expect(form.server.patches).toHaveLength(1);
+    expect(stored()).not.toContain("My rename");
+    expect(stored()).not.toContain(password);
+
+    form.save();
+    const conflict = await screen.findByRole("dialog", { name: "Endret av noen andre" });
+    expect(conflict.textContent).toContain("Their rename");
+    expect(form.server.patches[1]!.version).toBe(1);
+  });
+
+  it.each([
+    ["another account signs in", { userId: "u-ola", participantId: "p-ola" }, /En annen bruker logget inn/],
+    ["a right has been taken away", { isAdmin: false }, /Tilgangen din er endret/],
+  ])("discards the draft when %s", async (_label, change, notice) => {
+    const form = await editBill();
+    await expire(form);
+    Object.assign(form.server, change);
+    signIn();
+    await screen.findByText(notice);
+    expect(form.name.isConnected).toBe(false);
+    expect(screen.queryByRole("dialog", { name: "Rediger utgift" })).toBeNull();
+    expect(form.server.patches).toHaveLength(1);
+  });
+
+  it("discards the draft when the person gives it up at the sign-in screen", async () => {
+    const form = await editBill();
+    await expire(form);
+    form.server.session = true;
+    fireEvent.click(screen.getByRole("button", { name: "Logg ut og forkast utkastet" }));
+    await waitFor(() => expect(form.name.isConnected).toBe(false));
+    expect(screen.getByRole("heading", { name: "Logg inn" })).toBeTruthy();
+    expect(screen.queryByText(/Økten er utløpt/)).toBeNull();
+    signIn();
+    await screen.findByRole("heading", { name: /Oversikt/ });
+    expect(screen.queryByRole("dialog", { name: "Rediger utgift" })).toBeNull();
+  });
+
+  it("repeats a save refused for lack of a session under the same operation identity, only when asked", async () => {
+    const base = makeWorkspaceFetch({ initialized: true, authenticated: true }).fetchMock;
+    const keys: Array<string | undefined> = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/settlements") && init?.method === "POST") {
+        keys.push((init.headers as Record<string, string>)["Idempotency-Key"]);
+        return keys.length === 1
+          ? jsonResponse({ code: "SESSION_INVALID", message: "Session expired." }, 401)
+          : jsonResponse({ id: "s-1" }, 201);
+      }
+      if (String(input).includes("/participants")) return jsonResponse({ items: [
+        { id: "p-nora", displayName: "Nora Nord", status: "ACTIVE", version: 1 },
+        { id: "p-ola", displayName: "Ola Nord", status: "ACTIVE", version: 1 },
+      ] });
+      return base(input, init);
+    }));
+    render(<App mode="real" baseUrl="/api/v1" />);
+    await waitFor(() => expect(screen.getByRole("heading", { name: /Oversikt/ })).toBeTruthy());
+    location.hash = "#/settlements/settlement";
+    fireEvent(window, new HashChangeEvent("hashchange"));
+    fireEvent.click(await screen.findByRole("button", { name: "Registrer oppgjør" }));
+    const dialog = screen.getByRole("dialog", { name: "Registrer oppgjør" });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: /Beløp/ }), { target: { value: "50" } });
+    fireEvent.submit(dialog.querySelector("form")!);
+    fireEvent.change(await screen.findByLabelText("Passord"), { target: { value: "synthetic password" } });
+    fireEvent.click(screen.getByRole("button", { name: "Logg inn" }));
+    await screen.findByText(/Logget inn igjen/);
+    expect(keys).toHaveLength(1);
+    fireEvent.submit(dialog.querySelector("form")!);
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Registrer oppgjør" })).toBeNull());
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[0]).toBeTruthy();
+  });
+
+  it("discards the draft when the account is signed out in another tab", async () => {
+    const form = await editBill();
+    fireEvent(window, new StorageEvent("storage", { key: "kost.session-change", newValue: "signed-out:1" }));
+    await screen.findByRole("heading", { name: "Logg inn" });
+    expect(form.name.isConnected).toBe(false);
+  });
+});
+
 describe("incompatible server", () => {
   it("stops before loading or writing anything and says what to do", async () => {
     const calls: string[] = [];

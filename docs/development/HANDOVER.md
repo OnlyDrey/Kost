@@ -44,7 +44,6 @@ From `app/`: `pnpm.cmd typecheck`, `pnpm.cmd api:typecheck`, `pnpm.cmd lint`, `p
 
 ### Known gaps
 
-- A session that expires while a form is open signs the user out and loses the draft.
 - The operation identity is held in memory, so a resubmission after a browser restart is not recognized (INTENT-04-04).
 - Restoring through the app excludes uploads. Scheduled backups are unencrypted and stay on the same host. No process-kill or full-disk rehearsal.
 - No screen-reader pass. Compatibility is checked when the web app loads; the server does not reject an old open tab.
@@ -53,7 +52,6 @@ From `app/`: `pnpm.cmd typecheck`, `pnpm.cmd api:typecheck`, `pnpm.cmd lint`, `p
 
 ### Owner decisions
 
-- May an expired session be renewed over an open form? That keeps the draft but leaves household data on screen after expiry.
 - Must scheduled backups be encrypted, and where would the password be kept?
 - PD-06 reading for review: a closed-month payment without a linked contribution is added to the open month's paid total.
 - `TRUST_PROXY=true` is only safe behind a reverse proxy.

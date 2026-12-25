@@ -47,7 +47,14 @@ function readCookie(name: string): string {
   return "";
 }
 
+/** A refusal that means the session is gone, not that a password or a right was wrong. */
+export const isSessionLost = (error: unknown) =>
+  error instanceof ApiError && error.status === 401 &&
+  ["SESSION_INVALID", "UNAUTHENTICATED", "HTTP_401"].includes(error.code);
+
 export class HttpClient {
+  /** Told once per refused request, so the app can ask for a new sign-in wherever it happened. */
+  onSessionLost?: () => void;
   private csrfToken = "";
   private setupCsrfToken = "";
 
@@ -158,7 +165,7 @@ export class HttpClient {
 
     if (!response.ok) {
       const isProxyDown = response.status === 502 || response.status === 503 || response.status === 504;
-      throw new ApiError({
+      const refusal = new ApiError({
         status: response.status,
         code:
           typeof parsed?.code === "string"
@@ -182,6 +189,8 @@ export class HttpClient {
             ? parsed.currentVersion
             : undefined,
       });
+      if (isSessionLost(refusal)) this.onSessionLost?.();
+      throw refusal;
     }
 
     if (response.status !== 204 && text && parsed === undefined) {

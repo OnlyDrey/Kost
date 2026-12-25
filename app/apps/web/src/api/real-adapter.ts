@@ -447,6 +447,10 @@ export class RealBackendClient {
     return { csrfToken: res?.csrfToken ?? "" };
   }
 
+  onSessionLost(handler: (() => void) | undefined) {
+    this.http.onSessionLost = handler;
+  }
+
   async login(payload: {
     identifier: string;
     password: string;

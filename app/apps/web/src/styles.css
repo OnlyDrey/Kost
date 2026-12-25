@@ -7286,3 +7286,11 @@ th {
 .repayment-plans small {
   display: block;
 }
+
+.auth-notice {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-muted);
+}

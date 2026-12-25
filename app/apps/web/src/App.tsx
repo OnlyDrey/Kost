@@ -96,7 +96,7 @@ import { householdDate } from "./api/real-adapter";
 import { BuildUpdateNotice } from "./components/BuildUpdateNotice";
 import { BuildDiagnostics } from "./components/BuildDiagnostics";
 import { RefinanceEditor } from "./components/RefinanceEditor";
-import { ApiError, randomIdempotencyKey } from "./api/http-client";
+import { ApiError, isSessionLost, randomIdempotencyKey } from "./api/http-client";
 import { errorMessage } from "./api/error-messages";
 import {
   RealBackendClient,
@@ -499,6 +499,17 @@ function RealAppGate({ baseUrl }: { baseUrl: string }) {
     meta: RealWorkspaceMeta;
     activePeriodKey: string;
   } | null>(null);
+  // The session ran out while the app was in use. The app stays mounted, unseen, so that
+  // what was typed survives in memory until the same person signs in again.
+  const [expired, setExpired] = useState(false);
+  const [resumeProblem, setResumeProblem] = useState("");
+  const [appNotice, setAppNotice] = useState("");
+  // A discard remounts the app, so nothing typed can outlive it however fast the reload is.
+  const [workspaceEpoch, setWorkspaceEpoch] = useState(0);
+  const current = useRef(workspace);
+  current.current = workspace;
+  const wasExpired = useRef(expired);
+  wasExpired.current = expired;
   const [authLang, setAuthLang] = useState<UiLanguage>(() => readStoredLanguage());
   const [authTheme, setAuthTheme] = useState<UiTheme>(() => readStoredTheme());
   const t = (nb: string, enText: string) => (authLang === "en" ? enText : nb);
@@ -606,6 +617,80 @@ function RealAppGate({ baseUrl }: { baseUrl: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stage, incompatible, client]);
 
+  /** Forgets everything typed or loaded in this tab. */
+  const discardWorkspace = () => {
+    workspaceGeneration.current++;
+    workspaceRequest.current?.abort();
+    current.current = null;
+    setWorkspaceEpoch((epoch) => epoch + 1);
+    setWorkspace(null);
+    setExpired(false);
+    setResumeProblem("");
+    setAppNotice("");
+    location.hash = "#/home";
+  };
+  const signedOut = () => {
+    announceSession("signed-out");
+    discardWorkspace();
+    setStage("login");
+  };
+  /** After a new sign-in: the draft returns only to the same person with no right taken away. */
+  const resume = async () => {
+    const previous = current.current;
+    if (!previous) return;
+    setResumeProblem("");
+    try {
+      const identity = await client.getMe();
+      const samePerson = identity.userId === previous.meta.me.userId &&
+        identity.participantId === previous.meta.me.participantId &&
+        identity.householdId === previous.meta.me.householdId;
+      const loaded = samePerson ? await client.loadWorkspace(previous.activePeriodKey) : undefined;
+      if (!loaded || !keepsAccess(previous, loaded)) {
+        discardWorkspace();
+        setAppNotice(samePerson
+          ? t("Tilgangen din er endret. Det ulagrede utkastet er forkastet.", "Your access has changed. The unsaved draft was discarded.")
+          : t("En annen bruker logget inn. Det ulagrede utkastet er forkastet.", "Another user signed in. The unsaved draft was discarded."));
+        setStage("loading");
+        void bootstrap();
+        return;
+      }
+      setWorkspace(loaded);
+      setExpired(false);
+      // A sign-in in another tab can reach here while this one was never signed out.
+      if (wasExpired.current) {
+        setAppNotice(t("Logget inn igjen. Utkastet er beholdt; kontroller det og lagre.", "Signed in again. Your draft is kept; check it and save."));
+      }
+    } catch (err) {
+      if (isSessionLost(err)) return;
+      setResumeProblem(t("Kunne ikke hente dataene. Utkastet er beholdt; prøv å logge inn igjen.",
+        "Could not load the data. Your draft is kept; try signing in again."));
+    }
+  };
+
+  useEffect(() => {
+    client.onSessionLost(() => {
+      if (!current.current) return;
+      setAppNotice("");
+      setExpired(true);
+    });
+    return () => client.onSessionLost(undefined);
+  }, [client]);
+
+  // Signing out or in from another tab applies here too.
+  const sessionChanged = useRef<(kind: string) => void>(() => undefined);
+  sessionChanged.current = (kind) => {
+    if (!current.current) return;
+    if (kind === "signed-out") { discardWorkspace(); setStage("login"); }
+    else void resume();
+  };
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === SESSION_CHANGE_KEY && event.newValue) sessionChanged.current(event.newValue.split(":")[0]!);
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
+
   const chrome = {
     lang: authLang,
     onChangeLang: handleChangeLang,
@@ -704,6 +789,7 @@ function RealAppGate({ baseUrl }: { baseUrl: string }) {
         {...chrome}
         client={client}
         onAuthenticated={() => {
+          announceSession("signed-in");
           setStage("loading");
           void bootstrap();
         }}
@@ -712,7 +798,30 @@ function RealAppGate({ baseUrl }: { baseUrl: string }) {
   }
 
   return (
+    <>
+    {expired && (
+      <LoginScreen
+        {...chrome}
+        client={client}
+        initialIdentifier={workspace.meta.me.username}
+        notice={resumeProblem || t(
+          "Økten er utløpt. Logg inn igjen for å fortsette. Det du ikke har lagret, ligger bare i minnet i denne fanen.",
+          "Your session has expired. Sign in again to continue. What you have not saved is kept only in this tab's memory.",
+        )}
+        onAuthenticated={() => {
+          announceSession("signed-in");
+          void resume();
+        }}
+        onAbandon={() => {
+          void client.logout().catch(() => undefined).then(signedOut);
+        }}
+      />
+    )}
+    <div style={{ display: expired ? "none" : "contents" }} inert={expired}>
     <AppWorkspace
+      key={workspaceEpoch}
+      suspended={expired}
+      sessionNotice={appNotice}
       api={defaultApi}
       realClient={client}
       realMeta={workspace.meta}
@@ -736,15 +845,31 @@ function RealAppGate({ baseUrl }: { baseUrl: string }) {
         }
         throw new ApiError({ status: 409, code: "WORKSPACE_SUPERSEDED", message: "A newer workspace request is active." });
       }}
-      onSignedOut={() => {
-        workspaceGeneration.current++;
-        workspaceRequest.current?.abort();
-        setWorkspace(null);
-        location.hash = "#/home";
-        setStage("login");
-      }}
+      onSignedOut={signedOut}
     />
+    </div>
+    </>
   );
+}
+
+const SESSION_CHANGE_KEY = "kost.session-change";
+/** Tells other tabs that someone signed in or out. It names no one and holds no data. */
+function announceSession(kind: "signed-in" | "signed-out") {
+  try {
+    localStorage.setItem(SESSION_CHANGE_KEY, `${kind}:${Date.now()}`);
+  } catch {
+    // Storage can be unavailable; the server still refuses a session that has ended.
+  }
+}
+/** True when everything the person could reach before can still be reached. */
+function keepsAccess(
+  before: { data: Data; meta: RealWorkspaceMeta },
+  after: { data: Data; meta: RealWorkspaceMeta },
+) {
+  const groups = new Set(after.data.groups.map((g) => g.id));
+  return (after.meta.me.isAdmin || !before.meta.me.isAdmin) &&
+    before.meta.me.roles.every((role) => after.meta.me.roles.includes(role)) &&
+    before.data.groups.every((g) => groups.has(g.id));
 }
 
 function AppWorkspace({
@@ -755,7 +880,12 @@ function AppWorkspace({
   initialPeriod,
   onReloadWorkspace,
   onSignedOut,
+  suspended = false,
+  sessionNotice = "",
 }: {
+  /** Signed out underneath: hidden, and nothing sensitive may float outside the hidden tree. */
+  suspended?: boolean;
+  sessionNotice?: string;
   api?: KostApi;
   realClient?: RealBackendClient;
   realMeta?: RealWorkspaceMeta;
@@ -787,8 +917,7 @@ function AppWorkspace({
     if (isRealMode && onReloadWorkspace) {
       void onReloadWorkspace(next).then(loaded => setPeriodState(loaded.activePeriodKey)).catch((err: unknown) => {
         if (err instanceof ApiError && err.code === "WORKSPACE_SUPERSEDED") return;
-        if (err instanceof ApiError && err.status === 401) onSignedOut?.();
-        else fail(err);
+        if (!isSessionLost(err)) fail(err);
       });
     } else {
       setPeriodState(next);
@@ -827,6 +956,7 @@ function AppWorkspace({
     setModal(null);
   }
   const [toast, setToast] = useState("");
+  useEffect(() => { if (sessionNotice) setToast(sessionNotice); }, [sessionNotice]);
   // Shown inside the open form until the next attempt; the toast alone disappears.
   const [saveError, setSaveError] = useState("");
   const clearSaveError = useCallback(() => setSaveError(""), []);
@@ -860,8 +990,7 @@ function AppWorkspace({
     setReconnected(false);
     void onReloadWorkspace?.(period).catch((err: unknown) => {
       if (err instanceof ApiError && err.code === "WORKSPACE_SUPERSEDED") return;
-      if (err instanceof ApiError && err.status === 401) onSignedOut?.();
-      else setReconnected(true);
+      if (!isSessionLost(err)) setReconnected(true);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reconnected, modal, closePeriodOpen, route.page]);
@@ -1195,12 +1324,11 @@ function AppWorkspace({
       }
       setToast(t("Noen andre har endret dette. Gjeldende verdier er lastet inn; prøv igjen.",
         "Someone else changed this. The current values are loaded; try again."));
-    } catch (err) {
+    } catch {
       const message = t("Kunne ikke hente siste versjon. Utkastet er beholdt; prøv å lagre igjen.",
         "Could not load the latest version. Your draft is kept; try saving again.");
       setToast(message);
       setSaveError(message);
-      if (err instanceof ApiError && err.status === 401) onSignedOut?.();
     }
   };
   /** One save against the server: one at a time, the same identity until answered, then a fresh read. */
@@ -1228,15 +1356,14 @@ function AppWorkspace({
         setToast(t("Endring lagret", "Changes saved"));
       })
       .catch(async (err) => {
-        if (err instanceof ApiError && err.status >= 400 && err.status < 500) unconfirmedSave.current = undefined;
+        // A refused session says nothing about an earlier step of the same save, so its identity is kept.
+        if (err instanceof ApiError && err.status >= 400 && err.status < 500 && !isSessionLost(err)) unconfirmedSave.current = undefined;
         if (!accepted && onConflict && err instanceof ApiError && err.code === "VERSION_CONFLICT") {
           await onConflict();
           return;
         }
-        if (err instanceof ApiError && err.status === 401) {
-          onSignedOut?.();
-          return;
-        }
+        // The sign-in screen covers the form, which is kept; nothing is sent again by itself.
+        if (isSessionLost(err)) return;
         setToast(accepted ? t("Endringen er lagret. Last inn siden på nytt for å se den.", "Change saved. Reload to see it.")
           : errorMessage(err, t));
         if (!accepted) {
@@ -5147,7 +5274,7 @@ function AppWorkspace({
                                       onSignedOut?.();
                                     })
                                     .catch((err) =>
-                                      fail(err),
+                                      isSessionLost(err) ? onSignedOut?.() : fail(err),
                                     );
                                 }}
                               >
@@ -5397,7 +5524,7 @@ function AppWorkspace({
                   .logout()
                   .then(() => onSignedOut?.())
                   .catch((err) =>
-                    fail(err),
+                    isSessionLost(err) ? onSignedOut?.() : fail(err),
                   );
               }}
             >
@@ -7163,7 +7290,7 @@ function AppWorkspace({
           }}
         />
       )}
-      {recoveryCodesModal && (
+      {recoveryCodesModal && !suspended && (
         <RecoveryCodesModal
           codes={recoveryCodesModal.codes}
           generatedAt={recoveryCodesModal.generatedAt}
@@ -7171,7 +7298,7 @@ function AppWorkspace({
           onComplete={() => setRecoveryCodesModal(null)}
         />
       )}
-      {cropSource && (
+      {cropSource && !suspended && (
         <ImageCropModal
           decoded={cropSource}
           en={en}

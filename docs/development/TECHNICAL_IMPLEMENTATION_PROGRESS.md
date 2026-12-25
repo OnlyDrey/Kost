@@ -316,3 +316,11 @@ A related gap in the corrections added earlier: a corrected payment changed bala
 A closed month's bill can be paid from its detail view; the dialog states the month it will be booked in. One column was added (`expense_payments.accounting_period_key`, migration `20261226000000_payment_accounting_period`), so an earlier application version needs the backup taken before the upgrade. Seven API scenarios on a migrated SQLite database and one web scenario.
 
 Choices to check: the amount is limited to what is still owed, so a bill cannot be paid twice; the right needed is that of correcting a closed month; a settlement pending at closing moves to the month it is confirmed in; a debt between two people is one running balance, so a later settlement does not point at one closed month.
+
+## Session expiry (PD-15), 2026-12-26
+
+A refused session no longer signs the app out. The sign-in screen covers it, the workspace stays mounted but hidden and inert, and typed values exist only in that tab's memory. After sign-in the draft returns only if the user, participant and household are the same and no role, administrator right or group has gone; otherwise it is discarded with a notice. Nothing is sent again by itself. A record changed in the meantime reaches the existing conflict comparison, and a save refused for lack of a session keeps its operation identity. Signing out, giving up the draft, or signing out in another tab discards it. Browser storage holds only a marker (`signed-in` or `signed-out` with a time) that tells other tabs.
+
+Found by the new tests: after a different person signed in, a fast reload could leave the previous person's open form on screen. The workspace is now remounted on every discard.
+
+Limits: a draft does not survive closing or reloading the tab, which still warns. A chosen file in an upload field is kept like other input but was not tested. Not yet run in a real browser against a real server.

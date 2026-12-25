@@ -1543,13 +1543,21 @@ type LoginErrorKind =
 export function LoginScreen({
   client,
   onAuthenticated,
+  notice,
+  initialIdentifier = "",
+  onAbandon,
   ...chrome
 }: AuthChromeProps & {
   client: RealBackendClient;
   onAuthenticated: () => void;
+  /** Why the person is asked to sign in again. */
+  notice?: string;
+  initialIdentifier?: string;
+  /** Offered beside signing in again: give up what was not saved. */
+  onAbandon?: () => void;
 }) {
   const { t } = chrome;
-  const [identifier, setIdentifier] = useState("");
+  const [identifier, setIdentifier] = useState(initialIdentifier);
   const [password, setPassword] = useState("");
   const [totpCode, setTotpCode] = useState("");
   const [recoveryCode, setRecoveryCode] = useState("");
@@ -1731,6 +1739,7 @@ export function LoginScreen({
             )
       }
     >
+      {notice && <p className="auth-notice" role="status">{notice}</p>}
       <form className="auth-form" onSubmit={submit} noValidate={needsTotp && !useRecovery}>
         {!needsTotp ? (
           <>
@@ -1876,6 +1885,11 @@ export function LoginScreen({
           </div>
         )}
       </form>
+      {onAbandon && (
+        <Button tone="secondary" type="button" onClick={onAbandon}>
+          {t("Logg ut og forkast utkastet", "Sign out and discard the draft")}
+        </Button>
+      )}
     </AuthShell>
   );
 }
