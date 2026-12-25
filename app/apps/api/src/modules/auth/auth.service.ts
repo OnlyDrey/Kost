@@ -45,6 +45,7 @@ import {
   verifyAgainstDummyPassword,
   verifyPassword,
 } from "./crypto.util";
+import { APP_VERSION, API_CONTRACT, MIN_WEB_CONTRACT } from "../../common/version";
 
 export const AUTH_POLICY_BOUNDS = {
   minPasswordOnlyLength: { min: 15, max: 64 },
@@ -104,7 +105,9 @@ export class AuthService {
     });
     return {
       initialized: Boolean(household?.settings?.setupCompletedAt),
-      version: "3.0.0-alpha.1",
+      version: APP_VERSION,
+      apiContract: API_CONTRACT,
+      minimumWebContract: MIN_WEB_CONTRACT,
     };
   }
 

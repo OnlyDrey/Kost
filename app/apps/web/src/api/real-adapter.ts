@@ -17,6 +17,7 @@ import type {
   Template,
 } from "@kost/contracts";
 import { ApiError, HttpClient } from "./http-client";
+import { WEB_VERSION } from "./compatibility";
 
 export type SetupLifecycleState =
   | "INITIALIZED"
@@ -27,6 +28,8 @@ export type SetupLifecycleState =
 export interface SetupStatus {
   initialized: boolean;
   version?: string;
+  apiContract?: number;
+  minimumWebContract?: number;
   setupMode?: "interactive" | "bootstrap";
   state?: SetupLifecycleState;
   activationVerified?: boolean;
@@ -1341,7 +1344,7 @@ export class RealBackendClient {
       refinancingWarnings,
       systemStatus: systemStatusRaw
         ? {
-            version: String(systemStatusRaw.version ?? "3.0.0-alpha.1"),
+            version: String(systemStatusRaw.version ?? WEB_VERSION),
             database:
               typeof systemStatusRaw.database === "object" &&
               systemStatusRaw.database !== null

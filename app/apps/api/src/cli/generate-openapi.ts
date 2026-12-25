@@ -7,6 +7,7 @@ import { resolve } from "path";
 import { NestFactory } from "@nestjs/core";
 import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
 import { AppModule } from "../app.module";
+import { APP_VERSION } from "../common/version";
 
 async function main(): Promise<void> {
   process.env["NODE_ENV"] = "test";
@@ -21,7 +22,7 @@ async function main(): Promise<void> {
     .setDescription(
       "Self-hosted household finance planning and administration API. Monetary values are serialized as signed integer minor-unit strings.",
     )
-    .setVersion("3.0.0-alpha.1")
+    .setVersion(APP_VERSION)
     .addCookieAuth("kost_session")
     .addBearerAuth()
     .build();

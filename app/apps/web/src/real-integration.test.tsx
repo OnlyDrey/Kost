@@ -1151,3 +1151,17 @@ describe("real mode save failures", () => {
     expect((within(dialog).getByLabelText(/Beskrivelse/) as HTMLInputElement).value).toBe("Credit note");
   });
 });
+
+describe("incompatible server", () => {
+  it("stops before loading or writing anything and says what to do", async () => {
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      calls.push(String(input));
+      return jsonResponse({ initialized: true, version: "9.0.0", apiContract: 9, minimumWebContract: 9 });
+    }));
+    render(<App mode="real" baseUrl="/api/v1" />);
+    await waitFor(() => expect(screen.getByText(/Appen er eldre enn serveren/)).toBeTruthy());
+    expect(screen.getByRole("heading", { name: "Versjonene passer ikke sammen" })).toBeTruthy();
+    expect(calls.every((url) => url.endsWith("/setup/status"))).toBe(true);
+  });
+});

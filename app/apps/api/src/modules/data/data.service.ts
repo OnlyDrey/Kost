@@ -30,6 +30,7 @@ import { AuthorizationService } from "../authorization/authorization.service";
 import { SecurityEventsService } from "../security/security-events.service";
 import type { CreateBackupDto, RestoreBackupDto } from "./data.dto";
 import { prepareRestoreCandidate } from "./restore-candidate";
+import { APP_VERSION } from "../../common/version";
 
 const SCHEMA_VERSION = "3.0.0";
 const SQLITE_HEADER = "SQLite format 3\0";
@@ -573,7 +574,7 @@ export class DataManagementService {
     ]);
 
     return {
-      version: "3.0.0-alpha.1",
+      version: APP_VERSION,
       schemaVersion: SCHEMA_VERSION,
       nodeVersion: process.version,
       uptimeSeconds: Math.floor(process.uptime()),

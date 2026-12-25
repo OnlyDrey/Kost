@@ -94,6 +94,14 @@ The owner decides any correction:
 - Checks: web 172/172, typecheck, lint, build.
 - Open: side-by-side conflict comparison (a version conflict asks the user to reopen), reauthentication retry outside the account dialogs, screen-reader and real-device checks.
 
+### Version and compatibility (DEL-03-01)
+
+The release version was repeated in seven places and nothing detected a web app talking to an incompatible server. Each app now has one version constant, held equal to all three package manifests by a test. Health, readiness and setup status report `apiContract` and `minimumWebContract`; `build.json` records the web build's contract. Before it loads or writes anything, the web app stops with a translated explanation if either side is too old. A server that declares no contract counts as contract 1.
+
+Evidence: two builds of the same commit produced different build IDs and identical hashed asset names; unit tests cover both incompatible directions and missing metadata; a render test shows that only the status request is made against an incompatible server; API tests pass 153 with one opt-in skip, web tests 174.
+
+Limits: the check runs when the app loads. An already open tab relies on the new-build notice; the server does not reject requests from an old client. Mapping the image digest to a release belongs to publication.
+
 ### Remaining work
 
 - **Escalated, each on its own:** RESTORE-07-06 / BACKUP-07-05 cross-process fencing, uploads in backups and retention; SEC-08-05 ingress and independent acceptance.

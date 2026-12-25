@@ -11,6 +11,7 @@ import { AllExceptionsFilter, DomainException } from "./common/errors";
 import { RequestCorrelationMiddleware, StructuredLogger } from "./common/logger";
 import { BigIntSerializationInterceptor } from "./common/money";
 import type { AppEnv } from "./config/env";
+import { APP_VERSION } from "./common/version";
 
 export function configureApp(app: INestApplication, env: AppEnv): void {
   const logger = new StructuredLogger(env.LOG_LEVEL);
@@ -112,7 +113,7 @@ export function configureApp(app: INestApplication, env: AppEnv): void {
       .setDescription(
         "Self-hosted household finance planning and administration API. Monetary values are serialized as signed integer minor-unit strings.",
       )
-      .setVersion("3.0.0-alpha.1")
+      .setVersion(APP_VERSION)
       .addCookieAuth("kost_session")
       .addBearerAuth()
       .build();

@@ -4,6 +4,7 @@ import tailwind from "@tailwindcss/vite";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { MIN_API_CONTRACT, WEB_CONTRACT } from "./src/api/compatibility";
 
 const apiTarget =
   process.env.KOST_API_PROXY_TARGET ||
@@ -21,7 +22,7 @@ export default defineConfig(({ command }) => {
   }
   const metadata = { version, buildId: production ? randomUUID() : "development",
     builtAt: new Date().toISOString(), revision: /^[a-f\d]{7,40}$/i.test(revision) ? revision.slice(0, 12) : null,
-    apiPrefix: "/api/v1" };
+    apiPrefix: "/api/v1", webContract: WEB_CONTRACT, minimumApiContract: MIN_API_CONTRACT };
   return {
   plugins: [react(), tailwind(), {
     name: "kost-build-metadata",

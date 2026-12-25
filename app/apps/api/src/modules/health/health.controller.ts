@@ -3,6 +3,7 @@ import { ApiOperation, ApiTags } from "@nestjs/swagger";
 import type { Response } from "express";
 import { Public } from "../../common/decorators";
 import { PrismaService } from "../../prisma/prisma.service";
+import { APP_VERSION, API_CONTRACT, MIN_WEB_CONTRACT } from "../../common/version";
 
 @ApiTags("health")
 @Controller()
@@ -16,7 +17,9 @@ export class HealthController {
     return {
       status: "ok",
       service: "kost-api",
-      version: "3.0.0-alpha.1",
+      version: APP_VERSION,
+      apiContract: API_CONTRACT,
+      minimumWebContract: MIN_WEB_CONTRACT,
       timestamp: new Date().toISOString(),
     };
   }
@@ -46,7 +49,9 @@ export class HealthController {
       latencyMs: db.latencyMs,
       initialized: Boolean(household?.settings?.setupCompletedAt),
       maintenanceMode: maintenance,
-      version: "3.0.0-alpha.1",
+      version: APP_VERSION,
+      apiContract: API_CONTRACT,
+      minimumWebContract: MIN_WEB_CONTRACT,
       timestamp: new Date().toISOString(),
     });
   }

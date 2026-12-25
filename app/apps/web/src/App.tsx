@@ -137,6 +137,7 @@ import {
   type DecodedImageSource,
   type ProcessedImageResult,
 } from "./lib/image-processor";
+import { incompatibleWith, WEB_VERSION } from "./api/compatibility";
 const {
   LayoutDashboard,
   CalendarDays,
@@ -494,6 +495,7 @@ function RealAppGate({ baseUrl }: { baseUrl: string }) {
   });
   const [sessionExpiredNotice, setSessionExpiredNotice] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+  const [incompatible, setIncompatible] = useState(false);
   const [workspace, setWorkspace] = useState<{
     data: Data;
     meta: RealWorkspaceMeta;
@@ -528,9 +530,20 @@ function RealAppGate({ baseUrl }: { baseUrl: string }) {
 
   const bootstrap = async (requestedPeriod?: string) => {
     setErrorMsg("");
+    setIncompatible(false);
     try {
       const status = await client.getSetupStatus();
       setSetupStatus(status);
+      // Checked before anything is loaded or written.
+      const mismatch = incompatibleWith(status);
+      setIncompatible(Boolean(mismatch));
+      if (mismatch) {
+        setErrorMsg(mismatch === "web-older"
+          ? t("Appen er eldre enn serveren. Last inn siden på nytt; hjelper ikke det, må appen oppdateres.", "This app is older than the server. Reload the page; if that does not help, the app must be updated.")
+          : t("Serveren er eldre enn appen. Serveren må oppdateres.", "The server is older than this app. The server must be updated."));
+        setStage("unavailable");
+        return;
+      }
       if (!status.initialized) {
         const needsActivation =
           status.state === "ACTIVATION_REQUIRED" ||
@@ -592,7 +605,7 @@ function RealAppGate({ baseUrl }: { baseUrl: string }) {
     onChangeLang: handleChangeLang,
     theme: authTheme,
     onChangeTheme: handleChangeTheme,
-    version: setupStatus.version ?? "3.0.0-alpha.1",
+    version: setupStatus.version ?? WEB_VERSION,
     t,
   };
 
@@ -604,6 +617,7 @@ function RealAppGate({ baseUrl }: { baseUrl: string }) {
       <BackendUnavailableScreen
         {...chrome}
         message={errorMsg}
+        incompatible={incompatible}
         onRetry={() => {
           setStage("loading");
           void bootstrap();
@@ -5880,7 +5894,7 @@ function AppWorkspace({
             <div className="system-status-rows">
               <Line
                 label={t("Versjon", "Version")}
-                value={realMeta?.systemStatus?.version ?? "3.0.0-alpha.1"}
+                value={realMeta?.systemStatus?.version ?? WEB_VERSION}
               />
               <Line
                 label={t("Frontendbygg", "Frontend build")}
@@ -6535,7 +6549,7 @@ function AppWorkspace({
           )}
           <div className="page-content">{content}</div>
           <footer className="app-footer" data-api-mode={isRealMode ? "real" : "mock"}>
-            Kost 3.0.0-alpha.1
+            Kost {WEB_VERSION}
             {!isRealMode && ` · ${t("Fiktive demodata", "Fictional demo data")}`}
           </footer>
         </main>

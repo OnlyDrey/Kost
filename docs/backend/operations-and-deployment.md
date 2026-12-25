@@ -101,3 +101,7 @@ The Prisma schema (`apps/api/prisma/schema.prisma`) uses portable relational pri
 1. Updating `datasource db { provider = "postgresql" }` in `schema.prisma`.
 2. Regenerating Prisma migrations for PostgreSQL.
 3. Replacing `VACUUM INTO` in `DataManagementService` with `pg_dump` / `pg_restore`.
+
+## Version compatibility
+
+`/api/v1/health`, `/api/v1/ready` and `/api/v1/setup/status` report the release version, `apiContract` and `minimumWebContract`. Raise `API_CONTRACT` (`apps/api/src/common/version.ts`) when a change needs a newer web build, and `MIN_WEB_CONTRACT` when older builds must stop writing; the web counterparts are in `apps/web/src/api/compatibility.ts`. A release changes the version in both files and in the three package manifests.

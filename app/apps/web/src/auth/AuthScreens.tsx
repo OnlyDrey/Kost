@@ -25,10 +25,10 @@ import { Button, Card, Field, Input, Select } from "@kost/ui";
 import { ApiError } from "../api/http-client";
 import type { RealBackendClient, SetupStatus } from "../api/real-adapter";
 import type { UiLanguage, UiTheme } from "./ui-preferences";
+import { WEB_VERSION } from "../api/compatibility";
 
 type Translate = (nb: string, en: string) => string;
 
-const DEFAULT_VERSION = "3.0.0-alpha.1";
 
 const MONTHS_NB = [
   "Januar",
@@ -158,7 +158,7 @@ export function AuthShell({
   onChangeLang,
   theme,
   onChangeTheme,
-  version = DEFAULT_VERSION,
+  version = WEB_VERSION,
   t,
   children,
 }: AuthChromeProps & {
@@ -314,16 +314,21 @@ export function AuthLoadingScreen(props: AuthChromeProps) {
 export function BackendUnavailableScreen({
   message,
   onRetry,
+  incompatible,
   ...chrome
 }: AuthChromeProps & {
   message: string;
   onRetry: () => void;
+  /** The server answered, but this build may not be used with it. */
+  incompatible?: boolean;
 }) {
   const { t } = chrome;
   return (
     <AuthShell
       {...chrome}
-      title={t("Kan ikke koble til serveren", "Cannot connect to backend")}
+      title={incompatible
+        ? t("Versjonene passer ikke sammen", "Versions do not match")
+        : t("Kan ikke koble til serveren", "Cannot connect to backend")}
       subtitle={t(
         "Kost kjører i ekte backend-modus og faller ikke stille tilbake til demodata.",
         "Kost is running in real backend mode and will not silently fall back to demo data.",
@@ -332,7 +337,9 @@ export function BackendUnavailableScreen({
       <div className="auth-alert" role="alert">
         <AlertTriangle size={18} aria-hidden="true" />
         <div className="auth-alert-body">
-          <strong>{t("Tilkobling utilgjengelig", "Connection unavailable")}</strong>
+          <strong>{incompatible
+            ? t("Oppdatering nødvendig", "Update required")
+            : t("Tilkobling utilgjengelig", "Connection unavailable")}</strong>
           <span>{message}</span>
         </div>
       </div>
@@ -754,7 +761,7 @@ export function ActivationScreen({
   return (
     <AuthShell
       {...chrome}
-      version={status.version ?? chrome.version ?? DEFAULT_VERSION}
+      version={status.version ?? chrome.version ?? WEB_VERSION}
       title={t("Velkommen til Kost", "Welcome to Kost")}
       subtitle={t(
         "Aktiver installasjonen for å opprette husholdningen din.",
@@ -1188,7 +1195,7 @@ export function SetupScreen({
   return (
     <AuthShell
       {...chrome}
-      version={status.version ?? chrome.version ?? DEFAULT_VERSION}
+      version={status.version ?? chrome.version ?? WEB_VERSION}
       title={activeMeta.title}
       subtitle={activeMeta.subtitle}
       headerSlot={

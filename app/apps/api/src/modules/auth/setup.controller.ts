@@ -76,13 +76,18 @@ export class SetupController {
   })
   async status(@Req() req: Request & { cookies?: Record<string, string> }) {
     const base = await this.authService.getSetupStatus();
+    const release = {
+      version: base.version,
+      apiContract: base.apiContract,
+      minimumWebContract: base.minimumWebContract,
+    };
     const env = getEnv();
     const setupMode = env.KOST_SETUP_MODE;
 
     if (base.initialized) {
       return {
         initialized: true,
-        version: base.version,
+        ...release,
         setupMode,
         state: "INITIALIZED" as SetupLifecycleState,
         activationVerified: false,
@@ -93,7 +98,7 @@ export class SetupController {
     if (setupMode === "bootstrap") {
       return {
         initialized: false,
-        version: base.version,
+        ...release,
         setupMode,
         state: "BOOTSTRAP_REQUIRED" as SetupLifecycleState,
         activationVerified: false,
@@ -107,7 +112,7 @@ export class SetupController {
 
     return {
       initialized: false,
-      version: base.version,
+      ...release,
       setupMode,
       state: (inspection.valid
         ? "ACTIVATION_VERIFIED"
