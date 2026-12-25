@@ -166,7 +166,7 @@ export function checkFinancialIntegrity(file: string) {
       reversalMismatch: count("SELECT p.id FROM expense_payments p LEFT JOIN payment_reversals r ON p.id=r.payment_id WHERE p.is_reversed<>(r.id IS NOT NULL)"),
       allocationMismatch: count("SELECT e.id FROM expenses e JOIN expense_allocations a ON e.id=a.expense_id WHERE e.is_cancelled=0 GROUP BY e.id HAVING sum(a.share_minor)<>coalesce(e.final_amount_minor,e.expected_amount_minor,0)"),
       unpostedAutoInstallments: affectedAutoPayments.length,
-      installmentStatusMismatch: count("SELECT i.id FROM loan_installments i JOIN expenses e ON e.loan_installment_id=i.id JOIN expense_payments p ON p.expense_id=e.id AND p.is_reversed=0 WHERE i.status<>'PAID' AND e.final_amount_minor>0 GROUP BY i.id HAVING sum(p.amount_minor)>=max(e.final_amount_minor)"),
+      installmentStatusMismatch: count("SELECT i.id FROM loan_installments i JOIN expenses e ON e.loan_installment_id=i.id JOIN expense_payments p ON p.expense_id=e.id AND p.is_reversed=0 WHERE i.status<>'PAID' AND e.final_amount_minor>0 GROUP BY i.id HAVING sum(p.amount_minor+coalesce((SELECT sum(c.delta_minor) FROM period_corrections c WHERE c.reference_type='PAYMENT_AMOUNT' AND c.reference_id=p.id),0))>=max(e.final_amount_minor)"),
       impossiblePrivateBalances: count("SELECT l.id FROM private_loans l LEFT JOIN private_loan_payments p ON p.private_loan_id=l.id GROUP BY l.id HAVING l.remaining_principal_minor<0 OR l.remaining_principal_minor+coalesce(sum(p.amount_minor),0)>l.initial_principal_minor"),
     };
     const review = {

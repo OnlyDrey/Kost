@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
+import { checkFinancialIntegrity } from "../src/cli/verify-db";
 import { createTestApp, issueTestSetupHeaders, type TestContext } from "./test-app";
 
 interface Reconciliation {
@@ -211,6 +212,8 @@ describe("payment and settlement corrections", () => {
     await correct(plan, body).expect(201);
     expect(await loanBalance()).toBe(120000n - principalMinor + 600n);
     expect(await status()).toBe("PARTIAL");
+    // The read-only checker judges the installment by the corrected amount too.
+    expect(checkFinancialIntegrity(ctx.dbPath).violations.installmentStatusMismatch).toBe(0);
 
     const restore = { type: "PAYMENT", transactionId: payment, correctedAmountMinor: String(totalMinor) };
     await correct(await preview(restore), restore).expect(201);
