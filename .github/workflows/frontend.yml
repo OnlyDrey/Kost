@@ -4,12 +4,18 @@ on:
     branches: [v3.0.0]
     paths:
       - "app/**"
+      - "deploy/**"
+      - "scripts/**"
+      - ".dockerignore"
       - "docs/assets/branding/**"
       - ".github/workflows/frontend.yml"
   pull_request:
     branches: [v3.0.0]
     paths:
       - "app/**"
+      - "deploy/**"
+      - "scripts/**"
+      - ".dockerignore"
       - "docs/assets/branding/**"
       - ".github/workflows/frontend.yml"
 permissions:
@@ -39,3 +45,37 @@ jobs:
       - run: pnpm api:test
       - run: pnpm build
       - run: pnpm api:build
+  dependency-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: "11.25.0"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Audit the production dependency lockfile
+        run: pnpm audit --prod --audit-level high
+  container-smoke:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the integrated image
+        run: docker build --platform linux/amd64 --build-arg KOST_BUILD_REVISION="${GITHUB_SHA}" -t kost-ci -f app/apps/api/Dockerfile .
+      - name: Verify a disposable container
+        shell: bash
+        run: |
+          set -euo pipefail
+          trap 'docker rm -fv kost-ci >/dev/null 2>&1 || true' EXIT
+          export APP_ENCRYPTION_KEY="$(openssl rand -hex 32)"
+          docker run -d --name kost-ci -e APP_ENCRYPTION_KEY -p 127.0.0.1:33001:3001 kost-ci
+          curl --retry 12 --retry-all-errors --retry-delay 2 -fsS http://127.0.0.1:33001/api/v1/ready
+          test "$(docker exec kost-ci id -u)" != 0
+          curl -fsS http://127.0.0.1:33001/build.json
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:33001/assets/obsolete.css)" = 404
+          docker restart kost-ci
+          curl --retry 12 --retry-all-errors --retry-delay 2 -fsS http://127.0.0.1:33001/api/v1/ready
