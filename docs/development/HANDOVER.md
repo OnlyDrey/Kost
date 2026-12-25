@@ -1,10 +1,55 @@
 # Development handover
 
-## Commit checkpoint, 2026-12-25
+## Candidate checkpoint, 2026-12-25 (latest)
 
-The work described below is now committed locally on `v3.0.0`; nothing is pushed. Statements further down that it is uncommitted are historical. Full regression passed; release is still **NOT READY**. See the [current checkpoint](TECHNICAL_IMPLEMENTATION_PROGRESS.md#current-checkpoint--commits-and-final-regression-2026-12-25) for commits, evidence and remaining work.
+This section supersedes the older sections below. Candidate source: `6ecc88d` on `v3.0.0`, plus documentation-only commits. Committed locally; nothing pushed, published or deployed, and no household data touched. Release is **NOT READY**.
 
-**P0 05-20 fixed:** automatic installment payments now use the manual posting path. An installation that ran the earlier code should run the [read-only check](TECHNICAL_IMPLEMENTATION_PROGRESS.md#checking-existing-records-for-05-20).
+### Completed
+
+- **P0 05-20:** automatic installment payments use the manual posting path. An installation that ran the earlier code should run the [read-only check](TECHNICAL_IMPLEMENTATION_PROGRESS.md#checking-existing-records-for-05-20).
+- Period closure against concurrent posting; partial failure in jobs, generation, bulk actions and audit; interrupted restore.
+- Dependency floors, log privacy and HTTP request rejection.
+- Server-only settlement figures, correction of a bill in a closed month, translated form errors, one version per app with a compatibility check.
+
+Details and evidence per item are in the [progress record](TECHNICAL_IMPLEMENTATION_PROGRESS.md#final-verification-2026-12-25). No schema migration was added.
+
+### Verification of the candidate
+
+| Check | Result |
+|---|---|
+| API suite | 153 passed, 1 opt-in browser test skipped |
+| Opt-in Chromium test (run on its own) | 1 passed |
+| Web and shared suite | 174 passed |
+| Both typechecks, ESLint, API and web builds | Passed |
+| OpenAPI regeneration | No difference, 140 paths |
+| Synthetic upgrade and rollback (7 scenarios) | Passed, including rollback to `600d23f` |
+| `pnpm audit --prod` | No known vulnerabilities |
+| Full `pnpm audit` | 2 moderate `minimatch` advisories in lint tooling |
+
+From `app/`: `pnpm.cmd typecheck`, `pnpm.cmd api:typecheck`, `pnpm.cmd lint`, `pnpm.cmd api:build`, `pnpm.cmd build`, `pnpm.cmd api:test`, `pnpm.cmd test`, `pnpm.cmd --filter @kost/api openapi:generate`, `pnpm.cmd audit --prod`. From the root: `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-upgrade-recovery.ps1`. The browser test needs `KOST_PLAYWRIGHT_PATH`.
+
+### Known gaps
+
+- In-app backup and restore exclude uploads. No process-kill rehearsal on container volumes. Scheduled backup and retention are open.
+- Historical period statements and corrections other than expenses have no screen.
+- No side-by-side conflict comparison; reauthentication retry only in account dialogs; no screen-reader pass.
+- Compatibility is checked when the web app loads; the server does not reject an old open tab.
+
+### Owner decisions
+
+- `deploy/docker-compose.yml` and `deploy/portainer-stack.yml` default `CORS_ORIGINS` to one specific domain. Other operators must override it.
+- `TRUST_PROXY=true` is only safe behind a reverse proxy.
+
+### External release gates
+
+- Docker and Portainer acceptance, including startup migration with the new dependency floors.
+- Real proxy and TLS ingress, physical iPhone, WebKit, ARM64.
+- Image layer scan and SBOM, independent security review.
+- CI run on this candidate, image digest mapping, publication provenance and explicit owner authorization.
+
+### Next work package
+
+PARITY-05-10 (remaining screens), UX-04-05 (conflict comparison and reauthentication), then BACKUP-07-05 (scheduled backup and retention).
 
 ## Technical remediation checkpoint
 

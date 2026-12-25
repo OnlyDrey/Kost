@@ -105,8 +105,12 @@ Limits: the check runs when the app loads. An already open tab relies on the new
 ### Remaining work
 
 - **Escalated, each on its own:** RESTORE-07-06 / BACKUP-07-05 cross-process fencing, uploads in backups and retention; SEC-08-05 ingress and independent acceptance.
-- **Still locally eligible, broader than a targeted test:** PARITY-05-10, UX-04-05, CONTRACT-10-02, DEL-03-01.
+- **Still locally eligible, broader than a targeted test:** PARITY-05-10, UX-04-05, BACKUP-07-05. CONTRACT-10-02 needs the CI run.
 - **Blocked or owner-only:** Docker/Portainer, real proxy and iPhone, WebKit, publication.
+
+## Final verification, 2026-12-25
+
+Candidate `6ecc88d`. New results on this source: API 153 passed and 1 opt-in skip; that Chromium test passed on its own; web and shared 174; both typechecks, ESLint and both builds; OpenAPI regenerated with no difference (140 paths); all seven synthetic upgrade and rollback scenarios passed; production dependency audit clean, two moderate advisories in lint tooling. Lockfile SHA-256 starts `e022140bbba54f3a`, OpenAPI `9a9ccac9b556b638`. Gaps and external gates are listed in the [handover](HANDOVER.md#candidate-checkpoint-2026-12-25-latest).
 
 ## Verified follow-up
 
