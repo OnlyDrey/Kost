@@ -235,8 +235,9 @@ export class PeriodsService {
           });
           resolvedShares = resolved.shares;
           ruleVersionId = resolved.ruleVersionId || null;
-        } catch {
-          // Leave allocations empty if basis invalid; close checklist surfaces missing/invalid allocations explicitly
+        } catch (err: unknown) {
+          // Only a rejected basis leaves allocations empty, for the close checklist to surface.
+          if (!(err instanceof DomainException)) throw err;
         }
 
         await this.prisma.expense.create({
@@ -333,8 +334,8 @@ export class PeriodsService {
           });
           resolvedShares = resolved.shares;
           ruleVersionId = resolved.ruleVersionId || null;
-        } catch {
-          // Handled explicitly in close checklist
+        } catch (err: unknown) {
+          if (!(err instanceof DomainException)) throw err;
         }
 
         await this.prisma.expense.create({

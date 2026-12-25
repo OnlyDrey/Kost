@@ -782,7 +782,7 @@ export class ExpensesService {
     });
   }
 
-  @Atomic
+  // Not @Atomic: each item commits or rolls back alone, so a reported failure leaves no partial writes.
   async bulkAction(auth: AuthContext, dto: BulkExpenseActionDto) {
     const results: Array<{ id: string; ok: boolean; error?: string }> = [];
     for (const id of dto.expenseIds) {
@@ -818,7 +818,7 @@ export class ExpensesService {
         results.push({
           id,
           ok: false,
-          error: err instanceof Error ? err.message : "FAILED",
+          error: err instanceof DomainException ? err.message : "FAILED",
         });
       }
     }
