@@ -7249,3 +7249,22 @@ th {
     justify-content: center;
   }
 }
+
+/* Parts of the workspace that could not be read */
+.unavailable-parts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--warning) 40%, var(--line));
+  border-radius: 10px;
+  background: var(--warning-bg);
+  color: var(--warning);
+}
+.unavailable-parts p {
+  flex: 1 1 240px;
+  margin: 0;
+  min-width: 0;
+}

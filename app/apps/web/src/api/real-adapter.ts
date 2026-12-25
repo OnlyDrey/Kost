@@ -85,6 +85,7 @@ export interface RealBackupSummary {
 
 export interface RealWorkspaceMeta {
   canCreateVendor?: boolean;
+  unavailable?: WorkspacePart[];
   me: RealUserIdentity;
   householdName: string;
   versions: Record<string, number>;
@@ -266,15 +267,37 @@ function safeArray<T>(value: unknown): T[] {
   return [];
 }
 
-async function optionalGet<T>(fn: () => Promise<T>, fallback: T): Promise<T> {
-  try {
-    return await fn();
-  } catch (err) {
-    if (err instanceof ApiError && (err.status === 403 || err.status === 404)) {
+/** A part of the workspace that could not be read. The interface names it, so that empty is never read as "none". */
+export type WorkspacePart =
+  | "household" | "settings" | "preferences" | "participants" | "users" | "groups" | "categories" | "vendors"
+  | "methods" | "rules" | "salary" | "periods" | "templates" | "subscriptions" | "loans" | "cards" | "privateLoans"
+  | "history" | "sessions" | "notifications" | "system" | "backups" | "expenses" | "contributions" | "settlements"
+  | "corrections" | "reconciliation";
+
+/**
+ * Reads for one workspace load. A refusal means there is nothing this user may see; a missing route is
+ * always reported. An outage is tolerated only for panels. The records a month's figures are made of,
+ * and the reference data that forms save against, fail the whole load instead.
+ */
+function workspaceReads(signal?: AbortSignal) {
+  const missing = new Set<WorkspacePart>();
+  const read = async <T>(part: WorkspacePart, outage: "tolerate" | "fail", fn: () => Promise<T>, fallback: T) => {
+    try {
+      return await fn();
+    } catch (err) {
+      if (!(err instanceof ApiError) || signal?.aborted) throw err;
+      if (err.status === 403) return fallback;
+      const unreachable = err.status === 0 || err.status >= 500;
+      if (err.status !== 404 && !(unreachable && outage === "tolerate")) throw err;
+      missing.add(part);
       return fallback;
     }
-    throw err;
-  }
+  };
+  return {
+    missing,
+    panel: <T>(part: WorkspacePart, fn: () => Promise<T>, fallback: T) => read(part, "tolerate", fn, fallback),
+    ledger: <T>(part: WorkspacePart, fn: () => Promise<T>, fallback: T) => read(part, "fail", fn, fallback),
+  };
 }
 
 export interface PeriodStatement {
@@ -885,6 +908,7 @@ export class RealBackendClient {
     const read = <T>(method: "GET", path: string) => this.http.request<T>(method, path, { signal });
     const me = await this.getMe(signal);
     let canCreateVendor = false;
+    const { missing, panel, ledger } = workspaceReads(signal);
 
     const salaryAsOfQuery =
       requestedPeriod && /^\d{4}-\d{2}$/.test(requestedPeriod)
@@ -914,31 +938,31 @@ export class RealBackendClient {
       systemStatusRaw,
       backupsRaw,
     ] = await Promise.all([
-      optionalGet(() => read<Record<string, unknown>>("GET", "/household"), {}),
-      optionalGet(() => read<Record<string, unknown>>("GET", "/household/settings"), {}),
-      optionalGet(() => read<Record<string, unknown>>("GET", "/me/preferences"), {}),
-      optionalGet(() => this.loadPages("/participants?pageSize=100", signal), []),
-      optionalGet(() => this.loadPages("/users?pageSize=100", signal), []),
-      optionalGet(() => read<unknown>("GET", "/groups"), []),
-      optionalGet(() => this.loadPages("/registers/categories?pageSize=100", signal), []),
-      optionalGet(() => this.loadPages("/registers/vendors?pageSize=100", signal, canWrite => { canCreateVendor = canWrite; }), []),
-      optionalGet(() => this.loadPages("/registers/methods?pageSize=100", signal), []),
-      optionalGet(() => read<unknown>("GET", "/allocation-rules"), []),
-      optionalGet(
+      ledger("household", () => read<Record<string, unknown>>("GET", "/household"), {}),
+      ledger("settings", () => read<Record<string, unknown>>("GET", "/household/settings"), {}),
+      ledger("preferences", () => read<Record<string, unknown>>("GET", "/me/preferences"), {}),
+      ledger("participants", () => this.loadPages("/participants?pageSize=100", signal), []),
+      panel("users", () => this.loadPages("/users?pageSize=100", signal), []),
+      ledger("groups", () => read<unknown>("GET", "/groups"), []),
+      ledger("categories", () => this.loadPages("/registers/categories?pageSize=100", signal), []),
+      ledger("vendors", () => this.loadPages("/registers/vendors?pageSize=100", signal, canWrite => { canCreateVendor = canWrite; }), []),
+      ledger("methods", () => this.loadPages("/registers/methods?pageSize=100", signal), []),
+      ledger("rules", () => read<unknown>("GET", "/allocation-rules"), []),
+      panel("salary",
         () => read<Record<string, unknown>>("GET", `/salaries/me${salaryAsOfQuery}`),
         {},
       ),
-      optionalGet(() => read<unknown>("GET", "/periods"), []),
-      optionalGet(() => read<unknown>("GET", "/recurring-templates"), []),
-      optionalGet(() => read<unknown>("GET", "/subscriptions"), []),
-      optionalGet(() => read<Record<string, unknown> | unknown[]>("GET", "/loans"), []),
-      optionalGet(() => read<unknown>("GET", "/credit-cards"), []),
-      optionalGet(() => read<unknown>("GET", "/private-loans"), []),
-      optionalGet(() => this.loadPages("/audit?pageSize=100", signal), []),
-      optionalGet(() => read<unknown>("GET", "/sessions"), []),
-      optionalGet(() => read<unknown>("GET", "/notifications"), []),
-      optionalGet(() => read<Record<string, unknown> | null>("GET", "/system/status"), null),
-      optionalGet(() => read<unknown>("GET", "/backups"), []),
+      ledger("periods", () => read<unknown>("GET", "/periods"), []),
+      panel("templates", () => read<unknown>("GET", "/recurring-templates"), []),
+      panel("subscriptions", () => read<unknown>("GET", "/subscriptions"), []),
+      panel("loans", () => read<Record<string, unknown> | unknown[]>("GET", "/loans"), []),
+      panel("cards", () => read<unknown>("GET", "/credit-cards"), []),
+      panel("privateLoans", () => read<unknown>("GET", "/private-loans"), []),
+      panel("history", () => this.loadPages("/audit?pageSize=100", signal), []),
+      panel("sessions", () => read<unknown>("GET", "/sessions"), []),
+      panel("notifications", () => read<unknown>("GET", "/notifications"), []),
+      panel("system", () => read<Record<string, unknown> | null>("GET", "/system/status"), null),
+      panel("backups", () => read<unknown>("GET", "/backups"), []),
     ]);
 
     const periodsList = safeArray<Record<string, unknown>>(periodsRaw);
@@ -958,12 +982,12 @@ export class RealBackendClient {
 
     // Fetch period-scoped expenses, contributions, and settlements
     const [expensesRaw, contributionsRaw, settlementsRaw, transactionsRaw] = await Promise.all([
-      optionalGet(
+      ledger("expenses",
         () =>
           this.loadPages(`/expenses?periodKey=${encodeURIComponent(activePeriodKey)}&pageSize=200`, signal),
         [],
       ),
-      optionalGet(
+      ledger("contributions",
         () =>
           read<unknown>(
             "GET",
@@ -971,7 +995,7 @@ export class RealBackendClient {
           ),
         [],
       ),
-      optionalGet(
+      ledger("settlements",
         () =>
           read<unknown>(
             "GET",
@@ -979,7 +1003,7 @@ export class RealBackendClient {
           ),
         [],
       ),
-      optionalGet(
+      ledger("corrections",
         () => read<{ items: Array<{ id: string; originalAmountMinor: string; currentAmountMinor: string }> }>(
           "GET", `/periods/${encodeURIComponent(activePeriodKey)}/transactions`),
         { items: [] },
@@ -1024,7 +1048,7 @@ export class RealBackendClient {
         .map((p) => String(p.id));
       await Promise.all(
         preAccountIds.map(async (pid) => {
-          const salRaw = await optionalGet(
+          const salRaw = await panel("salary",
             () =>
               read<Record<string, unknown>>(
                 "GET",
@@ -1175,7 +1199,7 @@ export class RealBackendClient {
       groups
         .filter((g) => !g.private)
         .map(async (g) => {
-          const rec = await optionalGet(
+          const rec = await panel("reconciliation",
             () =>
               read<Record<string, unknown>>(
                 "GET",
@@ -1477,6 +1501,7 @@ export class RealBackendClient {
 
     const meta: RealWorkspaceMeta = {
       canCreateVendor,
+      unavailable: [...missing],
       me,
       householdName: String(householdRaw.name ?? "Kost"),
       versions,

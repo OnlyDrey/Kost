@@ -1458,6 +1458,23 @@ describe("real mode save failures", () => {
   });
 });
 
+describe("real mode partial outage", () => {
+  it("says which part is missing and clears the notice once it loads", async () => {
+    const base = makeWorkspaceFetch({ initialized: true, authenticated: true }).fetchMock;
+    let failing = true;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes("/loans") && failing) return jsonResponse({ code: "INTERNAL", message: "Synthetic." }, 500);
+      return base(input, init);
+    }));
+    render(<App mode="real" baseUrl="/api/v1" />);
+    await waitFor(() => expect(screen.getByRole("heading", { name: /Oversikt/ })).toBeTruthy());
+    const notice = screen.getByText(/Kunne ikke laste: lån/).closest<HTMLElement>("[role=status]")!;
+    failing = false;
+    fireEvent.click(within(notice).getByRole("button", { name: "Prøv igjen" }));
+    await waitFor(() => expect(screen.queryByText(/Kunne ikke laste/)).toBeNull());
+  });
+});
+
 describe("incompatible server", () => {
   it("stops before loading or writing anything and says what to do", async () => {
     const calls: string[] = [];

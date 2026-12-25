@@ -140,6 +140,7 @@ import {
 import { incompatibleWith, WEB_VERSION } from "./api/compatibility";
 import { ReauthDialog } from "./components/ReauthDialog";
 import { FeatureBoundary, PageContent } from "./components/FeatureBoundary";
+import { UnavailableParts } from "./components/UnavailableParts";
 import { notificationTitle } from "./components/notificationText";
 import { EditConflictDialog } from "./components/EditConflictDialog";
 import { conflictRows, reapplyDraft, type ConflictChoices, type ConflictField, type ConflictRow } from "./components/editConflict";
@@ -6764,6 +6765,13 @@ function AppWorkspace({
                   </div>
                 )
               }
+            />
+          )}
+          {isRealMode && (
+            <UnavailableParts
+              parts={realMeta?.unavailable}
+              t={t}
+              onRetry={() => void onReloadWorkspace?.(period).catch((err: unknown) => setToast(errorMessage(err, t)))}
             />
           )}
           <div className="page-content">
