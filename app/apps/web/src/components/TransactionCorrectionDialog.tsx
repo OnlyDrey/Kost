@@ -161,19 +161,20 @@ export function TransactionCorrectionDialog({
   return (
     <Dialog title={t("Korriger transaksjon", "Correct transaction")} layout="form"
       closeLabel={t("Lukk", "Close")} onClose={onClose}>
-      <form className="form-grid" onSubmit={review} noValidate>
+      <form className="registration-form" onSubmit={review} noValidate>
+        <div className="registration-fields">
         {!transactionId && (
           <>
-            <Field label={t("Måned", "Month")}>
+            <div className="form-wide"><Field label={t("Måned", "Month")}>
               <Select label={t("Måned", "Month")} value={periodKey}
                 options={periods.map((p) => ({ value: p.id, label: periodLabel(p.id) }))}
                 onChange={(value) => { setPeriodKey(value); setSelectedId(undefined); filledFor.current = undefined; changed(); }} />
-            </Field>
+            </Field></div>
             {items && items.length === 0 && (
               <p className="muted form-wide">{t("Ingen betalinger eller oppgjør i denne måneden.", "No payments or settlements in this month.")}</p>
             )}
             {items && items.length > 0 && (
-              <Field label={t("Transaksjon", "Transaction")}>
+              <div className="form-wide"><Field label={t("Transaksjon", "Transaction")}>
                 <Select label={t("Transaksjon", "Transaction")} value={selectedId ?? ""}
                   options={[
                     { value: "", label: t("Velg…", "Choose…") },
@@ -183,7 +184,7 @@ export function TransactionCorrectionDialog({
                     })),
                   ]}
                   onChange={(value) => { setSelectedId(value || undefined); filledFor.current = undefined; setPrincipal(""); setNeedsPrincipal(false); changed(); }} />
-              </Field>
+              </Field></div>
             )}
           </>
         )}
@@ -191,7 +192,7 @@ export function TransactionCorrectionDialog({
         {selected && (
           <>
             <section className="form-wide" aria-label={t("Opprinnelig transaksjon", "Original transaction")}>
-              {line(kind(selected.type), selected.label)}
+              <p><strong>{kind(selected.type)} · {selected.label}</strong></p>
               {line(t("Registrert beløp", "Recorded amount"), money(selected.originalAmountMinor))}
               {selected.currentAmountMinor !== selected.originalAmountMinor &&
                 line(t("Gjeldende etter korreksjon", "Current after correction"), money(selected.currentAmountMinor))}
@@ -215,10 +216,10 @@ export function TransactionCorrectionDialog({
                   onChange={(value) => { setPrincipal(value); changed(); }} />
               </Field>
             )}
-            <Field label={t("Begrunnelse", "Reason")}>
+            <div className="form-wide"><Field label={t("Begrunnelse", "Reason")}>
               <Input aria-label={t("Begrunnelse", "Reason")} value={reason}
                 onChange={(e) => { setReason(e.target.value); setError(""); }} />
-            </Field>
+            </Field></div>
             {preview && (
               <section className="form-wide" aria-label={t("Kontroll før lagring", "Review before saving")}>
                 <h3>{t("Kontroll før lagring", "Review before saving")}</h3>
@@ -243,14 +244,17 @@ export function TransactionCorrectionDialog({
           </>
         )}
         {error && <p role="alert" className="negative form-wide">{error}</p>}
-        <div className="user-account-inline-actions form-wide">
+        </div>
+        <div className="form-actions">
           <Button tone="ghost" type="button" disabled={busy} onClick={onClose}>{t("Avbryt", "Cancel")}</Button>
-          <Button type="submit" tone={preview ? "ghost" : "primary"} disabled={busy || !selected}>
-            {t("Kontroller", "Review")}
-          </Button>
-          {preview && (
-            <Button type="button" tone="primary" disabled={busy} onClick={() => void confirm()}>
+          {/* Any change discards the review, so only the next step is offered. */}
+          {preview ? (
+            <Button key="record" type="button" tone="primary" disabled={busy} onClick={() => void confirm()}>
               {t("Registrer korreksjon", "Record correction")}
+            </Button>
+          ) : (
+            <Button key="review" type="submit" tone="primary" disabled={busy || !selected}>
+              {t("Kontroller", "Review")}
             </Button>
           )}
         </div>

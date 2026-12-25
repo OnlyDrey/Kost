@@ -33,7 +33,7 @@ export function ClosedStatement({ client, periodKey, t, money, personName, dateT
     <div className="line"><span>{label}</span><strong>{value}</strong></div>
   );
   return (
-    <Card>
+    <Card className="closed-statement">
       <div className="section-head">
         <h2>{t("Avsluttet regnskap", "Closed statement")}</h2>
         {statement && statement.revisions.length > 1 && (

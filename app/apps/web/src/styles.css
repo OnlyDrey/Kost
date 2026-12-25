@@ -1735,6 +1735,12 @@ th {
   }
 }
 
+/* A long label wraps; an amount is never broken in two. */
+.closed-statement .line strong {
+  flex: none;
+  white-space: nowrap;
+}
+
 .registry-fields {
   display: flex;
   flex-direction: column;
