@@ -1078,6 +1078,34 @@ describe("real mode settlement figures", () => {
   });
 });
 
+describe("real mode close dialog", () => {
+  it.each([
+    ["the server's shortfall, carried balances included", () => jsonResponse({
+      unmatchedFundingMinor: "0", peerDebts: [],
+      participantBalances: [
+        { participantId: "p-nora", closingBalanceMinor: "-45600", contributionsMinor: "0", periodShareMinor: "0" },
+        { participantId: "p-other", closingBalanceMinor: "90000", contributionsMinor: "0", periodShareMinor: "0" },
+      ],
+    }), /456/],
+    ["a dash when the server gives no figures", () => jsonResponse({ code: "FORBIDDEN", message: "No access" }, 403), /–/],
+  ] as const)("shows %s as missing contributions", async (_, reconciliation, shown) => {
+    const base = makeWorkspaceFetch({ initialized: true, authenticated: true }).fetchMock;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/reconciliation")) return reconciliation();
+      if (url.includes("/periods") && !url.includes("/transactions")) return jsonResponse([{ periodKey: "2026-12", status: "OPEN" }]);
+      return base(input, init);
+    }));
+    render(<App mode="real" baseUrl="/api/v1" />);
+    await waitFor(() => expect(screen.getByRole("heading", { name: /Oversikt/ })).toBeTruthy());
+    location.hash = "#/month/expenses";
+    fireEvent(window, new HashChangeEvent("hashchange"));
+    fireEvent.click(await screen.findByRole("button", { name: "Avslutt periode" }));
+    const line = (await screen.findByText("Manglende bidrag")).parentElement!;
+    expect(line.querySelector("strong")!.textContent).toMatch(shown);
+  });
+});
+
 describe("real mode post-close correction", () => {
   it("records a signed correction against a closed month without editing its bill", async () => {
     const base = makeWorkspaceFetch({ initialized: true, authenticated: true }).fetchMock;

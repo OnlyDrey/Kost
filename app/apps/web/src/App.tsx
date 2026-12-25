@@ -4518,6 +4518,8 @@ function AppWorkspace({
           title={r.name}
           subtitle={ruleModeLabel(r.mode)}
           meta={(() => {
+            // Other people's income is private; only the server can split by it.
+            if (isRealMode && r.mode === "income") return t("Fordeles av serveren etter inntekt", "Split by income on the server");
             try {
               const g =
                 data.groups.find((g) => g.id === defaultSharedGroupId) ??
@@ -7086,12 +7088,12 @@ function AppWorkspace({
             ).length,
             unknownAmountCount: visibleExpenses.filter((e) => e.amount === null)
               .length,
-            missingContributionsLabel: money(
-              Object.values(shared.balances).reduce(
-                (s, a) => s + Math.max(0, -a),
-                0,
-              ),
-            ),
+            missingContributionsLabel: reconciled(money(
+              (isRealMode
+                ? (serverRec?.participants ?? []).map((p) => p.closingBalanceMinor)
+                : Object.values(shared.balances)
+              ).reduce((s, a) => s + Math.max(0, -a), 0),
+            )),
           }}
           loadChecklist={
             isRealMode && realClient

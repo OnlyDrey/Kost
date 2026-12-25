@@ -34,6 +34,15 @@ describe("workspace parts that cannot be read", () => {
     await expect(load({ "/registers/vendors": 500 })).rejects.toMatchObject({ status: 500 });
   });
 
+  it("never leaves the browser to split an expense the server sent no shares for", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => Response.json(
+      String(input).endsWith("/auth/me") ? { user: { id: "u", participantId: "p" } }
+        : String(input).includes("/expenses?") ? { items: [{ id: "e-1", name: "No shares", finalAmountMinor: "100", allocations: [] }] }
+          : { items: [] })));
+    const { data } = await new RealBackendClient("/api/v1").loadWorkspace("2026-12");
+    expect(data.expenses[0]!.frozenShares).toEqual({});
+  });
+
   it("still ends the session on an expired sign-in", async () => {
     await expect(load({ "/notifications": 401 })).rejects.toMatchObject({ status: 401 });
   });

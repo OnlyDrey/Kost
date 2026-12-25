@@ -1319,7 +1319,8 @@ export class RealBackendClient {
           amount: minorToNum(l.amountMinor as string),
         })),
         template: e.templateId ? String(e.templateId) : undefined,
-        frozenShares: Object.keys(shareMap).length > 0 ? shareMap : undefined,
+        // Always the server's split, even when it is empty: the browser never works out its own.
+        frozenShares: shareMap,
       };
     });
 
