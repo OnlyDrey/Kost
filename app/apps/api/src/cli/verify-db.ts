@@ -140,6 +140,24 @@ export function checkFinancialIntegrity(file: string) {
   const db = new DatabaseSync(resolve(file), { readOnly: true });
   try {
     db.exec("PRAGMA query_only=ON; BEGIN");
+    // Automatic installment payments recorded before postings went through the
+    // payment service reduced no principal. Listed by ID for operator review only.
+    const affectedAutoPayments = db.prepare(`
+      SELECT p.id AS paymentId, p.expense_id AS expenseId, s.loan_id AS loanId,
+             i.installment_number AS installmentNumber, e.period_key AS periodKey,
+             CAST(p.amount_minor AS TEXT) AS amountMinor,
+             CAST(i.principal_minor AS TEXT) AS scheduledPrincipalMinor,
+             EXISTS (SELECT 1 FROM loan_principal_events r
+                     WHERE r.loan_id = s.loan_id AND r.event_type = 'RECONCILIATION'
+                       AND r.linked_expense_id IS NULL AND r.created_at >= p.created_at) AS reconciledSince
+      FROM expense_payments p
+      JOIN expenses e ON e.id = p.expense_id
+      JOIN loan_installments i ON i.id = e.loan_installment_id
+      JOIN loan_schedule_versions s ON s.id = i.schedule_version_id
+      WHERE p.is_auto_marked = 1 AND p.is_reversed = 0
+        AND p.loan_principal_minor IS NULL AND i.principal_minor > 0
+      ORDER BY e.period_key, p.id`).all()
+      .map(row => ({ ...row, reconciledSince: Boolean(row.reconciledSince) }));
     const count = (query: string) => Number(db.prepare("SELECT count(*) AS n FROM (" + query + ")").get()?.n);
     const violations = {
       foreignKeys: count("SELECT * FROM pragma_foreign_key_check"),
@@ -147,6 +165,8 @@ export function checkFinancialIntegrity(file: string) {
       duplicateSources: count("SELECT source_payment_id FROM loan_principal_events WHERE source_payment_id IS NOT NULL GROUP BY source_payment_id HAVING count(*)>1"),
       reversalMismatch: count("SELECT p.id FROM expense_payments p LEFT JOIN payment_reversals r ON p.id=r.payment_id WHERE p.is_reversed<>(r.id IS NOT NULL)"),
       allocationMismatch: count("SELECT e.id FROM expenses e JOIN expense_allocations a ON e.id=a.expense_id WHERE e.is_cancelled=0 GROUP BY e.id HAVING sum(a.share_minor)<>coalesce(e.final_amount_minor,e.expected_amount_minor,0)"),
+      unpostedAutoInstallments: affectedAutoPayments.length,
+      installmentStatusMismatch: count("SELECT i.id FROM loan_installments i JOIN expenses e ON e.loan_installment_id=i.id JOIN expense_payments p ON p.expense_id=e.id AND p.is_reversed=0 WHERE i.status<>'PAID' AND e.final_amount_minor>0 GROUP BY i.id HAVING sum(p.amount_minor)>=max(e.final_amount_minor)"),
       impossiblePrivateBalances: count("SELECT l.id FROM private_loans l LEFT JOIN private_loan_payments p ON p.private_loan_id=l.id GROUP BY l.id HAVING l.remaining_principal_minor<0 OR l.remaining_principal_minor+coalesce(sum(p.amount_minor),0)>l.initial_principal_minor"),
     };
     const review = {
@@ -155,7 +175,7 @@ export function checkFinancialIntegrity(file: string) {
       loanEventDifferences: count("SELECT l.id FROM loans l JOIN loan_principal_events e ON e.loan_id=l.id GROUP BY l.id HAVING l.current_actual_balance_minor+sum(e.amount_minor)<>l.original_principal_minor"),
       missingAllocations: count("SELECT e.id FROM expenses e WHERE is_cancelled=0 AND final_amount_minor>0 AND NOT EXISTS (SELECT 1 FROM expense_allocations a WHERE a.expense_id=e.id)"),
     };
-    return { ok: Object.values(violations).every(n => n === 0), violations, review };
+    return { ok: Object.values(violations).every(n => n === 0), violations, review, affectedAutoPayments };
   } finally {
     db.close();
   }
@@ -177,7 +197,7 @@ async function main(): Promise<void> {
 
   if (args.includes("--financial")) {
     const result = checkFinancialIntegrity(fileArg);
-    process.stdout.write(JSON.stringify(result) + "\\n");
+    process.stdout.write(JSON.stringify(result) + "\n");
     process.exit(result.ok ? 0 : 1);
   }
   const report = await verifySqliteFile(fileArg);

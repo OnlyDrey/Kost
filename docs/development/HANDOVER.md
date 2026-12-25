@@ -4,7 +4,7 @@
 
 The work described below is now committed locally on `v3.0.0`; nothing is pushed. Statements further down that it is uncommitted are historical. Full regression passed; release is still **NOT READY**. See the [current checkpoint](TECHNICAL_IMPLEMENTATION_PROGRESS.md#current-checkpoint--commits-and-final-regression-2026-12-25) for commits, evidence and remaining work.
 
-**Known defect:** automatic payment of a loan installment expense does not post principal. Do not enable it on installments.
+**P0 05-20 fixed:** automatic installment payments now use the manual posting path. An installation that ran the earlier code should run the [read-only check](TECHNICAL_IMPLEMENTATION_PROGRESS.md#checking-existing-records-for-05-20).
 
 ## Technical remediation checkpoint
 

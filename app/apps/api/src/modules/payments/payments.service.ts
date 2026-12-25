@@ -19,6 +19,33 @@ import type {
   ReversePaymentDto,
 } from "./payments.dto";
 
+export interface ExpensePaymentPosting {
+  expense: {
+    id: string;
+    householdId: string;
+    groupId: string;
+    periodId: string;
+    periodKey: string;
+    name: string;
+    finalAmountMinor: bigint;
+    requiresManualConfirm: boolean;
+    loanInstallment: { id: string } | null;
+  };
+  payer: { id: string; displayName: string };
+  amountMinor: bigint;
+  paymentDate: string;
+  paymentMethodId: string | null;
+  notes: string;
+  idempotencyKey: string | null;
+  /** A null user is the scheduled job. */
+  actor: { userId: string | null; name: string };
+  isAutoMarked?: boolean;
+  creditAsContribution?: boolean;
+  loanPrincipalMinor?: bigint | null;
+  loanInterestMinor?: bigint | null;
+  loanFeeMinor?: bigint | null;
+}
+
 @Injectable()
 export class PaymentsService {
   private get prisma() {
@@ -150,181 +177,191 @@ export class PaymentsService {
       );
     }
 
+    return this.postExpensePayment({
+      expense: { ...expense, finalAmountMinor: expense.finalAmountMinor },
+      payer,
+      amountMinor,
+      paymentDate: dto.paymentDate,
+      paymentMethodId: dto.paymentMethodId ?? expense.paymentMethodId,
+      notes: dto.notes?.trim() ?? "",
+      idempotencyKey,
+      creditAsContribution,
+      loanPrincipalMinor: explicitPrincipal,
+      loanInterestMinor: explicitInterest,
+      loanFeeMinor: explicitFee,
+      actor: { userId: auth.userId, name: auth.displayName },
+    });
+  }
+
+  /**
+   * The only path that writes an expense payment: payment, linked contribution,
+   * installment principal and status, and the required audit commit together.
+   * Callers authorize the actor and check the expense and period state inside
+   * the same transaction.
+   */
+  @Atomic
+  async postExpensePayment(posting: ExpensePaymentPosting) {
+    const { expense, payer, amountMinor, paymentDate, idempotencyKey, actor } = posting;
+    const expenseId = expense.id;
+    const explicitPrincipal = posting.loanPrincipalMinor ?? null;
     const installment = expense.loanInstallment;
+    const tx = this.prisma;
 
-    const { payment: created, linkedContribution, overpaymentMinor } =
-      await this.store.atomic(async (tx) => {
-        // Re-compute paid total & installment principal state atomically inside transaction (DEF-009b, PD-03)
-        const currentPayments = await tx.expensePayment.findMany({
-          where: { expenseId, isReversed: false },
-        });
-        const currentPaid = currentPayments.reduce((s, p) => s + p.amountMinor, 0n);
-        const nextPaidTotal = currentPaid + amountMinor;
-        const alreadyPostedPrincipal = currentPayments.reduce(
-          (s, p) => s + (p.loanPrincipalMinor ?? 0n),
-          0n,
-        );
+    // Re-compute paid total & installment principal state inside the transaction (DEF-009b, PD-03)
+    const currentPayments = await tx.expensePayment.findMany({
+      where: { expenseId, isReversed: false },
+    });
+    const currentPaid = currentPayments.reduce((s, p) => s + p.amountMinor, 0n);
+    const nextPaidTotal = currentPaid + amountMinor;
+    const isFullPayment = nextPaidTotal >= expense.finalAmountMinor;
+    const alreadyPostedPrincipal = currentPayments.reduce(
+      (s, p) => s + (p.loanPrincipalMinor ?? 0n),
+      0n,
+    );
 
-        let principalToPost: bigint | null = null;
-        if (installment) {
-          const freshInstallment = await tx.loanInstallment.findUniqueOrThrow({
-            where: { id: installment.id },
-            include: { scheduleVersion: { include: { loan: true } } },
-          });
-          const freshLoan = freshInstallment.scheduleVersion.loan;
-          const isFullPayment = nextPaidTotal >= expense.finalAmountMinor!;
-          if (!isFullPayment && explicitPrincipal === null) {
-            throw new DomainException(
-              HttpStatus.BAD_REQUEST,
-              "PARTIAL_LOAN_PRINCIPAL_REQUIRED",
-              "Partial payment on a loan installment requires explicit loanPrincipalMinor breakdown (PD-03).",
-            );
-          }
-          if (explicitPrincipal !== null) {
-            if (explicitPrincipal > freshLoan.currentActualBalanceMinor) {
-              throw new DomainException(
-                HttpStatus.BAD_REQUEST,
-                "PRINCIPAL_EXCEEDS_LOAN_BALANCE",
-                "Supplied loanPrincipalMinor exceeds current outstanding loan principal.",
-              );
-            }
-            if (alreadyPostedPrincipal + explicitPrincipal > freshInstallment.principalMinor) {
-              throw new DomainException(
-                HttpStatus.BAD_REQUEST,
-                "PRINCIPAL_EXCEEDS_SCHEDULED_INSTALLMENT",
-                "Cumulative principal posted for this installment cannot exceed scheduled installment principal. Use extra-repayments for additional principal reduction (PD-03).",
-              );
-            }
-            principalToPost = explicitPrincipal;
-          } else if (isFullPayment && freshInstallment.status !== "PAID") {
-            // PD-03: Never auto-apply overpayment excess to principal; post only remaining scheduled principal.
-            const remainingScheduledPrincipal =
-              freshInstallment.principalMinor > alreadyPostedPrincipal
-                ? freshInstallment.principalMinor - alreadyPostedPrincipal
-                : 0n;
-            principalToPost =
-              remainingScheduledPrincipal > freshLoan.currentActualBalanceMinor
-                ? freshLoan.currentActualBalanceMinor
-                : remainingScheduledPrincipal;
-          }
-        }
-
-        const payment = await tx.expensePayment.create({
-          data: {
-            householdId: auth.householdId,
-            expenseId,
-            payerParticipantId: payer.id,
-            payerNameSnapshot: payer.displayName,
-            amountMinor,
-            paymentDate: dto.paymentDate,
-            paymentMethodId: dto.paymentMethodId ?? expense.paymentMethodId,
-            loanPrincipalMinor: principalToPost,
-            loanInterestMinor: explicitInterest,
-            loanFeeMinor: explicitFee,
-            idempotencyKey,
-            notes: dto.notes?.trim() ?? "",
-            createdByUserId: auth.userId,
-          },
-        });
-
-        let createdContribution = null;
-        if (creditAsContribution) {
-          createdContribution = await tx.contribution.create({
-            data: {
-              householdId: auth.householdId,
-              groupId: expense.groupId,
-              participantId: payer.id,
-              participantNameSnapshot: payer.displayName,
-              periodId: expense.periodId,
-              periodKey: expense.periodKey,
-              amountMinor,
-              contributionDate: dto.paymentDate,
-              description: `Linked contribution from payment for ${expense.name}`,
-              sourceExpensePaymentId: payment.id,
-              idempotencyKey: idempotencyKey ? `linked-contrib:${idempotencyKey}` : null,
-              createdByUserId: auth.userId,
-            },
-          });
-        }
-
-        if (installment && principalToPost !== null && principalToPost > 0n) {
-          const freshLoan = await tx.loan.findUniqueOrThrow({
-            where: { id: installment.scheduleVersion.loan.id },
-          });
-          const nextBalance =
-            freshLoan.currentActualBalanceMinor > principalToPost
-              ? freshLoan.currentActualBalanceMinor - principalToPost
-              : 0n;
-
-          await tx.loanPrincipalEvent.create({
-            data: {
-              loanId: freshLoan.id,
-              eventType:
-                nextPaidTotal >= expense.finalAmountMinor!
-                  ? "SCHEDULED_PAYMENT"
-                  : "PARTIAL_PAYMENT",
-              amountMinor: principalToPost,
-              balanceAfterMinor: nextBalance,
-              effectiveDate: dto.paymentDate,
-              sourcePaymentId: payment.id,
-              linkedExpenseId: expenseId,
-              reason: `Installment #${installment.installmentNumber} payment`,
-              createdByUserId: auth.userId,
-              createdByName: auth.displayName,
-            },
-          });
-
-          await tx.loan.update({
-            where: { id: freshLoan.id },
-            data: { currentActualBalanceMinor: nextBalance, version: { increment: 1 } },
-          });
-
-          await tx.loanInstallment.update({
-            where: { id: installment.id },
-            data: {
-              status: nextPaidTotal >= expense.finalAmountMinor! ? "PAID" : "PARTIAL",
-            },
-          });
-        }
-
-        if (expense.requiresManualConfirm) {
-          await tx.expense.update({
-            where: { id: expenseId },
-            data: { requiresManualConfirm: false, version: { increment: 1 } },
-          });
-        }
-
-        const overpay =
-          nextPaidTotal > expense.finalAmountMinor!
-            ? nextPaidTotal - expense.finalAmountMinor!
-            : 0n;
-        return { payment, linkedContribution: createdContribution, overpaymentMinor: overpay };
+    let principalToPost: bigint | null = null;
+    let loanId: string | null = null;
+    let installmentNumber = 0;
+    if (installment) {
+      const freshInstallment = await tx.loanInstallment.findUniqueOrThrow({
+        where: { id: installment.id },
+        include: { scheduleVersion: { include: { loan: true } } },
       });
+      const freshLoan = freshInstallment.scheduleVersion.loan;
+      loanId = freshLoan.id;
+      installmentNumber = freshInstallment.installmentNumber;
+      if (!isFullPayment && explicitPrincipal === null) {
+        throw new DomainException(
+          HttpStatus.BAD_REQUEST,
+          "PARTIAL_LOAN_PRINCIPAL_REQUIRED",
+          "Partial payment on a loan installment requires explicit loanPrincipalMinor breakdown (PD-03).",
+        );
+      }
+      if (explicitPrincipal !== null) {
+        if (explicitPrincipal > freshLoan.currentActualBalanceMinor) {
+          throw new DomainException(
+            HttpStatus.BAD_REQUEST,
+            "PRINCIPAL_EXCEEDS_LOAN_BALANCE",
+            "Supplied loanPrincipalMinor exceeds current outstanding loan principal.",
+          );
+        }
+        if (alreadyPostedPrincipal + explicitPrincipal > freshInstallment.principalMinor) {
+          throw new DomainException(
+            HttpStatus.BAD_REQUEST,
+            "PRINCIPAL_EXCEEDS_SCHEDULED_INSTALLMENT",
+            "Cumulative principal posted for this installment cannot exceed scheduled installment principal. Use extra-repayments for additional principal reduction (PD-03).",
+          );
+        }
+        principalToPost = explicitPrincipal;
+      } else if (isFullPayment && freshInstallment.status !== "PAID") {
+        // PD-03: Never auto-apply overpayment excess to principal; post only remaining scheduled principal.
+        const remainingScheduledPrincipal =
+          freshInstallment.principalMinor > alreadyPostedPrincipal
+            ? freshInstallment.principalMinor - alreadyPostedPrincipal
+            : 0n;
+        principalToPost =
+          remainingScheduledPrincipal > freshLoan.currentActualBalanceMinor
+            ? freshLoan.currentActualBalanceMinor
+            : remainingScheduledPrincipal;
+      }
+    }
+
+    const payment = await tx.expensePayment.create({
+      data: {
+        householdId: expense.householdId,
+        expenseId,
+        payerParticipantId: payer.id,
+        payerNameSnapshot: payer.displayName,
+        amountMinor,
+        paymentDate,
+        paymentMethodId: posting.paymentMethodId,
+        isAutoMarked: posting.isAutoMarked ?? false,
+        loanPrincipalMinor: principalToPost,
+        loanInterestMinor: posting.loanInterestMinor ?? null,
+        loanFeeMinor: posting.loanFeeMinor ?? null,
+        idempotencyKey,
+        notes: posting.notes,
+        createdByUserId: actor.userId,
+      },
+    });
+
+    let linkedContribution = null;
+    if (posting.creditAsContribution) {
+      linkedContribution = await tx.contribution.create({
+        data: {
+          householdId: expense.householdId,
+          groupId: expense.groupId,
+          participantId: payer.id,
+          participantNameSnapshot: payer.displayName,
+          periodId: expense.periodId,
+          periodKey: expense.periodKey,
+          amountMinor,
+          contributionDate: paymentDate,
+          description: `Linked contribution from payment for ${expense.name}`,
+          sourceExpensePaymentId: payment.id,
+          idempotencyKey: idempotencyKey ? `linked-contrib:${idempotencyKey}` : null,
+          createdByUserId: actor.userId,
+        },
+      });
+    }
+
+    if (installment && loanId) {
+      if (principalToPost !== null && principalToPost > 0n) {
+        await this.postInstallmentPrincipal({
+          loanId,
+          expenseId,
+          paymentId: payment.id,
+          principalMinor: principalToPost,
+          eventType: isFullPayment ? "SCHEDULED_PAYMENT" : "PARTIAL_PAYMENT",
+          effectiveDate: paymentDate,
+          reason: `Installment #${installmentNumber} payment`,
+          actor,
+        });
+      }
+      // Status follows the amount paid, also when no principal is due (interest-only).
+      await tx.loanInstallment.update({
+        where: { id: installment.id },
+        data: { status: isFullPayment ? "PAID" : "PARTIAL" },
+      });
+    }
+
+    if (expense.requiresManualConfirm) {
+      await tx.expense.update({
+        where: { id: expenseId },
+        data: { requiresManualConfirm: false, version: { increment: 1 } },
+      });
+    }
+
+    const overpaymentMinor =
+      nextPaidTotal > expense.finalAmountMinor
+        ? nextPaidTotal - expense.finalAmountMinor
+        : 0n;
 
     await this.audit.record({
-      householdId: auth.householdId,
-      actorUserId: auth.userId,
-      actorName: auth.displayName,
+      householdId: expense.householdId,
+      actorUserId: actor.userId,
+      actorName: actor.name,
       module: "payments",
       entityType: "expense_payment",
-      entityId: created.id,
-      action: "CREATE",
+      entityId: payment.id,
+      action: posting.isAutoMarked ? "AUTO_PAYMENT" : "CREATE",
       subject: `${expense.name} payment`,
       after: {
-        amountMinor: created.amountMinor,
+        amountMinor: payment.amountMinor,
         payer: payer.displayName,
-        paymentDate: dto.paymentDate,
+        paymentDate,
         linkedContributionId: linkedContribution?.id ?? null,
         overpaymentMinor,
       },
       metadata: {
         groupId: expense.groupId,
+        expenseId,
         linkedContributionId: linkedContribution?.id ?? null,
       },
     });
 
     return {
-      ...created,
+      ...payment,
       linkedContribution,
       overpaymentMinor,
       ...(overpaymentMinor > 0n && installment
@@ -334,6 +371,41 @@ export class PaymentsService {
           }
         : {}),
     };
+  }
+
+  private async postInstallmentPrincipal(input: {
+    loanId: string;
+    expenseId: string;
+    paymentId: string;
+    principalMinor: bigint;
+    eventType: "SCHEDULED_PAYMENT" | "PARTIAL_PAYMENT";
+    effectiveDate: string;
+    reason: string;
+    actor: ExpensePaymentPosting["actor"];
+  }) {
+    const loan = await this.prisma.loan.findUniqueOrThrow({ where: { id: input.loanId } });
+    const nextBalance =
+      loan.currentActualBalanceMinor > input.principalMinor
+        ? loan.currentActualBalanceMinor - input.principalMinor
+        : 0n;
+    await this.prisma.loanPrincipalEvent.create({
+      data: {
+        loanId: loan.id,
+        eventType: input.eventType,
+        amountMinor: input.principalMinor,
+        balanceAfterMinor: nextBalance,
+        effectiveDate: input.effectiveDate,
+        sourcePaymentId: input.paymentId,
+        linkedExpenseId: input.expenseId,
+        reason: input.reason,
+        createdByUserId: input.actor.userId,
+        createdByName: input.actor.name,
+      },
+    });
+    await this.prisma.loan.update({
+      where: { id: loan.id },
+      data: { currentActualBalanceMinor: nextBalance, version: { increment: 1 } },
+    });
   }
 
   @Atomic
@@ -408,49 +480,74 @@ export class PaymentsService {
           revContribId = payment.linkedContribution.id;
         }
 
-        // Restore loan principal if this payment posted principal
-        if (
-          payment.loanPrincipalMinor &&
-          payment.loanPrincipalMinor > 0n &&
-          payment.expense.loanInstallment
-        ) {
-          const loan = await tx.loan.findUniqueOrThrow({
-            where: { id: payment.expense.loanInstallment.scheduleVersion.loan.id },
-          });
-          const restoredBalance = loan.currentActualBalanceMinor + payment.loanPrincipalMinor;
-          await tx.loanPrincipalEvent.create({
-            data: {
-              loanId: loan.id,
-              eventType: "RECONCILIATION",
-              amountMinor: -payment.loanPrincipalMinor,
-              balanceAfterMinor: restoredBalance,
-              effectiveDate: new Date().toISOString().slice(0, 10),
-              linkedExpenseId: expenseId,
-              reason: `Payment reversal: ${dto.reason.trim()}`,
-              createdByUserId: auth.userId,
-              createdByName: auth.displayName,
-            },
-          });
-          await tx.loan.update({
-            where: { id: loan.id },
-            data: { currentActualBalanceMinor: restoredBalance, version: { increment: 1 } },
-          });
+        const installment = payment.expense.loanInstallment;
+        if (installment) {
+          const loanId = installment.scheduleVersion.loan.id;
+          const restored = payment.loanPrincipalMinor ?? 0n;
+          // Restore loan principal if this payment posted principal
+          if (restored > 0n) {
+            const loan = await tx.loan.findUniqueOrThrow({ where: { id: loanId } });
+            const restoredBalance = loan.currentActualBalanceMinor + restored;
+            await tx.loanPrincipalEvent.create({
+              data: {
+                loanId,
+                eventType: "RECONCILIATION",
+                amountMinor: -restored,
+                balanceAfterMinor: restoredBalance,
+                effectiveDate: new Date().toISOString().slice(0, 10),
+                linkedExpenseId: expenseId,
+                reason: `Payment reversal: ${dto.reason.trim()}`,
+                createdByUserId: auth.userId,
+                createdByName: auth.displayName,
+              },
+            });
+            await tx.loan.update({
+              where: { id: loanId },
+              data: { currentActualBalanceMinor: restoredBalance, version: { increment: 1 } },
+            });
+          }
 
           // Re-derive installment status based on remaining non-reversed payments
-          const remainingPayments = await tx.expensePayment.findMany({
+          const remaining = await tx.expensePayment.findMany({
             where: { expenseId, isReversed: false },
+            orderBy: [{ createdAt: "asc" }, { id: "asc" }],
           });
-          const remainingPaid = remainingPayments.reduce((s, p) => s + p.amountMinor, 0n);
-          const nextInstStatus =
-            remainingPaid === 0n
-              ? "SCHEDULED"
-              : payment.expense.finalAmountMinor !== null &&
-                  remainingPaid >= payment.expense.finalAmountMinor
-                ? "PAID"
-                : "PARTIAL";
+          const remainingPaid = remaining.reduce((s, p) => s + p.amountMinor, 0n);
+          const stillCovered =
+            payment.expense.finalAmountMinor !== null &&
+            remainingPaid >= payment.expense.finalAmountMinor;
+
+          // PD-03: a fully paid installment has its scheduled principal posted once. If an
+          // earlier overpayment now covers it, that payment takes over the principal.
+          const holder = remaining.find((p) => p.loanPrincipalMinor === null);
+          if (restored > 0n && stillCovered && holder) {
+            const posted = remaining.reduce((s, p) => s + (p.loanPrincipalMinor ?? 0n), 0n);
+            const { currentActualBalanceMinor: balance } = await tx.loan.findUniqueOrThrow({
+              where: { id: loanId },
+            });
+            const due = installment.principalMinor > posted ? installment.principalMinor - posted : 0n;
+            const principalMinor = due > balance ? balance : due;
+            if (principalMinor > 0n) {
+              await tx.expensePayment.update({
+                where: { id: holder.id },
+                data: { loanPrincipalMinor: principalMinor },
+              });
+              await this.postInstallmentPrincipal({
+                loanId,
+                expenseId,
+                paymentId: holder.id,
+                principalMinor,
+                eventType: "SCHEDULED_PAYMENT",
+                effectiveDate: holder.paymentDate,
+                reason: `Installment #${installment.installmentNumber} payment after reversal`,
+                actor: { userId: auth.userId, name: auth.displayName },
+              });
+            }
+          }
+
           await tx.loanInstallment.update({
-            where: { id: payment.expense.loanInstallment.id },
-            data: { status: nextInstStatus },
+            where: { id: installment.id },
+            data: { status: remainingPaid === 0n ? "SCHEDULED" : stillCovered ? "PAID" : "PARTIAL" },
           });
         }
 

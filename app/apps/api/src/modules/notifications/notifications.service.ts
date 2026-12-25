@@ -6,13 +6,17 @@ import { StructuredLogger } from "../../common/logger";
 import { getEnv } from "../../config/env";
 import { addDaysIso, todayInTimeZone } from "../../domain/dates";
 import { Atomic, PrismaService } from "../../prisma/prisma.service";
+import { PaymentsService } from "../payments/payments.service";
 
 @Injectable()
 export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new StructuredLogger();
   private timer: NodeJS.Timeout | null = null;
 
-  constructor(readonly store: PrismaService) {}
+  constructor(
+    readonly store: PrismaService,
+    private readonly payments: PaymentsService,
+  ) {}
 
   private get prisma() {
     return this.store.current();
@@ -416,6 +420,7 @@ export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestro
       },
       include: {
         payments: true,
+        loanInstallment: { select: { id: true } },
         responsiblePayer: true,
         group: {
           include: {
@@ -483,25 +488,18 @@ export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestro
       const idempotencyKey = `autopay:${exp.id}`;
       if (await this.prisma.expensePayment.findUnique({ where: { idempotencyKey } })) continue;
       const remaining = exp.finalAmountMinor - validPaid;
-      const payment = await this.prisma.expensePayment.create({
-          data: {
-            householdId,
-            expenseId: exp.id,
-            payerParticipantId: payer.id,
-            payerNameSnapshot: payer.displayName,
-            amountMinor: remaining,
-            paymentDate: exp.dueDate,
-            paymentMethodId: exp.paymentMethodId,
-            isAutoMarked: true,
-            idempotencyKey,
-            notes: "User-configured automatic bookkeeping mark-as-paid (not bank-verified)",
-          },
-        });
-      await this.prisma.auditEvent.create({ data: {
-        householdId, actorName: "Scheduled job", module: "payments", entityType: "expense_payment",
-        entityId: payment.id, action: "AUTO_PAYMENT", subject: exp.name,
-        metadataJson: JSON.stringify({ groupId: exp.groupId, expenseId: exp.id }),
-      } });
+      // The same posting as a manual payment: installment principal, status and audit.
+      await this.payments.postExpensePayment({
+        expense: { ...exp, finalAmountMinor: exp.finalAmountMinor },
+        payer,
+        amountMinor: remaining,
+        paymentDate: exp.dueDate,
+        paymentMethodId: exp.paymentMethodId,
+        notes: "User-configured automatic bookkeeping mark-as-paid (not bank-verified)",
+        idempotencyKey,
+        isAutoMarked: true,
+        actor: { userId: null, name: "Scheduled job" },
+      });
       markedCount++;
     }
 

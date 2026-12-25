@@ -15,13 +15,28 @@
 
 **Final regression on `1f53fa8`** (from `app/`): `typecheck`, `api:typecheck`, ESLint on `apps/web packages apps/api/src apps/api/test`, `build` and `api:build` exit 0. Web/shared **168/168** (19 files). API **114 passed, 1 opt-in browser skip** (27 files); that Chromium test then passed separately **1/1**. Regenerated OpenAPI matched the committed file. `pnpm audit --prod --audit-level high` still reports **2 high** (unchanged tooling findings). The local upgrade harness was not rerun; its scripts parse and its earlier seven-scenario evidence is reused.
 
-### Open defect — automatic payment of loan installments
+### 05-20 — automatic payment of loan installments (P0, fixed)
 
-BAL-05-17. Enabling `autoMarkPaid` on a generated installment expense is accepted (HTTP 200). The scheduled job then records the full term as paid, but the installment stays `SCHEDULED` and the loan balance does not change, because the job writes the payment directly instead of using the posting path in `payments.service.ts`. Reproduced on disposable SQLite: create a loan, open its first period, set the flag and payer on the installment expense, run `POST /jobs/run` on the due date (term 10273 minor units posted, principal 9773 not posted, balance still 120000). Not fixed: it changes financial posting and needs its own change with a regression test. Do not enable automatic payment on installment expenses until then; existing data may need review.
+The scheduled job now posts through `PaymentsService.postExpensePayment`, the same step as a manual payment: payment, principal event, loan balance, installment status and audit commit together. Status follows the amount paid, so interest-only installments become `PAID`. If a payment that carried principal is reversed while another payment still covers the installment, that payment takes over the principal (PD-03: posted once when fully paid). No migration; existing rows are not rewritten. Verified by [installment regressions](../../app/apps/api/test/loan-installment-payment.spec.ts) (12, all failing or missing before the fix).
+
+### Checking existing records for 05-20
+
+Read-only. Run it against a verified backup or a stopped database copy, never as a repair. From `app/`, with an absolute path:
+
+```powershell
+pnpm.cmd --filter '@kost/api' cli:verify-db --file 'C:\path\to\copy.sqlite' --financial
+```
+
+In a container: `node dist/cli/verify-db.js --file <copy> --financial`. `affectedAutoPayments` lists IDs, period, amount, scheduled principal and `reconciledSince`. `installmentStatusMismatch` counts installments paid in full but not marked `PAID`. A non-zero exit means at least one check found something.
+
+The owner decides any correction:
+
+- Open period and `reconciledSince: false`: reverse that automatic payment in the app and record it again manually. The job does not repost a reversed payment.
+- Closed period, or `reconciledSince: true`: compare the loan balance with the lender's statement first. A later reconciliation may already include the principal; if not, record a documented loan reconciliation. Do not edit closed records.
 
 ### Remaining work
 
-- **Escalated, each on its own:** the defect above; PERIOD-05-13 / AUDIT-09-03 two-connection close-versus-post with failed audit writes; PERIOD-05-15 partial-failure injection; RESTORE-07-06 / BACKUP-07-05 cross-process fencing, interruption and retention; SEC-08-05 and OPS-09-05 security and log-privacy review; CISEC-08-06 dependency findings.
+- **Escalated, each on its own:** PERIOD-05-13 / AUDIT-09-03 two-connection close-versus-post with failed audit writes; PERIOD-05-15 partial-failure injection; RESTORE-07-06 / BACKUP-07-05 cross-process fencing, interruption and retention; SEC-08-05 and OPS-09-05 security and log-privacy review; CISEC-08-06 dependency findings.
 - **Also noted:** one failing automatic-payment write aborts the whole job cycle and leaves no job-run record.
 - **Still locally eligible, broader than a targeted test:** PARITY-05-10, UX-04-05, CONTRACT-10-02, DEL-03-01.
 - **Blocked or owner-only:** Docker/Portainer, real proxy and iPhone, WebKit, publication.

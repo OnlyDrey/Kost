@@ -396,6 +396,16 @@ Vite source modules including transformed CSS and manifest revalidated locally. 
 - **Verify:** Two eligible editors, unrelated edit, explicit transfer, departed payer and due-day execution. Verify actor and payer separately.
 
 
+### 05-20 Automatic installment posting bypassed
+
+**FIXED** · Reproduced on disposable SQLite, 2026-12-25 · Confirmed defect · **P0** · M · BAL
+
+[`notifications.service.ts`](../../app/apps/api/src/modules/notifications/notifications.service.ts) wrote scheduled payments directly instead of through [`payments.service.ts`](../../app/apps/api/src/modules/payments/payments.service.ts). The same posting step only changed installment status when principal was above zero.
+
+- **Impact:** An automatically paid loan installment recorded the money but left the installment unpaid and the loan balance unreduced. Interest-only installments never became paid.
+- **Action:** One posting path for manual and automatic payments; status follows the amount paid; reversal keeps principal posted while the installment is still fully paid. Detect earlier records without changing them.
+- **Verify:** Principal excluding interest and fees, repeat and concurrent runs, partial then automatic, injected write failures, reversal, closed period, read-only detection.
+
 ## TECH-006 — Performance
 
 ### 06-01 Existing performance safeguards
