@@ -2,56 +2,69 @@
 
 ## Candidate checkpoint, 2026-12-25 (latest)
 
-This section supersedes the older sections below. Candidate source: `f812242` on `v3.0.0`, plus documentation-only commits. Committed locally; nothing pushed, published or deployed, and no household data touched. Release is **NOT READY**.
+This section supersedes the older sections below. Candidate source: `8d97485` on `v3.0.0`, plus documentation-only commits. Committed locally; nothing pushed, published or deployed, and no household data touched. Release is **NOT READY**. Plan status: 19 of 41 findings verified, 12 implemented and awaiting acceptance.
 
-### Completed
+### Act on these first
 
-- **P0 05-21 (privacy):** period history returned other people's private groups to any reader. [Fixed](TECHNICAL_IMPLEMENTATION_PROGRESS.md#private-groups-in-period-history-sec-05-21); an installation that ran the earlier code may already have shown these figures to other household members.
-- **P0 05-20:** automatic installment payments use the manual posting path. An installation that ran the earlier code should run the [read-only check](TECHNICAL_IMPLEMENTATION_PROGRESS.md#checking-existing-records-for-05-20).
-- Period closure against concurrent posting; partial failure in jobs, generation, bulk actions and audit; interrupted restore.
-- Dependency floors, log privacy and HTTP request rejection.
-- Server-only settlement figures, correction of a bill in a closed month, the closed-month statement, translated form errors, password confirmation over open forms, one version per app with a compatibility check.
+- **Existing installations:** back up, then upgrade. Earlier builds show [private groups to other members](../backend/sec-05-21-exposure.md) (P0 05-21) and record automatic loan payments without reducing principal (P0 05-20; run the [read-only check](TECHNICAL_IMPLEMENTATION_PROGRESS.md#checking-existing-records-for-05-20) on a copy).
+- **`CORS_ORIGINS` is now required** by every deployment template and by production startup. An installation that relied on a template default must set it first.
+- The local instance on this machine runs a backend compiled on 24 December while its web server serves current sources. Restart it after a backup. The builds in this work replaced `app/apps/api/dist`, so a restart starts the new code, including the daily backup.
+- Anything built from a clean checkout of an earlier commit of this candidate line did not compile: `restore-candidate.ts` was ignored by Git and is now tracked.
 
-Details and evidence per item are in the [progress record](TECHNICAL_IMPLEMENTATION_PROGRESS.md#final-verification-2026-12-25). No schema migration was added.
+### Completed since the previous checkpoint
+
+- Corrections of recorded payments and settlements, from their history or a pick list.
+- Save conflicts keep the draft and compare it with the latest version; a typed correction survives "the transaction changed".
+- Daily scheduled backup with retention, failure notice and translated server notifications.
+- Explicit group members and default rules, an upper bound on amounts, a page-level error boundary and an honest About status.
+- Required allowed origins, SEC-05-21 exposure note, phone-width layout fixes.
+
+Details and evidence per item are in the [progress record](TECHNICAL_IMPLEMENTATION_PROGRESS.md) and the [plan](TECHNICAL_IMPLEMENTATION_PLAN.md). No schema migration was added.
 
 ### Verification of the candidate
 
+Run on a clean export of `8d97485`, except the upgrade harness, which runs from the repository.
+
 | Check | Result |
 |---|---|
-| API suite including the opt-in Chromium test | 157 passed |
-| Web and shared suite | 176 passed |
+| API suite including the opt-in Chromium test | 177 passed |
+| Web and shared suite | 187 passed |
 | Both typechecks, ESLint, API and web builds | Passed |
-| OpenAPI regeneration | No difference, 140 paths |
+| OpenAPI regeneration | No difference, 143 paths |
 | Synthetic upgrade and rollback (7 scenarios) | Passed, including rollback to `600d23f` |
 | `pnpm audit --prod` | No known vulnerabilities |
 | Full `pnpm audit` | 2 moderate `minimatch` advisories in lint tooling |
+| Chromium at 375 and 1280 px (correction, conflict, closed statement) | No horizontal overflow; temporary script, not kept |
 
 From `app/`: `pnpm.cmd typecheck`, `pnpm.cmd api:typecheck`, `pnpm.cmd lint`, `pnpm.cmd api:build`, `pnpm.cmd build`, `pnpm.cmd api:test`, `pnpm.cmd test`, `pnpm.cmd --filter @kost/api openapi:generate`, `pnpm.cmd audit --prod`. From the root: `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-upgrade-recovery.ps1`. The browser test needs `KOST_PLAYWRIGHT_PATH`.
 
 ### Known gaps
 
-- In-app backup and restore exclude uploads. No process-kill rehearsal on container volumes. Scheduled backup and retention are open.
-- Corrections of payments, contributions, settlements and salaries have no screen.
-- No side-by-side conflict comparison; no screen-reader pass.
-- The closed-month statement has a render test, not a visual check at phone widths.
-- One full web run failed one of 176 tests while the upgrade harness ran in parallel. The name was not captured, and 17 later runs, four of them alongside the API suite, passed. Treat it as a possible intermittent test and keep the output if CI shows it.
-- Compatibility is checked when the web app loads; the server does not reject an old open tab.
+- A session that expires while a form is open signs the user out and loses the draft.
+- Balance adjustments, repayment plans, private loan creation, rate changes, deferrals, expense duplication, templates and subscriptions accept no idempotency key (INTENT-05-16). A resubmission after a browser restart is not recognized (INTENT-04-04).
+- An optional route that is missing shows as empty, and a failing one stops the whole load; there is no per-section unavailable state (READ-05-11).
+- Restoring through the app excludes uploads. Scheduled backups are unencrypted and stay on the same host. No process-kill or full-disk rehearsal.
+- No screen-reader pass. Compatibility is checked when the web app loads; the server does not reject an old open tab.
+- One earlier web run failed one of 176 tests; it did not recur in 6 full runs under CPU load or since, and its name was not captured. Keep the output if CI shows it.
 
 ### Owner decisions
 
-- `deploy/docker-compose.yml` and `deploy/portainer-stack.yml` default `CORS_ORIGINS` to one specific domain. Other operators must override it.
+- May an expired session be renewed over an open form? That keeps the draft but leaves household data on screen after expiry.
+- Must scheduled backups be encrypted, and where would the password be kept?
+- PD-06 reading for review: a closed-month payment without a linked contribution is added to the open month's paid total.
 - `TRUST_PROXY=true` is only safe behind a reverse proxy.
+- Pushing the branch: the remote `v3.0.0` still has the SEC-05-21 flaw.
 
 ### External release gates
 
-- Docker and Portainer acceptance, including startup migration with the new dependency floors.
+- Docker and Portainer acceptance, including startup migration with the new dependency floors and the required origin.
 - Real proxy and TLS ingress, physical iPhone, WebKit, ARM64.
 - Image layer scan and SBOM, independent security review.
 - CI run on this candidate, image digest mapping, publication provenance and explicit owner authorization.
 
 ### Next work package
 
-PARITY-05-10 (non-expense corrections, which need a decision on how a record is picked), UX-04-05 (conflict comparison), then BACKUP-07-05 (scheduled backup and retention, where the retention period is an owner decision).
+INTENT-05-16 (keys on the remaining commands), then READ-05-11 and UX-04-03.
 
 ## Technical remediation checkpoint
 
