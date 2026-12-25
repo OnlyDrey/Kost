@@ -1653,6 +1653,85 @@ describe("real mode recorded operations", () => {
   });
 });
 
+describe("real mode draft protection", () => {
+  async function openDraft(save?: Promise<Response>) {
+    const base = makeWorkspaceFetch({ initialized: true, authenticated: true }).fetchMock;
+    const server = { failMonth: false };
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/periods") && !url.includes("/transactions")) {
+        return jsonResponse([{ periodKey: "2026-11", status: "CLOSED" }, { periodKey: "2026-12", status: "OPEN" }]);
+      }
+      if (url.includes("/expenses?") && url.includes("2026-11") && server.failMonth) {
+        return jsonResponse({ code: "INTERNAL", message: "Synthetic." }, 500);
+      }
+      if (url.endsWith("/settlements") && init?.method === "POST" && save) return save;
+      if (url.includes("/participants")) return jsonResponse({ items: [
+        { id: "p-nora", displayName: "Nora Nord", status: "ACTIVE", version: 1 },
+        { id: "p-ola", displayName: "Ola Nord", status: "ACTIVE", version: 1 },
+      ] });
+      return base(input, init);
+    }));
+    render(<App mode="real" baseUrl="/api/v1" />);
+    await waitFor(() => expect(screen.getByRole("heading", { name: /Oversikt/ })).toBeTruthy());
+    return server;
+  }
+  const startSettlement = async () => {
+    location.hash = "#/settlements/settlement";
+    fireEvent(window, new HashChangeEvent("hashchange"));
+    fireEvent.click(await screen.findByRole("button", { name: "Registrer oppgjør" }));
+    const dialog = screen.getByRole("dialog", { name: "Registrer oppgjør" });
+    const amount = within(dialog).getByRole("textbox", { name: /Beløp/ }) as HTMLInputElement;
+    fireEvent.change(amount, { target: { value: "50" } });
+    return { dialog, amount, close: () => fireEvent.click(within(dialog).getByRole("button", { name: "Close / Lukk" })) };
+  };
+  const leaving = () => {
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+
+  it("keeps a draft through back navigation and a refused dismissal", async () => {
+    await openDraft();
+    const form = await startSettlement();
+    location.hash = "#/home";
+    fireEvent(window, new HashChangeEvent("hashchange"));
+    expect(form.amount.isConnected && form.amount.value).toBe("50");
+    expect(leaving()).toBe(true);
+    const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
+    form.close();
+    expect(ask).toHaveBeenCalledWith("Forkaste ulagrede endringer?");
+    expect(form.amount.isConnected).toBe(true);
+    ask.mockReturnValue(true);
+    form.close();
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Registrer oppgjør" })).toBeNull());
+    expect(leaving()).toBe(false);
+  });
+
+  it("cannot be dismissed while the save is on its way", async () => {
+    let answer!: (response: Response) => void;
+    await openDraft(new Promise<Response>((resolve) => { answer = resolve; }));
+    const form = await startSettlement();
+    fireEvent.submit(form.dialog.querySelector("form")!);
+    const ask = vi.spyOn(window, "confirm");
+    form.close();
+    expect(ask).not.toHaveBeenCalled();
+    expect(form.amount.isConnected).toBe(true);
+    answer(jsonResponse({ id: "s-1" }, 201));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Registrer oppgjør" })).toBeNull());
+  });
+
+  it("stays on the current month, and says so, when another cannot be loaded", async () => {
+    const server = await openDraft();
+    server.failMonth = true;
+    const month = screen.getByRole("combobox", { name: "Periode" });
+    fireEvent.click(month);
+    fireEvent.click(await screen.findByRole("option", { name: /november 2026/i }));
+    await waitFor(() => expect(document.body.textContent).toContain("Synthetic."));
+    expect(month.textContent).toMatch(/des/i);
+  });
+});
+
 describe("incompatible server", () => {
   it("stops before loading or writing anything and says what to do", async () => {
     const calls: string[] = [];
