@@ -45,7 +45,8 @@ describe("financial wire contracts", () => {
       if (new URL(input).origin !== url) throw new Error("Non-fixture request");
       return fetchLocal(input, { ...options, headers: { ...options.headers, ...auth } });
     });
-    const modulePath = "../../web/src/api/real-adapter.ts";
+    // Absolute, and held in a variable so the API typecheck does not pull in web sources.
+    const modulePath = join(__dirname, "../../web/src/api/real-adapter.ts");
     const adapter: { RealBackendClient: new (base: string) => Client } = await import(modulePath);
     client = new adapter.RealBackendClient(url + "/api/v1");
   });

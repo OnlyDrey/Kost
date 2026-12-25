@@ -60,9 +60,15 @@ The owner decides any correction:
 - The safety backup stays listed after a restore; restore errors no longer expose internal text.
 - Checks: full API suite 144 passed, 1 opt-in browser skip. Gaps: uploads are outside in-app backup/restore; process kill on Docker volumes not rehearsed; scheduled backup and retention (BACKUP-07-05) still open.
 
+### Dependency advisories (CISEC-08-06)
+
+- `pnpm audit --prod` is clean: version floors for `effect` and `deepmerge-ts`; Vitest 4.1.12 removes three critical development advisories. See ADR 0004.
+- Checks: web 168/168, API 144 passed and 1 opt-in skip, both typechecks, lint and web build pass. `prisma generate` was verified into a scratch output because a running process held the Windows engine file.
+- Open: 2 moderate lint-tool `minimatch` advisories; image layer scan, SBOM and container startup on this dependency set.
+
 ### Remaining work
 
-- **Escalated, each on its own:** RESTORE-07-06 / BACKUP-07-05 cross-process fencing, uploads in backups and retention; SEC-08-05 and OPS-09-05 security and log-privacy review; CISEC-08-06 dependency findings.
+- **Escalated, each on its own:** RESTORE-07-06 / BACKUP-07-05 cross-process fencing, uploads in backups and retention; SEC-08-05 and OPS-09-05 security and log-privacy review.
 - **Still locally eligible, broader than a targeted test:** PARITY-05-10, UX-04-05, CONTRACT-10-02, DEL-03-01.
 - **Blocked or owner-only:** Docker/Portainer, real proxy and iPhone, WebKit, publication.
 

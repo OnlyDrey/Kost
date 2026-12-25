@@ -6,6 +6,12 @@
 
 ---
 
+## Current state, 2026-12-25
+
+`pnpm audit --prod` reports no known vulnerabilities; this supersedes the "2 high remaining" findings below, which are kept as history. The two Prisma-path advisories are resolved by version floors and Vitest is upgraded to 4.1.12, per [ADR 0004](../architecture/decisions/0004-dependency-security-floors.md). The full audit still lists 2 moderate `minimatch` advisories in lint tooling, which is not shipped. Image layer scan and SBOM remain open.
+
+---
+
 ## 1. Before-and-After Summary (`pnpm audit --prod`)
 
 | Metric | Before (`vite@7.2.2`, `prisma@6.19.1`) | After (`vite@7.3.8`, `prisma@6.19.3`) | Delta |
