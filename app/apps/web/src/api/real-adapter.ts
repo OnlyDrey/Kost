@@ -227,7 +227,7 @@ const mapRegistry = (raw: Record<string, unknown>): RegistryItem => ({
   artwork: {
     kind: (String(raw.artworkKind ?? "auto").toLowerCase() as RegistryItem["artwork"]["kind"]) || "auto",
     value: String(raw.artworkValue ?? ""),
-    color: String(raw.artworkBgColor ?? "auto"),
+    color: String(raw.artworkColor ?? raw.artworkBgColor ?? "auto"),
   },
 });
 
@@ -1498,9 +1498,9 @@ export class RealBackendClient {
       const body = {
         name: item.name,
         description: item.description || undefined,
-        artworkKind: item.artwork.kind.toUpperCase(),
+        artworkKind: item.artwork.kind,
         artworkValue: item.artwork.value || undefined,
-        artworkBgColor: item.artwork.color || "auto",
+        artworkColor: item.artwork.color || "auto",
       };
       if (!existing) {
         await this.http.request("POST", `/registers/${command.collection}`, { body });

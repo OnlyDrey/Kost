@@ -1,5 +1,9 @@
 # API contract plan (draft)
 
+## Register artwork contract
+
+Send lowercase artwork kind values and use `artworkColor` when creating or updating a register entry. The frontend regression covers both paths.
+
 REST JSON with OpenAPI generated and verified from real server DTOs. Frontend-first: use a transport interface and typed schemas that model server records, actions, errors and result capabilities. Endpoints below are candidate contracts, not implemented or verified. Use consistent versioned prefix (proposed `/api/v1`). No mock API deployed in production. Browser uses same-origin session cookie; csrf protection and effective permissions enforced by API.
 
 ## Common types and conventions
