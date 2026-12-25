@@ -7,7 +7,7 @@ const messages: Record<string, [nb: string, en: string]> = {
   BACKEND_UNREACHABLE: ["Får ikke kontakt med serveren. Skjemaet er beholdt; prøv igjen.", "Cannot reach the server. Your entries are kept; try again."],
   REQUEST_INTERRUPTED: ["Svaret uteble. Prøv igjen; samme endring lagres ikke to ganger.", "No response. Try again; the same change is not saved twice."],
   INVALID_RESPONSE: ["Serveren ga et ugyldig svar. Prøv igjen om litt.", "The server returned an invalid response. Try again shortly."],
-  VERSION_CONFLICT: ["Noen andre har endret dette. Lukk skjemaet og åpne det på nytt for å se gjeldende verdier.", "Someone else changed this. Close the form and reopen it to see the current values."],
+  VERSION_CONFLICT: ["Noen andre har endret dette. Se siste versjon før du lagrer.", "Someone else changed this. Review the latest version before saving."],
   UNIQUE_CONFLICT: ["Det finnes allerede en oppføring med samme verdi.", "An entry with the same value already exists."],
   FORBIDDEN: ["Du har ikke tilgang til å gjøre dette.", "You do not have permission to do this."],
   REAUTH_REQUIRED: ["Bekreft passordet ditt og prøv igjen.", "Confirm your password and try again."],

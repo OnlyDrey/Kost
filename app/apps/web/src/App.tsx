@@ -139,6 +139,8 @@ import {
 } from "./lib/image-processor";
 import { incompatibleWith, WEB_VERSION } from "./api/compatibility";
 import { ReauthDialog } from "./components/ReauthDialog";
+import { EditConflictDialog } from "./components/EditConflictDialog";
+import { conflictRows, reapplyDraft, type ConflictChoices, type ConflictField, type ConflictRow } from "./components/editConflict";
 import { ClosedStatement } from "./components/ClosedStatement";
 import { TransactionCorrectionDialog } from "./components/TransactionCorrectionDialog";
 const {
@@ -389,6 +391,15 @@ type FormField = {
   max?: number;
   integerOnly?: boolean;
   width?: NumericInputWidth;
+};
+/** Records saved with a version check, and therefore able to refuse a stale draft. */
+const conflictCollections = ["expenses", "templates", "loans", "cards", "people", "groups", "categories", "vendors", "methods"] as const;
+type ConflictCollection = (typeof conflictCollections)[number];
+type EditConflict = {
+  collection: ConflictCollection;
+  draft: { id: string };
+  latest?: { id: string };
+  rows: ConflictRow[];
 };
 type Modal = {
   title: string;
@@ -795,6 +806,7 @@ function AppWorkspace({
   const [modal, setModalState] = useState<Modal | null>(null);
   const openingQuick = useRef(false);
   const editorDirty = useRef(false);
+  const formOpen = useRef(false);
   useEffect(() => {
     if (!isRealMode) return;
     const protectDraft = (event: BeforeUnloadEvent) => {
@@ -808,6 +820,8 @@ function AppWorkspace({
   }, [isRealMode]);
   function setModal(next: Modal | null) {
     editorDirty.current = false;
+    formOpen.current = next !== null;
+    setConflict(undefined);
     setSaveError("");
     const fromQuick = openingQuick.current;
     setModalState((previous) =>
@@ -826,6 +840,10 @@ function AppWorkspace({
   const clearSaveError = useCallback(() => setSaveError(""), []);
   const [correcting, setCorrecting] = useState<{ period: string; transactionId?: string }>();
   const [reauthNeeded, setReauthNeeded] = useState(false);
+  const [conflict, setConflict] = useState<EditConflict>();
+  // A new revision remounts the open form with the values chosen after a conflict.
+  const [draftRevision, setDraftRevision] = useState(0);
+  const restoredDraft = useRef(false);
   const askForReauth = (err: unknown) => {
     if (isRealMode && err instanceof ApiError && err.code === "REAUTH_REQUIRED") setReauthNeeded(true);
   };
@@ -1133,6 +1151,46 @@ function AppWorkspace({
   const canReloadApplication = () =>
     !editorDirty.current && !pendingSave.current && !document.querySelector('[role="dialog"], form');
   const unconfirmedSave = useRef<{ signature: string; key: string } | undefined>(undefined);
+  /**
+   * The server refused a save made from stale values. Keeps the draft, loads the
+   * latest authorized version and, for an edit in a form, opens the comparison.
+   */
+  const loadLatestAfterConflict = async (c: Command, fromForm: boolean) => {
+    try {
+      const latest = await onReloadWorkspace!(period);
+      setData(latest.data);
+      const collection = c.type === "save"
+        ? conflictCollections.find((name) => name === c.collection)
+        : undefined;
+      if (fromForm && formOpen.current && c.type === "save" && collection) {
+        const draft = c.item as { id: string; cancelled?: boolean };
+        const find = (source: Data) =>
+          (source[collection] as { id: string; cancelled?: boolean }[]).find((row) => row.id === draft.id);
+        const base = find(data);
+        // Cancelling is an action, not a draft to compare.
+        if (base && Boolean(base.cancelled) === Boolean(draft.cancelled)) {
+          const theirs = find(latest.data);
+          setConflict({
+            collection,
+            draft,
+            latest: theirs,
+            rows: theirs ? conflictRows(base, draft, theirs, conflictFields(collection, latest.data)) : [],
+          });
+          setSaveError(errorMessage(new ApiError({ status: 409, code: "VERSION_CONFLICT", message: "" }), t));
+          return;
+        }
+        if (base) setModal(null);
+      }
+      setToast(t("Noen andre har endret dette. Gjeldende verdier er lastet inn; prøv igjen.",
+        "Someone else changed this. The current values are loaded; try again."));
+    } catch (err) {
+      const message = t("Kunne ikke hente siste versjon. Utkastet er beholdt; prøv å lagre igjen.",
+        "Could not load the latest version. Your draft is kept; try saving again.");
+      setToast(message);
+      setSaveError(message);
+      if (err instanceof ApiError && err.status === 401) onSignedOut?.();
+    }
+  };
   const run = (c: Command, close = true) => {
     if (isRealMode && realClient && realMeta && onReloadWorkspace) {
       if (pendingSave.current) return false;
@@ -1157,8 +1215,12 @@ function AppWorkspace({
           setPeriodState(refreshed.activePeriodKey);
           setToast(t("Endring lagret", "Changes saved"));
         })
-        .catch((err) => {
+        .catch(async (err) => {
           if (err instanceof ApiError && err.status >= 400 && err.status < 500) unconfirmedSave.current = undefined;
+          if (!accepted && err instanceof ApiError && err.code === "VERSION_CONFLICT") {
+            await loadLatestAfterConflict(c, close);
+            return;
+          }
           if (err instanceof ApiError && err.status === 401) {
             onSignedOut?.();
             return;
@@ -1288,6 +1350,7 @@ function AppWorkspace({
     intro?: ReactNode,
     submitLabel?: string,
   ) {
+    const restored = restoredDraft.current;
     setModal({
       title,
       layout: fields.length > 6 ? "full" : "form",
@@ -1318,7 +1381,7 @@ function AppWorkspace({
             return vendor;
           } : undefined}
           close={closeEditor}
-          onDirty={dirty => { editorDirty.current = dirty; }}
+          onDirty={dirty => { editorDirty.current = dirty || restored; }}
           currency={currencySymbol}
           locale={uiLocale}
           t={t}
@@ -2373,7 +2436,14 @@ function AppWorkspace({
             onSavePersonal={async (updated) => {
               const command: Command = { type: "save", collection: "people", item: updated };
               if (realClient && participantMeta && onReloadWorkspace) {
-                await realClient.executeCommand(command, data, participantMeta, period);
+                try {
+                  await realClient.executeCommand(command, data, participantMeta, period);
+                } catch (err) {
+                  if (err instanceof ApiError && err.code === "VERSION_CONFLICT") {
+                    await loadLatestAfterConflict(command, true);
+                  }
+                  throw err;
+                }
                 await onReloadWorkspace(period);
                 setModal(null);
               } else {
@@ -2576,6 +2646,92 @@ function AppWorkspace({
           );
       },
     );
+  }
+  function conflictFields(collection: ConflictCollection, source: Data): ConflictField[] {
+    const named = (list: readonly { id: string; name: string }[]) => (value: unknown) =>
+      list.find((row) => row.id === value)?.name ?? String(value ?? "");
+    const amount = (value: unknown) =>
+      typeof value === "number" ? money(value) : t("Ukjent", "Unknown");
+    const yesNo = (value: unknown) => (value ? t("Ja", "Yes") : t("Nei", "No"));
+    const date = (value: unknown) => (value ? displayDate(String(value)) : "");
+    const text = (key: string, label: string): ConflictField => ({ key, label });
+    const as = (key: string, label: string, format: (value: unknown) => string): ConflictField =>
+      ({ key, label, format });
+    const name = text("name", t("Navn", "Name"));
+    const description = text("description", t("Beskrivelse", "Description"));
+    const vendor = as("vendor", t("Leverandør", "Vendor"), named(source.vendors));
+    const registers = [
+      as("group", t("Gruppe", "Group"), named(source.groups)),
+      as("category", t("Kategori", "Category"), named(source.categories)),
+      vendor,
+      as("method", t("Betalingsmåte", "Payment method"), named(source.methods)),
+      as("rule", t("Fordeling", "Allocation"), (value) =>
+        value ? named(source.rules)(value) : t("Standard for gruppe", "Group default")),
+    ];
+    const rate = as("rate", t("Rente", "Interest"), (value) =>
+      formatDecimalInputValue(Number(value), uiLocale, { maximumFractionDigits: 2, useGrouping: false }));
+    switch (collection) {
+      case "expenses":
+        return [
+          name,
+          ...registers,
+          as("amount", t("Endelig beløp", "Final amount"), amount),
+          as("expected", t("Forventet beløp", "Expected amount"), amount),
+          as("due", t("Forfall", "Due date"), date),
+          description,
+          as("auto", t("Merk automatisk som betalt", "Automatically mark as paid"), yesNo),
+          as("responsiblePayerId", t("Ansvarlig betaler", "Responsible payer"), named(source.people)),
+        ];
+      case "templates":
+        return [
+          name,
+          ...registers,
+          as("amount", t("Beløp", "Amount"), amount),
+          text("day", t("Forfallsdag", "Due day")),
+          text("interval", t("Intervall i måneder", "Interval in months")),
+          as("renewal", t("Fornyelse", "Renewal"), date),
+          description,
+          as("active", t("Aktiv", "Active"), yesNo),
+        ];
+      case "loans":
+        return [name, as("lender", t("Långiver", "Lender"), named(source.vendors))];
+      case "cards":
+        return [name, vendor, as("limit", t("Kredittgrense", "Credit limit"), amount), rate,
+          text("day", t("Forfallsdag", "Due day"))];
+      case "people":
+        return [
+          text("firstName", t("Fornavn", "First name")),
+          text("middleName", t("Mellomnavn", "Middle name")),
+          text("lastName", t("Etternavn", "Last name")),
+          as("role", t("Rolle", "Role"), (value) => roleLabel(String(value))),
+        ];
+      case "groups":
+        return [name, as("members", t("Medlemmer", "Members"), (value) =>
+          (value as string[]).map(named(source.people)).sort().join(", "))];
+      default:
+        return [name, description, as("artwork", t("Symbol", "Artwork"), (value) => {
+          const artwork = value as RegistryItem["artwork"];
+          return [artwork.kind, artwork.value, artwork.color].filter(Boolean).join(" · ");
+        })];
+    }
+  }
+  /** Reopens the form on the latest record; nothing is saved until the user saves. */
+  function resolveConflict(choices?: ConflictChoices) {
+    if (!conflict?.latest) return;
+    const { collection, latest, draft, rows } = conflict;
+    const item = choices ? reapplyDraft(latest, draft, rows, choices) : latest;
+    setConflict(undefined);
+    restoredDraft.current = Boolean(choices);
+    setDraftRevision((value) => value + 1);
+    if (collection === "expenses") editExpense(item as Expense);
+    else if (collection === "templates") editTemplate(item as Template);
+    else if (collection === "loans") editLoan(item as Loan);
+    else if (collection === "cards") editCard(item as CreditCard);
+    else if (collection === "people") editPerson(item as Person);
+    else if (collection === "groups") editGroup(item as Group);
+    else editRegistry(collection, item as RegistryItem);
+    if (restoredDraft.current) editorDirty.current = true;
+    restoredDraft.current = false;
   }
   const head = (title: string, action?: ReactNode) => (
     <div className="section-head">
@@ -6794,7 +6950,7 @@ function AppWorkspace({
       )}
       {modal && (
         <Dialog
-          key={modal.title}
+          key={`${modal.title}:${draftRevision}`}
           title={modal.title}
           description={modal.description}
           layout={modal.layout}
@@ -6808,6 +6964,16 @@ function AppWorkspace({
             {modal.body}
           </SaveError.Provider>
         </Dialog>
+      )}
+      {conflict && modal && (
+        <EditConflictDialog
+          rows={conflict.rows}
+          available={Boolean(conflict.latest)}
+          t={t}
+          onReapply={(choices) => resolveConflict(choices)}
+          onUseLatest={() => resolveConflict()}
+          onClose={() => setConflict(undefined)}
+        />
       )}
       {correcting && realClient && (
         <TransactionCorrectionDialog

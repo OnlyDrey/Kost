@@ -1211,6 +1211,78 @@ describe("real mode transaction correction", () => {
   });
 });
 
+describe("real mode edit conflict", () => {
+  it("compares the draft with the latest version and never saves over it unasked", async () => {
+    const base = makeWorkspaceFetch({ initialized: true, authenticated: true }).fetchMock;
+    const record: Record<string, unknown> = {
+      id: "e-1", name: "Synthetic bill", description: "", groupId: "g-shared", periodKey: "2026-12",
+      dueDate: "2026-12-05", finalAmountMinor: "20000", expectedAmountMinor: "20000", amountState: "CONFIRMED",
+      version: 1, allocations: [], payments: [],
+    };
+    const patches: Array<Record<string, unknown>> = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === "PATCH" && url.endsWith("/expenses/e-1")) {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        patches.push(body);
+        if (patches.length === 1) {
+          // Someone else saved between opening the form and saving it.
+          Object.assign(record, { name: "Their rename", finalAmountMinor: "25000", version: 2 });
+        }
+        if (body.version !== record.version) {
+          return jsonResponse({ code: "VERSION_CONFLICT", message: "Changed.", currentVersion: record.version }, 409);
+        }
+        return jsonResponse({ ...record });
+      }
+      if (url.includes("/periods")) return jsonResponse([{ periodKey: "2026-12", status: "OPEN" }]);
+      if (url.includes("/expenses?")) return jsonResponse({ items: [{ ...record }] });
+      return base(input, init);
+    }));
+    render(<App mode="real" baseUrl="/api/v1" />);
+    await waitFor(() => expect(screen.getByRole("heading", { name: /Oversikt/ })).toBeTruthy());
+    location.hash = "#/month/expenses";
+    fireEvent(window, new HashChangeEvent("hashchange"));
+    fireEvent.click((await screen.findAllByText("Synthetic bill"))[0]!);
+    fireEvent.click(await screen.findByRole("button", { name: "Rediger" }));
+
+    const editor = () => screen.getByRole("dialog", { name: "Rediger utgift" });
+    const value = (label: RegExp) => (within(editor()).getByRole("textbox", { name: label }) as HTMLInputElement).value;
+    fireEvent.change(within(editor()).getByRole("textbox", { name: /^Navn/ }), { target: { value: "My rename" } });
+    fireEvent.change(within(editor()).getByRole("textbox", { name: /Beskrivelse/ }), { target: { value: "My note" } });
+    fireEvent.submit(editor().querySelector("form")!);
+
+    const conflict = await screen.findByRole("dialog", { name: "Endret av noen andre" });
+    const text = conflict.textContent!.replace(/\s/g, " ");
+    expect(text).toContain("Endret av begge");
+    expect(text).toContain("Their rename");
+    expect(text).toContain("250,00 kr");
+    expect(value(/^Navn/)).toBe("My rename");
+
+    // Going back keeps the draft, and saving it again is still refused.
+    fireEvent.click(within(conflict).getByRole("button", { name: "Lukk" }));
+    expect(value(/Beskrivelse/)).toBe("My note");
+    fireEvent.submit(editor().querySelector("form")!);
+    await waitFor(() => expect(patches).toHaveLength(2));
+    expect(patches[1]!.version).toBe(1);
+
+    const again = await screen.findByRole("dialog", { name: "Endret av noen andre" });
+    const reapply = within(again).getByRole("button", { name: "Bruk mine endringer på nytt" }) as HTMLButtonElement;
+    expect(reapply.disabled).toBe(true);
+    fireEvent.click(within(again).getByRole("radio", { name: "Navn: Ditt utkast" }));
+    fireEvent.click(reapply);
+
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Endret av noen andre" })).toBeNull());
+    expect(value(/^Navn/)).toBe("My rename");
+    expect(value(/Beskrivelse/)).toBe("My note");
+    expect(value(/Endelig beløp/).replace(/\s/g, "")).toBe("250,00");
+    expect(patches).toHaveLength(2);
+
+    fireEvent.submit(editor().querySelector("form")!);
+    await waitFor(() => expect(patches).toHaveLength(3));
+    expect(patches[2]).toMatchObject({ version: 2, name: "My rename", description: "My note", finalAmountMinor: "25000" });
+  });
+});
+
 describe("real mode save failures", () => {
   it("keeps the form and its values, and explains the failure in the user's language inside it", async () => {
     const base = makeWorkspaceFetch({ initialized: true, authenticated: true }).fetchMock;
