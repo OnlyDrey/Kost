@@ -557,6 +557,11 @@ async function refusals() {
   check("starting with a data volume that cannot be written is refused", (await exitCode(name)) > 0);
   remove(name);
 
+  // A mistyped or absent bind path: Docker creates it for root, and the server must not start on it.
+  ({ name } = start("missing-bind", { args: ["-v", `/tmp/${PREFIX}-no-such-directory-${process.pid}:/data`] }));
+  check("starting with a bind path that did not exist is refused", (await exitCode(name)) > 0);
+  remove(name);
+
   const entry = start("broken-entrypoint", { args: ["--entrypoint", "/app/no-such-entrypoint"] });
   check("a broken entrypoint does not come up", !entry.started || (await exitCode(entry.name)) > 0);
   remove(entry.name);
