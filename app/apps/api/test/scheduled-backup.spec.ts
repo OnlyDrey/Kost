@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { join } from "path";
 import request from "supertest";
 import { verifySqliteFile } from "../src/cli/verify-db";
+import { resetEnvCache } from "../src/config/env";
 import { configuredBackupKeys, decryptBackup } from "../src/modules/data/backup-crypto";
 import { dueBackupDate, uploadsDirFor } from "../src/modules/data/scheduled-backup";
 import { NotificationsAndJobsService } from "../src/modules/notifications/notifications.service";
@@ -117,6 +118,26 @@ describe("scheduled backup job", () => {
     const { pruneScheduledBackups } = await import("../src/modules/data/scheduled-backup");
     await pruneScheduledBackups(ctx.prisma, householdId, 1, day("2028-01-01"));
     expect(existsSync(intact!.filePath)).toBe(true);
+  });
+
+  it("reports a backup volume that cannot be written and records nothing", async () => {
+    const before = await records();
+    const blocked = join(ctx.tempDir, "not-a-directory");
+    writeFileSync(blocked, "synthetic");
+    const usual = process.env["BACKUP_DIR"]!;
+    process.env["BACKUP_DIR"] = blocked;
+    resetEnvCache();
+    try {
+      await expect(run("2027-05-01")).rejects.toThrow();
+    } finally {
+      process.env["BACKUP_DIR"] = usual;
+      resetEnvCache();
+    }
+    expect(await records()).toEqual(before);
+    const failed = await ctx.prisma.backgroundJobRun.findUniqueOrThrow({
+      where: { runKey: `backup:${householdId}:2027-05-01` },
+    });
+    expect(failed.status).toBe("FAILED");
   });
 
   it("accepts only a daily schedule in the household settings", async () => {

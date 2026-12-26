@@ -1,6 +1,7 @@
 import { execFileSync } from "child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "fs";
 import { join, resolve } from "path";
+import { DatabaseSync } from "node:sqlite";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { backupKeyId, configuredBackupKeys, decryptBackup, encryptBackup } from "../src/modules/data/backup-crypto";
@@ -176,6 +177,37 @@ describe("backup encryption (PD-16)", () => {
     expect(leftovers()).toEqual([]);
   });
 
+  it("lets only an administrator reach backups, and asks for the password before a file leaves", async () => {
+    const made = (await create().expect(201)).body;
+    await http().post("/api/v1/users").set(as())
+      .send({ displayName: "Reader", username: "readerthree", password: "MemberPassword!2026", roleKeyOrId: "member" }).expect(201);
+    const member = (await http().post("/api/v1/auth/login").send({ identifier: "readerthree", password: "MemberPassword!2026" }).expect(200)).body.accessToken;
+    const theirs = { Authorization: `Bearer ${member}` };
+    await http().get("/api/v1/backups").set(theirs).expect(403);
+    await http().post("/api/v1/backups").set(theirs).send({}).expect(403);
+    await http().get(`/api/v1/backups/${made.id}/download`).set(theirs).expect(403);
+    await http().post("/api/v1/backups/restore").set(theirs).send({ backupId: made.id, confirmRestore: true }).expect(403);
+    await http().get("/api/v1/backups").expect(401);
+
+    const stale = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    await ctx.prisma.session.updateMany({ data: { reauthenticatedAt: stale } });
+    expect((await http().get(`/api/v1/backups/${made.id}/download`).set(as()).expect(403)).body.code).toBe("REAUTH_REQUIRED");
+    expect((await turn({ enabled: false, acknowledgeUnencrypted: true }).expect(403)).body.code).toBe("REAUTH_REQUIRED");
+    await http().post("/api/v1/auth/reauthenticate").set(as()).send({ password: "AdminPassword!2026" }).expect(200);
+    await http().get(`/api/v1/backups/${made.id}/download`).set(as()).expect(200);
+  });
+
+  it("refuses an archive from a different database version", async () => {
+    const made = (await create().expect(201)).body;
+    const older = join(ctx.tempDir, "older.sqlite");
+    writeFileSync(older, decryptBackup(readFileSync((await record(made.id)).filePath), configuredBackupKeys().all));
+    const db = new DatabaseSync(older);
+    db.exec("DELETE FROM _prisma_migrations WHERE migration_name LIKE '20261226010000%'");
+    db.close();
+    const response = await restore({ archiveBase64: readFileSync(older).toString("base64") }).expect(400);
+    expect(response.body.code).toBe("INVALID_BACKUP_ARCHIVE");
+  });
+
   it("follows the same rules from the command line", async () => {
     const tsx = join(API_ROOT, "node_modules", ".bin", process.platform === "win32" ? "tsx.cmd" : "tsx");
     const run = (script: string, args: string[], env: Record<string, string> = {}) => execFileSync(
@@ -202,6 +234,13 @@ describe("backup encryption (PD-16)", () => {
     mkdirSync(join(ctx.tempDir, "fresh"));
     run("restore.ts", ["--confirm-stopped", "--file", `${out}.kostenc`], { DATABASE_URL: `file:${fresh.replace(/\\/g, "/")}` });
     expect(readFileSync(fresh).subarray(0, 15).toString()).toBe("SQLite format 3");
+
+    // The uploads beside a sealed set come back as ordinary files.
+    const uploads = join(ctx.tempDir, "cli-uploads.uploads");
+    mkdirSync(join(uploads, "avatars"), { recursive: true });
+    writeFileSync(join(uploads, "avatars", "one.txt.kostenc"), encryptBackup(Buffer.from("synthetic upload"), configuredBackupKeys().active!));
+    run("decrypt-backup.ts", ["--in", uploads, "--out", join(ctx.tempDir, "uploads-restored")]);
+    expect(readFileSync(join(ctx.tempDir, "uploads-restored", "avatars", "one.txt"), "utf8")).toBe("synthetic upload");
 
     const recovery = join(ctx.tempDir, "recovery.sqlite");
     run("backup.ts", ["--out", recovery, "--plaintext"]);
