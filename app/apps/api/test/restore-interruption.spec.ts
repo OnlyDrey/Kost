@@ -20,6 +20,20 @@ describe("restore interruption", () => {
   })).map(c => c.name);
   const leftovers = () => readdirSync(dirname(ctx.dbPath)).filter(name => name.startsWith(".kost-restore"));
   const mark = (name: string) => api().post("/api/v1/registers/categories").set(auth).send({ name }).expect(201);
+  let group = "";
+  let participant = "";
+  /** The figures a restore has to bring back exactly, not only rows. */
+  const figures = async () => (await api().get(`/api/v1/groups/${group}/reconciliation?periodKey=2026-12`)
+    .set(auth).expect(200)).body as { members: unknown[] };
+  let atBackup: unknown;
+  let beforeRestore: unknown;
+  async function spend(name: string, amount: string, paid: string) {
+    await api().post("/api/v1/expenses").set(auth)
+      .send({ name, groupId: group, dueDate: "2026-12-05", finalAmountMinor: amount }).expect(201);
+    await api().post("/api/v1/contributions").set(auth)
+      .send({ groupId: group, participantId: participant, periodKey: "2026-12", amountMinor: paid, contributionDate: "2026-12-07" })
+      .expect(201);
+  }
   /** Reads what a process restarted at this instant would find on disk. */
   const onDisk = () => {
     const db = new DatabaseSync(ctx.dbPath, { readOnly: true });
@@ -50,9 +64,16 @@ describe("restore interruption", () => {
     auth = { Authorization: "Bearer " + init.body.accessToken };
     // A second session that a restored copy must never bring back to life.
     await api().post("/api/v1/auth/login").send({ identifier: "restore_owner", password }).expect(200);
+    group = init.body.sharedGroupId;
+    participant = (await ctx.prisma.participant.findFirstOrThrow()).id;
     await mark("Fixture marker before backup");
+    await spend("Before backup", "120000", "50000");
+    atBackup = await figures();
     backupId = (await api().post("/api/v1/backups").set(auth).send({}).expect(201)).body.id;
     await mark("Fixture marker later change");
+    await spend("After backup", "34500", "20000");
+    beforeRestore = await figures();
+    expect(beforeRestore).not.toEqual(atBackup);
   });
   afterAll(async () => { await ctx?.cleanup(); });
 
@@ -74,6 +95,8 @@ describe("restore interruption", () => {
   });
 
   it("has a safe database on disk at every interruption point and rolls back a failed swap", async () => {
+    // The latest commits are still only in the write-ahead log; rollback must not lose them.
+    expect(readFileSync(ctx.dbPath).includes("Fixture marker later change")).toBe(false);
     const seen: Array<ReturnType<typeof onDisk>> = [];
     // Assigned by hand: restoring a spy does not reliably survive the Prisma client proxy.
     const disconnect = ctx.prisma.$disconnect;
@@ -102,6 +125,7 @@ describe("restore interruption", () => {
     expect(seen[1]).toMatchObject({ maintenance: 0, safetyRecords: 1 });
     // The exact prior state returns, including the record of the safety backup.
     expect(await categories()).toEqual(current);
+    expect(await figures()).toEqual(beforeRestore);
     // One safety record per attempt, including the failed preparation above.
     expect(onDisk()).toMatchObject({ liveSessions: 2, maintenance: 0, safetyRecords: 2 });
     expect(leftovers()).toEqual([]);
@@ -110,6 +134,7 @@ describe("restore interruption", () => {
   it("restores on retry and keeps the safety backup downloadable", async () => {
     const response = await restore({ backupId }).expect(200);
     expect(await categories()).toEqual(["Fixture marker before backup"]);
+    expect(await figures()).toEqual(atBackup);
     expect(onDisk()).toMatchObject({ maintenance: 0, safetyRecords: 1 });
     expect(await ctx.prisma.securityEvent.count({ where: { eventType: "BACKUP_RESTORED" } })).toBe(1);
     const safety = await ctx.prisma.backupRecord.findUniqueOrThrow({
