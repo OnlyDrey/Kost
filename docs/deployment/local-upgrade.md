@@ -8,9 +8,10 @@ For the operator of an installation run with `scripts\kost-local.ps1`. Run every
 
 | | Before | After |
 |---|---|---|
-| Database migrations | ends at `20261223070000_participant_names_role_pending_notifications` | adds `20261226000000_payment_accounting_period` and `20261226010000_backup_encryption_setting` |
+| Database migrations | ends at `20261223070000_participant_names_role_pending_notifications` | adds `20261226000000_payment_accounting_period`, `20261226010000_backup_encryption_setting` and `20261226020000_totp_last_used_step` |
 | Dependencies | earlier lock file | changed; install again |
 | Backup encryption | none | available, off until you turn it on |
+| Two-factor codes | a code could be used again while it was valid | each code signs in once |
 | Debts between people | dropped out of view after a month closed | read from all records; see [after the upgrade](#after-the-upgrade) |
 
 The "before" column is what an installation from 23 December 2026 has. The dry run in step 3 shows what yours actually has.
@@ -110,6 +111,8 @@ Reload open browser tabs with Ctrl+F5 and sign in. The app refuses to load if th
 - A debt that was never recorded as settled appears again in the open month. If money was in fact handed over, record a settlement for it.
 - A payment corrected earlier now also counts in what its bill shows as paid.
 - A bill in a closed month can be paid from its detail view; it is booked in the open month.
+- A two-factor code works once. To sign in again within half a minute, wait for the next code.
+- Some accent colours look slightly darker in the light theme, for readable text. The default colour is unchanged.
 
 ## Rollback
 
