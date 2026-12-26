@@ -76,9 +76,12 @@ RUN printf '#!/bin/sh\nset -eu\ncd /app/apps/api\nexec node /app/apps/api/dist/c
     chmod +x /app/docker-entrypoint.sh && \
     chown -R kost:kost /app /data /backups
 
-# The server never installs packages or runs Perl; drop both from the final image (ADR 0005).
+# The server never installs packages, mounts, changes accounts or runs Perl; drop those from the final
+# image (ADR 0005 and 0006), and leave nothing that can gain rights: no set-user-ID or set-group-ID bit.
 RUN rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-* && \
-    dpkg --purge --force-remove-essential --force-depends perl-base
+    dpkg --purge mount passwd apt libapt-pkg7.0 sqv debian-archive-keyring && \
+    dpkg --purge --force-remove-essential --force-depends perl-base && \
+    find / -xdev -type f -perm /6000 -exec chmod a-s {} +
 
 USER kost
 

@@ -327,8 +327,10 @@ async function lifecycle() {
   check("the server loads none of the unused system libraries", loaded.some((library) => library.startsWith("libquery_engine")) && unused.length === 0, unused.join(" ") || "database engine not found");
   // Also for judging findings: what could gain rights, and what every program Kost starts
   // (server, operator commands, migration engine) is linked against.
-  const privileged = docker(["exec", name, "sh", "-c", "find / -xdev -type f -perm /6000 2>/dev/null | sort"], { allowFailure: true }).stdout;
-  measured.push(`setuid or setgid programs in the image: ${privileged.split("\n").join(" ") || "none"}`);
+  const privileged = docker(["exec", name, "sh", "-c", "find / -xdev -type f -perm /6000 2>/dev/null | sort"]).stdout;
+  check("no program in the image can gain rights", privileged === "", privileged.split("\n").join(" "));
+  const tools = docker(["exec", name, "sh", "-c", "for tool in apt apt-get mount umount useradd passwd perl; do command -v $tool || true; done"]).stdout;
+  check("no package, mount or account tools are in the image", tools === "", tools.split("\n").join(" "));
   const linked = docker(["exec", name, "sh", "-c",
     "for f in /usr/local/bin/node /usr/bin/openssl $(find /app/node_modules -type f \\( -name 'schema-engine-*' -o -name 'libquery_engine-*' \\)); do ldd \"$f\"; done | awk '{print $1}' | sed 's|.*/||' | sort -u"]).stdout;
   measured.push(`libraries linked by node, openssl and the database engines: ${linked.split("\n").join(" ")}`);

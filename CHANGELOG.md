@@ -8,7 +8,7 @@ First version of the independent v3 rewrite: household expenses and income, allo
 
 - A two-factor code is accepted only once. Signing in again within the same half minute needs the next code.
 - Muted text and avatar initials are slightly darker, and a chosen accent colour is darkened where needed for readable contrast. The default green is unchanged.
-- The container image is based on Debian 13 and holds only production packages; it has no Perl or package managers.
+- The container image is based on Debian 13 and holds only production packages; it has no Perl, npm or APT, and no program with a set-user-ID or set-group-ID bit.
 - A financial save whose answer was lost is checked against the server after a browser restart. Nothing is sent again by itself.
 - A restore accepts only a database whose migrations and schema are exactly what Kost made; added or changed tables, columns, indexes, views and triggers are refused.
 - Every backup now holds the uploaded images, manual and pre-restore ones included. A download with images is one `.kostset` file that restores both.

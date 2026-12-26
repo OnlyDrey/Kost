@@ -8,9 +8,11 @@
 
 ## Container image findings
 
-**2026-12-26. For the owner's approval ([decision O1](../testing/manual-acceptance.md#o-decisions)). Nothing is accepted or suppressed.**
+**2026-12-26. The owner decided ([O1](../testing/manual-acceptance.md#o-decisions)): keep the Debian base, remove unnecessary set-user-ID and set-group-ID permissions and unused packages by supported methods, and document what remains. The findings themselves are not accepted and nothing is suppressed.**
 
-CI inventories the built image and fails on any high or critical finding that has a fix; there is none. It reports 267 packages, no critical finding and **61 High findings without a fix** (one per package and CVE; 19 different CVEs). "High" is the scanner's (Grype) rating; the Debian tracker pages read on this date show no severity, and no fix for Debian 13 (trixie) for any of the 19. Low, Medium and Negligible findings are not assessed here.
+The figures below are the scan of the image **before** that change. The hardened image has **not been built or scanned**: this machine has no Docker.
+
+CI inventoried the built image (the same scan now runs in [Full validation](../development/validation.md)) and failed on any high or critical finding that has a fix; there was none. It reported 267 packages, no critical finding and **61 High findings without a fix** (one per package and CVE; 19 different CVEs). "High" is the scanner's (Grype) rating; the Debian tracker pages read on this date show no severity, and no fix for Debian 13 (trixie) for any of the 19. Low, Medium and Negligible findings are not assessed here.
 
 ### All 61 findings
 
@@ -51,27 +53,45 @@ CI inventories the built image and fails on any high or critical finding that ha
 
 "testing" is Debian's next release (forky); "unstable" only its development branch. Neither is a fix for this image.
 
+### What the decision changes
+
+In the [Dockerfile](../../app/apps/api/Dockerfile) ([ADR 0006](../architecture/decisions/0006-runtime-image-hardening.md)):
+
+- No set-user-ID or set-group-ID bit is left. Before, `chage`, `chfn`, `chsh`, `expiry`, `gpasswd`, `mount`, `newgrp`, `passwd`, `su`, `umount` and `unix_chkpwd` had one.
+- `mount`, `passwd`, `apt`, `libapt-pkg7.0`, `sqv` and `debian-archive-keyring` are purged with `dpkg`, without force.
+
+Expected effect, from Debian's package index and **not yet measured**: the four findings of the `mount` package go, leaving **57**. The other removed packages had none. More would need essential or protected packages (`util-linux`, `bsdutils`, `login`, ncurses) to be forced out, which the decision excludes.
+
 ### Exposure and mitigations
 
 - **Way in.** One HTTP port behind your reverse proxy. The server starts no other program and makes no outbound connection; only the container's start script runs other programs, before the port opens and without request input.
-- **Loaded code.** CI reads the running server's memory map and the link lists of Node, OpenSSL and the database engines: glibc, `libstdc++`, `libgcc_s`, OpenSSL, zlib and zstd, and nothing from util-linux, ACL, ncurses or the system SQLite ([check](../../scripts/test-container.mjs)).
-- **Privilege.** The server runs as user 1001. The shipped Compose and Portainer files drop all capabilities and set `no-new-privileges`.
-- **Set-user-ID programs.** The image holds `chage`, `chfn`, `chsh`, `expiry`, `gpasswd`, `mount`, `newgrp`, `passwd`, `su`, `umount` and `unix_chkpwd`. `mount`, `umount` and `su` belong to affected util-linux packages. With `no-new-privileges` none of them can raise privilege.
+- **Loaded code.** The container checks read the running server's memory map and the link lists of Node, OpenSSL and the database engines: glibc, `libstdc++`, `libgcc_s`, OpenSSL, zlib and zstd, and nothing from util-linux, ACL, ncurses or the system SQLite ([check](../../scripts/test-container.mjs)).
+- **Privilege.** The server runs as user 1001. The shipped Compose and Portainer files drop all capabilities and set `no-new-privileges`, and the image itself holds no program that could raise privilege.
 
-### Residual risk
+### Residual risk, for the owner
 
-- The util-linux, ACL and ncurses flaws need someone who can already run programs inside the container. That requires another flaw in Kost or access to your Docker host, and the latter already controls the container.
-- **A container started without the shipped settings** (a plain `docker run`) keeps the set-user-ID programs usable. Then a flaw that gives code execution in the server could be followed by a util-linux flaw to become root inside the container.
-- The glibc, gcc and OpenSSL code is loaded. The judgement that no request reaches it rests on what each flaw needs, not on an audit of Node or the database engine.
+| Findings | Source | Why they remain | Risk that stays |
+|---:|---|---|---|
+| 32 | util-linux | `util-linux`, `bsdutils`, `login` and their libraries are essential or protected | Low: the flaws need someone already running programs inside the container, and no privileged program is left to abuse |
+| 7 | system SQLite | A dependency of `util-linux` | Low: not loaded by the server |
+| 6 | gcc runtime | Node is built on it | Unproven: loaded; no request is known to reach the flawed operations, and the native code was not audited |
+| 4 | glibc | The C library | Low: needs a controlled `LANG` or a locale that is not configured |
+| 3 | OpenSSL | Loaded by the database engine | Low: Kost validates no certificate and connects nowhere |
+| 3 | ncurses | Essential packages | Low: the flawed tool is not run |
+| 2 | ACL library | A dependency of `coreutils` | Low: not loaded |
+
+- The judgement that no request reaches the loaded code rests on what each flaw needs, not on an audit of Node or the database engine.
 - These statements age. A new exploit, a new feature that runs a program or connects out, or a new scan can change them.
+
+**Acceptance needed from the owner, after the hardened image has passed Full validation and been scanned:** accept the remaining findings, with a date to review them, or choose another option below. Until then this gate is open.
 
 ### Beyond the 61
 
 Node and Prisma carry their own copies of SQLite (and Node its own OpenSSL), which this scan does not inventory, so it says nothing about them. They do open an uploaded database during a restore. That database must have exactly the schema Kost's migrations produce, so it cannot bring triggers or FTS5 tables; its pages and rows are still parsed by those copies of SQLite. It takes an administrator who signs in again. See the [review point](../testing/security-review.md#points-to-judge).
 
-### Remediation options
+### Options weighed before the decision
 
-Measured by a temporary CI step on `2fd8cd9` ([run 51952936492](https://github.com/OnlyDrey/Kost/actions/runs/51952936492)); the step has since been removed. A base-image figure is for the base image alone, without Kost on it.
+Measured by a temporary CI step on `2fd8cd9` ([run 51952936492](https://github.com/OnlyDrey/Kost/actions/runs/51952936492)); the step has since been removed. A base-image figure is for the base image alone, without Kost on it. The decision is B, the part of C that needs no force, and later F.
 
 | Option | High findings left | What was tested | Cost and risk |
 |---|---:|---|---|
@@ -81,10 +101,6 @@ Measured by a temporary CI step on `2fd8cd9` ([run 51952936492](https://github.c
 | **D.** Distroless Node 24 base (Debian 13) | 11 | Base image scanned only | No shell: the start script and the `kost` command must be rewritten, and the database engine checked again |
 | **E.** Alpine Node 24 base | 1, plus 31 that have a fix | Base image scanned only | Different C library, so the database engine and all checks must be redone. The 31 (npm's `tar`, BusyBox) would fail the CI gate until removed or upgraded |
 | **F.** Accept what remains, with a review date | unchanged | — | Only you can do this |
-
-Left after C: gcc 6, glibc 4, util-linux `login` 4, OpenSSL 3, ACL 2.
-
-**Recommendation, not a decision:** B and C, then accept the remaining 19 until a rebuild brings fixes, and scan the published image again. They remove the programs an attacker inside the container could use, at the cost of an unsupported package removal that every base update must be checked against. If you prefer no forced removal, take B alone.
 
 ## Current state, 2026-12-25
 
