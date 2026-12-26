@@ -25,3 +25,20 @@ it("offers an explicit update and leaves an open or saving form in place", async
   fireEvent.click(screen.getByRole("button", { name: "Later" }));
   expect(screen.queryByRole("status")).toBeNull();
 });
+
+it.each([
+  ["cannot be reached", async () => { throw new TypeError("offline"); }],
+  ["answers with an error", async () => new Response("", { status: 503 })],
+  ["is not build information", async () => new Response("<!doctype html>")],
+] as const)("offers nothing when the build information %s", async (_, answer) => {
+  const meta = document.createElement("meta");
+  meta.name = "kost-build-id";
+  meta.content = "installed";
+  document.head.append(meta);
+  const poll = vi.fn(answer);
+  vi.stubGlobal("fetch", poll);
+  render(<BuildUpdateNotice canReload={() => true} t={(_, english) => english} />);
+  await vi.waitFor(() => expect(poll).toHaveBeenCalled());
+  await new Promise((done) => setTimeout(done, 0));
+  expect(screen.queryByRole("status")).toBeNull();
+});

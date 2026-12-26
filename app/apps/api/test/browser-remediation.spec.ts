@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import request from "supertest";
 import { createTestApp, issueTestSetupHeaders } from "./test-app";
-import { browserType, playwrightPath, webDist } from "./browser-harness";
+import { browserType, playwrightPath, startServedApp, webDist } from "./browser-harness";
 
 it.skipIf(!playwrightPath)("opens the built real-backend dashboard at all requested viewport widths", async () => {
   process.env.STATIC_WEB_DIR = webDist();
@@ -232,3 +232,22 @@ it.skipIf(!playwrightPath)("offers a new build to two tabs without taking a draf
     delete process.env.CORS_ORIGINS;
   }
 }, 90000);
+
+it.skipIf(!playwrightPath)("says so and offers a reload when the entry script of a build is gone", async () => {
+  const app = await startServedApp();
+  const browser = await browserType().launch();
+  try {
+    const page = await (await browser.newContext()).newPage();
+    let gone = true;
+    await page.route(/\/assets\/index-[^/]+\.js$/, (route: { fulfill: (r: object) => Promise<void>; continue: () => Promise<void> }) =>
+      gone ? route.fulfill({ status: 404, contentType: "text/plain", body: "Not found" }) : route.continue());
+    await page.goto(app.url);
+    await page.getByRole("alert").filter({ hasText: /Kost kunne ikke laste|Kost could not load/ }).waitFor();
+    gone = false;
+    await page.getByRole("button", { name: /^(Last inn på nytt|Reload)$/ }).click();
+    await page.getByRole("button", { name: /^(Logg inn|Sign in)$/ }).waitFor();
+  } finally {
+    await browser.close();
+    await app.stop();
+  }
+}, 90_000);
