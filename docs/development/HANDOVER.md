@@ -2,7 +2,7 @@
 
 ## Candidate checkpoint, 2026-12-26 (latest)
 
-This section supersedes the older sections below. Candidate source: `9890b49` on `v3.0.0`, plus documentation-only commits. The owner approved pushing the branch; nothing is merged, tagged, released or deployed, and no household data is modified. Release is **NOT READY**. Plan status: 25 of 44 work packages verified, 13 implemented and awaiting acceptance, 2 in progress, 2 planned, 2 blocked, 5 deferred.
+This section supersedes the older sections below. Candidate source: `9890b49` on `v3.0.0`, plus documentation-only commits. Pushed to `origin/v3.0.0` at `07bef46` with the owner's approval; all four CI jobs passed. Nothing is merged, tagged, released or deployed, and no household data was modified. Release is **NOT READY**. Plan status: 25 of 44 work packages verified, 13 implemented and awaiting acceptance, 2 in progress, 2 planned, 2 blocked, 5 deferred.
 
 ### Act on these first
 
@@ -35,6 +35,7 @@ This section supersedes the older sections below. Candidate source: `9890b49` on
 | `pnpm audit --prod` | clean export of `9890b49` | No known vulnerabilities |
 | Full `pnpm audit` | clean export of the same dependencies before the rewrite | 2 moderate `minimatch` advisories in lint tooling |
 | Synthetic upgrade and rollback (8 scenarios) | repository at `9890b49` | Passed, rollback to `600d23f` |
+| CI: checks, production audit, Windows upgrade and rollback, container build and smoke | [run 51913019459](https://github.com/OnlyDrey/Kost/actions/runs/51913019459) on `07bef46` | All four jobs passed. Browser tests are not part of CI. |
 | Container pre-migration step | built output before the rewrite, synthetic database, by hand | Stops without a key; writes a sealed set with one |
 
 Lockfile SHA-256 starts `b82f6ac0eaaba440`, OpenAPI `a787ceeecc2142fc`. From `app/`: `pnpm.cmd typecheck`, `pnpm.cmd api:typecheck`, `pnpm.cmd lint`, `pnpm.cmd api:build`, `pnpm.cmd build`, `pnpm.cmd api:test`, `pnpm.cmd test`, `pnpm.cmd --filter @kost/api openapi:generate`, `pnpm.cmd audit --prod`. From the root: `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-upgrade-recovery.ps1`. The browser tests need `KOST_PLAYWRIGHT_PATH` and a built web app.
@@ -44,7 +45,7 @@ Lockfile SHA-256 starts `b82f6ac0eaaba440`, OpenAPI `a787ceeecc2142fc`. From `ap
 - The operation identity is held in memory, so a resubmission after a browser restart is not recognized (INTENT-04-04).
 - Restoring through the app excludes uploads. Scheduled backups stay on the same host. No process-kill or real full-disk rehearsal. The live database and local upgrade recovery sets are not encrypted.
 - No screen-reader, WebKit or real-device pass.
-- The CI jobs have never run.
+- CI does not run the browser tests, and its container smoke uses no persistent volumes, setup or backup key. GitHub warns that the workflow's actions target the deprecated Node.js 20; they currently run on Node.js 24.
 - One earlier web run failed one of 176 tests; it did not recur and its name was not captured.
 
 ### Owner decisions and choices to check
@@ -58,7 +59,6 @@ Lockfile SHA-256 starts `b82f6ac0eaaba440`, OpenAPI `a787ceeecc2142fc`. From `ap
 
 ### External release gates
 
-- CI run on this candidate (checks, audit, Windows upgrade, container smoke).
 - Docker and Portainer acceptance, including startup migration and backup keys; real proxy and TLS ingress, physical iPhone, WebKit.
 - Screen-reader check, owner acceptance of the new forms (PARITY-05-10).
 - Image layer scan and SBOM, independent security review.

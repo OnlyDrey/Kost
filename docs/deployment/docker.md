@@ -1,6 +1,6 @@
 # Docker Compose & Portainer Deployment Guide
 
-> **Platform status:** Multi-stage `linux/amd64` Dockerfile, Docker Compose, and Portainer stack manifests are implemented and statically verified. Live container build and runtime smoke testing remains **pending execution on a Linux AMD64 host with Docker CLI installed** (see [Docker validation procedure](../backend/docker-validation-procedure.md)). Do not claim ARM64 or iOS PWA installation validated before real testing.
+> **Platform status:** Multi-stage `linux/amd64` Dockerfile, Docker Compose, and Portainer stack manifests are implemented and statically verified. CI builds the AMD64 image and checks readiness, the non-root user, static files and a restart (passed on `07bef46`). Setup, persistent volumes, Compose, Portainer and the full smoke procedure remain **pending on a host with Docker** (see [Docker validation procedure](../backend/docker-validation-procedure.md)). Do not claim ARM64 or iOS PWA installation validated before real testing.
 
 ## Architecture
 

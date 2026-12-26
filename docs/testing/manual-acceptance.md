@@ -68,7 +68,7 @@ Status in the [plan](../development/TECHNICAL_IMPLEMENTATION_PLAN.md). A package
 
 | Package (Implemented) | Still needed |
 |---|---|
-| CONTRACT-10-02 | CI run of the candidate; D1 and F1 against the deployed build |
+| CONTRACT-10-02 | D1 and F1 against the deployed build |
 | INTENT-04-04 | F3; your decision whether the lost identity after a browser restart is acceptable |
 | PARITY-05-10 | F1 (your acceptance of the new forms) |
 | UX-04-05 | G2 |
@@ -82,4 +82,4 @@ Status in the [plan](../development/TECHNICAL_IMPLEMENTATION_PLAN.md). A package
 | CISEC-08-06 | Image scan and SBOM of the candidate image |
 | DOC-07-09 | A fresh operator completes B1, C1 and A1 to A4 from the documents alone |
 
-Other open packages: CIOPS-10-04 (CI jobs, then promotion, which needs authorization), CONTAINER-07-07 (B1 to C2), DEVICE-01-05 (D4, E4, E5), DEVICE-10-03 (E, G), OPS-07-08 (B3, H1, H2), PUBLISH-10-05 (needs release authorization).
+Other open packages: CIOPS-10-04 (failure cases in CI, then promotion, which needs authorization), CONTAINER-07-07 (B1 to C2), DEVICE-01-05 (D4, E4, E5), DEVICE-10-03 (E, G), OPS-07-08 (B3, H1, H2), PUBLISH-10-05 (needs release authorization).

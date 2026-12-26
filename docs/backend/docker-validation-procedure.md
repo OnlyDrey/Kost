@@ -1,6 +1,6 @@
 # Docker Static Audit & Reproducible Linux AMD64 Smoke Procedure (QA-09 / Gate E)
 
-> **Validation Status:** **Static verification PASSED; live container build & runtime smoke test BLOCKED / DEFERRED** because the Docker CLI (`docker`) is not installed on the local Windows development host. Per project integrity rules, Docker runtime validation is **NOT** claimed as passed until executed on a host with Docker installed.
+> **Validation Status:** **Static verification PASSED; live container build & runtime smoke test BLOCKED / DEFERRED** because the Docker CLI (`docker`) is not installed on the local Windows development host. CI has since built the image and run a shorter smoke test (passed on `07bef46`); the procedure below has not been run. Per project integrity rules, Docker runtime validation is **NOT** claimed as passed until executed on a host with Docker installed.
 
 ## 1. Static Verification Audit
 

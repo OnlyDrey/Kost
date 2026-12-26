@@ -343,3 +343,16 @@ The upgrade tool looked for the rollback commit only among the last 80 and fell 
 - Commit IDs in this and other records were updated. Results recorded against a commit were produced before the rewrite, on code that differs only in fictional data and the external host lookup.
 - New results on `9890b49`, from a clean export: API 228 passed including the three Chromium tests; web and shared 258; both typechecks, ESLint and both builds; OpenAPI regenerated with no difference; `pnpm audit --prod` clean. From the repository: upgrade and rollback suite 8 of 8, and host lookup checked in Windows PowerShell 5.1.
 - Rescan of everything the push would send: no replaced detail, secret, database, archive or environment file, and no name or amount that matches the installation's recovery copy (opened read-only).
+
+## First CI run of the candidate, 2026-12-26
+
+`v3.0.0` pushed as a fast-forward from `379d8e3` to `07bef46`; no merge, tag, release or deployment. CI [run 51913019459](https://github.com/OnlyDrey/Kost/actions/runs/51913019459) on `07bef46` passed on the first attempt:
+
+| Job | Covers | Result |
+|---|---|---|
+| `checks` | frozen install, both typechecks, ESLint, web/shared and API suites, both builds, API description comparison | Passed |
+| `dependency-audit` | production lockfile, high severity and above | Passed |
+| `windows-upgrade-recovery` | 8 synthetic upgrade, failure and rollback scenarios | Passed |
+| `container-smoke` | AMD64 image build, readiness, non-root, static files, restart | Passed |
+
+Test counts are not quoted from CI because its logs need a signed-in session. The browser tests do not run there. Each job reports a warning that its actions target the deprecated Node.js 20. No work package becomes Verified from this run; counts are unchanged.
