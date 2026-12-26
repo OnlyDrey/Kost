@@ -1,5 +1,22 @@
 # Technical remediation progress
 
+## Current checkpoint: owner decisions, local validation and restore safety, 2026-12-26
+
+**Release remains NOT READY.** This section supersedes the sections below.
+
+| Commit | Content |
+|---|---|
+| `145ad29` | Own-name concurrency (O5.9) |
+| `e7ea80f` | Local validation; workflows start by hand only |
+| `5679f91`, `f8785dd` | Strict restore schema; `cli:verify-db --restorable` |
+| `a0e1650` | Signed backup sets and streaming upload (O6.3) |
+| `a70292d` | Owner approvals of O1, O5 and O6 |
+| `aa85c5e`, `c37bdf0` | Fixes found by Full validation |
+| `test(container): ...` | Isolated Compose stack and Linux validation script |
+| `build(container): ...` (local) | Image hardening (O1), awaiting container validation |
+
+The two fixes: a request's place at the maintenance gate is now freed when its client leaves early ([regression](../../app/apps/api/test/backup-upload.spec.ts), [gate](../../app/apps/api/src/common/maintenance-admission.spec.ts)), and a database-only backup is one file again, so retention expires recovery sets ([regression](../../app/apps/api/test/complete-backup.spec.ts), [rehearsal](../../scripts/test-upgrade-recovery.ps1)). Results are in the [handover](HANDOVER.md). Work package counts are unchanged.
+
 ## Current checkpoint — commits and final regression, 2026-12-25
 
 **Release remains NOT READY.** This section supersedes the statements below about missing commits and pending reruns.
@@ -335,7 +352,7 @@ The upgrade tool looked for the rollback commit only among the last 80 and fell 
 - Recovery copies: `Protect-PrivateDirectory` run on synthetic folders leaves only the current user and SYSTEM, inherited by copied files; the two existing sets on this computer have the same rules (names and permissions read, nothing else). `9f1de34` makes the upgrade stop when the rules cannot be applied; the synthetic suite passed all 8 scenarios.
 - The loan check, key and cleanup commands in [local upgrade](../deployment/local-upgrade.md) ran as written in Windows PowerShell 5.1 on synthetic files.
 - The Docker smoke procedure ended with `down -v` under the default project name; it now uses a separate name and stops if a `kost-app` container exists. It has still never been run.
-- The 13 implemented packages are reconciled against their remaining checks in the [manual acceptance checklist](../testing/manual-acceptance.md#work-packages-waiting-on-these-checks). None becomes Verified from this work; counts are unchanged.
+- The 13 implemented packages are reconciled against their remaining checks in the [manual acceptance checklist](../testing/manual-acceptance.md#unfinished-work-packages). None becomes Verified from this work; counts are unchanged.
 
 ## Privacy rewrite before the first push, 2026-12-26
 

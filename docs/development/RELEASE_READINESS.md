@@ -1,6 +1,6 @@
 # Kost v3.0.0 release readiness
 
-**26 December 2026: NOT READY.** 33 of 44 work packages are verified. No technical work is known to be open; what remains needs the owner or something only the owner can provide, and is listed with procedures in the [manual acceptance checklist](../testing/manual-acceptance.md). No image is approved, published or deployed. The checkboxes below are unticked because each needs the exact released candidate.
+**26 December 2026: NOT READY.** 33 of 44 work packages are verified. One technical step is open: the container checks have not run on the current code, and the image hardening decided in O1 is not built or scanned, because the development machine has no Docker. The rest needs the owner or something only the owner can provide. All of it is listed with procedures in the [manual acceptance checklist](../testing/manual-acceptance.md). No image is approved, published or deployed. The checkboxes below are unticked because each needs the exact released candidate.
 
 Remediation checkpoint: both original P0 regressions passed in an isolated API suite. Do not interpret that as candidate acceptance; remaining parity, recovery, security, container and device gates are open. See [current progress](TECHNICAL_IMPLEMENTATION_PROGRESS.md).
 
@@ -29,8 +29,8 @@ A checkbox means **passed on the exact candidate** with a retained result. Empty
 |---|---|---|
 | Financial commands and ledger | The P0 and P1 integrity findings are verified by regression tests on real HTTP and SQLite | Owner acceptance of the new forms (PARITY-05-10) |
 | Resilience and updates | Missing assets, build identity, update and rollback verified in Chromium and WebKit | Real proxy and iPhone (DEVICE-01-05, DEVICE-10-03) |
-| Recovery and deployment | Upgrade, backup, restore, interruption, Compose and Portainer pass in CI | The owner's host, keys and off-host copy (CONTAINER-07-07, BACKUP-07-05) |
-| Security | Route, permission, hardening, image and dependency checks pass | Independent review and the owner's choice for the 61 unfixed image findings (SEC-08-05, CISEC-08-06) |
+| Recovery and deployment | Upgrade, backup, restore and interruption pass locally; Compose and Portainer last passed on `4eda59d`, before the image, restore and backup format changed | The owner's host, keys and off-host copy (CONTAINER-07-07, BACKUP-07-05) |
+| Security | Route, permission, hardening and dependency checks pass locally; uploaded databases are validated against Kost's own schema | Independent review; the image hardening decided in O1 built and scanned, and the remaining findings accepted (SEC-08-05, CISEC-08-06) |
 | Candidate and release | Version, tags, digest, SBOM and release record rehearsed without publishing | Fresh operator, deployed contract, authorization and publication (DOC-07-09, CONTRACT-10-02, PUBLISH-10-05) |
 
 Do not waive a confirmed integrity, data-loss, critical or high security, or mandatory acceptance failure. If reprioritizing work, record the evidence, owner decision, residual risk and tracking ID.

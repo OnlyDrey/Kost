@@ -2,12 +2,16 @@
 
 ## Candidate checkpoint, 2026-12-26 (latest)
 
-This section supersedes the older sections below. Branch `v3.0.0`, pushed to `origin` with the owner's authorization. Nothing is merged, tagged, released, published or deployed, and no household data was modified. Release is **NOT READY**. Plan status: 33 of 44 work packages verified, 10 implemented and awaiting acceptance, 1 blocked, 5 deferred.
+This section supersedes the older sections below. Branch `v3.0.0`. Nothing is merged, tagged, released, published or deployed, and no household data was modified. Release is **NOT READY**. Plan status: 33 of 44 work packages verified, 10 implemented and awaiting acceptance, 1 blocked, 5 deferred.
+
+One commit is **local and not pushed**: `build(container): ...`, the image hardening decided in O1. It has not been built or scanned, because this machine has no Docker. Push it only after the container checks pass on it.
 
 ### Act on these first
 
-- **Next step:** the owner answers [decisions O1, O5 and O6](../testing/manual-acceptance.md#o-decisions), then works through the rest of the checklist. O1 is the choice for the 61 unfixed High image findings ([assessment](../backend/dependency-advisory-assessment.md#container-image-findings)); options B and C change the Dockerfile and need their own change and CI run. No other technical work is known to be open; a restore check for unknown schema objects is offered as hardening.
-- **Upgrade the local installation before restarting it**, with [the upgrade procedure](../deployment/local-upgrade.md). The working copy needs three migrations, its dependencies changed, and a running frontend dev server already serves screens an older backend refuses. Builds made in this work replaced `app/apps/api/dist` and `app/apps/web/dist`, and `prisma generate` updated the client the backend loads at its next start.
+- **Next step, the owner runs:** Full validation on Windows (command below), and [the container part on the Linux Docker server](../testing/linux-docker-validation.md), both on the local `v3.0.0` branch. The container checks have not run since `4eda59d`, and the Linux script has never run on a Docker host.
+- **Owner:** accept or change the [O1 and O7 items](../testing/manual-acceptance.md#o-decisions), then work through the rest of the checklist.
+- **GitHub Actions.** Workflows on this branch start only by hand. `origin/main` still holds `.github/workflows/ci.yml`, which starts on pushes to `main`, `develop` and `claude/**` and on pull requests to `main` and `develop`; it was not changed. Starting a workflow by hand needs a copy of it on the default branch. No workflow was started in this work.
+- **Upgrade the local installation before restarting it**, with [the upgrade procedure](../deployment/local-upgrade.md), including its `--restorable` check of the recovery copy. The working copy needs three migrations, its dependencies changed, and a running frontend dev server already serves screens an older backend refuses. Builds made in this work replaced `app/apps/api/dist` and `app/apps/web/dist`, and `prisma generate` updated the client the backend loads at its next start.
 - Earlier builds show [private groups to other members](../backend/sec-05-21-exposure.md) and record automatic loan payments without reducing principal (step 5 of the procedure checks for that, read-only).
 - `CORS_ORIGINS` is required by every deployment template and by production startup. `TRUST_PROXY=true` is only safe behind a reverse proxy.
 - **History was rewritten before the first push** to replace personal details with fictional data; unpublished commit IDs changed. Use only fictional names, addresses, host names and figures in committed files. The local branch `local-only/pre-anonymization-20261226` keeps the old commits: never push it, and never use `git push --all` or `--mirror`.
@@ -15,31 +19,50 @@ This section supersedes the older sections below. Branch `v3.0.0`, pushed to `or
 
 ### Completed since the previous checkpoint
 
-- O2: administrators see each background job's state and last success, with a warning on the overview; readiness is unchanged.
-- O3: the local Windows logs rotate (10 MB, five files, 30 days, adjustable) and only the installing account and the system can read them.
-- O4: every ordinary backup holds the uploaded images; a download with images is a `.kostset` file. Upgrade recovery copies stay separate.
-- O1: all 61 High findings assessed with measured remediation options. Nothing accepted or suppressed; the owner chooses.
-- RESTORE-07-06, OPS-09-04 and OPS-09-05 are verified.
+- Owner decisions O1, O5 and O6 are [recorded](../requirements/decision-register.md#owner-approvals-of-2026-12-26-o1-o5-and-o6).
+- O5.9: saving one's own name from stale values is refused and the conflict shown.
+- Validation is local, with `scripts/validate.ps1`; no workflow on this branch starts by itself.
+- A restore accepts only the schema Kost's own migrations make; `cli:verify-db --restorable` says beforehand.
+- O6.3: backup sets are signed, and a large backup is uploaded as a stream ([behaviour](../deployment/backup-and-restore.md#what-proves-a-backup-unchanged-implemented-behaviour)).
+- Two defects found by Full validation and fixed: a client leaving early (for example a cancelled download) blocked every later restore until a restart; and, since signed sets were added, database-only recovery copies would never have expired.
+- O1: hardening prepared in the local commit, which also updates the [assessment](../backend/dependency-advisory-assessment.md#container-image-findings) with what remains for the owner.
 
 ### Verification
 
-| Check | Result |
-|---|---|
-| API suite, local | 277 passed, 10 browser tests skipped here (they run in the CI browser jobs) |
-| Web and shared suite, local | 286 passed |
-| Both typechecks and ESLint, local | Passed |
-| CI on `2fd8cd9`, the newest code ([run 51952936492](https://github.com/OnlyDrey/Kost/actions/runs/51952936492)) | All six jobs passed; container checks 119 of 119; no critical finding, no high or critical finding with a fix, 61 High without one |
+All results are local, on synthetic data. The last Full run was on `f8785dd` with the then uncommitted hardening. It failed two steps, the API suite (5 of 322) and the upgrade rehearsal; both failures were real defects and are fixed. **Full has not been run since the fixes.**
 
-From `app/`: `pnpm.cmd typecheck`, `pnpm.cmd api:typecheck`, `pnpm.cmd lint`, `pnpm.cmd test`, `pnpm.cmd api:test`, `pnpm.cmd build`, `pnpm.cmd api:build`, `pnpm.cmd audit`. Browser tests, from `app/apps/api`: set `KOST_PLAYWRIGHT_PATH=playwright`, `KOST_BROWSER` to `chromium` or `webkit` and `KOST_WEB_DIST` to a built web app, then `pnpm.cmd exec vitest run test/browser-`. From the root: `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-upgrade-recovery.ps1` and the same with `test-log-rotation.ps1`. Container checks need Linux with Docker and run only in CI.
+| Check | Result | When |
+|---|---|---|
+| Web and shared suite | 287 passed | Last Full run; the web code has not changed since |
+| Browser and accessibility tests, Chromium and WebKit | 10 passed each | Last Full run |
+| Log rotation, dependency audits, builds, lockfile, API description | Passed | Last Full run |
+| API suite, all files | 307 passed, 5 failed, 10 skipped | Last Full run, before the fixes |
+| Upload and gate tests, including the new ones | 14 passed, six times in a row | After the fixes |
+| Backup, encryption, restore-input and schema tests | 45 passed | After the fixes |
+| Restore interruption, readiness, hardening, jobs, sign-in, logs, static files | 38 passed | After the fixes |
+| Upgrade and rollback rehearsal | All 8 scenarios passed | After the fixes |
+| API typecheck, ESLint | Passed | After the fixes |
+| Isolated stack checks | 17 passed against a locally run API with Docker simulated | New |
+| Container build, container checks, SBOM and scan, release rehearsal | **BLOCKED**, no Docker | Last passed on `4eda59d` in GitHub Actions |
+
+### Commands
+
+From the repository root in Windows PowerShell 5.1:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\validate.ps1 -Mode Quick
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\validate.ps1 -Mode Standard
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\validate.ps1 -Mode Full
+```
+
+Without Docker, the best Full result is exit 2: every other step passed and the container steps BLOCKED. Container part: [on Linux](../testing/linux-docker-validation.md). Upgrading the local installation is separate: [procedure](../deployment/local-upgrade.md).
 
 ### Known gaps
 
 - Not accepted on a physical iPhone, the real reverse proxy, a screen reader or the owner's Portainer host. No independent security review.
-- The base image carries findings with no Debian fix ([assessment](../backend/dependency-advisory-assessment.md#container-image-findings)).
-- Scheduled backups stay on the same host. The live database and local upgrade recovery sets are not encrypted. A backup over 2 MB is restored by backup ID or with `cli:restore`, not by upload.
-- A restore does not refuse schema objects Kost did not create.
-- The full local start with `kost-local.ps1` was not run here with the new log runner; CI rehearses it on a Windows runner.
-- One earlier web run failed one of 176 tests; it did not recur and its name was not captured.
+- The base image carries findings with no Debian fix; 57 are expected after the hardening, not yet measured.
+- Scheduled backups stay on the same host. The live database and local upgrade recovery sets are not encrypted.
+- The app has no restore screen; upload is an API endpoint and the command line. An unencrypted database file alone is accepted although nothing proves it unchanged.
 
 ## Technical remediation checkpoint
 

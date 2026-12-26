@@ -8,7 +8,7 @@ For the owner or operator who accepts the release. It holds everything that auto
 
 ## Checked by automation
 
-Validation runs locally ([how](../development/validation.md)); nothing runs on GitHub by itself. No need to repeat these by hand unless something behaves differently. The [container checks](../../scripts/test-container.mjs) last passed on `4eda59d` (119 of 119, run by GitHub Actions on a Linux AMD64 runner, with synthetic data). Changes since then to the image, the restore and the backup format are **not** covered until [V1](#v-full-validation). The checks cover setup, persistent volumes and bind mounts, restart, SIGTERM and kill during writes, encrypted backup, restore, interrupted restore, restore of a downloaded backup with its images, wrong and missing keys, a full backup volume, upgrade from an earlier build, failed migration and rollback, Compose, Portainer, log rotation, a read-only root filesystem, 256 MB of memory, and HTTPS through a reference proxy. Browser tests run in Chromium and WebKit, including automated accessibility checks. Full validation on Windows rehearses the local upgrade and rollback, the log rotation with a locked file and who can read the logs.
+Validation runs locally ([how](../development/validation.md)); nothing runs on GitHub by itself. No need to repeat these by hand unless something behaves differently. The [container checks](../../scripts/test-container.mjs) last passed on `4eda59d` (119 of 119, run by GitHub Actions on a Linux AMD64 runner, with synthetic data). Changes since then to the image, the restore and the backup format are **not** covered until [V1](#v-full-validation), which can use [a Linux Docker server](linux-docker-validation.md). The checks cover setup, persistent volumes and bind mounts, restart, SIGTERM and kill during writes, encrypted backup, restore, interrupted restore, restore of a downloaded backup with its images, wrong and missing keys, a full backup volume, upgrade from an earlier build, failed migration and rollback, Compose, Portainer, log rotation, a read-only root filesystem, 256 MB of memory, and HTTPS through a reference proxy. Browser tests run in Chromium and WebKit, including automated accessibility checks. Full validation on Windows rehearses the local upgrade and rollback, the log rotation with a locked file and who can read the logs.
 
 ## Order
 
@@ -19,7 +19,7 @@ Validation runs locally ([how](../development/validation.md)); nothing runs on G
 | 3 | [B. Docker](#b-docker-host) and [C. Portainer](#c-portainer) | Your AMD64 host |
 | 4 | [D. Reverse proxy and TLS](#d-reverse-proxy-and-tls) | B or C |
 | 5 | [E. iPhone](#e-iphone-and-installed-app), [F. Forms](#f-forms), [G. Accessibility](#g-accessibility) | D |
-| 6 | [V. Full validation](#v-full-validation), [S. Security review](#s-independent-security-review), [H. Fresh operator](#h-fresh-operator) | A frozen candidate |
+| 6 | [V. Full validation](#v-full-validation), [S. Security review](#s-independent-security-review), [H. Fresh operator](#h-fresh-operator) | A frozen candidate; run V early to find failures |
 | 7 | [R. Release](#r-release) | Everything above |
 
 ## O. Decisions
@@ -85,7 +85,7 @@ Validation runs locally ([how](../development/validation.md)); nothing runs on G
 
 ## V. Full validation
 
-- [ ] **V1 The candidate commit.** In a fresh clone on a machine with Docker and no Kost installation, run [`validate.ps1 -Mode Full -DisposableDockerHost`](../development/validation.md). Expected: the result is PASS, no step is FAIL or BLOCKED, and the report names the candidate commit with no uncommitted file.
+- [ ] **V1 The candidate commit.** Every step of Full validation passes on one commit with no uncommitted file. Either run [`validate.ps1 -Mode Full -DisposableDockerHost`](../development/validation.md) in a fresh clone on a machine with Docker and no Kost installation, or combine `validate.ps1 -Mode Full` on Windows with [the container part on Linux](linux-docker-validation.md). Expected: no step is FAIL, and each step BLOCKED in one run is PASS in the other. The Compose and Portainer deployments need a throwaway machine.
 
 ## S. Independent security review
 
