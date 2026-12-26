@@ -8,22 +8,85 @@
 
 ## Container image findings
 
-**2026-12-26.** CI inventories the built image and fails on any high or critical finding that has a fix; there is none. What remains has no fix in Debian 13 (trixie). Descriptions and trixie status below were read from the Debian security tracker on this date; it showed no fix for trixie and no severity rating. The scanner rated two of them critical, both in `perl-base`, which the image no longer contains ([ADR 0005](../architecture/decisions/0005-runtime-image-without-perl.md)). On `35c42c3` ([run 51935928919](https://github.com/OnlyDrey/Kost/actions/runs/51935928919)): 267 packages, no critical finding, 61 high findings without a fix (one per package and CVE).
+**2026-12-26. For the owner's approval ([decision O1](../testing/manual-acceptance.md#o-decisions)). Nothing is accepted or suppressed.**
 
-What limits exposure: the server runs as user 1001 with all capabilities dropped and `no-new-privileges`, starts no other program while serving, and makes no outbound connections. CI reads the running server's memory map: it loads glibc, `libstdc++`, `libgcc_s`, OpenSSL (`libssl`, `libcrypto`), zlib, zstd and the Prisma engine, and nothing from util-linux, ACL, ncurses or the system SQLite ([check](../../scripts/test-container.mjs)).
+CI inventories the built image and fails on any high or critical finding that has a fix; there is none. It reports 267 packages, no critical finding and **61 High findings without a fix** (one per package and CVE; 19 different CVEs). "High" is the scanner's (Grype) rating; the Debian tracker pages read on this date show no severity, and no fix for Debian 13 (trixie) for any of the 19. Low, Medium and Negligible findings are not assessed here.
 
-| Package (source) | CVE | What it needs | Judgement for Kost |
-|---|---|---|---|
-| util-linux (`mount`, `login`, `bsdutils` and its libraries) | 2026-76642, -78408, -78409, -78410 | `mount` hooks, `nsenter` or `fstab` entries, run by or for a local user | Not run by the server. The setuid path is closed by `no-new-privileges` and the dropped capabilities |
-| acl (`libacl1`) | 2026-54369, -54370 | A privileged program following an attacker's symlinks | Not loaded; nothing runs privileged |
-| sqlite3 (`libsqlite3-0`) | 2026-119373, -119374, -119379, -119586, -154739, -154740, -159452 | Crafted FTS5 tables or changesets, or the `sqlite3` shell | Not loaded. Kost has no FTS tables, changesets or shell. It uses the SQLite built into Node and Prisma, which this scan does not inventory; see the [review point](../testing/security-review.md#points-to-judge) |
-| ncurses (`libtinfo6`, `ncurses-*`) | 2025-69720 | Running `infocmp` | Not run |
-| glibc (`libc6`, `libc-bin`) | 2026-146837, -146838 | Control of `LANG` for a program that calls `catopen`, or the `yi_US` locale | Loaded. No request reaches either; no such locale is configured |
-| gcc (`libstdc++6`, `libgcc-s1`) | 2026-102010, -95619 | A particular container operation, or an attacker-chosen allocation size | Loaded. No path from a request is known; request bodies are size-limited. This is a judgement, not a proof |
-| openssl (`libssl3t64`, `openssl`) | 2026-120664 | Validating a crafted certificate chain with errors accepted | Loaded by the database engine for a local file only; no certificates are validated |
-| perl (`perl-base`) | 2026-148636, -151128, -151129, -82560, -9538 | Perl code handling attacker input | Removed from the image |
+### All 61 findings
 
-**Disposition:** for the owner ([decision O1](../testing/manual-acceptance.md#o-decisions)). Recommended: accept for this release, and scan the published image again, since a fix may have appeared.
+| Source | Packages in the image | CVEs | Findings | Used while serving | Exploitable in Kost |
+|---|---|---|---:|---|---|
+| util-linux | `bsdutils`, `libblkid1`, `liblastlog2-2`, `libmount1`, `libsmartcols1`, `libuuid1`, `login`, `mount`, `util-linux` | 2026-76642, -78408, -78409, -78410 | 36 | No | No known path |
+| sqlite3 | `libsqlite3-0` | 2026-119373, -119374, -119379, -119586, -154739, -154740, -159452 | 7 | No (see [bundled SQLite](#beyond-the-61)) | No known path |
+| gcc | `gcc-14-base`, `libgcc-s1`, `libstdc++6` | 2026-102010, -95619 | 6 | Yes | No path known; not proven |
+| glibc | `libc6`, `libc-bin` | 2026-146837, -146838 | 4 | Yes | No known path |
+| openssl | `libssl3t64`, `openssl`, `openssl-provider-legacy` | 2026-120664 | 3 | Library loaded by the database engine | No known path |
+| ncurses | `libtinfo6`, `ncurses-base`, `ncurses-bin` | 2025-69720 | 3 | No | No known path |
+| acl | `libacl1` | 2026-54369, -54370 | 2 | No | No known path |
+| | **20 packages** | **19** | **61** | | |
+
+### What each flaw needs
+
+| CVE | Flaw | What an attacker needs | In Kost | Fixed upstream in Debian |
+|---|---|---|---|---|
+| 2026-76642 | `mount` runs post-mount hooks although the helper failed; privilege escalation | A local user allowed to mount with such hooks | Nothing mounts; Kost adds no `fstab` entry | unstable |
+| 2026-78408 | `nsenter --join-cgroup` leaks a root file descriptor | A privileged operator running it into an attacker's process | Nothing runs `nsenter` | unstable |
+| 2026-78409 | `X-mount.subdir` follows symlinks | A local user with an `fstab` entry using it | No such entry | unstable |
+| 2026-78410 | Restricted bind mount source can be swapped | A local user with a permitted `fstab` bind mount and set-user-ID `mount` | No such entry | unstable |
+| 2026-54369 | `libacl` path functions follow symlinks | A privileged program working on the attacker's paths | Not loaded; nothing privileged runs | testing |
+| 2026-54370 | Race in `getfacl`, `setfacl`, `chacl` | The same | Not run | testing |
+| 2026-102010 | Use after free in one `libstdc++` container operation | Making the program perform that operation | No request is known to; native code was not audited | testing |
+| 2026-95619 | Integer overflow in aligned `operator new` | Choosing a huge allocation size | Request bodies are size-limited; native code was not audited | testing |
+| 2026-146837 | `catopen` loads a message file from a path in `LANG` | Setting `LANG` for a program that calls it | No request sets the environment | unstable |
+| 2026-146838 | Buffer overflow converting to CP1255 | Conversion in the `yi_US` locale | No such locale is configured | unstable |
+| 2026-119373 | FTS5 prefix merge overflow | A crafted FTS5 table and query | System library not loaded | testing |
+| 2026-119374 | FTS5 secure-delete overflow | A corrupted FTS5 index and a delete | Not loaded | testing |
+| 2026-119379 | Session extension changeset overflow | A crafted changeset | Not loaded | testing |
+| 2026-119586 | `sqlite3` shell `.recover` can emit commands | An operator piping its output back into the shell | The `sqlite3` shell is not in the image | testing |
+| 2026-154739 | FTS5 `NEAR` overflow | Running chosen SQL | Not loaded | none |
+| 2026-154740 | FTS5 prefix merge overflow | A crafted database or SQL | Not loaded | none |
+| 2026-159452 | FTS5 position list memory corruption | A crafted database and query | Not loaded | testing |
+| 2026-120664 | CPU exhaustion validating a crafted certificate chain | A program validating it that accepts errors | Kost serves HTTP behind your proxy, validates no certificate and connects nowhere | none |
+| 2025-69720 | Overflow in the `infocmp` tool | Running it on chosen input | Not run | testing |
+
+"testing" is Debian's next release (forky); "unstable" only its development branch. Neither is a fix for this image.
+
+### Exposure and mitigations
+
+- **Way in.** One HTTP port behind your reverse proxy. The server starts no other program and makes no outbound connection; only the container's start script runs other programs, before the port opens and without request input.
+- **Loaded code.** CI reads the running server's memory map and the link lists of Node, OpenSSL and the database engines: glibc, `libstdc++`, `libgcc_s`, OpenSSL, zlib and zstd, and nothing from util-linux, ACL, ncurses or the system SQLite ([check](../../scripts/test-container.mjs)).
+- **Privilege.** The server runs as user 1001. The shipped Compose and Portainer files drop all capabilities and set `no-new-privileges`.
+- **Set-user-ID programs.** The image holds `chage`, `chfn`, `chsh`, `expiry`, `gpasswd`, `mount`, `newgrp`, `passwd`, `su`, `umount` and `unix_chkpwd`. `mount`, `umount` and `su` belong to affected util-linux packages. With `no-new-privileges` none of them can raise privilege.
+
+### Residual risk
+
+- The util-linux, ACL and ncurses flaws need someone who can already run programs inside the container. That requires another flaw in Kost or access to your Docker host, and the latter already controls the container.
+- **A container started without the shipped settings** (a plain `docker run`) keeps the set-user-ID programs usable. Then a flaw that gives code execution in the server could be followed by a util-linux flaw to become root inside the container.
+- The glibc, gcc and OpenSSL code is loaded. The judgement that no request reaches it rests on what each flaw needs, not on an audit of Node or the database engine.
+- These statements age. A new exploit, a new feature that runs a program or connects out, or a new scan can change them.
+
+### Beyond the 61
+
+Node and Prisma carry their own copies of SQLite (and Node its own OpenSSL), which this scan does not inventory, so it says nothing about them. They do open an uploaded database during a restore. By reading the code (not by test): a restore checks integrity, references and the migration list, not that the database holds only Kost's tables, so an administrator's upload could bring triggers or FTS5 tables with it. It takes an administrator who signs in again, and at most 2 MB through the app. See the [review point](../testing/security-review.md#points-to-judge).
+
+### Remediation options
+
+Measured by a temporary CI step on `2fd8cd9` ([run 51952936492](https://github.com/OnlyDrey/Kost/actions/runs/51952936492)); the step has since been removed. A base-image figure is for the base image alone, without Kost on it.
+
+| Option | High findings left | What was tested | Cost and risk |
+|---|---:|---|---|
+| **A.** Change nothing and rebuild when Debian ships fixes | 61 | The candidate as it is: 119 of 119 container checks | None now. The set-user-ID programs stay |
+| **B.** Remove all set-user-ID and set-group-ID bits in the Dockerfile | 61 | Not tried | One line. Removes the path to root even without the recommended container settings. The scan does not change |
+| **C.** Also remove the unused packages (`mount`, `util-linux`, `bsdutils` and their libraries, ncurses, `bash`, the system SQLite) | 19 | A trial image: server ready, `kost` command works. Not the full container checks | Forced removal of essential packages, which Debian does not support; Perl was already removed this way ([ADR 0005](../architecture/decisions/0005-runtime-image-without-perl.md)). `dpkg` refused to remove `login`, and the `bash` removal ended with a script error to deal with |
+| **D.** Distroless Node 24 base (Debian 13) | 11 | Base image scanned only | No shell: the start script and the `kost` command must be rewritten, and the database engine checked again |
+| **E.** Alpine Node 24 base | 1, plus 31 that have a fix | Base image scanned only | Different C library, so the database engine and all checks must be redone. The 31 (npm's `tar`, BusyBox) would fail the CI gate until removed or upgraded |
+| **F.** Accept what remains, with a review date | unchanged | — | Only you can do this |
+
+Left after C: gcc 6, glibc 4, util-linux `login` 4, OpenSSL 3, ACL 2.
+
+**Recommendation, not a decision:** B and C, then accept the remaining 19 until a rebuild brings fixes, and scan the published image again. They remove the programs an attacker inside the container could use, at the cost of an unsupported package removal that every base update must be checked against. If you prefer no forced removal, take B alone.
+
+A separate hardening, outside the 61: have a restore refuse a database whose schema holds anything Kost did not create.
 
 ## Current state, 2026-12-25
 
