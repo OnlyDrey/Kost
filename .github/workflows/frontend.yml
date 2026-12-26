@@ -157,6 +157,32 @@ jobs:
       - name: Inventory and scan the tested image
         if: success() || failure()
         run: bash scripts/scan-image.sh kost-ci "$RUNNER_TEMP/supply-chain"
+      # TEMPORARY (O1): measures what each remediation option would leave. Removed again after one run.
+      - name: Measure remediation options for the image findings
+        if: success() || failure()
+        run: |
+          set -uo pipefail
+          purge="mount login util-linux bsdutils libmount1 libblkid1 libsmartcols1 liblastlog2-2 libuuid1 ncurses-bin ncurses-base libtinfo6 libsqlite3-0 bash"
+          printf 'FROM kost-ci\nUSER root\nRUN dpkg --purge --force-remove-essential --force-depends %s\nUSER kost\n' "$purge" | docker build -t kost-slimmed -
+          docker run -d --name slimmed --cap-drop ALL --security-opt no-new-privileges \
+            -e APP_ENCRYPTION_KEY=0000000000000000000000000000000000000000000000000000000000000001 \
+            -e CORS_ORIGINS=https://kost.example.test kost-slimmed
+          started=no
+          for _ in $(seq 1 45); do
+            if docker exec slimmed node -e "fetch('http://127.0.0.1:3001/api/v1/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"; then started=yes; break; fi
+            sleep 2
+          done
+          status=$(docker exec slimmed kost setup-status >/dev/null 2>&1 && echo works || echo fails)
+          echo "::notice title=O1 slimmed image::purged: $purge; server ready: $started; kost CLI: $status"
+          docker rm -f slimmed >/dev/null
+          scan() { # label image
+            echo "::notice title=O1::next image scan is $1 ($2)"
+            bash scripts/scan-image.sh "$2" "$RUNNER_TEMP/o1-$1" || echo "scan of $1 ended with $?"
+          }
+          scan slimmed kost-slimmed
+          for base in node:24-alpine gcr.io/distroless/nodejs24-debian13; do
+            docker pull -q "$base" && scan "$(echo "$base" | tr '/:' '--')" "$base"
+          done
       - name: Rehearse the release without publishing
         if: success() || failure()
         run: node scripts/release-rehearsal.mjs image kost-ci "$RUNNER_TEMP/supply-chain/release-record.json"
