@@ -149,7 +149,7 @@ jobs:
           git worktree add "$RUNNER_TEMP/earlier" 600d23f
           docker build --platform linux/amd64 -t kost-earlier -f "$RUNNER_TEMP/earlier/app/apps/api/Dockerfile" "$RUNNER_TEMP/earlier"
       - name: Container acceptance on disposable volumes
-        run: node scripts/test-container.mjs kost-ci kost-earlier
+        run: node scripts/test-container.mjs kost-ci kost-earlier --deployments
       - name: Inventory and scan the tested image
         if: success() || failure()
         run: bash scripts/scan-image.sh kost-ci "$RUNNER_TEMP/supply-chain"

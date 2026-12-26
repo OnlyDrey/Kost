@@ -3,16 +3,23 @@
  * Acceptance checks for the integrated container image, on disposable volumes with
  * synthetic data only. Publishes nothing and touches no other container or volume.
  *
- *   node scripts/test-container.mjs <image> [<earlier-image>]
+ *   node scripts/test-container.mjs <image> [<earlier-image>] [--deployments]
  *
  * With an earlier image the upgrade and rollback checks run too. Every container
  * and volume it creates is named kost-acceptance-* and removed again.
+ *
+ * --deployments also runs the Compose file and the Portainer stack template as
+ * written. They use the real container name and port 3001 and give Portainer the
+ * Docker socket, so it is only for a disposable host such as a CI runner.
  */
 import { spawnSync } from "node:child_process";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createHmac, randomBytes } from "node:crypto";
 
-const [image, earlierImage] = process.argv.slice(2);
+const deployments = process.argv.includes("--deployments");
+const [image, earlierImage] = process.argv.slice(2).filter((argument) => !argument.startsWith("--"));
 if (!image) {
   console.error("Usage: node scripts/test-container.mjs <image> [<earlier-image>]");
   process.exit(2);
@@ -21,7 +28,7 @@ if (!image) {
 const PREFIX = "kost-acceptance";
 const PORT = 33001;
 const ORIGIN = `http://127.0.0.1:${PORT}`;
-const BASE = `${ORIGIN}/api/v1`;
+let BASE = `${ORIGIN}/api/v1`;
 const APP_KEY = randomBytes(32).toString("hex");
 const BACKUP_KEY = randomBytes(32).toString("hex");
 const PASSWORD = `Synthetic-${randomBytes(12).toString("hex")}`;
@@ -334,6 +341,29 @@ async function lifecycle() {
   measured.push(`writes confirmed before the kill: ${confirmed.length}`);
   check("no confirmed write is lost when the server is killed", confirmed.length > 0 && lost.length === 0, `${confirmed.length} confirmed, ${lost.length} lost`);
 
+  // Killed during a restore: the old data or the restored data, never a mixture or a dead end.
+  for (const delay of [15, 60, 200]) {
+    token = await signIn(secret);
+    const latest = (await addExpense(token, groupId, `Before kill ${delay}`)).status === 201;
+    await reauthenticate(token, secret);
+    const pending = api("POST", "backups/restore", { token, body: { backupId: backup.id, confirmRestore: true } }).catch(() => null);
+    await sleep(delay);
+    docker(["kill", name]);
+    await pending;
+    docker(["start", name]);
+    if (!check(`the server is ready after being killed ${delay} ms into a restore`, await ready(name))) return;
+    token = await signIn(secret);
+    const found = await expenseNames(token);
+    const restored = !found.includes(`Before kill ${delay}`);
+    const whole = restored ? !found.some((expense) => expense.startsWith("Load ")) : latest && found.includes(confirmed[0]);
+    measured.push(`restore killed after ${delay} ms left the ${restored ? "restored" : "previous"} data`);
+    check(`data is whole after a restore interrupted at ${delay} ms`, found.includes("Before backup") && whole, `${found.length} expenses`);
+    check(`the database passes verification after ${delay} ms`, docker(["exec", name, "node", "/app/apps/api/dist/cli/verify-db.js", "--file", "/data/kost.db"], { allowFailure: true }).status === 0);
+    if (restored) {
+      for (const expense of confirmed.slice(0, 3)) await addExpense(token, groupId, expense);
+    }
+  }
+
   // Encryption stays on when its key goes missing: fail, never write in the clear.
   remove(name);
   ({ name } = start("app", { data, backups, env: { BACKUP_ENCRYPTION_KEY: undefined } }));
@@ -456,6 +486,9 @@ async function upgrade() {
   docker(["stop", name]);
   remove(name);
 
+  inVolume(`const fs=require("node:fs");fs.mkdirSync("/data/uploads/avatars",{recursive:true});fs.writeFileSync("/data/uploads/avatars/synthetic.png",Buffer.from("${PNG}","base64"))`, [`${data}:/data`]);
+  const uploaded = hashOf(data, "/data/uploads/avatars/synthetic.png");
+
   // Keep an untouched copy of the earlier database for the failing-migration case.
   const failing = volume("failing-data");
   const failingBackups = volume("failing-backups");
@@ -469,6 +502,13 @@ async function upgrade() {
   check("the upgrade recorded one verified pre-migration set", sets.length === 1, `${sets.length}`);
   docker(["stop", name]);
   remove(name);
+  if (sets[0]) {
+    inVolume(
+      `const fs=require("node:fs");fs.rmSync("/data/uploads/avatars/synthetic.png");fs.cpSync("/backups/${sets[0]}/uploads","/data/uploads",{recursive:true})`,
+      [`${data}:/data`, `${backups}:/backups`],
+    );
+    check("an uploaded file comes back from the recovery set", hashOf(data, "/data/uploads/avatars/synthetic.png") === uploaded);
+  }
 
   // Roll back: put the recorded database in place of the migrated one, then run the earlier image.
   const rollBack = (volumeName, backupVolume, set) => inVolume(
@@ -508,6 +548,134 @@ async function upgrade() {
   remove(name);
 }
 
+const deploymentEnvironment = () => ({
+  APP_ENCRYPTION_KEY: APP_KEY, BACKUP_ENCRYPTION_KEY: BACKUP_KEY, CORS_ORIGINS: BASE.replace("/api/v1", ""), COOKIE_SECURE: "false",
+});
+
+async function healthy(name, seconds = 120) {
+  for (let waited = 0; waited < seconds; waited++) {
+    const current = state(name);
+    if (current.Health?.Status === "healthy") return true;
+    if (!current.Running) return false;
+    await sleep(1000);
+  }
+  return false;
+}
+
+/** What the deployment files promise about the running container. */
+function checkHardening(label, name) {
+  const config = JSON.parse(docker(["inspect", "-f", "{{json .HostConfig}}", name]).stdout);
+  check(`${label}: all capabilities are dropped`, config.CapDrop?.includes("ALL"));
+  check(`${label}: no new privileges`, config.SecurityOpt?.some((option) => option.startsWith("no-new-privileges")));
+  check(`${label}: logs are rotated`, config.LogConfig?.Config?.["max-size"] === "10m" && config.LogConfig?.Config?.["max-file"] === "3", JSON.stringify(config.LogConfig));
+}
+
+/** The documented Compose quick start, then stop and start again. */
+async function compose() {
+  const folder = mkdtempSync(join(tmpdir(), "kost-compose-"));
+  const override = join(folder, "image.yml");
+  writeFileSync(override, `services:\n  kost:\n    image: ${image}\n`);
+  const environment = { ...deploymentEnvironment(), KOST_PORT: String(PORT) };
+  Object.assign(process.env, environment);
+  const project = `${PREFIX}-compose`;
+  const run = (...args) => docker(["compose", "-p", project, "-f", "deploy/docker-compose.yml", "-f", override, ...args]);
+  try {
+    run("up", "-d", "--no-build");
+    containers.add("kost-app");
+    if (!check("Compose: the container becomes healthy", await healthy("kost-app"))) return;
+    checkHardening("Compose", "kost-app");
+    const printed = run("exec", "-T", "kost", "kost", "setup-status").stdout;
+    check("Compose: the documented CLI command works", printed.includes("Initialized : No"));
+    const initialized = await setUp("kost-app", "Compose fixture");
+    check("Compose: a signed-in change is stored", (await addExpense(initialized.accessToken, initialized.sharedGroupId, "Through Compose")).status === 201);
+    logs.push(output("kost-app"));
+    run("down");
+    run("up", "-d", "--no-build");
+    if (!check("Compose: healthy again after down and up", await healthy("kost-app"))) return;
+    check("Compose: data survives down and up", (await expenseNames(await signIn())).includes("Through Compose"));
+    logs.push(output("kost-app"));
+  } finally {
+    run("down", "-v", "--remove-orphans");
+    containers.delete("kost-app");
+    for (const key of Object.keys(environment)) delete process.env[key];
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+/** The stack template deployed and redeployed through Portainer's API. */
+async function portainer() {
+  const PORTAINER = "portainer/portainer-ce:2.45.6@sha256:5f54937b7cd8db38d917f529153ad77bdd79752fc6beef9b34b45c6ef305ab9f";
+  const folder = mkdtempSync(join(tmpdir(), "kost-portainer-"));
+  const password = `Synthetic-${randomBytes(12).toString("hex")}`;
+  secrets.push(password);
+  writeFileSync(join(folder, "password"), password);
+  const name = `${PREFIX}-portainer`;
+  const manager = volume("portainer");
+  const admin = "http://127.0.0.1:39000/api";
+  BASE = "http://127.0.0.1:3001/api/v1";
+  let token;
+  let stack;
+  let endpoint;
+  const call = async (method, path, body, form) => {
+    const response = await fetch(`${admin}/${path}`, {
+      method,
+      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body ? { "Content-Type": "application/json" } : {}) },
+      body: form ?? (body ? JSON.stringify(body) : undefined),
+    });
+    const text = await response.text();
+    if (!response.ok) throw new Error(`Portainer ${method} ${path} answered ${response.status}: ${text.slice(0, 300)}`);
+    return text ? JSON.parse(text) : null;
+  };
+  try {
+    docker(["tag", image, "kost:3.0.0-alpha.1"]);
+    docker(["run", "-d", "--name", name, "-p", "127.0.0.1:39000:9000",
+      "-v", "/var/run/docker.sock:/var/run/docker.sock", "-v", `${manager}:/data`, "-v", `${join(folder, "password")}:/password:ro`,
+      PORTAINER, "--http-enabled", "--admin-password-file", "/password"]);
+    containers.add(name);
+    for (let waited = 0; waited < 60 && !token; waited++) {
+      token = await call("POST", "auth", { Username: "admin", Password: password }).then((result) => result.jwt, () => undefined);
+      if (!token) await sleep(1000);
+    }
+    if (!token) throw new Error("Portainer did not accept the administrator password.");
+    secrets.push(token);
+    endpoint = (await call("GET", "endpoints"))[0]?.Id;
+    if (!endpoint) {
+      const form = new FormData();
+      form.set("Name", "local");
+      form.set("EndpointCreationType", "1");
+      endpoint = (await call("POST", "endpoints", undefined, form)).Id;
+    }
+    const stackFileContent = readFileSync("deploy/portainer-stack.yml", "utf8");
+    const environment = (extra = {}) => Object.entries({ ...deploymentEnvironment(), ...extra }).map(([key, value]) => ({ name: key, value }));
+    stack = (await call("POST", `stacks/create/standalone/string?endpointId=${endpoint}`, { name: "kost", stackFileContent, env: environment() })).Id;
+    containers.add("kost-app");
+    if (!check("Portainer: the stack template deploys and becomes healthy", await healthy("kost-app"))) return;
+    checkHardening("Portainer", "kost-app");
+    const initialized = await setUp("kost-app", "Portainer fixture");
+    check("Portainer: a signed-in change is stored", (await addExpense(initialized.accessToken, initialized.sharedGroupId, "Through Portainer")).status === 201);
+    const mounts = () => JSON.parse(docker(["inspect", "-f", "{{json .Mounts}}", "kost-app"]).stdout).map((mount) => `${mount.Name}:${mount.Destination}`).sort().join();
+    const before = { mounts: mounts(), id: docker(["inspect", "-f", "{{.Id}}", "kost-app"]).stdout };
+    logs.push(output("kost-app"));
+
+    await call("PUT", `stacks/${stack}?endpointId=${endpoint}`, { stackFileContent, env: environment({ RECOVERY_RETENTION_DAYS: "45" }), prune: false, pullImage: false });
+    if (!check("Portainer: healthy after a redeploy", await healthy("kost-app"))) return;
+    check("Portainer: the redeploy replaced the container", docker(["inspect", "-f", "{{.Id}}", "kost-app"]).stdout !== before.id);
+    check("Portainer: a changed variable reaches the server", docker(["exec", "kost-app", "printenv", "RECOVERY_RETENTION_DAYS"]).stdout === "45");
+    check("Portainer: the same volumes are mounted after the redeploy", mounts() === before.mounts, mounts());
+    check("Portainer: data survives the redeploy", (await expenseNames(await signIn())).includes("Through Portainer"));
+    logs.push(output("kost-app"));
+  } finally {
+    if (stack) await call("DELETE", `stacks/${stack}?endpointId=${endpoint}`).catch(() => undefined);
+    docker(["rm", "-f", "kost-app"], { allowFailure: true });
+    containers.delete("kost-app");
+    for (const leftover of docker(["volume", "ls", "-q", "--filter", "name=kost_kost_"]).stdout.split("\n").filter(Boolean)) volumes.add(leftover);
+    docker(["rm", "-f", name], { allowFailure: true });
+    containers.delete(name);
+    BASE = `${ORIGIN}/api/v1`;
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
 function report() {
   const written = logs.join("\n");
   check("no key, password, code or token appears in any container log", secrets.every((secret) => !written.includes(secret)));
@@ -528,7 +696,9 @@ function report() {
 
 try {
   measured.push(`image size: ${(Number(docker(["image", "inspect", "-f", "{{.Size}}", image]).stdout) / 1024 / 1024).toFixed(0)} MiB`);
-  for (const [title, scenario] of [["lifecycle", lifecycle], ["refusals", refusals], ["upgrade", earlierImage ? upgrade : null]]) {
+  const scenarios = [["lifecycle", lifecycle], ["refusals", refusals], ["upgrade", earlierImage ? upgrade : null],
+    ["Compose", deployments ? compose : null], ["Portainer", deployments ? portainer : null]];
+  for (const [title, scenario] of scenarios) {
     if (!scenario) continue;
     try {
       await scenario();
