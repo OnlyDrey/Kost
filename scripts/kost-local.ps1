@@ -993,6 +993,16 @@ function Protect-PrivateDirectory([string]$DirPath) {
   }
 }
 
+# While this file is in the backup directory the API removes no recovery copy (PD-20).
+# It stays behind when an upgrade or rollback does not finish.
+function Set-RecoveryHold([string]$BackupRoot, [string]$Note) {
+  Write-Utf8NoBom -Path (Join-Path $BackupRoot ".recovery-operation") -Content "$Note`r`n"
+}
+
+function Clear-RecoveryHold([string]$BackupRoot) {
+  Remove-Item -LiteralPath (Join-Path $BackupRoot ".recovery-operation") -Force -ErrorAction SilentlyContinue
+}
+
 function Assert-PathGitIgnored([string]$TargetPath) {
   if (-not (Get-Command git -ErrorAction SilentlyContinue)) { return }
   $fullTarget = [System.IO.Path]::GetFullPath($TargetPath)
@@ -1523,7 +1533,9 @@ function Invoke-Upgrade {
   }
   Write-Utf8NoBom -Path (Join-Path $bundleDir "manifest.json") -Content (($manifestObj | ConvertTo-Json -Depth 6) + "`r`n")
   Write-Host "Recovery backup verified: $backupId (SHA-256: $($postBackupVerify.sha256))" -ForegroundColor Green
-  Write-Host "This local recovery set is NOT encrypted. It holds no backup key; remove it once the upgrade is accepted." -ForegroundColor Yellow
+  Write-Host "This local recovery set is NOT encrypted. It holds no backup key; older sets are removed after RECOVERY_RETENTION_DAYS (default 30)." -ForegroundColor Yellow
+
+  Set-RecoveryHold $cfg.BackupDir "upgrade $backupId"
 
   # 9. Generate Prisma client and apply pending migrations
   $savedDb = $env:DATABASE_URL
@@ -1566,6 +1578,7 @@ function Invoke-Upgrade {
   }
 
   if ($NoStart) {
+    Clear-RecoveryHold $cfg.BackupDir
     Write-Host "Upgrade migration complete (-NoStart specified). Recovery backup ID: $backupId" -ForegroundColor Green
     return
   }
@@ -1583,6 +1596,8 @@ function Invoke-Upgrade {
   } finally {
     $script:DatabaseUrl = $savedDbForStart
   }
+
+  Clear-RecoveryHold $cfg.BackupDir
 
   # 12. Report verified upgrade result and recovery backup ID
   Write-Host ""
@@ -1770,6 +1785,8 @@ function Invoke-Rollback {
   Start-Sleep -Milliseconds 500
   Assert-PortsStopped @($cfg.ApiPort, $cfg.WebPort)
 
+  Set-RecoveryHold $cfg.BackupDir "rollback $($selected.BackupId)"
+
   # 5. Preserve failed upgraded database and persistent data BEFORE restoring
   $failStamp = Get-Date -Format "yyyyMMdd-HHmmss"
   $failDir = Join-Path $cfg.BackupDir "failed-upgrade-$failStamp-$(New-HexSecret 2)"
@@ -1905,6 +1922,7 @@ function Invoke-Rollback {
     Write-Host "Rollback complete and verified." -ForegroundColor Green
     Write-Host "Failed state preserved at: $failDir" -ForegroundColor Cyan
   }
+  Clear-RecoveryHold $cfg.BackupDir
 }
 
 # The external host name belongs to one installation: take it from the environment or

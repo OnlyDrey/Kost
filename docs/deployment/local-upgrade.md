@@ -126,8 +126,8 @@ Rollback copies the current database, configuration and uploads to a `failed-upg
 `upgrade-*` folders (one per upgrade) and `failed-upgrade-*` folders (one per rollback) each hold an **unencrypted** database, configuration and uploads.
 
 - **Access.** Each folder stops inheriting permissions and allows only your Windows account and SYSTEM; an administrator of the computer can still take ownership. A rollback only warns if it cannot restrict its `failed-upgrade-*` folder, so that recovery is not blocked: read its output.
-- **Retention.** Nothing removes these folders. The scheduled backup retention deletes only files it wrote itself. Keep the newest set until you have accepted the upgrade and a later backup exists; after 30 days, remove what you no longer need.
-- **Cleanup.** List them, then remove one folder at a time by its exact name. Removal cannot be undone.
+- **Retention.** The running application removes old copies after 30 days (below). The newest verified copy of each kind stays at any age.
+- **Manual cleanup.** To remove a copy sooner, list them, then remove one folder at a time by its exact name. Removal cannot be undone.
 
 ```powershell
 $backups = (Resolve-Path ".\app\apps\api\data\backups").Path
@@ -144,8 +144,31 @@ Remove-Item -LiteralPath (Join-Path $backups $name) -Recurse -Force
 
 If `BACKUP_DIR` points elsewhere, use that folder. It must be on an NTFS volume.
 
+### Automatic cleanup
+
+Set `RECOVERY_RETENTION_DAYS` in `apps/api/.env` (containers: the stack or Compose environment) and restart. The default is `30`; `0` keeps everything. The cleanup runs with the scheduled jobs, so it needs `SCHEDULER_ENABLED=true` and a running application.
+
+| Folder | Written by | Counts as verified when |
+|---|---|---|
+| `upgrade-*` | local upgrade | the manifest and every checksum in it match, as for a rollback |
+| `failed-upgrade-*` | local rollback | it holds a SQLite database |
+| `pre-migration-*`, `.staging-*` | container startup | the database matches the manifest checksum (`.staging-*` is an unfinished set and never does) |
+| `.kost-restore-<id>` beside the database | `cli:restore` | it holds the replaced SQLite database |
+
+A folder is removed only when it is older than the period **and** older than the newest verified copy of its kind. So:
+
+- the newest verified copy stays, and so does anything newer than it, including an unfinished or damaged one;
+- if no copy of a kind verifies, none of that kind is removed;
+- a folder with any other content, a link or junction, a `.kost-restore-swap-*` folder (left by a restore that could not undo itself) and every file in the backup directory are left alone.
+
+**Unfinished operations.** Before it migrates or restores, the tool writes `.recovery-operation` in the backup directory and removes it on success. While that file exists nothing is removed. If an upgrade or rollback stopped and you have since resolved it, check that the application shows the expected data, then delete the file. You can also create it yourself to hold the cleanup.
+
+**Failures.** A folder that cannot be removed is reported by name in the server log and in the system status as a failed `recovery-retention` job, and is tried again at the next run. File permissions are not changed.
+
+Existing copies are covered too: 30 days after they were made, older ones are removed once you run this version.
+
 ## Containers
 
 Docker and Portainer installations migrate at startup after writing a verified recovery set; see [Docker](docker.md). `CORS_ORIGINS` must name the address you open, and new installations need `BACKUP_ENCRYPTION_KEY`. No container upgrade has been run yet.
 
-Container `pre-migration-*` sets are directories only the container user can open. They are encrypted when backup encryption is on, and they are not removed automatically either.
+Container `pre-migration-*` sets are directories only the container user can open. They are encrypted when backup encryption is on, and they [expire](#automatic-cleanup) in the same way.

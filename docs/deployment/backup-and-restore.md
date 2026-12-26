@@ -13,15 +13,15 @@ Both the in-app restore and `cli:restore` prepare a staged copy first: sessions 
 
 - The in-app restore keeps the signed-in administrator's own session if the archive contains it.
 - A failed restore returns `RESTORE_FAILED_ROLLED_BACK` and leaves current data in place. The pre-restore safety backup remains in the backup directory.
-- A killed process can leave `.kost-restore-swap-*` or `.kost-restore-check-*` directories beside the database. They contain database copies: confirm the application starts with the expected data, then remove them.
-- `cli:restore` keeps the replaced database in `.kost-restore-<id>/previous-<name>`. Remove it only after verifying the restore.
+- A killed process can leave `.kost-restore-swap-*` or `.kost-restore-check-*` directories beside the database. They contain database copies: confirm the application starts with the expected data, then remove them. They are never removed automatically.
+- `cli:restore` keeps the replaced database in `.kost-restore-<id>/previous-<name>`. Remove it only after verifying the restore. Older ones expire under [recovery copy retention](local-upgrade.md#automatic-cleanup); the newest stays.
 - Not covered: uploaded files are not part of in-app backup or restore, and a real process kill on deployment volumes has not been rehearsed.
 
 ## Scheduled backup (implemented behaviour)
 
 - The API writes one backup per day after the household's scheduled local time (`backupScheduleCron`, daily form `minute hour * * *`, default 03:00). The scheduler checks every 15 minutes, so a time missed while the service was down is caught up after it starts. It needs `SCHEDULER_ENABLED=true`.
 - Each backup is a `VACUUM INTO` snapshot that is verified (header, integrity, migrations, checksum) before it is recorded, with a copy of the uploads in `<file>.uploads/` beside it. With encryption on, both are sealed (below).
-- Retention (`backupRetentionDays`, default 30) removes only backups the job wrote itself, only after a new one succeeded, and never the newest intact one. Manual and pre-migration backups are not removed.
+- Retention (`backupRetentionDays`, default 30) removes only backups the job wrote itself, only after a new one succeeded, and never the newest intact one. Manual, pre-restore and `cli:backup` files are not removed. Upgrade, rollback, pre-migration and restore copies have [their own retention](local-upgrade.md#automatic-cleanup).
 - A failure is recorded as a failed `backup` job, notifies administrators once per day and is retried at the next check. Administrators see the last successful backup in the system status.
 - **Not covered:** an off-host copy, and the deployment configuration and keys, which the operator must keep separately. Restoring through the application restores the database only; copy the matching `<file>.uploads/` folder into the upload directory yourself (decrypt it first if sealed).
 
@@ -59,6 +59,6 @@ pnpm.cmd --filter '@kost/api' cli:decrypt-backup --in 'C:\path\to\kost-scheduled
 
 In a container the same tools are `node dist/cli/restore.js` and `node dist/cli/decrypt-backup.js`. Restore needs an archive with the same database migrations as the installed version, so a backup from before an upgrade is restored with the earlier version and then upgraded.
 
-**Not encrypted:** the live database and upload directory, the local upgrade recovery sets written by `kost-local.ps1 upgrade` (they stay beside the live database, hold no backup key, and should be removed once the upgrade is accepted), JSON exports, and anything written with `cli:backup --plaintext`.
+**Not encrypted:** the live database and upload directory, the local upgrade recovery sets written by `kost-local.ps1 upgrade` (they stay beside the live database, hold no backup key, and [expire](local-upgrade.md#automatic-cleanup) after 30 days except the newest), JSON exports, and anything written with `cli:backup --plaintext`.
 
 **Interrupted writes.** A backup appears under its final name only when complete and, if sealed, read back successfully. A killed process can leave `*.partial` files or a `.kost-backup-staging-*` directory (a plaintext copy) beside the database; the next backup removes those older than an hour.

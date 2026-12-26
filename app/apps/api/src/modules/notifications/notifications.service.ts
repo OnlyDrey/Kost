@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { HttpStatus, Injectable, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import type { AuthContext } from "../../common/decorators";
 import { DomainException } from "../../common/errors";
@@ -8,6 +9,8 @@ import { addDaysIso, todayInTimeZone } from "../../domain/dates";
 import { PrismaService } from "../../prisma/prisma.service";
 import { PaymentsService } from "../payments/payments.service";
 import { expensesWithCorrections, paidTotal, withCorrections } from "../payments/paid-totals";
+import { sqliteFilePath } from "../data/backup-files";
+import { pruneRecoveryCopies } from "../data/recovery-retention";
 import { dueBackupDate, pruneScheduledBackups, writeScheduledBackup } from "../data/scheduled-backup";
 
 interface AutoPaymentWarning {
@@ -174,7 +177,37 @@ export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestro
       }));
       summary[h.id] = { alertResult, autoPayResult, retentionResult, backupResult };
     }
+    // Once per cycle, not per household: the copies belong to the installation.
+    summary["recoveryCopies"] = await this.isolated("recovery-retention", () => this.runRecoveryRetentionJob());
     return summary;
+  }
+
+  /**
+   * PD-20: removes expired upgrade and restore copies. Like backup retention it uses
+   * the real clock. A run is recorded only when it removed or failed to remove something.
+   */
+  async runRecoveryRetentionJob(now = new Date()) {
+    const env = getEnv();
+    const result = pruneRecoveryCopies({
+      backupDir: env.BACKUP_DIR,
+      databaseFile: sqliteFilePath(),
+      retentionDays: env.RECOVERY_RETENTION_DAYS,
+      now,
+    });
+    if (result.removed.length || result.failed.length) {
+      const failed = result.failed.length > 0;
+      if (failed) this.logger.warn("Some recovery copies could not be cleaned up", { folders: result.failed });
+      await this.prisma.backgroundJobRun.create({
+        data: {
+          jobName: "recovery-retention",
+          runKey: `recovery-retention:${now.toISOString()}:${randomUUID().slice(0, 8)}`,
+          status: failed ? "FAILED" : "SUCCEEDED",
+          finishedAt: new Date(),
+          summaryJson: JSON.stringify({ removed: result.removed, failed: result.failed }),
+        },
+      });
+    }
+    return result;
   }
 
   /**

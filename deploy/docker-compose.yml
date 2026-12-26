@@ -38,6 +38,7 @@ services:
       TRUST_PROXY: "${TRUST_PROXY:-true}"
       LOG_LEVEL: "${LOG_LEVEL:-info}"
       SCHEDULER_ENABLED: "true"
+      RECOVERY_RETENTION_DAYS: "${RECOVERY_RETENTION_DAYS:-30}"
     volumes:
       - kost_data:/data
       - kost_backups:/backups

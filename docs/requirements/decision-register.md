@@ -58,6 +58,9 @@ The owner's instruction numbered these PD-01 to PD-04. They are recorded as PD-1
 | **PD-17** | PD-03 | A payment for a closed period is registered in the active period without reopening, keeps its actual date and a reference to the obligation and its period, and leaves the closed statement unchanged. |
 | **PD-18** | PD-04 | Push is deferred until local implementation and security checks are complete, and needs explicit final approval. No merge, tag, release or deployment. |
 | **PD-19** | — | ARM64 is outside the mandatory scope of v3.0.0. AMD64 is the required container platform; ARM64 is not a release gate and is not advertised until really verified. |
+| **PD-20** | — | Recovery copies are removed automatically after 30 days by default; the period is configurable and the cleanup can be turned off. The latest verified copy is always kept, copies needed by an unfinished upgrade, rollback or restore are never removed, only recognised Kost artifacts are touched, and permissions stay restrictive. |
+
+Choices made within PD-20: "latest verified" is applied to each kind of copy separately, and copies newer than it are kept too. Recorded backups (manual, scheduled, pre-restore) are not recovery copies here and keep their existing rules.
 
 ## Remaining open validation gates
 

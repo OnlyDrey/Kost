@@ -43,6 +43,11 @@ const envSchema = z.object({
   AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(15),
   LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
   SCHEDULER_ENABLED: booleanString.default(true),
+  // Days before an old upgrade or restore copy may be removed (PD-20); 0 keeps them all.
+  RECOVERY_RETENTION_DAYS: z.preprocess(
+    (value) => (value === "" ? undefined : value),
+    z.coerce.number().int().min(0).max(3650).default(30),
+  ),
   JSON_BODY_LIMIT: z.string().default("2mb"),
 });
 

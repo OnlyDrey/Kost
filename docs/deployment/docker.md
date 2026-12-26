@@ -68,7 +68,7 @@ SETUP_BOOTSTRAP_TOKEN=<32-to-64-random-chars>
 
 ## Candidate upgrade safeguards
 
-The integrated entrypoint checks an existing SQLite schema before deploying migrations. If migrations are pending, it stages a restricted recovery directory under the backup volume with a verified SQLite snapshot, uploads and a manifest. A staging failure aborts the migration. Save the previous image digest, deployment configuration and encryption key separately, and protect access to the backup volumes. This set is not an off-host backup or a certified restore. Rehearse recovery with disposable volumes and the previous image before using this workflow with household data.
+The integrated entrypoint checks an existing SQLite schema before deploying migrations. If migrations are pending, it stages a restricted recovery directory under the backup volume with a verified SQLite snapshot, uploads and a manifest. A staging failure aborts the migration. Save the previous image digest, deployment configuration and encryption key separately, and protect access to the backup volumes. Older sets are removed after `RECOVERY_RETENTION_DAYS` (default 30) once a newer one verifies ([rules](local-upgrade.md#automatic-cleanup)). This set is not an off-host backup or a certified restore. Rehearse recovery with disposable volumes and the previous image before using this workflow with household data.
 
 ### Isolated Compose and Portainer acceptance
 
