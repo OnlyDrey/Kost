@@ -13,7 +13,7 @@
  * Docker socket, so it is only for a disposable host such as a CI runner.
  */
 import { spawnSync } from "node:child_process";
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHmac, randomBytes } from "node:crypto";
@@ -242,6 +242,9 @@ async function lifecycle() {
   let { name } = start("app", { data, backups });
   if (!check("a new installation becomes ready", await ready(name))) return;
 
+  await sleep(5000);
+  measured.push(`memory idle after first start: ${docker(["stats", "--no-stream", "--format", "{{.MemUsage}}", name]).stdout}`);
+  measured.push(`layers over 1 MB: ${docker(["history", "--format", "{{.Size}}", image]).stdout.split("\n").filter((size) => /[MG]B$/.test(size) && !/^0|^[0-9]\.[0-9]+MB$/.test(size)).join(", ")}`);
   check("the server runs as the unprivileged user", docker(["exec", name, "id", "-u"]).stdout === "1001");
   check("the built web app is served", (await fetch(`${ORIGIN}/build.json`)).ok);
   check("an unknown hashed asset is not answered with the app shell", (await fetch(`${ORIGIN}/assets/obsolete.css`)).status === 404);
@@ -341,6 +344,29 @@ async function lifecycle() {
   measured.push(`writes confirmed before the kill: ${confirmed.length}`);
   check("no confirmed write is lost when the server is killed", confirmed.length > 0 && lost.length === 0, `${confirmed.length} confirmed, ${lost.length} lost`);
 
+  // Asked to stop while writes are running.
+  const accepted = [];
+  let stopped = false;
+  const busy = (async () => {
+    for (let n = 0; n < 30 && !stopped; n++) {
+      try {
+        if ((await addExpense(token, groupId, `Stopping ${n}`)).status === 201) accepted.push(`Stopping ${n}`);
+      } catch {
+        return;
+      }
+    }
+  })();
+  await sleep(300);
+  docker(["stop", "-t", "30", name]);
+  stopped = true;
+  await busy;
+  check("SIGTERM during writes ends the server cleanly", state(name).ExitCode !== 137, `exit ${state(name).ExitCode}`);
+  docker(["start", name]);
+  if (!check("the server is ready after being stopped during writes", await ready(name))) return;
+  token = await signIn(secret);
+  const kept = await expenseNames(token);
+  check("no confirmed write is lost when the server is stopped", accepted.every((expense) => kept.includes(expense)), `${accepted.length} confirmed`);
+
   // Killed during a restore: the old data or the restored data, never a mixture or a dead end.
   for (const delay of [15, 60, 200]) {
     token = await signIn(secret);
@@ -427,6 +453,84 @@ async function lifecycle() {
     measured.push(`memory in use: ${docker(["stats", "--no-stream", "--format", "{{.MemUsage}}", name]).stdout}`);
   }
   remove(name);
+}
+
+/** Host directories instead of named volumes, owned by the container user. */
+async function bindMounts() {
+  const folder = mkdtempSync(join(tmpdir(), "kost-bind-"));
+  const [data, backups] = [join(folder, "data"), join(folder, "backups")];
+  mkdirSync(data);
+  mkdirSync(backups);
+  const own = (owner) => docker(["run", "--rm", "--user", "0", "-v", `${folder}:/folder`, "--entrypoint", "chown", image, "-R", owner, "/folder"]);
+  own("1001:1001");
+  try {
+    let { name } = start("bind", { data, backups });
+    if (!check("the server starts on bind-mounted directories", await ready(name))) return;
+    const token = (await setUp(name, "Bind fixture")).accessToken;
+    await reauthenticate(token);
+    check("a backup works on a bind mount", (await api("POST", "backups", { token, body: {} })).status === 201);
+    const modes = docker(["exec", name, "sh", "-c", "stat -c '%a %u' /data/kost.db /backups/*"]).stdout.split("\n");
+    check("the database and backups on a bind mount are owner-only", modes.every((mode) => mode === "600 1001"), modes.join(", "));
+    remove(name);
+  } finally {
+    for (const name of [...containers]) remove(name);
+    own(`${process.getuid?.() ?? 0}:${process.getgid?.() ?? 0}`);
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+/** Behind one TLS reverse proxy, as deployed: a reference for the checks on the real one. */
+async function behindProxy() {
+  const PROXY = "caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0";
+  const folder = mkdtempSync(join(tmpdir(), "kost-proxy-"));
+  writeFileSync(join(folder, "Caddyfile"), "{\n\tauto_https disable_redirects\n}\nlocalhost {\n\ttls internal\n\treverse_proxy kost:3001\n}\n");
+  const network = `${PREFIX}-net`;
+  const app = `${PREFIX}-proxied`;
+  const proxy = `${PREFIX}-proxy`;
+  const origin = "https://localhost:33443";
+  docker(["network", "create", network]);
+  // The proxy's certificate is from its own disposable authority.
+  process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";
+  BASE = `${origin}/api/v1`;
+  try {
+    docker(["run", "-d", "--name", app, "--network", network, "--network-alias", "kost",
+      "-e", `APP_ENCRYPTION_KEY=${APP_KEY}`, "-e", `CORS_ORIGINS=${origin}`, "-e", "TRUST_PROXY=true", "-e", "COOKIE_SECURE=true", image]);
+    containers.add(app);
+    docker(["run", "-d", "--name", proxy, "--network", network, "-p", "127.0.0.1:33443:443", "-v", `${join(folder, "Caddyfile")}:/etc/caddy/Caddyfile:ro`, PROXY]);
+    containers.add(proxy);
+    let up = false;
+    for (let waited = 0; waited < 90 && !up; waited++) {
+      up = await fetch(`${BASE}/ready`).then((res) => res.ok, () => false);
+      if (!up) await sleep(1000);
+    }
+    if (!check("proxy: the app is ready over HTTPS", up)) return;
+    await setUp(app, "Proxy fixture");
+    const login = await api("POST", "auth/login", { body: { identifier: USERNAME, password: PASSWORD }, headers: { Origin: origin } });
+    secrets.push(login.body?.accessToken ?? "");
+    const session = login.cookies.find((cookie) => cookie.startsWith("kost_session=")) ?? "";
+    check("proxy: the session cookie is Secure, HttpOnly and SameSite=Lax", /;\s*Secure/i.test(session) && /;\s*HttpOnly/i.test(session) && /SameSite=Lax/i.test(session));
+    const page = await fetch(`${origin}/`);
+    check("proxy: the page is revalidated, carries a content policy and HSTS", page.headers.get("cache-control") === "no-cache" && Boolean(page.headers.get("content-security-policy")) && Boolean(page.headers.get("strict-transport-security")));
+    const asset = (await page.text()).match(/\/assets\/[^"]+\.js/)?.[0];
+    check("proxy: a hashed asset may be cached and keeps its type", Boolean(asset) && await fetch(`${origin}${asset}`).then((res) => (res.headers.get("cache-control") ?? "").includes("immutable") && (res.headers.get("content-type") ?? "").includes("javascript")));
+    check("proxy: build metadata is never cached", (await fetch(`${origin}/build.json`)).headers.get("cache-control") === "no-store");
+    check("proxy: API responses are never cached", ((await fetch(`${BASE}/health`)).headers.get("cache-control") ?? "").includes("no-store"));
+    const foreign = await fetch(`${BASE}/health`, { headers: { Origin: "https://elsewhere.example.test" } });
+    check("proxy: another origin is not allowed", !foreign.headers.get("access-control-allow-origin"));
+    // A new claimed address on every attempt must not reset the sign-in limit.
+    let refused = false;
+    for (let attempt = 0; attempt < 16 && !refused; attempt++) {
+      const answer = await api("POST", "auth/login", { body: { identifier: "nobody_here", password: PASSWORD }, headers: { "X-Forwarded-For": `203.0.113.${attempt}` } });
+      refused = answer.status === 429;
+    }
+    check("proxy: forged forwarded addresses do not reset the sign-in limit", refused);
+  } finally {
+    for (const name of [app, proxy]) remove(name);
+    docker(["network", "rm", network], { allowFailure: true });
+    delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+    BASE = `${ORIGIN}/api/v1`;
+    rmSync(folder, { recursive: true, force: true });
+  }
 }
 
 /** Configurations that must not serve requests. */
@@ -584,6 +688,8 @@ async function compose() {
     containers.add("kost-app");
     if (!check("Compose: the container becomes healthy", await healthy("kost-app"))) return;
     checkHardening("Compose", "kost-app");
+    const mounted = JSON.parse(docker(["inspect", "-f", "{{json .Mounts}}", "kost-app"]).stdout).map((mount) => `${mount.Name}:${mount.Destination}`).sort().join();
+    check("Compose: data and backups are on named volumes", mounted === `${project}_kost_backups:/backups,${project}_kost_data:/data`, mounted);
     const printed = run("exec", "-T", "kost", "kost", "setup-status").stdout;
     check("Compose: the documented CLI command works", printed.includes("Initialized : No"));
     const initialized = await setUp("kost-app", "Compose fixture");
@@ -697,6 +803,7 @@ function report() {
 try {
   measured.push(`image size: ${(Number(docker(["image", "inspect", "-f", "{{.Size}}", image]).stdout) / 1024 / 1024).toFixed(0)} MiB`);
   const scenarios = [["lifecycle", lifecycle], ["refusals", refusals], ["upgrade", earlierImage ? upgrade : null],
+    ["bind mount", deployments ? bindMounts : null], ["reverse proxy", deployments ? behindProxy : null],
     ["Compose", deployments ? compose : null], ["Portainer", deployments ? portainer : null]];
   for (const [title, scenario] of scenarios) {
     if (!scenario) continue;
