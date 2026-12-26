@@ -330,3 +330,7 @@ Limits: a draft does not survive closing or reloading the tab, which still warns
 One column (`household_settings.backup_encryption_enabled`, migration `20261226010000_backup_encryption_setting`, default off; setup turns it on). New files are `KOSTENC2`; password files and plaintext backups stay restorable. All backup writers go through one staged, rename-to-publish routine. `kost-local.ps1` generates the key for a new local installation and removes backup key lines from the configuration copies it puts in backup folders.
 
 Choices to check: an upgraded installation stays unencrypted until an administrator turns it on; the local upgrade recovery set stays unencrypted so that rollback works without the newer code; a new installation without the key has no backups until it is set, and says so.
+
+## Rollback target after many commits, 2026-12-26
+
+The upgrade tool looked for the rollback commit only among the last 80 and fell back to the current code. Once the matching commit was 85 back, an upgrade would have recorded a target that cannot read the restored database. It now takes the commit just before the next migration was added, verifies it, and refuses to upgrade when there is none; rollback re-checks the commit a recovery set names. Found by the synthetic harness, which failed and then passed all seven scenarios.

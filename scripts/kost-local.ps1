@@ -1183,36 +1183,38 @@ function Get-LocalMigrations([string]$TargetApiDir) {
   )
 }
 
+# The newest migration a commit ships, or $null when it cannot be read.
+function Get-CommitLatestMigration([string]$Commit) {
+  if (-not $Commit) { return $null }
+  foreach ($path in @("app/apps/api/prisma/migrations/", "apps/api/prisma/migrations/")) {
+    $names = @(& git ls-tree --name-only $Commit $path 2>$null | ForEach-Object {
+      $n = ($_ -split '/')[-1]
+      if ($n -and $n -ne "migration_lock.toml") { $n }
+    } | Sort-Object)
+    if ($names.Count -gt 0) { return $names[$names.Count - 1] }
+  }
+  return $null
+}
+
+# The newest commit that can run a database at this schema, or $null. The current
+# code is returned only when it really matches: it is never a silent fallback.
 function Resolve-SchemaCompatibleCommit([string]$LatestMigration) {
   Push-Location $RepoRoot
   try {
     $headSha = (& git rev-parse HEAD 2>$null).Trim()
     if (-not $LatestMigration) { return $headSha }
-    $localMigs = Get-LocalMigrations $ApiDir
-    $newestLocal = if ($localMigs.Count -gt 0) { $localMigs[$localMigs.Count - 1] } else { $null }
-    if ($LatestMigration -eq $newestLocal) {
-      return $headSha
-    }
-    # Walk recent commits to find the latest commit whose migrations directory matches $LatestMigration
-    $commits = @(& git log --format=%H -n 80 2>$null)
-    foreach ($sha in $commits) {
-      $trimmed = $sha.Trim()
-      if (-not $trimmed) { continue }
-      $treeMigs = @(& git ls-tree --name-only $trimmed "app/apps/api/prisma/migrations/" 2>$null | ForEach-Object {
-        $n = ($_ -split '/')[-1]
-        if ($n -and $n -ne "migration_lock.toml") { $n }
-      } | Sort-Object)
-      if ($treeMigs.Count -eq 0) {
-        $treeMigs = @(& git ls-tree --name-only $trimmed "apps/api/prisma/migrations/" 2>$null | ForEach-Object {
-          $n = ($_ -split '/')[-1]
-          if ($n -and $n -ne "migration_lock.toml") { $n }
-        } | Sort-Object)
-      }
-      if ($treeMigs.Count -gt 0 -and $treeMigs[$treeMigs.Count - 1] -eq $LatestMigration) {
-        return $trimmed
-      }
-    }
-    return $headSha
+    $localMigs = @(Get-LocalMigrations $ApiDir)
+    if ($localMigs.Count -eq 0) { return $null }
+    if ($LatestMigration -eq $localMigs[$localMigs.Count - 1]) { return $headSha }
+
+    # That is the commit just before the following migration was added, however long ago.
+    $next = $localMigs | Where-Object { [string]::CompareOrdinal($_, $LatestMigration) -gt 0 } | Select-Object -First 1
+    if (-not $next) { return $null }
+    $added = @(& git log --diff-filter=A --format=%H -- "app/apps/api/prisma/migrations/$next/migration.sql" "apps/api/prisma/migrations/$next/migration.sql" 2>$null)
+    if ($added.Count -eq 0) { return $null }
+    $parent = & git rev-parse --verify --quiet "$($added[$added.Count - 1].Trim())^" 2>$null
+    if (-not $parent -or (Get-CommitLatestMigration $parent.Trim()) -ne $LatestMigration) { return $null }
+    return $parent.Trim()
   } finally {
     Pop-Location
   }
@@ -1401,6 +1403,10 @@ function Invoke-Upgrade {
     Pop-Location
   }
   $compatCommit = Resolve-SchemaCompatibleCommit ([string]$preVerify.latestMigration)
+  if (-not $compatCommit) {
+    Write-Host "Upgrade aborted: no commit in this repository matches database schema '$($preVerify.latestMigration)', so there would be nothing to roll back to. Nothing was changed." -ForegroundColor Red
+    exit 1
+  }
 
   $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
   $suffixHex = New-HexSecret 2
@@ -1685,6 +1691,14 @@ function Invoke-Rollback {
   $newerLocalMigs = @($localMigs | Where-Object { $backupMigs -notcontains $_ })
   $needsOlderApp = ($newerLocalMigs.Count -gt 0)
   $targetCommit = [string]$manifest.schemaCompatibleCommit
+  if ($needsOlderApp) {
+    # A recovery set may name a commit that cannot run its database; check, and look again if so.
+    Push-Location $RepoRoot
+    try { $recorded = Get-CommitLatestMigration $targetCommit } finally { Pop-Location }
+    if ($recorded -ne [string]$dbCheck.latestMigration) {
+      $targetCommit = [string](Resolve-SchemaCompatibleCommit ([string]$dbCheck.latestMigration))
+    }
+  }
   $shortTarget = if ($targetCommit.Length -ge 7) { $targetCommit.Substring(0, 7) } else { $targetCommit }
   $worktreePath = if ($RollbackWorktree) {
     [System.IO.Path]::GetFullPath($RollbackWorktree)
