@@ -31,15 +31,22 @@ const { readFileSync, appendFileSync } = require("node:fs");
 const [sbom, report] = process.argv.slice(2).map((file) => JSON.parse(readFileSync(file, "utf8")));
 const counts = {};
 const fixable = new Set();
+const unfixed = new Map();
 for (const { vulnerability, artifact } of report.matches) {
   const fixed = vulnerability.fix?.state === "fixed";
   const key = `${vulnerability.severity} ${fixed ? "with a fix" : "without a fix"}`;
   counts[key] = (counts[key] ?? 0) + 1;
+  if (!fixed && ["High", "Critical"].includes(vulnerability.severity)) {
+    const found = unfixed.get(artifact.name) ?? new Set();
+    unfixed.set(artifact.name, found.add(vulnerability.id));
+  }
   if (fixed && ["High", "Critical"].includes(vulnerability.severity)) {
     fixable.add(`${vulnerability.severity} ${vulnerability.id} ${artifact.name} ${artifact.version} -> ${vulnerability.fix.versions.join(", ")}`);
   }
 }
-const lines = [`${sbom.packages.length} packages in the SBOM`, ...Object.keys(counts).sort().map((key) => `${key}: ${counts[key]}`), ...[...fixable].sort()];
+const lines = [`${sbom.packages.length} packages in the SBOM`, ...Object.keys(counts).sort().map((key) => `${key}: ${counts[key]}`), ...[...fixable].sort(),
+  // Named so that the release decision can judge whether Kost reaches them.
+  ...[...unfixed].sort().map(([name, ids]) => `no fix yet: ${name}: ${[...ids].sort().join(" ")}`)];
 console.log(lines.join("\n"));
 if (process.env.GITHUB_ACTIONS) {
   console.log(`::notice title=Image scan::${lines.join("%0A")}`);
