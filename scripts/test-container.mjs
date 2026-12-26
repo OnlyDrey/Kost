@@ -458,6 +458,9 @@ async function lifecycle() {
     token = await signIn(secret);
     check("a backup works within 256 MB of memory", (await api("POST", "backups", { token, body: {} })).status === 201);
     measured.push(`memory in use: ${docker(["stats", "--no-stream", "--format", "{{.MemUsage}}", name]).stdout}`);
+    // The kernel's high-water mark covers the start, the sign-in and the backup.
+    const peak = Number(docker(["exec", name, "cat", "/sys/fs/cgroup/memory.peak"], { allowFailure: true }).stdout);
+    measured.push(peak ? `peak memory with a backup: ${(peak / 1024 / 1024).toFixed(0)} MiB of 256` : "peak memory: not reported by this host");
   }
   remove(name);
 }
