@@ -368,7 +368,7 @@ async function lifecycle() {
   check("no confirmed write is lost when the server is stopped", accepted.every((expense) => kept.includes(expense)), `${accepted.length} confirmed`);
 
   // Killed during a restore: the old data or the restored data, never a mixture or a dead end.
-  for (const delay of [15, 60, 200]) {
+  for (const delay of [15, 250, 1500, 4000]) {
     token = await signIn(secret);
     const latest = (await addExpense(token, groupId, `Before kill ${delay}`)).status === 201;
     await reauthenticate(token, secret);
@@ -656,11 +656,15 @@ const deploymentEnvironment = () => ({
   APP_ENCRYPTION_KEY: APP_KEY, BACKUP_ENCRYPTION_KEY: BACKUP_KEY, CORS_ORIGINS: BASE.replace("/api/v1", ""), COOKIE_SECURE: "false",
 });
 
-async function healthy(name, seconds = 120) {
+/** Waits for a healthy container, which a manager may still be creating or replacing. */
+async function healthy(name, { replaces, seconds = 180 } = {}) {
   for (let waited = 0; waited < seconds; waited++) {
-    const current = state(name);
-    if (current.Health?.Status === "healthy") return true;
-    if (!current.Running) return false;
+    const found = docker(["inspect", "-f", "{{.Id}} {{json .State}}", name], { allowFailure: true });
+    if (found.status === 0) {
+      const id = found.stdout.slice(0, found.stdout.indexOf(" "));
+      const current = JSON.parse(found.stdout.slice(id.length + 1));
+      if (id !== replaces && current.Health?.Status === "healthy") return true;
+    }
     await sleep(1000);
   }
   return false;
@@ -755,7 +759,9 @@ async function portainer() {
     const environment = (extra = {}) => Object.entries({ ...deploymentEnvironment(), ...extra }).map(([key, value]) => ({ name: key, value }));
     stack = (await call("POST", `stacks/create/standalone/string?endpointId=${endpoint}`, { name: "kost", stackFileContent, env: environment() })).Id;
     containers.add("kost-app");
-    if (!check("Portainer: the stack template deploys and becomes healthy", await healthy("kost-app"))) return;
+    const why = async () => JSON.stringify(await call("GET", `stacks/${stack}`).then((found) => [found.Status, found.DeploymentStatus?.at(-1)], () => null));
+    if (!await healthy("kost-app")) return void check("Portainer: the stack template deploys and becomes healthy", false, await why());
+    check("Portainer: the stack template deploys and becomes healthy", true);
     checkHardening("Portainer", "kost-app");
     const initialized = await setUp("kost-app", "Portainer fixture");
     check("Portainer: a signed-in change is stored", (await addExpense(initialized.accessToken, initialized.sharedGroupId, "Through Portainer")).status === 201);
@@ -764,8 +770,8 @@ async function portainer() {
     logs.push(output("kost-app"));
 
     await call("PUT", `stacks/${stack}?endpointId=${endpoint}`, { stackFileContent, env: environment({ RECOVERY_RETENTION_DAYS: "45" }), prune: false, pullImage: false });
-    if (!check("Portainer: healthy after a redeploy", await healthy("kost-app"))) return;
-    check("Portainer: the redeploy replaced the container", docker(["inspect", "-f", "{{.Id}}", "kost-app"]).stdout !== before.id);
+    if (!await healthy("kost-app", { replaces: before.id })) return void check("Portainer: a redeploy replaces the container and becomes healthy", false, await why());
+    check("Portainer: a redeploy replaces the container and becomes healthy", true);
     check("Portainer: a changed variable reaches the server", docker(["exec", "kost-app", "printenv", "RECOVERY_RETENTION_DAYS"]).stdout === "45");
     check("Portainer: the same volumes are mounted after the redeploy", mounts() === before.mounts, mounts());
     check("Portainer: data survives the redeploy", (await expenseNames(await signIn())).includes("Through Portainer"));
