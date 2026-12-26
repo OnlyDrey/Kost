@@ -24,7 +24,7 @@
 
 ## 2. Resolved Vite Advisories (`7.2.2` → `7.3.8`)
 
-Because the local integration server is externally accessible behind `https://kost.akio.no`, upgrading Vite to `7.3.8` (the latest security-patched Vite 7.x release, satisfying all patched ranges) was mandatory:
+Because the local integration server is externally accessible behind `https://kost.example.com`, upgrading Vite to `7.3.8` (the latest security-patched Vite 7.x release, satisfying all patched ranges) was mandatory:
 
 | # | Advisory ID | Severity | Vulnerable Range | Patched Version | Summary | Status |
 |---|---|---|---|---|---|---|
@@ -41,7 +41,7 @@ Because the local integration server is externally accessible behind `https://ko
 | 11 | `GHSA-9jrq-w75r-8gcw` | Low | `>=7.0.0 <=7.3.6` | `>=7.3.7` | Cross-origin script execution through Vite custom middleware | **Resolved (`7.3.8`)** |
 
 **Security controls preserved on `vite@7.3.8`**:
-- `server.allowedHosts` remains strictly enforced (verified live: `Host: kost.akio.no` → `HTTP 200`; `Host: evil.example.com` → `HTTP 403`).
+- `server.allowedHosts` remains strictly enforced (verified live: `Host: kost.example.com` → `HTTP 200`; `Host: evil.example.com` → `HTTP 403`).
 - Same-origin `/api` proxy (`xfwd: true`, `changeOrigin: false`) and default Vite filesystem restrictions remain intact.
 - Production Docker Compose and Portainer deployments serve static built files from NestJS (`STATIC_WEB_DIR=/app/public`) and **do not run Vite at runtime**.
 

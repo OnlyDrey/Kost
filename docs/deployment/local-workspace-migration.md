@@ -23,7 +23,7 @@ Because `DATABASE_URL="file:../data/kost-integration.db"` in `.env` is relative 
 
 ## 2. Exact PowerShell migration commands (Windows PowerShell 5.1)
 
-Run from the repository root (`C:\Users\arkasa\Git\Kost`):
+Run from the repository root (`C:\Git\Kost`):
 
 ```powershell
 # 1. Stop any running Kost services cleanly (use your elevated terminal if Kost was started elevated)

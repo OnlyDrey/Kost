@@ -10,7 +10,7 @@ The starting commit was the user's `8083281a6f2cbd88177c9febb51a5ae8649b4c5c`. E
 
 ## Run locally
 
-All unified local lifecycle commands run from the repository root (`C:\Users\arkasa\Git\Kost`):
+All unified local lifecycle commands run from the repository root (`C:\Git\Kost`):
 
 ```powershell
 Push-Location app; pnpm install --frozen-lockfile; Pop-Location
@@ -58,7 +58,7 @@ Implemented and verified all seven Round 2 improvements identified during physic
   - **Phase 1 CI (`190bd7c`)**: GitHub Actions `Application checks` Run #19 ([51189245954](https://github.com/OnlyDrey/Kost/actions/runs/51189245954)) **PASSED** on `ubuntu-latest` (all steps green: `pnpm install --frozen-lockfile`, `api:db:generate`, `typecheck`, `api:typecheck`, `lint`, `test`, `api:test`, `build`, `api:build`).
   - **Automated suite from `app/`**: `eslint` (0 errors/warnings), `tsc --noEmit`, `api:typecheck`, `vite v7.3.8 build`, `api:build`, **9/9 frontend & shared files (106/106 tests, including 7 new tests in `ui-refinements-round2.test.tsx`)**, **16/16 backend files (76/76 tests)** = **182/182 PASS**; `pnpm audit --prod` unchanged (2 documented CLI-only Prisma advisories, 0 new).
   - **Live browser acceptance (isolated real backend on port `3104`, disposable SQLite DB)**: Verified `UI-009`–`UI-015` across `320`–`1920` px in Light & Dark modes and NB & EN (zero overflow, 6-slot 2FA with leading-zero auto-submit & zero retry loop, mobile bottom sheet with `heightRatio=0.58`, `6px` dropdown gaps, compact `New expense` with `Unknown`/`0.00`/`kr` and `Dec 20, 2026`).
-  - **Pending acceptance gates (unchanged)**: Physical iOS standalone PWA acceptance, live Docker Compose / Portainer container runtime acceptance, and external HTTPS (`https://kost.akio.no`) security validation remain pending.
+  - **Pending acceptance gates (unchanged)**: Physical iOS standalone PWA acceptance, live Docker Compose / Portainer container runtime acceptance, and external HTTPS (`https://kost.example.com`) security validation remain pending.
 
 ## CI-001: Linux SQLite concurrency & supertest server lifecycle stabilization (pushed at 190bd7c)
 
@@ -176,7 +176,7 @@ Implemented and verified all eight approved UI/UX improvements (`UI-001`–`UI-0
 
 Completed focused dependency security hardening and Windows lifecycle edge-case validation on top of commits `56210d6` and `e79a522`:
 
-- **Vite security upgrade (`apps/web/package.json`, `pnpm-lock.yaml`)**: Upgraded `vite` from `7.2.2` → **`7.3.8`** (single resolved version across `@kost/web`, `@tailwindcss/vite@4.1.17`, `@vitejs/plugin-react@5.1.1`, and `vitest@3.2.4`). Resolves **all 11 reported Vite advisories** (1 critical `GHSA-p4f5-76q4-ffq7`, 3 high, 6 moderate, 1 low), protecting the externally exposed `kost.akio.no` dev proxy while preserving strict `allowedHosts` (`Host: kost.akio.no` → `200`, `Host: evil.example.com` → `403`), same-origin `/api` proxy, filesystem restrictions, and PWA assets (`/manifest.webmanifest`, `/apple-touch-icon.png`).
+- **Vite security upgrade (`apps/web/package.json`, `pnpm-lock.yaml`)**: Upgraded `vite` from `7.2.2` → **`7.3.8`** (single resolved version across `@kost/web`, `@tailwindcss/vite@4.1.17`, `@vitejs/plugin-react@5.1.1`, and `vitest@3.2.4`). Resolves **all 11 reported Vite advisories** (1 critical `GHSA-p4f5-76q4-ffq7`, 3 high, 6 moderate, 1 low), protecting the externally exposed `kost.example.com` dev proxy while preserving strict `allowedHosts` (`Host: kost.example.com` → `200`, `Host: evil.example.com` → `403`), same-origin `/api` proxy, filesystem restrictions, and PWA assets (`/manifest.webmanifest`, `/apple-touch-icon.png`).
 - **Prisma patch upgrade & exposure assessment (`apps/api/package.json`, `docs/backend/dependency-advisory-assessment.md`)**: Upgraded `prisma` and `@prisma/client` from `6.19.1` → **`6.19.3`** (official non-major 6.19.x patch). This updates `@prisma/config@6.19.3` → `effect@3.21.0`, resolving `GHSA-38f7-945m-qr2g` (high). **2 high-severity CLI-only advisories remain** in `pnpm audit --prod` (`effect@3.21.0` `GHSA-7589-6fvf-x4pw`, `deepmerge-ts@7.1.5` `GHSA-ggr8-5vv4-36mx`, both strictly inside build/migration-time `@prisma/config` and unreachable in `dist/main.js` HTTP runtime). Unsupported `pnpm.overrides` and a breaking Prisma 7.x upgrade were intentionally avoided; see [dependency-advisory-assessment.md](../backend/dependency-advisory-assessment.md).
 - **Production audit delta (`pnpm audit --prod`)**: Reduced from **14 advisories (1 critical, 6 high, 6 moderate, 1 low)** → **2 advisories (0 critical, 2 high CLI-only, 0 moderate, 0 low)**.
 - **Windows PowerShell 5.1 lifecycle edge-case verification (`scripts/kost-local.ps1`)**: Added explicit corrupted `state.json` detection and safe PID coercion; verified missing state, corrupted JSON state, stale PIDs, reused PIDs (mismatched `startTimeTicks` left untouched), inaccessible non-node system PID (`PID 4` classified `PidReused`), unrelated listeners on ports `3001` & `5173` (start aborts exit `1`, unrelated processes left alive), full managed process-tree termination on `restart` & `stop`, and immediate Prisma DLL unlock (`prisma generate` succeeds right after `stop`). Live automated spawning of an elevated `node` process (`AccessDenied` branch) cannot be performed from a non-elevated shell and is verified by code review + the prior real elevated `PID 12988` incident.
@@ -215,7 +215,7 @@ Kost v3.0.0 now integrates the frontend (`apps/web`) with the real NestJS + Pris
   - `apps/web/src/api/config.ts`: Resolves `VITE_KOST_API_MODE` (`mock` default in local dev/Vitest; `real` required in production builds, blocking accidental mock builds in production).
   - `apps/web/src/api/http-client.ts` & `apps/web/src/api/real-adapter.ts`: Cookie-based sessions (`credentials: "include"`), automatic `X-CSRF-Token` forwarding, `Idempotency-Key` generation, full workspace hydration (`versions`, server allocation shares, group reconciliations, refinancing warnings, sessions, backups, system status), and command-to-REST persistence.
   - `apps/web/src/auth/AuthScreens.tsx`: `BackendUnavailableScreen` (no silent fallback to mock data), `SetupScreen` (15-char password-only policy + `SETUP_BOOTSTRAP_TOKEN` support), and `LoginScreen` (username/email + conditional TOTP/recovery code challenge + lockout handling).
-  - `apps/web/vite.config.ts`: Same-origin `/api` proxy → `http://127.0.0.1:${KOST_API_PORT || 3001}` (`xfwd: true`, `changeOrigin: false`) preserving port `5173` and `kost.akio.no` (`KOST_EXTERNAL_DOMAIN` / `__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS`).
+  - `apps/web/vite.config.ts`: Same-origin `/api` proxy → `http://127.0.0.1:${KOST_API_PORT || 3001}` (`xfwd: true`, `changeOrigin: false`) preserving port `5173` and `kost.example.com` (`KOST_EXTERNAL_DOMAIN` / `__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS`).
 - **Backend runtime & operational hardening**:
   - `apps/api/src/config/env.ts`: Zero-dependency `.env` auto-loader (skipped in tests), `SETUP_BOOTSTRAP_TOKEN`, and `STATIC_WEB_DIR`.
   - `apps/api/src/modules/auth/setup.controller.ts`: Timing-safe `X-Setup-Token` enforcement on `POST /api/v1/setup/initialize` when `SETUP_BOOTSTRAP_TOKEN` is configured (`403 SETUP_TOKEN_INVALID`).
@@ -242,7 +242,7 @@ Kost v3.0.0 now integrates the frontend (`apps/web`) with the real NestJS + Pris
 ## Read next
 
 - [Local workspace migration guide (`REPO-001`)](../deployment/local-workspace-migration.md) — safe local `.env` and SQLite migration into `app/`
-- [Backend integration, runtime & operations guide](../backend/integration-and-runtime-guide.md) — dual-mode architecture, PowerShell commands, `kost.akio.no` proxy flow, backup/restore runbook, and Gates A–E
+- [Backend integration, runtime & operations guide](../backend/integration-and-runtime-guide.md) — dual-mode architecture, PowerShell commands, `kost.example.com` proxy flow, backup/restore runbook, and Gates A–E
 - [Backend implementation tracker & readiness docs](../backend/README.md) — complete WP-00–WP-14 backend implementation status, OpenAPI contract, security threat model, and deferred integration plan
 - [Frontend handoff and acceptance evidence](frontend-handoff.md) — exact scope, known gaps and AI instructions
 - [Implementation plan](implementation-plan.md)

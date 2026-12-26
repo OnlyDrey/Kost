@@ -26,7 +26,7 @@ services:
       # Set KOST_SETUP_MODE=bootstrap + SETUP_BOOTSTRAP_TOKEN only for automated unattended setup.
       KOST_SETUP_MODE: "${KOST_SETUP_MODE:-interactive}"
       SETUP_BOOTSTRAP_TOKEN: "${SETUP_BOOTSTRAP_TOKEN:-}"
-      CORS_ORIGINS: "${CORS_ORIGINS:-https://kost.akio.no}"
+      CORS_ORIGINS: "${CORS_ORIGINS:-https://kost.example.com}"
       COOKIE_SECURE: "true"
       COOKIE_SAME_SITE: "lax"
       TRUST_PROXY: "true"

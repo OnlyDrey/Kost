@@ -24,7 +24,7 @@ const envSchema = z.object({
   KOST_SETUP_MODE: z.enum(["interactive", "bootstrap"]).default("interactive"),
   SETUP_BOOTSTRAP_TOKEN: z.string().optional().default(""),
   STATIC_WEB_DIR: z.string().optional().default(""),
-  CORS_ORIGINS: z.string().default("http://localhost:5173,https://kost.akio.no"),
+  CORS_ORIGINS: z.string().default("http://localhost:5173,https://kost.example.com"),
   COOKIE_SECURE: booleanString.default(false),
   COOKIE_SAME_SITE: z.enum(["strict", "lax", "none"]).default("lax"),
   TRUST_PROXY: booleanString.default(false),

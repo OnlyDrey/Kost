@@ -25,7 +25,7 @@ services:
       # or "bootstrap" (advanced unattended automation; requires SETUP_BOOTSTRAP_TOKEN).
       KOST_SETUP_MODE: "${KOST_SETUP_MODE:-interactive}"
       SETUP_BOOTSTRAP_TOKEN: "${SETUP_BOOTSTRAP_TOKEN:-}"
-      CORS_ORIGINS: "${CORS_ORIGINS:-https://kost.akio.no}"
+      CORS_ORIGINS: "${CORS_ORIGINS:-https://kost.example.com}"
       COOKIE_SECURE: "${COOKIE_SECURE:-true}"
       COOKIE_SAME_SITE: "${COOKIE_SAME_SITE:-lax}"
       TRUST_PROXY: "${TRUST_PROXY:-true}"

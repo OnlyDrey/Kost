@@ -3,7 +3,7 @@
   Unified local lifecycle and operations helper for Kost v3.0.0 (Windows PowerShell 5.1 compatible).
 
 .DESCRIPTION
-  Manages the full local Kost v3.0.0 stack from C:\Users\arkasa\Git\Kost without
+  Manages the full local Kost v3.0.0 stack from C:\Git\Kost without
   requiring administrator privileges or multiple manually opened terminals:
     - start          : Validate env/DB/ports, build & start backend (127.0.0.1:3001) + real-mode frontend (0.0.0.0:5173), verify health/readiness/proxy
     - setup-code     : Generate a temporary single-use 6-digit first-run activation code via the shared Kost CLI
@@ -46,7 +46,7 @@ param(
   )]
   [string]$Action = "status",
 
-  [string]$ExternalDomain = "kost.akio.no",
+  [string]$ExternalDomain = "",
   [int]$ApiPort = 3001,
   [int]$WebPort = 5173,
   [string]$DatabaseUrl = "",
@@ -685,7 +685,7 @@ function Invoke-StartManaged {
   }
   Write-Host "----------------------------------------"
   Write-Host "Local URL   : http://localhost:$WebPort"
-  Write-Host "External URL: https://$ExternalDomain (configured; external HTTPS not probed locally)"
+  if ($ExternalDomain) { Write-Host "External URL: https://$ExternalDomain (configured; external HTTPS not probed locally)" }
   Write-Host "Logs        : .kost-runtime\backend.*.log, .kost-runtime\frontend.*.log"
   Write-Host "----------------------------------------"
   Write-Host "Application started successfully." -ForegroundColor Green
@@ -749,7 +749,7 @@ function Invoke-Status {
   Write-Host "API proxy   : $proxyLabel"
   Write-Host "----------------------------------------"
   Write-Host "Local URL   : http://localhost:$fePort"
-  Write-Host "External URL: https://$extHost (configured)"
+  if ($extHost) { Write-Host "External URL: https://$extHost (configured)" }
   Write-Host "Logs        : $RuntimeDir"
 }
 
@@ -936,6 +936,24 @@ function Invoke-MigrateLocal {
   }
 }
 
+# The external host name belongs to one installation: take it from the environment or
+# that installation's own settings, never from a built-in default.
+function Resolve-ExternalDomain {
+  if ($env:KOST_EXTERNAL_DOMAIN) { return $env:KOST_EXTERNAL_DOMAIN.Trim() }
+  if (-not (Test-Path -LiteralPath $ApiEnvPath)) { return "" }
+  $settings = Read-DotEnvMap $ApiEnvPath
+  if ($settings["KOST_EXTERNAL_DOMAIN"]) { return ([string]$settings["KOST_EXTERNAL_DOMAIN"]).Trim() }
+  foreach ($origin in ([string]$settings["CORS_ORIGINS"]).Split(',')) {
+    $uri = $null
+    if ([System.Uri]::TryCreate($origin.Trim(), [System.UriKind]::Absolute, [ref]$uri) -and
+        $uri.Scheme -eq 'https' -and $uri.HostNameType -eq 'Dns' -and $uri.Host -ne 'localhost') {
+      return $uri.Host
+    }
+  }
+  return ""
+}
+if (-not $ExternalDomain) { $ExternalDomain = Resolve-ExternalDomain }
+
 switch ($Action) {
   "start" {
     Invoke-StartManaged
@@ -1013,7 +1031,7 @@ BACKUP_DIR="./data/backups"
 UPLOAD_DIR="./data/uploads"
 APP_ENCRYPTION_KEY="$encKey"
 KOST_SETUP_MODE="interactive"
-CORS_ORIGINS="http://localhost:$WebPort,https://$ExternalDomain"
+CORS_ORIGINS="http://localhost:$WebPort$(if ($ExternalDomain) { ',https://' + $ExternalDomain })"
 COOKIE_SECURE=false
 COOKIE_SAME_SITE="lax"
 TRUST_PROXY=true

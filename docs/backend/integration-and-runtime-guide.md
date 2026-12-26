@@ -3,7 +3,7 @@
 > **Branch**: `v3.0.0` (local integration validated)  
 > **Architecture**: React/Vite (`@kost/web`) + NestJS/Prisma/SQLite modular monolith (`@kost/api`)  
 > **Same-origin proxy**: Frontend (`:5173`) proxies `/api/*` → Backend (`127.0.0.1:3001`)  
-> **External domain**: `https://kost.akio.no` (reverse proxy → port `5173` in local test mode; single container or reverse proxy in production)
+> **External domain**: `https://kost.example.com` (reverse proxy → port `5173` in local test mode; single container or reverse proxy in production)
 
 ---
 
@@ -44,7 +44,7 @@ Safe placeholder templates live at:
 | `KOST_SETUP_MODE` | `interactive` *(default)* or `bootstrap` | Selects first-run activation mode. `interactive` requires a temporary single-use 6-digit code generated via the `kost setup-code` CLI. `bootstrap` is an explicit advanced opt-in for unattended automation requiring `SETUP_BOOTSTRAP_TOKEN`. |
 | `SETUP_BOOTSTRAP_TOKEN` | Optional (min 16 chars; required only if `KOST_SETUP_MODE=bootstrap`) | Ignored in `interactive` mode (a legacy token never silently enables bootstrap mode). When `KOST_SETUP_MODE=bootstrap` is explicitly set, `POST /api/v1/setup/initialize` enforces a timing-safe `X-Setup-Token` check. |
 | `TRUST_PROXY` | `true` | Enables reading `X-Forwarded-Proto` from the reverse proxy so session cookies automatically set `Secure` over HTTPS while remaining usable over local HTTP. |
-| `CORS_ORIGINS` | `http://localhost:5173,https://kost.akio.no` | Strict allowlist; no wildcard `*`. |
+| `CORS_ORIGINS` | `http://localhost:5173,https://kost.example.com` | Strict allowlist; no wildcard `*`. |
 | `STATIC_WEB_DIR` | *(unset in dev; `/app/public` in Docker)* | When set, NestJS serves the built frontend SPA directly alongside `/api/v1/*` (no Vite dev server in production). |
 
 ### Key frontend variables (`apps/web/.env.local`)
@@ -54,16 +54,16 @@ Safe placeholder templates live at:
 | `VITE_KOST_API_MODE` | `real` or `mock` | Selects active frontend data mode. **Never place secrets in `VITE_*` variables.** |
 | `VITE_KOST_API_BASE_URL` | `/api` | Same-origin API prefix (normalized to `/api/v1`). |
 | `KOST_API_PORT` | `3001` | Target loopback port for the Vite `/api` development proxy. |
-| `KOST_EXTERNAL_DOMAIN` | `kost.akio.no` | Added to Vite `server.allowedHosts` (also supports existing `$env:__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS`). |
+| `KOST_EXTERNAL_DOMAIN` | `kost.example.com` | Added to Vite `server.allowedHosts` (also supports existing `$env:__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS`). |
 
 ---
 
 ## 3. Same-Origin Proxy & Reverse Proxy Flow
 
-### Local integration & external testing (`https://kost.akio.no`)
+### Local integration & external testing (`https://kost.example.com`)
 
 ```text
-Browser / PWA (https://kost.akio.no)
+Browser / PWA (https://kost.example.com)
     |
     | HTTPS (reverse proxy terminates TLS, sends X-Forwarded-Proto: https)
     v
@@ -100,7 +100,7 @@ Helper script (Windows PowerShell 5.1 compatible): [`scripts/kost-local.ps1`](..
 .\scripts\kost-local.ps1 init-env
 .\scripts\kost-local.ps1 migrate
 
-# Start both backend (127.0.0.1:3001) and real-mode frontend (0.0.0.0:5173, kost.akio.no allowed)
+# Start both backend (127.0.0.1:3001) and real-mode frontend (0.0.0.0:5173, kost.example.com allowed)
 # Verifies health, readiness, and same-origin /api proxy before reporting success
 .\scripts\kost-local.ps1 start
 
@@ -127,7 +127,7 @@ Helper script (Windows PowerShell 5.1 compatible): [`scripts/kost-local.ps1`](..
 # Run backend in foreground watch mode (tsc --watch + node --watch dist/main.js with full emitDecoratorMetadata)
 .\scripts\kost-local.ps1 start-api
 
-# Run real-mode frontend in foreground (port 5173, allows kost.akio.no)
+# Run real-mode frontend in foreground (port 5173, allows kost.example.com)
 .\scripts\kost-local.ps1 start-web-real
 
 # Start isolated MOCK demo frontend on port 5173 (no backend/DB required)
@@ -149,7 +149,7 @@ Helper script (Windows PowerShell 5.1 compatible): [`scripts/kost-local.ps1`](..
    - **Docker Compose**: `docker compose exec kost kost setup-code`
    - **Portainer console**: `kost setup-code`
    - **Windows PowerShell**: `.\scripts\kost-local.ps1 setup-code`
-3. Open `http://localhost:5173/` (or `https://kost.akio.no/`). Enter the 6-digit activation code (valid 15 minutes; global 5-attempt lockout; leading zeros preserved).
+3. Open `http://localhost:5173/` (or `https://kost.example.com/`). Enter the 6-digit activation code (valid 15 minutes; global 5-attempt lockout; leading zeros preserved).
 4. After activation succeeds, Kost issues a restricted 30-minute HttpOnly `kost_setup_session` cookie (scoped strictly to `/api/v1/setup` with CSRF protection) and opens the three-step onboarding wizard (**Step 1: Household**, **Step 2: Administrator account**, **Step 3: Preferences**).
 5. On completion, Kost atomically initializes the household and administrator, invalidates all activation codes and setup sessions, locks further setup permanently (`409 ALREADY_INITIALIZED`), and starts a normal authenticated administrator session.
 6. No demo data is seeded automatically — the household starts clean. For optional synthetic demo seeding in a disposable dev DB, run `pnpm api:db:seed`.
@@ -189,5 +189,5 @@ To automate setup without interactive CLI access, set `KOST_SETUP_MODE=bootstrap
 
 - **`422 Unprocessable Entity` on `Inntektsbasert` (Income-based) allocation in a new household**: Expected per `PD-05`. Register each participating adult's gross salary under `Income → Salary` first, or select `Equal split` (`Lik fordeling`) / `Percentage` / `Fixed` allocation.
 - **`Kan ikke koble til serveren` in real mode**: Ensure the backend is running on `127.0.0.1:3001` (`.\scripts\kost-local.ps1 start-api`) and `KOST_API_PORT` matches `PORT`.
-- **Cookies not persisting over `https://kost.akio.no`**: Confirm `TRUST_PROXY=true` in `apps/api/.env` and that your reverse proxy forwards `X-Forwarded-Proto: https` and `Host: kost.akio.no`.
-- **Vite blocks `https://kost.akio.no`**: Set `$env:KOST_EXTERNAL_DOMAIN = "kost.akio.no"` (or `$env:__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS = "kost.akio.no"`), both handled automatically by `scripts/kost-local.ps1 start-web-real`.
+- **Cookies not persisting over `https://kost.example.com`**: Confirm `TRUST_PROXY=true` in `apps/api/.env` and that your reverse proxy forwards `X-Forwarded-Proto: https` and `Host: kost.example.com`.
+- **Vite blocks `https://kost.example.com`**: Set `$env:KOST_EXTERNAL_DOMAIN = "kost.example.com"` (or `$env:__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS = "kost.example.com"`), both handled automatically by `scripts/kost-local.ps1 start-web-real`.
