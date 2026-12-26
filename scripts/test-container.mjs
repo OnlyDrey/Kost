@@ -47,7 +47,7 @@ const volumes = new Set();
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
 function docker(args, { allowFailure = false } = {}) {
-  const run = spawnSync("docker", args, { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
+  const run = spawnSync("docker", args, { encoding: "utf8", maxBuffer: 128 * 1024 * 1024 });
   if (run.error) throw run.error;
   if (run.status !== 0 && !allowFailure) {
     throw new Error(`docker ${args[0]} failed with ${run.status}: ${run.stderr.trim().slice(-600)}`);
@@ -704,6 +704,12 @@ async function compose() {
     if (!check("Compose: healthy again after down and up", await healthy("kost-app"))) return;
     check("Compose: data survives down and up", (await expenseNames(await signIn())).includes("Through Compose"));
     logs.push(output("kost-app"));
+    // Write more than the files may hold: three of 10 MB, the oldest dropped.
+    docker(["exec", "kost-app", "sh", "-c", "yes synthetic-log-line | head -c 45000000 > /proc/1/fd/1"]);
+    await sleep(3000);
+    const retained = docker(["logs", "kost-app"]).stdout.length;
+    measured.push(`log retained after 45 MB written: ${(retained / 1e6).toFixed(1)} MB`);
+    check("Compose: logs rotate and stay within their limit", retained > 0 && retained <= 31_000_000, `${retained} bytes`);
   } finally {
     run("down", "-v", "--remove-orphans");
     containers.delete("kost-app");
