@@ -85,7 +85,7 @@ Validation runs locally ([how](../development/validation.md)); nothing runs on G
 
 ## V. Full validation
 
-- [ ] **V1 The candidate commit.** Every step of Full validation passes on one commit with no uncommitted file. Either run [`validate.ps1 -Mode Full -DisposableDockerHost`](../development/validation.md) in a fresh clone on a machine with Docker and no Kost installation, or combine `validate.ps1 -Mode Full` on Windows with [the container part on Linux](linux-docker-validation.md). Expected: no step is FAIL, and each step BLOCKED in one run is PASS in the other. The Compose and Portainer deployments need a throwaway machine.
+- [ ] **V1 The candidate commit.** Every step of Full validation passes on one commit with no uncommitted file. Either run [`validate.ps1 -Mode Full -DisposableDockerHost`](../development/validation.md) in a fresh clone on a machine with Docker and no Kost installation, or combine `validate.ps1 -Mode Full` on Windows with [the container part on Linux](linux-docker-validation.md). Expected: no step is FAIL, and each step BLOCKED in one run is PASS in the other. The Compose and Portainer deployments need a throwaway machine. So far: the Windows run passed on `c6551ca` (2026-12-26, 20 steps PASS, 7 container steps BLOCKED).
 
 ## S. Independent security review
 

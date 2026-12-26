@@ -15,7 +15,7 @@
 | `test(container): ...` | Isolated Compose stack and Linux validation script |
 | `build(container): ...` (local) | Image hardening (O1), awaiting container validation |
 
-The two fixes: a request's place at the maintenance gate is now freed when its client leaves early ([regression](../../app/apps/api/test/backup-upload.spec.ts), [gate](../../app/apps/api/src/common/maintenance-admission.spec.ts)), and a database-only backup is one file again, so retention expires recovery sets ([regression](../../app/apps/api/test/complete-backup.spec.ts), [rehearsal](../../scripts/test-upgrade-recovery.ps1)). Results are in the [handover](HANDOVER.md). Work package counts are unchanged.
+The two fixes: a request's place at the maintenance gate is now freed when its client leaves early ([regression](../../app/apps/api/test/backup-upload.spec.ts), [gate](../../app/apps/api/src/common/maintenance-admission.spec.ts)), and a database-only backup is one file again, so retention expires recovery sets ([regression](../../app/apps/api/test/complete-backup.spec.ts), [rehearsal](../../scripts/test-upgrade-recovery.ps1)). Full validation on Windows on `c6551ca`: 20 steps passed, none failed, 7 container steps BLOCKED. Results are in the [handover](HANDOVER.md). Work package counts are unchanged.
 
 ## Current checkpoint — commits and final regression, 2026-12-25
 

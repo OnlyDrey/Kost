@@ -8,7 +8,7 @@ One commit is **local and not pushed**: `build(container): ...`, the image harde
 
 ### Act on these first
 
-- **Next step, the owner runs:** Full validation on Windows (command below), and [the container part on the Linux Docker server](../testing/linux-docker-validation.md), both on the local `v3.0.0` branch. The container checks have not run since `4eda59d`, and the Linux script has never run on a Docker host.
+- **Next step, the owner runs:** [the container part on the Linux Docker server](../testing/linux-docker-validation.md), on `c6551ca` (`git checkout --detach c6551ca` after cloning), so that both halves of Full are on one commit. The container checks have not run since `4eda59d`, and the Linux script has never run on a Docker host. Push the local commits once they pass.
 - **Owner:** accept or change the [O1 and O7 items](../testing/manual-acceptance.md#o-decisions), then work through the rest of the checklist.
 - **GitHub Actions.** Workflows on this branch start only by hand. `origin/main` still holds `.github/workflows/ci.yml`, which starts on pushes to `main`, `develop` and `claude/**` and on pull requests to `main` and `develop`; it was not changed. Starting a workflow by hand needs a copy of it on the default branch. No workflow was started in this work.
 - **Upgrade the local installation before restarting it**, with [the upgrade procedure](../deployment/local-upgrade.md), including its `--restorable` check of the recovery copy. The working copy needs three migrations, its dependencies changed, and a running frontend dev server already serves screens an older backend refuses. Builds made in this work replaced `app/apps/api/dist` and `app/apps/web/dist`, and `prisma generate` updated the client the backend loads at its next start.
@@ -29,21 +29,18 @@ One commit is **local and not pushed**: `build(container): ...`, the image harde
 
 ### Verification
 
-All results are local, on synthetic data. The last Full run was on `f8785dd` with the then uncommitted hardening. It failed two steps, the API suite (5 of 322) and the upgrade rehearsal; both failures were real defects and are fixed. **Full has not been run since the fixes.**
+The owner ran Full validation on Windows on `c6551ca` with no uncommitted file, on 2026-12-26 (17 minutes, synthetic data). Result: **BLOCKED**, exit 2, with 20 steps passed, none failed and 7 blocked for lack of Docker.
 
-| Check | Result | When |
-|---|---|---|
-| Web and shared suite | 287 passed | Last Full run; the web code has not changed since |
-| Browser and accessibility tests, Chromium and WebKit | 10 passed each | Last Full run |
-| Log rotation, dependency audits, builds, lockfile, API description | Passed | Last Full run |
-| API suite, all files | 307 passed, 5 failed, 10 skipped | Last Full run, before the fixes |
-| Upload and gate tests, including the new ones | 14 passed, six times in a row | After the fixes |
-| Backup, encryption, restore-input and schema tests | 45 passed | After the fixes |
-| Restore interruption, readiness, hardening, jobs, sign-in, logs, static files | 38 passed | After the fixes |
-| Upgrade and rollback rehearsal | All 8 scenarios passed | After the fixes |
-| API typecheck, ESLint | Passed | After the fixes |
-| Isolated stack checks | 17 passed against a locally run API with Docker simulated | New |
-| Container build, container checks, SBOM and scan, release rehearsal | **BLOCKED**, no Docker | Last passed on `4eda59d` in GitHub Actions |
+| Check | Result |
+|---|---|
+| Web and shared suite | 287 passed |
+| API suite | 315 passed, 10 browser tests skipped here and run in the next row |
+| Browser and accessibility tests | 10 passed in Chromium, 10 in WebKit |
+| Upgrade and rollback rehearsal, log rotation with a locked file | All passed |
+| Typechecks, lint, lockfile, builds, version rules, two-build comparison, API description, both dependency audits | Passed |
+| Compose and Portainer files, image build, earlier image, container checks, deployments, SBOM and scan, release rehearsal | **BLOCKED**, Docker is not installed. Last passed on `4eda59d` in GitHub Actions |
+
+The isolated stack checks are new: 17 passed against a locally run API with Docker simulated.
 
 ### Commands
 
