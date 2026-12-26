@@ -52,7 +52,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\kost-local.ps1
 if ($LASTEXITCODE -ne 0) { throw 'Upgrade failed. Do not start; see Rollback.' }
 ```
 
-This writes a verified recovery set (database, configuration and uploads), then migrates. Note the backup ID it prints. The set is **not encrypted** and holds your configuration, including `APP_ENCRYPTION_KEY`; keep the folder private and remove it once you accept the upgrade. It does not include `BACKUP_ENCRYPTION_KEY`.
+This writes a verified recovery set (database, configuration and uploads), then migrates. Note the backup ID it prints. The set is **not encrypted** and holds your configuration, including `APP_ENCRYPTION_KEY`; see [recovery copies](#recovery-copies). It does not include `BACKUP_ENCRYPTION_KEY`. If the folder cannot be restricted to you, the upgrade stops before copying anything.
 
 ## 5. Check earlier automatic loan payments
 
@@ -119,6 +119,31 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\kost-local.ps1
 
 Rollback copies the current database, configuration and uploads to a `failed-upgrade-*` folder first, then restores the recovery set, keeping your current backup keys. Because the restored database is older than the code, it creates a `Kost-rollback-<commit>` folder beside the repository and runs the application from there; this working copy is left as it is. **Anything entered after the upgrade is no longer in the live database.**
 
+## Recovery copies
+
+`upgrade-*` folders (one per upgrade) and `failed-upgrade-*` folders (one per rollback) each hold an **unencrypted** database, configuration and uploads.
+
+- **Access.** Each folder stops inheriting permissions and allows only your Windows account and SYSTEM; an administrator of the computer can still take ownership. A rollback only warns if it cannot restrict its `failed-upgrade-*` folder, so that recovery is not blocked: read its output.
+- **Retention.** Nothing removes these folders. The scheduled backup retention deletes only files it wrote itself. Keep the newest set until you have accepted the upgrade and a later backup exists; after 30 days, remove what you no longer need.
+- **Cleanup.** List them, then remove one folder at a time by its exact name. Removal cannot be undone.
+
+```powershell
+$backups = (Resolve-Path ".\app\apps\api\data\backups").Path
+Get-ChildItem -LiteralPath $backups -Directory |
+  Where-Object Name -match '^(upgrade|failed-upgrade)-' |
+  Select-Object Name, CreationTime
+```
+
+```powershell
+$name = '<folder name from the list>'
+if ($name -notmatch '^(failed-)?upgrade-\d{8}-\d{6}-[0-9a-f]{4}$') { throw 'Type the exact folder name.' }
+Remove-Item -LiteralPath (Join-Path $backups $name) -Recurse -Force
+```
+
+If `BACKUP_DIR` points elsewhere, use that folder. It must be on an NTFS volume.
+
 ## Containers
 
 Docker and Portainer installations migrate at startup after writing a verified recovery set; see [Docker](docker.md). `CORS_ORIGINS` must name the address you open, and new installations need `BACKUP_ENCRYPTION_KEY`. No container upgrade has been run yet.
+
+Container `pre-migration-*` sets are directories only the container user can open. They are encrypted when backup encryption is on, and they are not removed automatically either.
