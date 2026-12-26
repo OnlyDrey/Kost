@@ -2,67 +2,44 @@
 
 ## Candidate checkpoint, 2026-12-26 (latest)
 
-This section supersedes the older sections below. Candidate source: `9890b49` on `v3.0.0`, plus documentation-only commits. Pushed to `origin/v3.0.0` at `07bef46` with the owner's approval; all four CI jobs passed. Nothing is merged, tagged, released or deployed, and no household data was modified. Release is **NOT READY**. Plan status: 25 of 44 work packages verified, 13 implemented and awaiting acceptance, 2 in progress, 2 planned, 2 blocked, 5 deferred.
+This section supersedes the older sections below. Branch `v3.0.0`, pushed to `origin` with the owner's authorization. Nothing is merged, tagged, released, published or deployed, and no household data was modified. Release is **NOT READY**. Plan status: 30 of 44 work packages verified, 13 implemented and awaiting acceptance, 1 blocked, 5 deferred.
 
 ### Act on these first
 
-- **Upgrade the local installation before restarting it**, with [the upgrade procedure](../deployment/local-upgrade.md). The working copy needs two new database columns, its dependencies changed, and a running frontend dev server already serves screens an older backend refuses. Builds made in this work replaced `app/apps/api/dist` and `app/apps/web/dist`, and `prisma generate` updated the client the backend loads at its next start.
+- **Next step:** the owner works through the [manual acceptance checklist](../testing/manual-acceptance.md), starting with its decisions (O1 to O5). It lists every open work package with what remains, why, and the procedure. No other technical work is known to be open.
+- **Upgrade the local installation before restarting it**, with [the upgrade procedure](../deployment/local-upgrade.md). The working copy needs three migrations, its dependencies changed, and a running frontend dev server already serves screens an older backend refuses. Builds made in this work replaced `app/apps/api/dist` and `app/apps/web/dist`, and `prisma generate` updated the client the backend loads at its next start.
 - Earlier builds show [private groups to other members](../backend/sec-05-21-exposure.md) and record automatic loan payments without reducing principal (step 5 of the procedure checks for that, read-only).
-- `CORS_ORIGINS` is required by every deployment template and by production startup.
-
+- `CORS_ORIGINS` is required by every deployment template and by production startup. `TRUST_PROXY=true` is only safe behind a reverse proxy.
 - **History was rewritten before the first push** to replace personal details with fictional data; unpublished commit IDs changed. Use only fictional names, addresses, host names and figures in committed files. The local branch `local-only/pre-anonymization-20261226` keeps the old commits: never push it, and never use `git push --all` or `--mirror`.
 - **External host name.** `kost-local.ps1` has no built-in domain. It uses `-ExternalDomain`, then `KOST_EXTERNAL_DOMAIN`, then the first `https` host name in `CORS_ORIGINS`.
 
 ### Completed since the previous checkpoint
 
-- PD-15: an expired session keeps the unsaved draft until the same person signs in again.
-- PD-16: backup encryption with a separate, rotatable key; on for new installations, off for existing ones; no unencrypted fallback ([keys and recovery](../deployment/backup-and-restore.md#encryption-and-keys-implemented-behaviour)).
-- PD-17: a closed month's bill can be paid; it is booked in the open month and the statement is unchanged.
-- Fixed: debts between two people disappeared after a month closed; corrected payments were not counted on their bill; the integrity check flagged corrected installments.
-- Fixed: the upgrade tool recorded the current code as rollback target once the matching commit was more than 80 commits back.
-- Fixed (`9f1de34`): the upgrade wrote its unencrypted recovery set even when the folder could not be restricted; it now stops first. [Access, retention and cleanup](../deployment/local-upgrade.md#recovery-copies) are documented.
-- ARM64 is outside the mandatory v3.0.0 scope (PD-19). A prioritized [manual acceptance checklist](../testing/manual-acceptance.md) maps every open package to its remaining check.
-- New migrations: `20261226000000_payment_accounting_period`, `20261226010000_backup_encryption_setting`.
+- PD-20: recovery copies expire after 30 days by default; the newest verified copy of each kind and copies of an unfinished operation stay.
+- PD-21: a financial save with a lost answer is recognized after a browser restart, without storing the payload or replaying it.
+- Two-factor codes are single-use (migration `20261226020000_totp_last_used_step`).
+- A restore from a scheduled backup verifies and restores its images. Administrators see the last backup and failed jobs. Readiness also fails on a missing web app or an unfinished migration.
+- Image: production packages only, Debian 13, no Perl or package managers ([ADR 0005](../architecture/decisions/0005-runtime-image-without-perl.md)).
+- CI: browser and accessibility tests in Chromium and WebKit, container acceptance, SBOM and vulnerability scan, non-publishing release rehearsal, actions pinned to commits.
 
-### Verification of the candidate
+### Verification
 
-| Check | Source | Result |
-|---|---|---|
-| API suite including three Chromium tests | clean export of `9890b49` | 228 passed |
-| Web and shared suite | clean export of `9890b49` | 258 passed |
-| Both typechecks, ESLint, API and web builds | clean export of `9890b49` | Passed |
-| OpenAPI regeneration | clean export of `9890b49` | No difference, 144 paths |
-| `pnpm audit --prod` | clean export of `9890b49` | No known vulnerabilities |
-| Full `pnpm audit` | clean export of the same dependencies before the rewrite | 2 moderate `minimatch` advisories in lint tooling |
-| Synthetic upgrade and rollback (8 scenarios) | repository at `9890b49` | Passed, rollback to `600d23f` |
-| CI: checks, production audit, Windows upgrade and rollback, container build and smoke | [run 51913019459](https://github.com/OnlyDrey/Kost/actions/runs/51913019459) on `07bef46` | All four jobs passed. Browser tests are not part of CI. |
-| Container pre-migration step | built output before the rewrite, synthetic database, by hand | Stops without a key; writes a sealed set with one |
+| Check | Result |
+|---|---|
+| API suite, local | 256 passed, 10 browser tests skipped here (they run in the CI browser jobs) |
+| Web and shared suite, local | 286 passed |
+| Both typechecks and ESLint, local | Passed |
+| CI on `0e6bdae` ([run 51932532936](https://github.com/OnlyDrey/Kost/actions/runs/51932532936)) | All six jobs passed; container checks 116 of 116 |
+| CI on `35c42c3`, the newest code ([run 51935928919](https://github.com/OnlyDrey/Kost/actions/runs/51935928919)) | All six jobs passed; container checks 116 of 116; no critical finding, no high or critical finding with a fix |
 
-Lockfile SHA-256 starts `b82f6ac0eaaba440`, OpenAPI `a787ceeecc2142fc`. From `app/`: `pnpm.cmd typecheck`, `pnpm.cmd api:typecheck`, `pnpm.cmd lint`, `pnpm.cmd api:build`, `pnpm.cmd build`, `pnpm.cmd api:test`, `pnpm.cmd test`, `pnpm.cmd --filter @kost/api openapi:generate`, `pnpm.cmd audit --prod`. From the root: `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-upgrade-recovery.ps1`. The browser tests need `KOST_PLAYWRIGHT_PATH` and a built web app.
+From `app/`: `pnpm.cmd typecheck`, `pnpm.cmd api:typecheck`, `pnpm.cmd lint`, `pnpm.cmd test`, `pnpm.cmd api:test`, `pnpm.cmd build`, `pnpm.cmd api:build`, `pnpm.cmd audit`. Browser tests, from `app/apps/api`: set `KOST_PLAYWRIGHT_PATH=playwright`, `KOST_BROWSER` to `chromium` or `webkit` and `KOST_WEB_DIST` to a built web app, then `pnpm.cmd exec vitest run test/browser-`. From the root: `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-upgrade-recovery.ps1`. Container checks need Linux with Docker and run only in CI.
 
 ### Known gaps
 
-- The operation identity is held in memory, so a resubmission after a browser restart is not recognized (INTENT-04-04).
-- Restoring through the app excludes uploads. Scheduled backups stay on the same host. No process-kill or real full-disk rehearsal. The live database and local upgrade recovery sets are not encrypted.
-- No screen-reader, WebKit or real-device pass.
-- CI does not run the browser tests, and its container smoke uses no persistent volumes, setup or backup key. GitHub warns that the workflow's actions target the deprecated Node.js 20; they currently run on Node.js 24.
+- Not accepted on a physical iPhone, the real reverse proxy, a screen reader or the owner's Portainer host. No independent security review.
+- The base image carries findings with no Debian fix ([assessment](../backend/dependency-advisory-assessment.md#container-image-findings)).
+- Scheduled backups stay on the same host. Manual and pre-restore backups hold no images. The live database and local upgrade recovery sets are not encrypted.
 - One earlier web run failed one of 176 tests; it did not recur and its name was not captured.
-
-### Owner decisions and choices to check
-
-- Recovery copies are removed by hand; say if the upgrade tool should remove old ones itself.
-- A resubmission after a browser restart is not recognized (INTENT-04-04); accept it or ask for the operation identity to be stored.
-- PD-06 reading: a closed-month payment without a linked contribution is added to the open month's paid total.
-- PD-17 choices: the amount is limited to what is still owed; the right needed is that of correcting a closed month; a settlement pending at closing moves to the month it is confirmed in; a debt between two people is one running balance.
-- PD-16 choices: an upgraded installation stays unencrypted until turned on; the local upgrade recovery set stays unencrypted so that rollback works without the newer code.
-- `TRUST_PROXY=true` is only safe behind a reverse proxy.
-
-### External release gates
-
-- Docker and Portainer acceptance, including startup migration and backup keys; real proxy and TLS ingress, physical iPhone, WebKit.
-- Screen-reader check, owner acceptance of the new forms (PARITY-05-10).
-- Image layer scan and SBOM, independent security review.
-- Image digest mapping, publication provenance and explicit owner authorization.
 
 ## Technical remediation checkpoint
 

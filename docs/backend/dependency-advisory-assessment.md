@@ -6,9 +6,28 @@
 
 ---
 
+## Container image findings
+
+**2026-12-26.** CI inventories the built image and fails on any high or critical finding that has a fix; there is none. What remains has no fix in Debian 13 (trixie). Descriptions and trixie status below were read from the Debian security tracker on this date; it showed no fix for trixie and no severity rating. The scanner rated two of them critical, both in `perl-base`, which the image no longer contains ([ADR 0005](../architecture/decisions/0005-runtime-image-without-perl.md)). On `35c42c3` ([run 51935928919](https://github.com/OnlyDrey/Kost/actions/runs/51935928919)): 267 packages, no critical finding, 61 high findings without a fix (one per package and CVE).
+
+What limits exposure: the server runs as user 1001 with all capabilities dropped and `no-new-privileges`, starts no other program while serving, and makes no outbound connections. CI reads the running server's memory map: it loads glibc, `libstdc++`, `libgcc_s`, OpenSSL (`libssl`, `libcrypto`), zlib, zstd and the Prisma engine, and nothing from util-linux, ACL, ncurses or the system SQLite ([check](../../scripts/test-container.mjs)).
+
+| Package (source) | CVE | What it needs | Judgement for Kost |
+|---|---|---|---|
+| util-linux (`mount`, `login`, `bsdutils` and its libraries) | 2026-76642, -78408, -78409, -78410 | `mount` hooks, `nsenter` or `fstab` entries, run by or for a local user | Not run by the server. The setuid path is closed by `no-new-privileges` and the dropped capabilities |
+| acl (`libacl1`) | 2026-54369, -54370 | A privileged program following an attacker's symlinks | Not loaded; nothing runs privileged |
+| sqlite3 (`libsqlite3-0`) | 2026-119373, -119374, -119379, -119586, -154739, -154740, -159452 | Crafted FTS5 tables or changesets, or the `sqlite3` shell | Not loaded. Kost has no FTS tables, changesets or shell. It uses the SQLite built into Node and Prisma, which this scan does not inventory; see the [review point](../testing/security-review.md#points-to-judge) |
+| ncurses (`libtinfo6`, `ncurses-*`) | 2025-69720 | Running `infocmp` | Not run |
+| glibc (`libc6`, `libc-bin`) | 2026-146837, -146838 | Control of `LANG` for a program that calls `catopen`, or the `yi_US` locale | Loaded. No request reaches either; no such locale is configured |
+| gcc (`libstdc++6`, `libgcc-s1`) | 2026-102010, -95619 | A particular container operation, or an attacker-chosen allocation size | Loaded. No path from a request is known; request bodies are size-limited. This is a judgement, not a proof |
+| openssl (`libssl3t64`, `openssl`) | 2026-120664 | Validating a crafted certificate chain with errors accepted | Loaded by the database engine for a local file only; no certificates are validated |
+| perl (`perl-base`) | 2026-148636, -151128, -151129, -82560, -9538 | Perl code handling attacker input | Removed from the image |
+
+**Disposition:** for the owner ([decision O1](../testing/manual-acceptance.md#o-decisions)). Recommended: accept for this release, and scan the published image again, since a fix may have appeared.
+
 ## Current state, 2026-12-25
 
-`pnpm audit --prod` reports no known vulnerabilities; this supersedes the "2 high remaining" findings below, which are kept as history. The two Prisma-path advisories are resolved by version floors and Vitest is upgraded to 4.1.12, per [ADR 0004](../architecture/decisions/0004-dependency-security-floors.md). The full audit still lists 2 moderate `minimatch` advisories in lint tooling, which is not shipped. Image layer scan and SBOM remain open.
+`pnpm audit --prod` reports no known vulnerabilities; this supersedes the "2 high remaining" findings below, which are kept as history. The two Prisma-path advisories are resolved by version floors and Vitest is upgraded to 4.1.12, per [ADR 0004](../architecture/decisions/0004-dependency-security-floors.md). On 2026-12-25 the full audit listed 2 moderate `minimatch` advisories in lint tooling; upgrading `typescript-eslint` on 2026-12-26 cleared them. The image scan and SBOM are described above.
 
 ---
 

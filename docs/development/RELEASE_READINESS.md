@@ -1,6 +1,6 @@
 # Kost v3.0.0 release readiness
 
-**Local candidate check, 26 December 2026:** recommendation remains **NOT READY**. Source `9890b49` passed the local suites on a clean export, and the synthetic upgrade and rollback scenarios passed; see the [handover](HANDOVER.md#candidate-checkpoint-2026-12-26-latest) for results and external gates. The defects listed in the table below are the state on 24 December; current status per finding is in the [implementation plan](TECHNICAL_IMPLEMENTATION_PLAN.md). The branch is pushed and all four CI jobs passed ([run 51913019459](https://github.com/OnlyDrey/Kost/actions/runs/51913019459) on `07bef46`), including an AMD64 image build and a short smoke run. No checkbox is ticked: each needs more than that run covers, and no released image exists.
+**26 December 2026: NOT READY.** 30 of 44 work packages are verified. No technical work is known to be open; what remains needs the owner or something only the owner can provide, and is listed with procedures in the [manual acceptance checklist](../testing/manual-acceptance.md). No image is approved, published or deployed. The checkboxes below are unticked because each needs the exact released candidate.
 
 Remediation checkpoint: both original P0 regressions passed in an isolated API suite. Do not interpret that as candidate acceptance; remaining parity, recovery, security, container and device gates are open. See [current progress](TECHNICAL_IMPLEMENTATION_PROGRESS.md).
 
@@ -25,15 +25,15 @@ A checkbox means **passed on the exact candidate** with a retained result. Empty
 
 ## Decision and remaining blockers
 
-| Gate | Current evidence | Required disposition |
+| Gate | Evidence now | Still required |
 |---|---|---|
-| Financial commands and ledger | **Blocked:** 05-06 edits select create; 05-07 controlled lost repayment update. Read/write mismatches reproduced in C/F. | Fix both P0s before any production rollout. Close 04-04 and 05-08 through 05-19, 09-03 with real read-back. |
-| Resilience and updates | **Blocked:** absent bundle URLs return HTML, no build identity or coordinated recovery; stale iPhone cause not established. | Prove 01-03, 01-05, 02-04, 03-01 and 04-02 through 04-05. Optional cache tuning and About copy are not prerequisites. |
-| Recovery and deployment | **Blocked:** prior local successes, not production upgrade/restore acceptance. | Close 07-05 through 07-07, 07-09, 09-04 and 09-05, including a real recovery drill. |
-| Security | **Pending private verification:** substantial tested controls, no current whole-candidate clearance. | Resolve 08-05/06 and any private material findings. No unresolved critical/high security issue. |
-| Candidate and clients | **Unverified:** local work not a reproducible CI candidate; no current container/phone sign-off. | Close 10-02 through 10-05, reconcile approved scope and obtain explicit owner release decision. |
+| Financial commands and ledger | The P0 and P1 integrity findings are verified by regression tests on real HTTP and SQLite | Owner acceptance of the new forms (PARITY-05-10) |
+| Resilience and updates | Missing assets, build identity, update and rollback verified in Chromium and WebKit | Real proxy and iPhone (DEVICE-01-05, DEVICE-10-03) |
+| Recovery and deployment | Upgrade, backup, restore, interruption, Compose and Portainer pass in CI | The owner's host, keys and off-host copy (CONTAINER-07-07, BACKUP-07-05, RESTORE-07-06) |
+| Security | Route, permission, hardening, image and dependency checks pass | Independent review and the owner's decision on unfixed findings (SEC-08-05, CISEC-08-06) |
+| Candidate and release | Version, tags, digest, SBOM and release record rehearsed without publishing | Fresh operator, deployed contract, authorization and publication (DOC-07-09, CONTRACT-10-02, PUBLISH-10-05) |
 
-There are 2 P0 and 33 P1 findings. Do not waive a confirmed integrity, data-loss, critical/high security or mandatory acceptance failure. If reprioritizing other work, record the evidence, owner decision, residual risk and tracking ID. The 7 P2 and 2 P3 items are not automatic release blocks.
+Do not waive a confirmed integrity, data-loss, critical or high security, or mandatory acceptance failure. If reprioritizing work, record the evidence, owner decision, residual risk and tracking ID.
 
 The checks a person must perform are prioritized in the [manual acceptance checklist](../testing/manual-acceptance.md).
 

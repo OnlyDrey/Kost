@@ -97,7 +97,7 @@ CI rehearses this with disposable volumes: an upgrade from an earlier release, t
 
 ### Isolated Compose and Portainer acceptance
 
-Use a disposable host or separate isolated stack with no access to household volumes. Do not run the integrated Compose smoke with the production project name or container name. The CI smoke builds from the repository root with `docker build --platform linux/amd64 -t kost-ci -f app/apps/api/Dockerfile .` and publishes nothing.
+Use a disposable host or separate isolated stack with no access to household volumes. Do not run the integrated Compose smoke with the production project name or container name. CI builds from the repository root with `docker build --platform linux/amd64 -t kost-ci -f app/apps/api/Dockerfile .`, runs the [container checks](../../scripts/test-container.mjs) on disposable volumes (including Compose, a Portainer stack and a reference HTTPS proxy) and publishes nothing. The server started and wrote a backup within 256 MB of memory there. The table below is what remains for your own host.
 
 | Preconditions | Action | Expected result | If it fails |
 |---|---|---|---|

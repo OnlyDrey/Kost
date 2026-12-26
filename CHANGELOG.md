@@ -8,7 +8,10 @@ First version of the independent v3 rewrite: household expenses and income, allo
 
 - A two-factor code is accepted only once. Signing in again within the same half minute needs the next code.
 - Muted text and avatar initials are slightly darker, and a chosen accent colour is darkened where needed for readable contrast. The default green is unchanged.
-- The container image holds only production packages.
+- The container image is based on Debian 13 and holds only production packages; it has no Perl or package managers.
+- A financial save whose answer was lost is checked against the server after a browser restart. Nothing is sent again by itself.
+- Restoring a scheduled backup also restores the images saved with it, after checking them.
+- Administrators see the last backup and failed background jobs under Settings, Data and system.
 - Old upgrade and restore copies are removed after 30 days by default (`RECOVERY_RETENTION_DAYS`); the newest verified copy of each kind is kept.
 
 ### Upgrade notes

@@ -49,3 +49,4 @@ Known design choices that a reviewer may want changed. None is hidden behind a p
 - The request limit is per address and held in memory: it resets on restart. Account lockout is stored.
 - Database files are not encrypted at rest; only backups are.
 - One process per database; a second writer is not prevented by the application.
+- An administrator can restore an uploaded database file. It is opened by the SQLite built into Node and Prisma, which the image scan does not inventory. With encryption off, a crafted file needs only an administrator session and reauthentication.

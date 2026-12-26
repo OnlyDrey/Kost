@@ -356,3 +356,13 @@ The upgrade tool looked for the rollback commit only among the last 80 and fell 
 | `container-smoke` | AMD64 image build, readiness, non-root, static files, restart | Passed |
 
 Test counts are not quoted from CI because its logs need a signed-in session. The browser tests do not run there. Each job reports a warning that its actions target the deprecated Node.js 20. No work package becomes Verified from this run; counts are unchanged.
+
+## Remaining release work, 2026-12-26
+
+Plan status after this pass: 30 of 44 verified (DEL-03-01, UPDATE-02-04, CIOPS-10-04 and OPS-07-08 added), 13 implemented, 1 blocked. CONTAINER-07-07 moved from blocked, DEVICE-10-03 from in progress and PUBLISH-10-05 from planned to implemented, because CI now exercises what could not be run on this host.
+
+- **Found by the new checks and fixed:** unreadable muted text and missing accessible names; two-factor codes accepted twice; fixable high and critical findings from the package managers in the image; a ready answer without the web app or with an unfinished migration.
+- **Found while reviewing acceptance lines and fixed:** restore ignored the saved images (now verified against checksums and restored); the local upgrade guide did not list the newest migration.
+- **Contract check:** renaming the expense list's `allocations` field made `financial-wire.spec.ts` fail; the source was restored.
+- **Image:** `perl-base` removed (ADR 0005). The running server's memory map shows no library from util-linux, ACL, ncurses or system SQLite.
+- **Not done, needs the owner:** see the [manual acceptance checklist](../testing/manual-acceptance.md).
