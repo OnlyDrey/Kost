@@ -25,15 +25,16 @@ permissions:
 defaults:
   run:
     working-directory: app
+# Actions are pinned to a commit; the comment names the release it is.
 jobs:
   checks:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: "11.25.0"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           cache: pnpm
@@ -51,28 +52,57 @@ jobs:
         run: |
           DATABASE_URL="file:${RUNNER_TEMP}/openapi.db" pnpm --filter @kost/api openapi:generate
           git diff --exit-code -- ../docs/backend/openapi.json
+  browser:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: "11.25.0"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm api:db:generate
+      - run: pnpm build
+      - run: pnpm exec playwright install --with-deps ${{ matrix.browser }}
+      - name: Browser journeys and accessibility against the real API
+        working-directory: app/apps/api
+        env:
+          KOST_PLAYWRIGHT_PATH: playwright
+          KOST_BROWSER: ${{ matrix.browser }}
+        run: pnpm exec vitest run test/browser-
   dependency-audit:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: "11.25.0"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
+          package-manager-cache: false
       - name: Audit the production dependency lockfile
         run: pnpm audit --prod --audit-level high
+      - name: Audit build and test dependencies
+        run: pnpm audit --audit-level high
   windows-upgrade-recovery:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # the rollback scenario checks out an earlier commit
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: "11.25.0"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           cache: pnpm
@@ -83,25 +113,43 @@ jobs:
         shell: powershell
         working-directory: .
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-upgrade-recovery.ps1
-  container-smoke:
+  # Builds the image once, then tests, inventories and scans that same image. Nothing is pushed.
+  container:
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: .
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build the integrated image
-        run: docker build --platform linux/amd64 --build-arg KOST_BUILD_REVISION="${GITHUB_SHA}" -t kost-ci -f app/apps/api/Dockerfile .
-      - name: Verify a disposable container
         shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the upgrade check builds an earlier commit
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Validate the Compose and Portainer files
+        env:
+          APP_ENCRYPTION_KEY: "0000000000000000000000000000000000000000000000000000000000000001"
+          CORS_ORIGINS: https://kost.example.test
         run: |
           set -euo pipefail
-          trap 'docker rm -fv kost-ci >/dev/null 2>&1 || true' EXIT
-          export APP_ENCRYPTION_KEY="$(openssl rand -hex 32)"
-          docker run -d --name kost-ci -e APP_ENCRYPTION_KEY -e CORS_ORIGINS=http://127.0.0.1:33001 -p 127.0.0.1:33001:3001 kost-ci
-          curl --retry 12 --retry-all-errors --retry-delay 2 -fsS http://127.0.0.1:33001/api/v1/ready
-          test "$(docker exec kost-ci id -u)" != 0
-          curl -fsS http://127.0.0.1:33001/build.json
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:33001/assets/obsolete.css)" = 404
-          docker restart kost-ci
-          curl --retry 12 --retry-all-errors --retry-delay 2 -fsS http://127.0.0.1:33001/api/v1/ready
+          for file in deploy/*.yml; do docker compose -f "$file" config --quiet; echo "valid: $file"; done
+      - name: Build the integrated image
+        run: docker build --platform linux/amd64 --build-arg KOST_BUILD_REVISION="${GITHUB_SHA}" -t kost-ci -f app/apps/api/Dockerfile .
+      - name: Build the earlier image for the upgrade check
+        run: |
+          set -euo pipefail
+          git worktree add "$RUNNER_TEMP/earlier" 600d23f
+          docker build --platform linux/amd64 -t kost-earlier -f "$RUNNER_TEMP/earlier/app/apps/api/Dockerfile" "$RUNNER_TEMP/earlier"
+      - name: Container acceptance on disposable volumes
+        run: node scripts/test-container.mjs kost-ci kost-earlier
+      - name: Inventory and scan the tested image
+        if: success() || failure()
+        run: bash scripts/scan-image.sh kost-ci "$RUNNER_TEMP/supply-chain"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: success() || failure()
+        with:
+          name: image-sbom-and-scan
+          path: ${{ runner.temp }}/supply-chain
+          retention-days: 90

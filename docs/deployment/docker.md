@@ -70,6 +70,31 @@ SETUP_BOOTSTRAP_TOKEN=<32-to-64-random-chars>
 
 The integrated entrypoint checks an existing SQLite schema before deploying migrations. If migrations are pending, it stages a restricted recovery directory under the backup volume with a verified SQLite snapshot, uploads and a manifest. A staging failure aborts the migration. Save the previous image digest, deployment configuration and encryption key separately, and protect access to the backup volumes. Older sets are removed after `RECOVERY_RETENTION_DAYS` (default 30) once a newer one verifies ([rules](local-upgrade.md#automatic-cleanup)). This set is not an off-host backup or a certified restore. Rehearse recovery with disposable volumes and the previous image before using this workflow with household data.
 
+### Rolling back a container upgrade
+
+Use this when the new image does not start after an upgrade, or must be abandoned before anyone records data in it. **Anything recorded after the upgrade is lost.** `<data>` and `<backups>` are the two volume names (`docker volume ls`), `<image>` the new image and `<previous>` the image you ran before.
+
+1. Stop and remove the container; keep both volumes.
+2. Find the set: the newest `pre-migration-*` directory on the backup volume. Its `manifest.json` says whether it is encrypted.
+
+   ```bash
+   docker run --rm -v <backups>:/backups --entrypoint sh <image> -c 'ls -d /backups/pre-migration-* && cat /backups/pre-migration-*/manifest.json'
+   ```
+
+3. Put its database in place. The migrated database is renamed, not deleted. For an encrypted set, pass `BACKUP_ENCRYPTION_KEY` from your secret store and decrypt instead of copying:
+
+   ```bash
+   docker run --rm -v <data>:/data -v <backups>:/backups -e BACKUP_ENCRYPTION_KEY --entrypoint sh <image> -c '
+     set -eu; set=/backups/pre-migration-XXXXXX
+     for f in /data/kost.db /data/kost.db-wal /data/kost.db-shm; do [ ! -e "$f" ] || mv "$f" "$f.failed"; done
+     if [ -e "$set/database.sqlite" ]; then cp "$set/database.sqlite" /data/kost.db
+     else node /app/apps/api/dist/cli/decrypt-backup.js --in "$set/database.sqlite.kostenc" --out /data/kost.db; fi'
+   ```
+
+4. Start `<previous>` with the same volumes and settings, check `/api/v1/ready`, sign in and check the data. Then delete the `.failed` files. Uploaded images are not changed by a migration; the set's `uploads` directory holds a copy (decrypt it the same way when encrypted).
+
+CI rehearses this with disposable volumes: an upgrade from an earlier release, the rollback, and a migration that fails part-way ([script](../../scripts/test-container.mjs)). It does not replace a rehearsal on your own host.
+
 ### Isolated Compose and Portainer acceptance
 
 Use a disposable host or separate isolated stack with no access to household volumes. Do not run the integrated Compose smoke with the production project name or container name. The CI smoke builds from the repository root with `docker build --platform linux/amd64 -t kost-ci -f app/apps/api/Dockerfile .` and publishes nothing.

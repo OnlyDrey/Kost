@@ -1,0 +1,528 @@
+#!/usr/bin/env node
+/**
+ * Acceptance checks for the integrated container image, on disposable volumes with
+ * synthetic data only. Publishes nothing and touches no other container or volume.
+ *
+ *   node scripts/test-container.mjs <image> [<earlier-image>]
+ *
+ * With an earlier image the upgrade and rollback checks run too. Every container
+ * and volume it creates is named kost-acceptance-* and removed again.
+ */
+import { spawnSync } from "node:child_process";
+import { appendFileSync } from "node:fs";
+import { createHmac, randomBytes } from "node:crypto";
+
+const [image, earlierImage] = process.argv.slice(2);
+if (!image) {
+  console.error("Usage: node scripts/test-container.mjs <image> [<earlier-image>]");
+  process.exit(2);
+}
+
+const PREFIX = "kost-acceptance";
+const PORT = 33001;
+const ORIGIN = `http://127.0.0.1:${PORT}`;
+const BASE = `${ORIGIN}/api/v1`;
+const APP_KEY = randomBytes(32).toString("hex");
+const BACKUP_KEY = randomBytes(32).toString("hex");
+const PASSWORD = `Synthetic-${randomBytes(12).toString("hex")}`;
+const USERNAME = "container_fixture";
+// A 1x1 transparent PNG.
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+
+const passed = [];
+const failed = [];
+const measured = [];
+const logs = [];
+const secrets = [APP_KEY, BACKUP_KEY, PASSWORD];
+const containers = new Set();
+const volumes = new Set();
+
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+function docker(args, { allowFailure = false } = {}) {
+  const run = spawnSync("docker", args, { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
+  if (run.error) throw run.error;
+  if (run.status !== 0 && !allowFailure) {
+    throw new Error(`docker ${args[0]} failed with ${run.status}: ${run.stderr.trim().slice(-600)}`);
+  }
+  return { status: run.status, stdout: run.stdout.trim(), stderr: run.stderr.trim() };
+}
+
+function check(label, condition, detail = "") {
+  if (condition) passed.push(label);
+  else failed.push(detail ? `${label} (${detail})` : label);
+  console.log(`${condition ? "PASS" : "FAIL"} ${label}${condition || !detail ? "" : `: ${detail}`}`);
+  return Boolean(condition);
+}
+
+function volume(name) {
+  const full = `${PREFIX}-${name}`;
+  docker(["volume", "rm", "-f", full], { allowFailure: true });
+  docker(["volume", "create", full]);
+  volumes.add(full);
+  return full;
+}
+
+/** A container run the way the Compose files run it. */
+function start(name, { run = image, data, backups, env = {}, args = [] }) {
+  const full = `${PREFIX}-${name}`;
+  remove(full);
+  const environment = {
+    APP_ENCRYPTION_KEY: APP_KEY,
+    BACKUP_ENCRYPTION_KEY: BACKUP_KEY,
+    CORS_ORIGINS: ORIGIN,
+    COOKIE_SECURE: "false",
+    // The write burst below would otherwise hit the request limit.
+    RATE_LIMIT_MAX: "5000",
+    ...env,
+  };
+  const result = docker([
+    "run", "-d", "--name", full, "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+    "-p", `127.0.0.1:${PORT}:3001`,
+    ...(data ? ["-v", `${data}:/data`] : []),
+    ...(backups ? ["-v", `${backups}:/backups`] : []),
+    ...Object.entries(environment).filter(([, value]) => value !== undefined).flatMap(([key, value]) => ["-e", `${key}=${value}`]),
+    ...args, run,
+  ], { allowFailure: true });
+  containers.add(full);
+  return { name: full, started: result.status === 0, stderr: result.stderr };
+}
+
+function output(name) {
+  const run = docker(["logs", name], { allowFailure: true });
+  return `${run.stdout}\n${run.stderr}`;
+}
+
+function remove(name) {
+  if (containers.has(name)) logs.push(output(name));
+  docker(["rm", "-f", name], { allowFailure: true });
+  containers.delete(name);
+}
+
+const state = (name) => JSON.parse(docker(["inspect", "-f", "{{json .State}}", name]).stdout);
+
+/** True once the API is ready; false if the container stops or never gets there. */
+async function ready(name, seconds = 90) {
+  for (let waited = 0; waited < seconds; waited++) {
+    try {
+      if ((await fetch(`${BASE}/ready`)).ok) return true;
+    } catch {
+      // Not listening yet.
+    }
+    if (!state(name).Running) return false;
+    await sleep(1000);
+  }
+  return false;
+}
+
+/** The exit code of a container that should refuse to start, or null if it kept running. */
+async function exitCode(name, seconds = 60) {
+  for (let waited = 0; waited < seconds; waited++) {
+    const current = state(name);
+    if (!current.Running) return current.ExitCode;
+    await sleep(1000);
+  }
+  return null;
+}
+
+async function api(method, path, { token, body, headers = {} } = {}) {
+  const response = await fetch(`${BASE}/${path}`, {
+    method,
+    headers: {
+      ...(body ? { "Content-Type": "application/json" } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...headers,
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const text = await response.text();
+  let parsed = null;
+  try {
+    parsed = text ? JSON.parse(text) : null;
+  } catch {
+    parsed = text;
+  }
+  return { status: response.status, body: parsed, cookies: response.headers.getSetCookie() };
+}
+
+async function expectOk(method, path, options) {
+  const response = await api(method, path, options);
+  if (response.status >= 300) throw new Error(`${method} ${path} answered ${response.status} ${response.body?.code ?? ""}`);
+  return response.body;
+}
+
+/** Runs a script with Node inside the image, against mounted volumes, with no server. */
+function inVolume(script, mounts, run = image) {
+  return docker(["run", "--rm", ...mounts.flatMap((mount) => ["-v", mount]), "--entrypoint", "node", run, "-e", script]).stdout;
+}
+
+const hashOf = (data, path) => inVolume(
+  `const {createHash}=require("node:crypto"),{readFileSync}=require("node:fs");console.log(createHash("sha256").update(readFileSync(${JSON.stringify(path)})).digest("hex"))`,
+  [`${data}:/data`],
+);
+
+function totpCode(base32, step) {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  const bits = [...base32.replace(/=+$/, "")].map((c) => alphabet.indexOf(c).toString(2).padStart(5, "0")).join("");
+  const key = Buffer.from(bits.match(/.{8}/g).map((byte) => parseInt(byte, 2)));
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(step));
+  const digest = createHmac("sha1", key).update(counter).digest();
+  const offset = digest[digest.length - 1] & 15;
+  return String((digest.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, "0");
+}
+
+let usedStep = 0;
+/** A code not used before, waiting for the next 30-second step when needed. */
+async function freshCode(secret) {
+  let step = Math.floor(Date.now() / 30_000);
+  while (step <= usedStep) {
+    await sleep(1000);
+    step = Math.floor(Date.now() / 30_000);
+  }
+  usedStep = step;
+  return totpCode(secret, step);
+}
+
+/** First-run setup through the activation code, as an operator does it. */
+async function setUp(container, household = "Container fixture") {
+  const printed = docker(["exec", container, "kost", "setup-code"]).stdout;
+  const code = printed.match(/Activation code:\s*([\d ]+)/)?.[1]?.replace(/\s/g, "");
+  if (!code) throw new Error("No activation code was printed.");
+  secrets.push(code);
+  const activation = await api("POST", "setup/activate", { body: { code } });
+  if (activation.status !== 200) throw new Error(`Activation answered ${activation.status}`);
+  return expectOk("POST", "setup/initialize", {
+    headers: {
+      Cookie: activation.cookies.map((cookie) => cookie.split(";")[0]).join("; "),
+      "X-CSRF-Token": activation.body.csrfToken,
+    },
+    body: {
+      householdName: household, adminDisplayName: "Synthetic Container Owner",
+      adminUsername: USERNAME, adminPassword: PASSWORD, initialPeriodKey: "2026-12",
+    },
+  });
+}
+
+async function signIn(secret) {
+  const body = { identifier: USERNAME, password: PASSWORD, ...(secret ? { totpCode: await freshCode(secret) } : {}) };
+  const result = await expectOk("POST", "auth/login", { body });
+  secrets.push(result.accessToken);
+  return result.accessToken;
+}
+
+const reauthenticate = async (token, secret) => expectOk("POST", "auth/reauthenticate", {
+  token, body: { password: PASSWORD, ...(secret ? { totpCode: await freshCode(secret) } : {}) },
+});
+
+const addExpense = (token, groupId, name) => api("POST", "expenses", {
+  token, body: { name, groupId, dueDate: "2026-12-05", finalAmountMinor: "12300" },
+});
+
+async function expenseNames(token) {
+  const list = await expectOk("GET", "expenses?periodKey=2026-12&pageSize=200", { token });
+  return (Array.isArray(list) ? list : list.items).map((expense) => expense.name);
+}
+
+const backupFiles = (backups) => inVolume(
+  `console.log(JSON.stringify(require("node:fs").readdirSync("/backups").sort()))`, [`${backups}:/backups`],
+);
+
+/** Setup, persistent volumes, restart, recreation, encrypted backup and restore. */
+async function lifecycle() {
+  const data = volume("data");
+  const backups = volume("backups");
+  let { name } = start("app", { data, backups });
+  if (!check("a new installation becomes ready", await ready(name))) return;
+
+  check("the server runs as the unprivileged user", docker(["exec", name, "id", "-u"]).stdout === "1001");
+  check("the built web app is served", (await fetch(`${ORIGIN}/build.json`)).ok);
+  check("an unknown hashed asset is not answered with the app shell", (await fetch(`${ORIGIN}/assets/obsolete.css`)).status === 404);
+  const shell = await fetch(`${ORIGIN}/`);
+  check("the shell carries a content security policy and no-sniff", Boolean(shell.headers.get("content-security-policy")) && shell.headers.get("x-content-type-options") === "nosniff");
+  check("the database is readable only by its owner", docker(["exec", name, "stat", "-c", "%a", "/data/kost.db"]).stdout === "600");
+
+  const initialized = await setUp(name);
+  const groupId = initialized.sharedGroupId;
+  check("setup through the activation code creates the household", Boolean(initialized.accessToken && groupId));
+  let token = await signIn();
+  check("a first expense is stored", (await addExpense(token, groupId, "Before backup")).status === 201);
+  check("a profile image is stored on the data volume", (await api("PUT", "me/avatar", { token, body: { imageBase64: PNG } })).status < 300);
+
+  await reauthenticate(token);
+  const enrolment = await expectOk("POST", "auth/totp/setup", { token });
+  const secret = enrolment.secret;
+  secrets.push(secret);
+  await expectOk("POST", "auth/totp/enable", { token, body: { code: await freshCode(secret) } });
+  token = await signIn(secret);
+  check("two-factor sign-in works", Boolean(token));
+
+  await reauthenticate(token, secret);
+  await expectOk("PUT", "backups/encryption", { token, body: { enabled: true } });
+  const backup = await expectOk("POST", "backups", { token, body: {} });
+  check("a backup is encrypted", backup.isEncrypted === true && backup.fileName.endsWith(".kostenc"));
+  const header = inVolume(`console.log(require("node:fs").readFileSync("/backups/${backup.fileName}").subarray(0,16).toString("latin1"))`, [`${backups}:/backups`]);
+  check("the backup file is not a readable database", !header.startsWith("SQLite format"));
+
+  docker(["exec", name, "node", "/app/apps/api/dist/cli/decrypt-backup.js", "--in", `/backups/${backup.fileName}`, "--out", "/tmp/readable.sqlite"]);
+  const readable = docker(["exec", name, "node", "-e", `console.log(require("node:fs").readFileSync("/tmp/readable.sqlite").subarray(0,15).toString("latin1"))`]).stdout;
+  check("an encrypted backup can be decrypted inside the container for a rollback", readable === "SQLite format 3");
+
+  const restarted = Date.now();
+  docker(["restart", name]);
+  if (!check("the server is ready again after a restart", await ready(name))) return;
+  measured.push(`restart to ready: ${((Date.now() - restarted) / 1000).toFixed(1)} s`);
+
+  const stopping = Date.now();
+  docker(["stop", "-t", "30", name]);
+  const seconds = (Date.now() - stopping) / 1000;
+  measured.push(`stop: ${seconds.toFixed(1)} s, exit code ${state(name).ExitCode}`);
+  check("the server stops on SIGTERM without being killed", seconds < 10 && state(name).ExitCode !== 137, `${seconds.toFixed(1)} s, exit ${state(name).ExitCode}`);
+
+  remove(name);
+  ({ name } = start("app", { data, backups }));
+  if (!check("a recreated container starts on the same volumes", await ready(name))) return;
+  token = await signIn(secret);
+  check("data survives recreating the container", (await expenseNames(token)).includes("Before backup"));
+  check("the profile image survives recreating the container", (await fetch(`${BASE}/me/avatar`, { headers: { Authorization: `Bearer ${token}` } })).ok);
+
+  check("an expense is added after the backup", (await addExpense(token, groupId, "After backup")).status === 201);
+  await reauthenticate(token, secret);
+  const restore = await api("POST", "backups/restore", { token, body: { backupId: backup.id, confirmRestore: true } });
+  check("the encrypted backup restores", restore.status === 200, `${restore.status} ${restore.body?.code ?? ""}`);
+  if (!check("the server is ready after the restore", await ready(name))) return;
+  token = await signIn(secret);
+  const names = await expenseNames(token);
+  check("the restore returns the data of the backup", names.includes("Before backup") && !names.includes("After backup"), names.join(", "));
+
+  const sealed = inVolume(`console.log(require("node:fs").readFileSync("/backups/${backup.fileName}").toString("base64"))`, [`${backups}:/backups`]);
+  await reauthenticate(token, secret);
+  const broken = Buffer.from(sealed, "base64");
+  broken[broken.length - 20] ^= 1;
+  const damaged = await api("POST", "backups/restore", { token, body: { archiveBase64: broken.toString("base64"), confirmRestore: true } });
+  check("a damaged backup is refused", damaged.status === 400, `${damaged.status}`);
+  check("a refused restore leaves the data as it was", (await expenseNames(token)).includes("Before backup"));
+
+  // A small hard kill while writes are running: everything confirmed must still be there.
+  const confirmed = [];
+  let killed = false;
+  const writing = (async () => {
+    for (let n = 0; n < 150 && !killed; n++) {
+      try {
+        if ((await addExpense(token, groupId, `Load ${n}`)).status === 201) confirmed.push(`Load ${n}`);
+        else await sleep(500);
+      } catch {
+        return;
+      }
+    }
+  })();
+  await sleep(1500);
+  docker(["kill", name]);
+  killed = true;
+  await writing;
+  docker(["start", name]);
+  if (!check("the server is ready after being killed during writes", await ready(name))) return;
+  token = await signIn(secret);
+  const after = await expenseNames(token);
+  const lost = confirmed.filter((expense) => !after.includes(expense));
+  measured.push(`writes confirmed before the kill: ${confirmed.length}`);
+  check("no confirmed write is lost when the server is killed", confirmed.length > 0 && lost.length === 0, `${confirmed.length} confirmed, ${lost.length} lost`);
+
+  // Encryption stays on when its key goes missing: fail, never write in the clear.
+  remove(name);
+  ({ name } = start("app", { data, backups, env: { BACKUP_ENCRYPTION_KEY: undefined } }));
+  if (!check("the server starts without the backup key", await ready(name))) return;
+  token = await signIn(secret);
+  const before = backupFiles(backups);
+  const unsealed = await api("POST", "backups", { token, body: {} });
+  check("a backup is refused when its key is missing", unsealed.status >= 400, `${unsealed.status}`);
+  check("no unencrypted backup is written instead", backupFiles(backups) === before);
+  remove(name);
+
+  // A backup volume with no room: the request fails and the server stays up.
+  ({ name } = start("app", { data, args: ["--tmpfs", "/backups:size=64k,uid=1001,gid=1001,mode=700"] }));
+  if (check("the server starts with a nearly full backup volume", await ready(name))) {
+    token = await signIn(secret);
+    const full = await api("POST", "backups", { token, body: {} });
+    check("a backup onto a full disk fails", full.status >= 400, `${full.status}`);
+    check("the server stays ready after that failure", (await fetch(`${BASE}/ready`)).ok);
+    check("no partial backup is left on the full volume", docker(["exec", name, "sh", "-c", "ls -A /backups | wc -l"]).stdout === "0");
+  }
+  remove(name);
+
+  // A second installation restores the first one's backup, as after losing the host's data.
+  const fresh = volume("restore-data");
+  const freshBackups = volume("restore-backups");
+  ({ name } = start("restore", { data: fresh, backups: freshBackups }));
+  if (!check("a second new installation becomes ready", await ready(name))) return;
+  let other = (await setUp(name, "Replacement fixture")).accessToken;
+  await reauthenticate(other);
+  const recovered = await api("POST", "backups/restore", { token: other, body: { archiveBase64: sealed, confirmRestore: true } });
+  check("a downloaded backup restores onto a new installation with the same keys", recovered.status === 200, `${recovered.status} ${recovered.body?.code ?? ""}`);
+  if (await ready(name)) {
+    other = await signIn(secret);
+    check("sign-in, two-factor secret and data come back with it", (await expenseNames(other)).includes("Before backup"));
+  }
+  remove(name);
+
+  const stranger = volume("wrong-key-data");
+  ({ name } = start("wrong-key", { data: stranger, env: { BACKUP_ENCRYPTION_KEY: randomBytes(32).toString("hex") } }));
+  if (check("an installation with another backup key becomes ready", await ready(name))) {
+    const token2 = (await setUp(name, "Other key fixture")).accessToken;
+    await reauthenticate(token2);
+    const refused = await api("POST", "backups/restore", { token: token2, body: { archiveBase64: sealed, confirmRestore: true } });
+    check("a backup sealed with another key is refused", refused.status >= 400, `${refused.status}`);
+  }
+  remove(name);
+
+  // Constrained memory, as on a small home server.
+  ({ name } = start("app", { data, backups, args: ["--memory", "256m"] }));
+  if (check("the server is ready within 256 MB of memory", await ready(name))) {
+    token = await signIn(secret);
+    check("a backup works within 256 MB of memory", (await api("POST", "backups", { token, body: {} })).status === 201);
+    measured.push(`memory in use: ${docker(["stats", "--no-stream", "--format", "{{.MemUsage}}", name]).stdout}`);
+  }
+  remove(name);
+}
+
+/** Configurations that must not serve requests. */
+async function refusals() {
+  let { name } = start("no-key", { env: { APP_ENCRYPTION_KEY: undefined } });
+  check("starting without an application key is refused", (await exitCode(name)) > 0);
+  remove(name);
+
+  ({ name } = start("no-origin", { env: { CORS_ORIGINS: undefined } }));
+  check("starting without the allowed origin is refused", (await exitCode(name)) > 0);
+  remove(name);
+
+  ({ name } = start("read-only-data", { args: ["--tmpfs", "/data:ro"] }));
+  check("starting with a data volume that cannot be written is refused", (await exitCode(name)) > 0);
+  remove(name);
+
+  const entry = start("broken-entrypoint", { args: ["--entrypoint", "/app/no-such-entrypoint"] });
+  check("a broken entrypoint does not come up", !entry.started || (await exitCode(entry.name)) > 0);
+  remove(entry.name);
+
+  const corrupt = volume("corrupt-data");
+  inVolume(`require("node:fs").writeFileSync("/data/kost.db","not a database ".repeat(500))`, [`${corrupt}:/data`]);
+  const original = hashOf(corrupt, "/data/kost.db");
+  ({ name } = start("corrupt", { data: corrupt }));
+  check("a damaged database stops the start", (await exitCode(name)) > 0);
+  check("the refusal is stated in the log", output(name).includes("No migration was started"));
+  check("the damaged database is left untouched", hashOf(corrupt, "/data/kost.db") === original);
+  remove(name);
+
+  const newer = volume("newer-data");
+  ({ name } = start("newer", { data: newer }));
+  if (!check("an installation for the newer-schema case becomes ready", await ready(name))) return;
+  docker(["stop", name]);
+  remove(name);
+  inVolume(
+    `const {DatabaseSync}=require("node:sqlite");const db=new DatabaseSync("/data/kost.db");` +
+    `db.exec("INSERT INTO _prisma_migrations (id,checksum,migration_name,started_at,finished_at,applied_steps_count) VALUES ('x','x','29990101000000_from_the_future',datetime('now'),datetime('now'),1)");db.close()`,
+    [`${newer}:/data`],
+  );
+  ({ name } = start("newer", { data: newer }));
+  check("a database from a newer release stops the start", (await exitCode(name)) > 0);
+  remove(name);
+}
+
+/** Upgrade from an earlier image, a migration that fails, and the way back. */
+async function upgrade() {
+  const data = volume("upgrade-data");
+  const backups = volume("upgrade-backups");
+  let { name } = start("earlier", { run: earlierImage, data, backups });
+  if (!check("the earlier release becomes ready", await ready(name))) return;
+  const initialized = await setUp(name, "Upgrade fixture");
+  check("the earlier release holds data", (await addExpense(initialized.accessToken, initialized.sharedGroupId, "From the earlier release")).status === 201);
+  docker(["stop", name]);
+  remove(name);
+
+  // Keep an untouched copy of the earlier database for the failing-migration case.
+  const failing = volume("failing-data");
+  const failingBackups = volume("failing-backups");
+  inVolume(`require("node:fs").cpSync("/from","/data",{recursive:true})`, [`${data}:/from`, `${failing}:/data`]);
+
+  ({ name } = start("upgraded", { data, backups }));
+  if (!check("the current release starts on the earlier volumes", await ready(name))) return;
+  let token = await signIn();
+  check("data is intact after the upgrade", (await expenseNames(token)).includes("From the earlier release"));
+  const sets = JSON.parse(backupFiles(backups)).filter((entry) => entry.startsWith("pre-migration-"));
+  check("the upgrade recorded one verified pre-migration set", sets.length === 1, `${sets.length}`);
+  docker(["stop", name]);
+  remove(name);
+
+  // Roll back: put the recorded database in place of the migrated one, then run the earlier image.
+  const rollBack = (volumeName, backupVolume, set) => inVolume(
+    `const fs=require("node:fs");for(const f of ["/data/kost.db","/data/kost.db-wal","/data/kost.db-shm"])if(fs.existsSync(f))fs.renameSync(f,f+".failed");` +
+    `fs.copyFileSync("/backups/${set}/database.sqlite","/data/kost.db")`,
+    [`${volumeName}:/data`, `${backupVolume}:/backups`],
+  );
+  if (sets[0]) {
+    rollBack(data, backups, sets[0]);
+    ({ name } = start("rolled-back", { run: earlierImage, data, backups }));
+    if (check("the earlier release starts on the restored database", await ready(name))) {
+      token = await signIn();
+      check("data is intact after rolling back", (await expenseNames(token)).includes("From the earlier release"));
+    }
+    remove(name);
+  }
+
+  // A migration that fails part-way: a column the next migration adds is already there.
+  inVolume(
+    `const {DatabaseSync}=require("node:sqlite");const db=new DatabaseSync("/data/kost.db");db.exec("ALTER TABLE participants ADD COLUMN first_name TEXT");db.close()`,
+    [`${failing}:/data`],
+  );
+  ({ name } = start("failing", { data: failing, backups: failingBackups }));
+  check("a failing migration stops the start", (await exitCode(name)) > 0);
+  remove(name);
+  const kept = JSON.parse(backupFiles(failingBackups)).filter((entry) => entry.startsWith("pre-migration-"));
+  if (!check("the set recorded before the failed migration is kept", kept.length === 1, `${kept.length}`)) return;
+  ({ name } = start("failing", { data: failing, backups: failingBackups }));
+  check("restarting after a failed migration still does not serve", (await exitCode(name)) > 0);
+  remove(name);
+  rollBack(failing, failingBackups, kept[0]);
+  ({ name } = start("recovered", { run: earlierImage, data: failing, backups: failingBackups }));
+  if (check("the earlier release starts after the failed migration is rolled back", await ready(name))) {
+    token = await signIn();
+    check("data is intact after the failed migration", (await expenseNames(token)).includes("From the earlier release"));
+  }
+  remove(name);
+}
+
+function report() {
+  const written = logs.join("\n");
+  check("no key, password, code or token appears in any container log", secrets.every((secret) => !written.includes(secret)));
+  const summary = [
+    `${passed.length} passed, ${failed.length} failed`,
+    ...measured,
+    ...passed.map((label) => `PASS ${label}`),
+    ...failed.map((label) => `FAIL ${label}`),
+  ];
+  // Annotations can be read without access to the job log.
+  if (process.env.GITHUB_ACTIONS) {
+    console.log(`::notice title=Container acceptance::${summary.join("%0A")}`);
+    for (const label of failed.slice(0, 9)) console.log(`::error title=Container acceptance::${label}`);
+    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## Container acceptance\n\n${summary.join("\n- ")}\n`);
+  }
+  console.log(`\n${passed.length} passed, ${failed.length} failed`);
+}
+
+try {
+  measured.push(`image size: ${(Number(docker(["image", "inspect", "-f", "{{.Size}}", image]).stdout) / 1024 / 1024).toFixed(0)} MiB`);
+  for (const [title, scenario] of [["lifecycle", lifecycle], ["refusals", refusals], ["upgrade", earlierImage ? upgrade : null]]) {
+    if (!scenario) continue;
+    try {
+      await scenario();
+    } catch (error) {
+      check(`the ${title} checks run to the end`, false, error.message);
+      for (const name of containers) console.log(output(name).slice(-4000));
+    }
+    for (const name of [...containers]) remove(name);
+  }
+} finally {
+  for (const name of [...containers]) remove(name);
+  for (const name of volumes) docker(["volume", "rm", "-f", name], { allowFailure: true });
+  report();
+}
+process.exit(failed.length ? 1 : 0);
