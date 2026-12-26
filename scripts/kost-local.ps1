@@ -95,6 +95,13 @@ $BackendOutLog = Join-Path $RuntimeDir "backend.stdout.log"
 $BackendErrLog = Join-Path $RuntimeDir "backend.stderr.log"
 $FrontendOutLog = Join-Path $RuntimeDir "frontend.stdout.log"
 $FrontendErrLog = Join-Path $RuntimeDir "frontend.stderr.log"
+$LogRunner = Join-Path $PSScriptRoot "log-runner.mjs"
+# The log runner's own output: empty unless it fails itself; recreated at each start. Both
+# streams are redirected so that a long-running server never holds the caller's console open.
+$BackendRunnerOut = Join-Path $RuntimeDir "backend.runner.stdout.log"
+$BackendRunnerLog = Join-Path $RuntimeDir "backend.runner.stderr.log"
+$FrontendRunnerOut = Join-Path $RuntimeDir "frontend.runner.stdout.log"
+$FrontendRunnerLog = Join-Path $RuntimeDir "frontend.runner.stderr.log"
 $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
 function Invoke-PnpmInApp {
@@ -480,6 +487,30 @@ function Invoke-StopManaged {
   return $true
 }
 
+# Log limits from apps\api\.env, so they hold across restarts and upgrades.
+function Get-LogLimitArguments($EnvMap) {
+  $limits = @()
+  $settings = @(
+    @{ Key = "KOST_LOG_MAX_MB"; Flag = "--max-mb"; Default = "10" },
+    @{ Key = "KOST_LOG_FILES"; Flag = "--keep"; Default = "5" },
+    @{ Key = "KOST_LOG_RETENTION_DAYS"; Flag = "--max-age-days"; Default = "30" }
+  )
+  foreach ($setting in $settings) {
+    $value = if ($EnvMap.ContainsKey($setting.Key) -and $EnvMap[$setting.Key]) { $EnvMap[$setting.Key] } else { $setting.Default }
+    if ($value -notmatch '^[1-9]\d{0,5}$') {
+      Write-Error "$($setting.Key) in $ApiEnvPath must be a whole number above zero."
+      exit 1
+    }
+    $limits += @($setting.Flag, $value)
+  }
+  return $limits
+}
+
+function Get-LogRunnerArguments([string]$OutLog, [string]$ErrLog, [string[]]$Limits, [string[]]$Program) {
+  # Start-Process joins the arguments with spaces, so paths are quoted here.
+  return @("`"$LogRunner`"", "--out", "`"$OutLog`"", "--err", "`"$ErrLog`"") + $Limits + @("--") + $Program
+}
+
 function Invoke-StartManaged {
   # 1. Validate local environment and dependencies (never overwrite .env or reset DB)
   if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
@@ -516,6 +547,8 @@ function Invoke-StartManaged {
     Write-Error "SQLite database not found at '$resolvedDbPath'. Run '.\scripts\kost-local.ps1 migrate' first (never auto-reset)."
     exit 1
   }
+
+  $logLimits = Get-LogLimitArguments $envMap
 
   # 2. Prevent duplicate managed instances
   if (Test-RuntimeStateCorrupted) {
@@ -581,10 +614,10 @@ function Invoke-StartManaged {
   $frontendProc = $null
   try {
     $backendProc = Start-Process -FilePath $nodeExe `
-      -ArgumentList @("dist/main.js") `
+      -ArgumentList (Get-LogRunnerArguments $BackendOutLog $BackendErrLog $logLimits @("dist/main.js")) `
       -WorkingDirectory $ApiDir `
-      -RedirectStandardOutput $BackendOutLog `
-      -RedirectStandardError $BackendErrLog `
+      -RedirectStandardOutput $BackendRunnerOut `
+      -RedirectStandardError $BackendRunnerLog `
       -WindowStyle Hidden `
       -PassThru
   } finally {
@@ -610,6 +643,7 @@ function Invoke-StartManaged {
     Write-Host "Backend health check failed ($healthUrl): status=$($healthRes.StatusCode) $($healthRes.Error)" -ForegroundColor Red
     if ($healthRes.Content) { Write-Host $healthRes.Content -ForegroundColor Red }
     Stop-TrackedProcess -Record $backendRecord -Label "Backend" | Out-Null
+    Show-RecentLog -Path $BackendRunnerLog -Heading "Backend log runner"
     Show-RecentLog -Path $BackendErrLog -Heading "Backend stderr"
     Show-RecentLog -Path $BackendOutLog -Heading "Backend stdout"
     exit 1
@@ -641,10 +675,10 @@ function Invoke-StartManaged {
 
   try {
     $frontendProc = Start-Process -FilePath $nodeExe `
-      -ArgumentList @($viteBin, "--host", "0.0.0.0", "--port", "$WebPort", "--strictPort") `
+      -ArgumentList (Get-LogRunnerArguments $FrontendOutLog $FrontendErrLog $logLimits @("`"$viteBin`"", "--host", "0.0.0.0", "--port", "$WebPort", "--strictPort")) `
       -WorkingDirectory $WebDir `
-      -RedirectStandardOutput $FrontendOutLog `
-      -RedirectStandardError $FrontendErrLog `
+      -RedirectStandardOutput $FrontendRunnerOut `
+      -RedirectStandardError $FrontendRunnerLog `
       -WindowStyle Hidden `
       -PassThru
   } finally {
@@ -674,6 +708,7 @@ function Invoke-StartManaged {
     Write-Host "Frontend same-origin API proxy check failed ($proxyHealthUrl / $proxyReadyUrl): $($proxyReady.Error)" -ForegroundColor Red
     Stop-TrackedProcess -Record $frontendRecord -Label "Frontend" | Out-Null
     Stop-TrackedProcess -Record $backendRecord -Label "Backend" | Out-Null
+    Show-RecentLog -Path $FrontendRunnerLog -Heading "Frontend log runner"
     Show-RecentLog -Path $FrontendErrLog -Heading "Frontend stderr"
     Show-RecentLog -Path $FrontendOutLog -Heading "Frontend stdout"
     exit 1

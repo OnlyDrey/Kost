@@ -121,6 +121,24 @@ Helper script (Windows PowerShell 5.1 compatible): [`scripts/kost-local.ps1`](..
 .\scripts\kost-local.ps1 stop
 ```
 
+### Log files
+
+`start` runs both services through [a log runner](../../scripts/log-runner.mjs) that writes `.kost-runtime\backend.stdout.log`, `backend.stderr.log`, `frontend.stdout.log` and `frontend.stderr.log`. Set the limits in `app/apps/api/.env`; a restart applies them.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `KOST_LOG_MAX_MB` | 10 | A file is rotated before it passes this size (1 MB is 1024 × 1024 bytes). |
+| `KOST_LOG_FILES` | 5 | Rotated files kept for each of the four logs, `name.1.log` being the newest. |
+| `KOST_LOG_RETENTION_DAYS` | 30 | A rotated file is removed this long after its last line. |
+
+- Each start moves the previous run's output to `name.1.log`. `logs` shows the current files.
+- The file being written is never removed. Old files are removed at start, after a rotation and hourly, so a stopped installation keeps its files until it next starts.
+- If another program holds a log so that it cannot be renamed, output keeps going into it, past the limit, and the error log names the file. Rotation is retried and resumes when the file is released. A file that cannot be removed is retried the same way.
+- The runner adds nothing to the logs but those notices. What the server logs, and what it redacts, is unchanged.
+- `backend.runner.*.log` and `frontend.runner.*.log` hold the runner's own output and are empty unless it fails.
+
+A container logs to its runtime, which rotates there; these settings do not apply to it.
+
 ### Individual & utility commands (preserved)
 
 ```powershell

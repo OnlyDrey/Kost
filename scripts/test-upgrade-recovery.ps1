@@ -119,6 +119,13 @@ VITE_KOST_API_BASE_URL=/api/v1
   $p = Invoke-RestMethod "http://127.0.0.1:$TestWebPort/api/v1/ready"
   Assert-True ($h.status -eq "ok" -and $r.status -eq "ready" -and $r.database -eq "ok" -and $p.status -eq "ready") "Backend health, readiness and Vite API proxy all verified OK"
 
+  # The running services write their logs through the log runner.
+  $tracked = Get-Content -LiteralPath (Join-Path $SynthRuntime "state.json") -Raw | ConvertFrom-Json
+  $trackedCommand = (Get-CimInstance Win32_Process -Filter "ProcessId=$($tracked.backend.pid)").CommandLine
+  Assert-True ($trackedCommand -match "log-runner\.mjs") "The tracked backend process is the log runner"
+  Assert-True ((Get-Item -LiteralPath (Join-Path $SynthRuntime "backend.stdout.log")).Length -gt 0) "The backend's output reaches its log"
+  Assert-True ((Get-Item -LiteralPath (Join-Path $SynthRuntime "backend.runner.stderr.log")).Length -eq 0) "The log runner reported no error"
+
   # Check backup-list & NTFS ACLs
   $listOut = (& $ScriptPath backup-list @commonArgs 6>&1) -join "`n"
   Assert-True ($LASTEXITCODE -eq 0 -and $listOut -match "VERIFIED") "backup-list reports VERIFIED backup"

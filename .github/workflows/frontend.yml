@@ -115,6 +115,10 @@ jobs:
           cache-dependency-path: app/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - run: pnpm api:db:generate
+      - name: Verify log rotation with a locked file
+        shell: powershell
+        working-directory: .
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-log-rotation.ps1
       - name: Verify synthetic upgrade, failure and rollback
         shell: powershell
         working-directory: .
