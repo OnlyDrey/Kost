@@ -57,6 +57,7 @@ The owner's instruction numbered these PD-01 to PD-04. They are recorded as PD-1
 | **PD-16** | PD-02 | Optional authenticated encryption of backups, on by default for new installations. An administrator may turn it off after being told the consequence. Keys are kept apart from backups and can be rotated. No silent fallback to unencrypted output; existing settings and backups are not changed. |
 | **PD-17** | PD-03 | A payment for a closed period is registered in the active period without reopening, keeps its actual date and a reference to the obligation and its period, and leaves the closed statement unchanged. |
 | **PD-18** | PD-04 | Push is deferred until local implementation and security checks are complete, and needs explicit final approval. No merge, tag, release or deployment. |
+| **PD-19** | — | ARM64 is outside the mandatory scope of v3.0.0. AMD64 is the required container platform; ARM64 is not a release gate and is not advertised until really verified. |
 
 ## Remaining open validation gates
 

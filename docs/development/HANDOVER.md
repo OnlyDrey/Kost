@@ -2,7 +2,7 @@
 
 ## Candidate checkpoint, 2026-12-26 (latest)
 
-This section supersedes the older sections below. Candidate source: `be961d5` on `v3.0.0`, plus documentation-only commits. Committed locally; nothing pushed, published or deployed, and no household data touched. Release is **NOT READY**. Plan status: 25 of 44 work packages verified, 13 implemented and awaiting acceptance, 2 in progress, 2 planned, 2 blocked, 5 deferred.
+This section supersedes the older sections below. Candidate source: `be961d5` on `v3.0.0`, plus documentation commits and one later change to the upgrade tool (`9f1de34`). Committed locally; nothing pushed, published or deployed, and no household data touched. Release is **NOT READY**. Plan status: 25 of 44 work packages verified, 13 implemented and awaiting acceptance, 2 in progress, 2 planned, 2 blocked, 5 deferred.
 
 ### Act on these first
 
@@ -17,6 +17,8 @@ This section supersedes the older sections below. Candidate source: `be961d5` on
 - PD-17: a closed month's bill can be paid; it is booked in the open month and the statement is unchanged.
 - Fixed: debts between two people disappeared after a month closed; corrected payments were not counted on their bill; the integrity check flagged corrected installments.
 - Fixed: the upgrade tool recorded the current code as rollback target once the matching commit was more than 80 commits back.
+- Fixed (`9f1de34`): the upgrade wrote its unencrypted recovery set even when the folder could not be restricted; it now stops first. [Access, retention and cleanup](../deployment/local-upgrade.md#recovery-copies) are documented.
+- ARM64 is outside the mandatory v3.0.0 scope (PD-19). A prioritized [manual acceptance checklist](../testing/manual-acceptance.md) maps every open package to its remaining check.
 - New migrations: `20261226000000_payment_accounting_period`, `20261226010000_backup_encryption_setting`.
 
 ### Verification of the candidate
@@ -29,7 +31,7 @@ This section supersedes the older sections below. Candidate source: `be961d5` on
 | OpenAPI regeneration | clean export of `be961d5` | No difference, 144 paths |
 | `pnpm audit --prod` | clean export of `be961d5` | No known vulnerabilities |
 | Full `pnpm audit` | clean export of `be961d5` | 2 moderate `minimatch` advisories in lint tooling |
-| Synthetic upgrade and rollback (7 scenarios) | repository, with the rollback fix; later commits are tests and documents | Passed, rollback to `600d23f` |
+| Synthetic upgrade and rollback (8 scenarios) | repository at `9f1de34` | Passed, rollback to `600d23f` |
 | Container pre-migration step | built output, synthetic database, by hand | Stops without a key; writes a sealed set with one |
 
 Lockfile SHA-256 starts `b82f6ac0eaaba440`, OpenAPI `5a1ebff4e670cd63`. From `app/`: `pnpm.cmd typecheck`, `pnpm.cmd api:typecheck`, `pnpm.cmd lint`, `pnpm.cmd api:build`, `pnpm.cmd build`, `pnpm.cmd api:test`, `pnpm.cmd test`, `pnpm.cmd --filter @kost/api openapi:generate`, `pnpm.cmd audit --prod`. From the root: `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-upgrade-recovery.ps1`. The browser tests need `KOST_PLAYWRIGHT_PATH` and a built web app.
@@ -44,7 +46,9 @@ Lockfile SHA-256 starts `b82f6ac0eaaba440`, OpenAPI `5a1ebff4e670cd63`. From `ap
 
 ### Owner decisions and choices to check
 
-- Approve the push of `v3.0.0` (84 or more commits, fast-forward). The remote branch still has the private-group flaw.
+- Push `v3.0.0` (fast-forward). The remote branch still has the private-group flaw.
+- Recovery copies are removed by hand; say if the upgrade tool should remove old ones itself.
+- A resubmission after a browser restart is not recognized (INTENT-04-04); accept it or ask for the operation identity to be stored.
 - PD-06 reading: a closed-month payment without a linked contribution is added to the open month's paid total.
 - PD-17 choices: the amount is limited to what is still owed; the right needed is that of correcting a closed month; a settlement pending at closing moves to the month it is confirmed in; a debt between two people is one running balance.
 - PD-16 choices: an upgraded installation stays unencrypted until turned on; the local upgrade recovery set stays unencrypted so that rollback works without the newer code.
@@ -53,7 +57,7 @@ Lockfile SHA-256 starts `b82f6ac0eaaba440`, OpenAPI `5a1ebff4e670cd63`. From `ap
 ### External release gates
 
 - CI run on this candidate (checks, audit, Windows upgrade, container smoke).
-- Docker and Portainer acceptance, including startup migration and backup keys; real proxy and TLS ingress, physical iPhone, WebKit, ARM64.
+- Docker and Portainer acceptance, including startup migration and backup keys; real proxy and TLS ingress, physical iPhone, WebKit.
 - Screen-reader check, owner acceptance of the new forms (PARITY-05-10).
 - Image layer scan and SBOM, independent security review.
 - Image digest mapping, publication provenance and explicit owner authorization.

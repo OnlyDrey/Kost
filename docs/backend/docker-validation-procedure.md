@@ -27,13 +27,20 @@ Audited files:
 
 ## 2. Reproducible Linux AMD64 Runtime Smoke-Test Procedure
 
-Run the following procedure on any Linux AMD64 (or Docker Desktop) host to complete live Gate E Docker runtime acceptance:
+Run the following procedure on a Linux AMD64 (or Docker Desktop) host to complete live Gate E Docker runtime acceptance.
+
+**Use a host with no Kost installation.** The last step runs `down -v`, which deletes the data and backup volumes of the Compose project. The separate project name below keeps the test apart, and the check stops if a `kost-app` container already exists.
 
 ```bash
 #!/usr/bin/env bash
 set -euo pipefail
 
-# 1. Generate a test 64-hex encryption key
+# 0. Never run beside a real installation
+export COMPOSE_PROJECT_NAME=kost-smoke
+if docker inspect kost-app >/dev/null 2>&1; then echo "A kost-app container exists; stop here."; exit 1; fi
+
+# 1. Generate test 64-hex encryption keys (they must differ)
+export BACKUP_ENCRYPTION_KEY="$(openssl rand -hex 32)"
 export APP_ENCRYPTION_KEY="$(openssl rand -hex 32)"
 export KOST_PORT=3001
 export COOKIE_SECURE=false

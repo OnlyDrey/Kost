@@ -35,6 +35,8 @@ A checkbox means **passed on the exact candidate** with a retained result. Empty
 
 There are 2 P0 and 33 P1 findings. Do not waive a confirmed integrity, data-loss, critical/high security or mandatory acceptance failure. If reprioritizing other work, record the evidence, owner decision, residual risk and tracking ID. The 7 P2 and 2 P3 items are not automatic release blocks.
 
+The checks a person must perform are prioritized in the [manual acceptance checklist](../testing/manual-acceptance.md).
+
 ## 1. Financial integrity and functional acceptance
 
 - [ ] Trace each applicable AC-01–10 and PD-01–14 to a named passing test or manual record. No mock-only flow represented as production. Verify the actual React → Nest → migrated SQLite → reload path.
@@ -67,7 +69,7 @@ There are 2 P0 and 33 P1 findings. Do not waive a confirmed integrity, data-loss
 
 ## 4. Deployment, backup and recovery
 
-- [ ] On Linux AMD64 build and run the integrated image, verify production mode, same-origin API, non-root effective UID, permissions, minimized privileges, persistent mounts, secrets supplied externally and no dev server. Validate limits, startup failure reporting, shutdown/restart and one writer. Verify real ARM64 before claiming it; resolve any mismatch with approved architecture scope before release.
+- [ ] On Linux AMD64 build and run the integrated image, verify production mode, same-origin API, non-root effective UID, permissions, minimized privileges, persistent mounts, secrets supplied externally and no dev server. Validate limits, startup failure reporting, shutdown/restart and one writer. ARM64 is outside the mandatory v3.0.0 scope ([PD-19](../requirements/decision-register.md)): do not advertise it without a real run.
 - [ ] Clean Compose installation: real proxy domain and HTTPS, first setup, admin sign-in, reload, second synthetic member and first transaction. Verify liveness, readiness, database schema, static file delivery, job startup and persistence after container recreation.
 - [ ] Deploy that same digest with Portainer. Verify variable handling, named/bind volume ownership, no accidental new empty volume on stack change, TLS/proxy configuration, setup command, health, upgrade and rollback. Do not conflate historical backend-only templates with integrated deployment.
 - [ ] Rehearse Windows managed start/status/stop/restart and complete synthetic upgrade suite with direct exit capture. Verify backup-list, invalid checksum rejection, port conflict, migration failure, preserved failed state, compatible rollback worktree, safe cleanup and no unrelated process termination.

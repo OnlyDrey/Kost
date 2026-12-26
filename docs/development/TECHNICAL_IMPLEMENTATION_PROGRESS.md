@@ -326,3 +326,13 @@ Choices to check: an upgraded installation stays unencrypted until an administra
 ## Rollback target after many commits, 2026-12-26
 
 The upgrade tool looked for the rollback commit only among the last 80 and fell back to the current code. Once the matching commit was 85 back, an upgrade would have recorded a target that cannot read the restored database. It now takes the commit just before the next migration was added, verifies it, and refuses to upgrade when there is none; rollback re-checks the commit a recovery set names. Found by the synthetic harness, which failed and then passed all seven scenarios.
+
+## Pre-push checks and acceptance preparation, 2026-12-26
+
+- Push approved by the owner and not yet performed at this point. No CI result exists for this candidate.
+- Remote `origin/v3.0.0` at `379d8e3`, local branch ahead only, no merge commits or tags. The push can start only the v3.0.0 workflow, which publishes and deploys nothing; the older workflow on `main` and on the other remote branch does not trigger on `v3.0.0`.
+- Outgoing history: no database, archive, binary or local environment file; neither secret value in the local API environment file occurs in it; the 64-digit and address matches are fixtures and placeholders.
+- Recovery copies: `Protect-PrivateDirectory` run on synthetic folders leaves only the current user and SYSTEM, inherited by copied files; the two existing sets on this computer have the same rules (names and permissions read, nothing else). `9f1de34` makes the upgrade stop when the rules cannot be applied; the synthetic suite passed all 8 scenarios.
+- The loan check, key and cleanup commands in [local upgrade](../deployment/local-upgrade.md) ran as written in Windows PowerShell 5.1 on synthetic files.
+- The Docker smoke procedure ended with `down -v` under the default project name; it now uses a separate name and stops if a `kost-app` container exists. It has still never been run.
+- The 13 implemented packages are reconciled against their remaining checks in the [manual acceptance checklist](../testing/manual-acceptance.md#work-packages-waiting-on-these-checks). None becomes Verified from this work; counts are unchanged.
