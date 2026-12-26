@@ -8,13 +8,13 @@ For the owner or operator who accepts the release. It holds everything that auto
 
 ## Checked by automation
 
-Validation runs locally ([how](../development/validation.md)); nothing runs on GitHub by itself. No need to repeat these by hand unless something behaves differently. On a Linux AMD64 runner, with synthetic data, for the commit named in the [handover](../development/HANDOVER.md), the [container checks](../../scripts/test-container.mjs) cover setup, persistent volumes and bind mounts, restart, SIGTERM and kill during writes, encrypted backup, restore, interrupted restore, restore of a downloaded backup with its images, wrong and missing keys, a full backup volume, upgrade from an earlier build, failed migration and rollback, Compose, Portainer, log rotation, a read-only root filesystem, 256 MB of memory, and HTTPS through a reference proxy. Browser tests run in Chromium and WebKit, including automated accessibility checks. A Windows job rehearses the local upgrade and rollback, the log rotation with a locked file and who can read the logs.
+Validation runs locally ([how](../development/validation.md)); nothing runs on GitHub by itself. No need to repeat these by hand unless something behaves differently. The [container checks](../../scripts/test-container.mjs) last passed on `4eda59d` (119 of 119, run by GitHub Actions on a Linux AMD64 runner, with synthetic data). Changes since then to the image, the restore and the backup format are **not** covered until [V1](#v-full-validation). The checks cover setup, persistent volumes and bind mounts, restart, SIGTERM and kill during writes, encrypted backup, restore, interrupted restore, restore of a downloaded backup with its images, wrong and missing keys, a full backup volume, upgrade from an earlier build, failed migration and rollback, Compose, Portainer, log rotation, a read-only root filesystem, 256 MB of memory, and HTTPS through a reference proxy. Browser tests run in Chromium and WebKit, including automated accessibility checks. Full validation on Windows rehearses the local upgrade and rollback, the log rotation with a locked file and who can read the logs.
 
 ## Order
 
 | Step | Section | Needs |
 |---|---|---|
-| 1 | [O. Decisions](#o-decisions) | Nothing. A "change" answer creates work before the rest is worth doing. |
+| 1 | [O. Decisions](#o-decisions) | Nothing for O7; a "change" answer creates work before the rest is worth doing. O1 follows V. |
 | 2 | [A. Your own installation](#a-your-own-installation) | Only before you upgrade it |
 | 3 | [B. Docker](#b-docker-host) and [C. Portainer](#c-portainer) | Your AMD64 host |
 | 4 | [D. Reverse proxy and TLS](#d-reverse-proxy-and-tls) | B or C |
@@ -24,38 +24,27 @@ Validation runs locally ([how](../development/validation.md)); nothing runs on G
 
 ## O. Decisions
 
-**Decided on 2026-12-26 and implemented**, so there is nothing to choose: O2 background job warnings without changing readiness ([behaviour](../deployment/docker.md#background-jobs)), O3 rotation of the Windows logs ([settings](../backend/integration-and-runtime-guide.md#log-files)) and O4 images in every ordinary backup ([behaviour](../deployment/backup-and-restore.md#what-a-backup-holds-implemented-behaviour)). The choices made while implementing them are listed under O6.
+**Decided on 2026-12-26** and recorded in the [decision register](../requirements/decision-register.md#owner-approvals-of-2026-12-26-o1-o5-and-o6): O1 (keep Debian, harden the image), O2 to O4 (job warnings, log rotation, images in every backup), O5.1 to O5.8 and O6.1 to O6.2 (approved as built), O5.9 (version check on your own name, built) and O6.3 (streamed, authenticated backup upload, built). Two things are still yours.
 
-- [ ] **O1 Image findings without a fix** (CISEC-08-06). Read the [assessment](../backend/dependency-advisory-assessment.md#container-image-findings) of all 61 and choose among its options A to F (they can be combined). Nothing is accepted or suppressed until you do.
+- [ ] **O1 Remaining image findings** (CISEC-08-06). After [V1](#v-full-validation) has built and scanned the hardened image, read the [assessment](../backend/dependency-advisory-assessment.md#residual-risk-for-the-owner) and accept the remaining findings with a review date, or ask for something else. Nothing is accepted or suppressed until you do.
 
-- [ ] **O5 Readings of earlier decisions.** Where an approved decision did not settle a point, this is how it was built. Answer each with *accept* or *change*; silence is not acceptance. "Proposed" is a recommendation, not a decision.
-
-| Item | What was built | If you change it | Proposed |
-|---|---|---|---|
-| **O5.1** PD-06 | A correction to a payment in a closed month that was not credited as a contribution is added to the open month's paid total. It moves the group's unmatched funding and no personal balance. Where the payment was credited as a contribution, the payer's contributions move too. | Keep such a correction out of the open month, or ask each time | Accept |
-| **O5.2** Corrections (25 December) | A settlement correction changes the debt between the two people by the difference, in the open month, and only someone who may confirm the settlement may make it. A payment in the open month is corrected by reversing it and recording it again. A corrected payment can no longer be reversed, only corrected again. A correction is refused if the amount changed after you reviewed it. Original records and closed statements are never edited. | Say which rule | Accept |
-| **O5.3** PD-15 session expiry | The draft comes back only if the user, participant and household are the same and no role, administrator right or group has been lost; otherwise it is discarded with a notice. It lives only in that tab's memory, so closing or reloading the tab loses it. Signing out in another tab discards it. | Restore after some losses of rights, or store drafts | Accept |
-| **O5.4** PD-16 encryption | An upgraded installation stays unencrypted until you turn encryption on. The local upgrade's recovery set stays unencrypted, so that a rollback works with the older code; it sits beside the database, which is not encrypted either. The container's pre-migration set follows the setting. A restore keeps the current setting, not the one in the restored data. A password backup is sealed with its password whatever the setting. JSON exports and `cli:backup --plaintext` are readable. | Seal local recovery sets (the older code then cannot read them by itself) | Accept |
-| **O5.5** PD-17 closed-month payments | At most what is still owed can be paid, so a bill cannot be paid twice. It takes the right to correct a closed month (writing periods in that group) as well as the right to record payments. A settlement still pending when a month closes is booked in the month it is confirmed in. A debt between two people is one running balance, so a later settlement does not point at one closed month. | Allow overpayment, or a different right | Accept |
-| **O5.6** Debts across months | Debts are worked out from all records up to the month shown. After upgrading, a debt that was never recorded as settled reappears in the open month; where money was handed over, record a settlement. | No alternative that keeps the balances correct | Accept |
-| **O5.7** PD-20 recovery copies | Thirty days by default (`RECOVERY_RETENTION_DAYS`, 0 turns it off; needs the scheduler). The newest verified copy of **each kind** stays, and any newer than it. Nothing is removed while an upgrade or rollback is unfinished, and only recognised Kost folders are touched. Recorded backups are not recovery copies: scheduled ones keep their own retention, and manual and pre-restore ones are never removed automatically, although they now hold images too. | Keep only one copy in all, or expire manual backups | Accept, and remove old manual backups by hand if space matters |
-| **O5.8** PD-21 duplicate protection | The browser keeps the account ID, a random operation identity and a time, at most 50, in `localStorage`. It covers writes the server keeps a receipt for; closing a loan, approvals and reversals are protected by the record's state instead. Asking about an identity the server never received sets it aside, so a late request cannot post and you enter it again. Receipts do not expire. | A different limit or coverage | Accept |
-| **O5.9** Own name | Editing your own name has no version check, so two of your own sessions can overwrite each other. Everything else reports a conflict. | Add the check before release | Accept for this release |
-
-- [ ] **O6 Choices made while implementing O2 to O4.** Same rule: *accept* or *change*.
+- [ ] **O7 Choices made while building O6.3 and restore validation.** Answer each with *accept* or *change*; silence is not acceptance.
 
 | Item | What was built | Proposed |
 |---|---|---|
-| **O6.1** Jobs | All five jobs count as non-critical, automatic payment and backup included: a failure leaves work undone, not figures wrong. *Stalled* after one hour; *overdue* after two days without success on a server up for more than an hour. The warning is for administrators, on the overview and under Data and system. No new notification: a failed backup already sends one. | Accept |
-| **O6.2** Logs | 10 MB means 10 × 1024 × 1024 bytes. Each start begins new files. Age counts from a file's last line. Cleanup happens only while Kost runs. A log another program holds grows past the limit until released. The settings are in `app/apps/api/.env`, and the log folder is limited to your account and the system. Containers keep their runtime's rotation (10 MB, three files). | Accept |
-| **O6.3** Backups | A download with images is a new `.kostset` file; without images it is the database file as before. The list of parts in it is readable and not sealed; it holds only server-made file names, and each sealed part is authenticated on its own. The app accepts an uploaded backup up to `JSON_BODY_LIMIT` (2 MB); larger ones are restored by backup ID or with `cli:restore`. "Uploaded assets" means everything in the upload directory: profile pictures and register artwork. | Accept |
+| **O7.1** Lost images | A backup whose manifest lists images that are gone is refused. Before, the data was restored with a warning. `cli:restore --database-only` still restores the data alone. | Accept |
+| **O7.2** Database file alone | An unencrypted `.sqlite` file is still accepted, as before, although nothing can prove it unchanged or that images belonged with it. | Accept |
+| **O7.3** Signing keys | A set is signed with the backup password, else the backup key, else `APP_ENCRYPTION_KEY`. Another installation needs the same key, or `cli:restore --accept-unauthenticated`. | Accept |
+| **O7.4** Strict schema | A database changed by hand, for example by an added index or `ANALYZE`, is refused. Versions work as before: the app restores only its own migrations; an earlier backup goes onto an empty volume with `cli:restore`. | Accept |
+| **O7.5** No upload screen | The upload is an API endpoint and the command line. The app has no restore screen. | Accept for this release |
+| **O7.6** Development sets | The unsigned `.kostset` of earlier development builds restores only with `cli:restore --accept-unauthenticated`. | Accept |
 
 ## A. Your own installation
 
 - [ ] **A1 Recovery set.** Follow [the local upgrade](../deployment/local-upgrade.md) steps 1 to 4. Recovery copies older than 30 days are removed once the new version runs (the newest verified one of each kind stays); set `RECOVERY_RETENTION_DAYS=0` first if you want to keep all. Expected: a verified recovery set, and the dry run lists exactly the pending migrations in that document.
 - [ ] **A2 Loan check.** Step 5. Expected: every listed payment matches the lender's statement, or you record what differs.
 - [ ] **A3 After the upgrade.** Steps 6 and 7. Expected: a closed month, the open month, loan balances, debts between people and uploads match what you saw before, apart from [the listed changes](../deployment/local-upgrade.md#after-the-upgrade). Two-factor sign-in works.
-- [ ] **A4 Key and restore.** With encryption on, store the backup key away from the backups. Download a backup and restore it on a **separate**, disposable installation that only you can reach, with the same keys ([backup and restore](../deployment/backup-and-restore.md)). Expected: sign-in, records and images are back, old sessions are refused, two-factor sign-in works. A download larger than 2 MB is restored with `cli:restore`.
+- [ ] **A4 Key and restore.** With encryption on, store the backup key away from the backups. Download a backup and restore it on a **separate**, disposable installation that only you can reach, with the same keys ([backup and restore](../deployment/backup-and-restore.md)). Expected: sign-in, records and images are back, old sessions are refused, two-factor sign-in works. Restore it once by [uploading the file](../deployment/backup-and-restore.md#restoring-from-an-uploaded-file-implemented-behaviour) or with `cli:restore`.
 - [ ] **A5 Off-host copy.** A recent backup exists on another device, with its images: a downloaded `.kostset` file, or a backup file with its `.uploads` folder. You can say how old a copy you accept losing.
 
 ## B. Docker host
@@ -127,7 +116,7 @@ Status in the [plan](../development/TECHNICAL_IMPLEMENTATION_PLAN.md). All are p
 | UX-04-05 | Screen-reader check of errors and conflicts | Needs a person listening | G2 |
 | BACKUP-07-05 | Your keys and your off-host copy | Needs your secrets and a second device | A4, A5 |
 | SEC-08-05 | Independent review and the real proxy | The author of the code cannot clear it | S1, D1 to D4 |
-| CISEC-08-06 | Choosing what to do about the unfixed image findings | A risk decision; Debian has no fix | O1 |
+| CISEC-08-06 | Scanning the hardened image and accepting what remains | Docker is needed, and accepting risk is the owner's | V1, O1 |
 | DOC-07-09 | A fresh operator follows the documents | Needs a person who has not seen them work | H1 |
 | CONTAINER-07-07 | Both deployments of one approved image on your host | No access to your host; no image is approved | B1, C1, C2 |
 | DEVICE-01-05 | Upgrades and rollback through your proxy on a phone | Needs your proxy and an iPhone | D4, E4 |
