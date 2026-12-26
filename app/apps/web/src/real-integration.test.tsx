@@ -1773,6 +1773,30 @@ describe("real mode draft protection", () => {
     expect(server.settlements).toBe(1);
   });
 
+  it("does not reload for a new build while a save is on its way", async () => {
+    const meta = document.createElement("meta");
+    meta.name = "kost-build-id";
+    meta.content = "installed";
+    document.head.append(meta);
+    try {
+      let answer!: (response: Response) => void;
+      await openDraft(new Promise<Response>((resolve) => { answer = resolve; }));
+      const api = globalThis.fetch;
+      vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+        String(input) === "/build.json" ? jsonResponse({ buildId: "deployed", apiPrefix: "/api/v1" }) : api(input, init)));
+      const form = await startSettlement();
+      fireEvent.submit(form.dialog.querySelector("form")!);
+      fireEvent(window, new Event("focus"));
+      fireEvent.click(await screen.findByRole("button", { name: "Oppdater nå", hidden: true }));
+      expect(screen.getByText("Lukk åpne skjemaer og vent til lagring er ferdig.")).toBeTruthy();
+      expect(form.amount.value).toBe("50");
+      answer(jsonResponse({ id: "s-1" }, 201));
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Registrer oppgjør" })).toBeNull());
+    } finally {
+      meta.remove();
+    }
+  });
+
   it("says a change was saved when only the reload after it fails", async () => {
     const server = await openDraft(Promise.resolve(jsonResponse({ id: "s-1" }, 201)));
     const form = await startSettlement();

@@ -156,11 +156,14 @@ it.skipIf(!playwrightPath)("offers a new build to two tabs without taking a draf
   const ctx = await createTestApp({ listenPort: 3009 });
   try {
     const password = "Synthetic-only-browser-password";
-    await request(ctx.app.getHttpServer()).post("/api/v1/setup/initialize")
+    const owner = await request(ctx.app.getHttpServer()).post("/api/v1/setup/initialize")
       .set(await issueTestSetupHeaders(ctx)).send({
         householdName: "Chromium fixture", adminDisplayName: "Synthetic Browser Owner",
         adminUsername: "browser_fixture", adminPassword: password, initialPeriodKey: "2026-12",
       }).expect(201);
+    // A preference that differs from the default, to see that updates leave it alone.
+    await request(ctx.app.getHttpServer()).patch("/api/v1/me/preferences")
+      .set("Authorization", `Bearer ${owner.body.accessToken}`).send({ theme: "dark" }).expect(200);
     const browser = await browserType().launch();
     try {
       const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
@@ -222,6 +225,7 @@ it.skipIf(!playwrightPath)("offers a new build to two tabs without taking a draf
       await clean.getByRole("button", { name: /^(Oppdater nå|Update now)$/ }).click();
       await expect.poll(() => build(clean), { timeout: 10000 }).toBe(installed);
       await overview(clean);
+      await expect.poll(() => clean.evaluate(() => document.documentElement.dataset.theme)).toBe("dark");
     } finally {
       await browser.close();
     }
