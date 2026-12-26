@@ -1,7 +1,7 @@
 # Multi-stage production Dockerfile for Kost v3.0.0 (Integrated Web PWA + NestJS API)
 # Target platform: linux/amd64 (non-root execution, persistent SQLite & backup volumes, no Vite dev server)
 
-FROM node:24-bookworm-slim AS builder
+FROM node:24-trixie-slim AS builder
 WORKDIR /workspace
 ARG KOST_BUILD_REVISION
 ENV KOST_BUILD_REVISION=$KOST_BUILD_REVISION
@@ -39,7 +39,7 @@ RUN rm -rf node_modules apps/*/node_modules packages/*/node_modules && \
     cd apps/api && ./node_modules/.bin/prisma generate
 
 # ---- Runtime stage ----
-FROM node:24-bookworm-slim AS runner
+FROM node:24-trixie-slim AS runner
 WORKDIR /app
 ARG KOST_BUILD_REVISION
 ARG KOST_RELEASE_VERSION=3.0.0-alpha.1
