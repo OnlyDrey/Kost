@@ -1694,7 +1694,7 @@ describe("real mode recorded operations", () => {
 describe("real mode draft protection", () => {
   async function openDraft(save?: Promise<Response>) {
     const base = makeWorkspaceFetch({ initialized: true, authenticated: true }).fetchMock;
-    const server = { failMonth: false };
+    const server = { failMonth: false, failReload: false, settlements: 0 };
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.includes("/periods") && !url.includes("/transactions")) {
@@ -1703,7 +1703,11 @@ describe("real mode draft protection", () => {
       if (url.includes("/expenses?") && url.includes("2026-11") && server.failMonth) {
         return jsonResponse({ code: "INTERNAL", message: "Synthetic." }, 500);
       }
-      if (url.endsWith("/settlements") && init?.method === "POST" && save) return save;
+      if (url.endsWith("/settlements") && init?.method === "POST" && save) {
+        server.settlements++;
+        return save;
+      }
+      if (url.includes("/expenses?") && server.failReload) return jsonResponse({ code: "INTERNAL", message: "Synthetic." }, 500);
       if (url.includes("/participants")) return jsonResponse({ items: [
         { id: "p-nora", displayName: "Nora Nord", status: "ACTIVE", version: 1 },
         { id: "p-ola", displayName: "Ola Nord", status: "ACTIVE", version: 1 },
@@ -1757,6 +1761,27 @@ describe("real mode draft protection", () => {
     expect(form.amount.isConnected).toBe(true);
     answer(jsonResponse({ id: "s-1" }, 201));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Registrer oppgjør" })).toBeNull());
+  });
+
+  it("sends one request however often save is pressed while it is on its way", async () => {
+    let answer!: (response: Response) => void;
+    const server = await openDraft(new Promise<Response>((resolve) => { answer = resolve; }));
+    const form = await startSettlement();
+    for (let press = 0; press < 3; press++) fireEvent.submit(form.dialog.querySelector("form")!);
+    answer(jsonResponse({ id: "s-1" }, 201));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Registrer oppgjør" })).toBeNull());
+    expect(server.settlements).toBe(1);
+  });
+
+  it("says a change was saved when only the reload after it fails", async () => {
+    const server = await openDraft(Promise.resolve(jsonResponse({ id: "s-1" }, 201)));
+    const form = await startSettlement();
+    server.failReload = true;
+    fireEvent.submit(form.dialog.querySelector("form")!);
+    await screen.findByText("Endringen er lagret. Last inn siden på nytt for å se den.");
+    expect(screen.queryByRole("dialog", { name: "Registrer oppgjør" })).toBeNull();
+    expect(server.settlements).toBe(1);
+    expect(localStorage.getItem("kost.unconfirmed-operations")).toBeNull();
   });
 
   it("stays on the current month, and says so, when another cannot be loaded", async () => {

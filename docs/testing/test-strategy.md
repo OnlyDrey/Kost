@@ -14,3 +14,16 @@ Risk-based coverage; strict critical financial and security tests. Tests alongsi
 | Docker/release | smoke health, non-root, volumes, migration/upgrade/restore, AMD64/ARM64 real verification, security/dependency/image scan, reproducible tags |
 
 PR checks fast subset lint/format/type/unit/integration and focused browser tests. Full suite CI before release incl. container, migration/restore, accessibility and vulnerability scanning. AI runs targeted local tests, developer runs extensive tests manually, CI automatic. Report commands/versions/pass/fail/skips; review independently and fix confirmed defects. No stable when critical/high security issues or known blocking failures exist.
+
+## Browser tests
+
+`app/apps/api/test/browser-*.spec.ts` drive the built web app in a real browser against the real API on a disposable database with synthetic data. They cover layout at seven widths, session renewal, updates and a save whose answer was lost across a browser restart. They are skipped unless `KOST_PLAYWRIGHT_PATH` is set. From `app/`:
+
+```powershell
+pnpm.cmd build
+pnpm.cmd exec playwright install chromium webkit
+$env:KOST_PLAYWRIGHT_PATH='playwright'; $env:KOST_BROWSER='chromium'  # then 'webkit'
+cd apps/api; pnpm.cmd exec vitest run test/browser-
+```
+
+Set `KOST_WEB_DIST` to test a build written somewhere else. A desktop WebKit engine is not evidence for Safari on a physical iPhone.

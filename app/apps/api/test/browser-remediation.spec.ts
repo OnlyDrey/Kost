@@ -1,16 +1,13 @@
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { createRequire } from "node:module";
+import { join } from "node:path";
 import { expect, it } from "vitest";
 import request from "supertest";
 import { createTestApp, issueTestSetupHeaders } from "./test-app";
+import { browserType, playwrightPath, webDist } from "./browser-harness";
 
-const playwrightPath = process.env.KOST_PLAYWRIGHT_PATH;
-
-// Optional, explicit phase gate for hosts with an existing Playwright installation.
 it.skipIf(!playwrightPath)("opens the built real-backend dashboard at all requested viewport widths", async () => {
-  process.env.STATIC_WEB_DIR = resolve("../web/dist");
+  process.env.STATIC_WEB_DIR = webDist();
   process.env.CORS_ORIGINS = "http://127.0.0.1:3009";
   const ctx = await createTestApp({ listenPort: 3009 });
   try {
@@ -20,8 +17,7 @@ it.skipIf(!playwrightPath)("opens the built real-backend dashboard at all reques
         adminUsername: "browser_fixture", adminPassword: "Synthetic-only-browser-password",
         initialPeriodKey: "2026-12",
       }).expect(201);
-    const { chromium } = createRequire(resolve("package.json"))(playwrightPath!);
-    const browser = await chromium.launch();
+    const browser = await browserType().launch();
     try {
       const page = await browser.newPage();
       const failures: string[] = [];
@@ -75,7 +71,7 @@ it.skipIf(!playwrightPath)("opens the built real-backend dashboard at all reques
 }, 50000);
 
 it.skipIf(!playwrightPath)("keeps a draft through an expired session, and signs out across tabs, in a real browser", async () => {
-  process.env.STATIC_WEB_DIR = resolve("../web/dist");
+  process.env.STATIC_WEB_DIR = webDist();
   process.env.CORS_ORIGINS = "http://127.0.0.1:3009";
   const ctx = await createTestApp({ listenPort: 3009 });
   try {
@@ -85,8 +81,7 @@ it.skipIf(!playwrightPath)("keeps a draft through an expired session, and signs 
         householdName: "Chromium fixture", adminDisplayName: "Synthetic Browser Owner",
         adminUsername: "browser_fixture", adminPassword: password, initialPeriodKey: "2026-12",
       }).expect(201);
-    const { chromium } = createRequire(resolve("package.json"))(playwrightPath!);
-    const browser = await chromium.launch();
+    const browser = await browserType().launch();
     try {
       const context = await browser.newContext({ viewport: { width: 375, height: 812 } });
       const page = await context.newPage();
@@ -155,7 +150,7 @@ it.skipIf(!playwrightPath)("keeps a draft through an expired session, and signs 
 it.skipIf(!playwrightPath)("offers a new build to two tabs without taking a draft, and keeps the sign-in", async () => {
   // A private copy of the built app, so a "deployment" can change it.
   const served = mkdtempSync(join(tmpdir(), "kost-web-build-"));
-  cpSync(resolve("../web/dist"), served, { recursive: true });
+  cpSync(webDist(), served, { recursive: true });
   process.env.STATIC_WEB_DIR = served;
   process.env.CORS_ORIGINS = "http://127.0.0.1:3009";
   const ctx = await createTestApp({ listenPort: 3009 });
@@ -166,8 +161,7 @@ it.skipIf(!playwrightPath)("offers a new build to two tabs without taking a draf
         householdName: "Chromium fixture", adminDisplayName: "Synthetic Browser Owner",
         adminUsername: "browser_fixture", adminPassword: password, initialPeriodKey: "2026-12",
       }).expect(201);
-    const { chromium } = createRequire(resolve("package.json"))(playwrightPath!);
-    const browser = await chromium.launch();
+    const browser = await browserType().launch();
     try {
       const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
       const dirty = await context.newPage();
