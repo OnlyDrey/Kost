@@ -10,7 +10,7 @@ First version of the independent v3 rewrite: household expenses and income, allo
 - Muted text and avatar initials are slightly darker, and a chosen accent colour is darkened where needed for readable contrast. The default green is unchanged.
 - The container image is based on Debian 13 and holds only production packages; it has no Perl or package managers.
 - A financial save whose answer was lost is checked against the server after a browser restart. Nothing is sent again by itself.
-- Restoring a scheduled backup also restores the images saved with it, after checking them.
+- Every backup now holds the uploaded images, manual and pre-restore ones included. A download with images is one `.kostset` file that restores both.
 - Administrators see the last backup and each background job's status and last successful run under Settings, Data and system, and a warning on the overview when a job fails, stalls or misses two days. A failed job does not change readiness.
 - The local Windows installation rotates its logs: 10 MB per file, five rotated files per log, removed after 30 days, all adjustable.
 - Old upgrade and restore copies are removed after 30 days by default (`RECOVERY_RETENTION_DAYS`); the newest verified copy of each kind is kept.

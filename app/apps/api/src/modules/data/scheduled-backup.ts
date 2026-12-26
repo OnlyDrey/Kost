@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync } from "fs";
+import { existsSync, mkdirSync, readFileSync } from "fs";
 import { dirname, join, resolve, sep } from "path";
 import { verifySqliteFile } from "../../cli/verify-db";
 import { getEnv } from "../../config/env";
@@ -7,7 +7,7 @@ import { addDaysIso, todayInTimeZone } from "../../domain/dates";
 import type { PrismaService } from "../../prisma/prisma.service";
 import { configuredBackupKeys, decryptBackup, encryptBackup, requireActiveKey } from "./backup-crypto";
 import {
-  copyUploads, removeAbandonedBackupWork, sqliteFilePath, uploadManifestFor, writeSnapshot, writeUploadManifest,
+  removeAbandonedBackupWork, removeBackupSet, sqliteFilePath, uploadsDirFor, writeBackupSet,
 } from "./backup-files";
 import { BACKUP_SCHEMA_VERSION } from "./backup-format";
 
@@ -31,8 +31,7 @@ export function dueBackupDate(cron: string, timeZone: string, now = new Date()):
   return clock >= scheduled ? today : addDaysIso(today, -1);
 }
 
-/** Uploaded files belonging to one snapshot are kept beside it. */
-export const uploadsDirFor = (snapshotPath: string) => `${snapshotPath}.uploads`;
+export { uploadsDirFor };
 
 const sha256 = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
 
@@ -56,15 +55,14 @@ export async function writeScheduledBackup(prisma: PrismaService, householdId: s
   const fileName = `kost-scheduled-${now.toISOString().replace(/[:.]/g, "-")}-${randomUUID().slice(0, 8)}.sqlite${key ? ".kostenc" : ""}`;
   const path = join(directory, fileName);
   try {
-    const written = await writeSnapshot(prisma, path, {
+    const written = await writeBackupSet(prisma, path, {
+      uploadDir: resolve(env.UPLOAD_DIR),
       stagingParent,
       seal: key ? { seal: (plain) => encryptBackup(plain, key), open: (sealed) => decryptBackup(sealed, keys.all) } : undefined,
       verify: async (plain) => {
         if (!(await verifySqliteFile(plain)).ok) throw new Error("Scheduled backup failed verification.");
       },
     });
-    copyUploads(resolve(env.UPLOAD_DIR), uploadsDirFor(path), key);
-    writeUploadManifest(uploadsDirFor(path));
     return await prisma.backupRecord.create({
       data: {
         householdId,
@@ -80,9 +78,7 @@ export async function writeScheduledBackup(prisma: PrismaService, householdId: s
       },
     });
   } catch (error) {
-    rmSync(path, { force: true });
-    rmSync(uploadsDirFor(path), { recursive: true, force: true });
-    rmSync(uploadManifestFor(uploadsDirFor(path)), { force: true });
+    removeBackupSet(path);
     throw error;
   }
 }
@@ -108,11 +104,7 @@ export async function pruneScheduledBackups(
     if (record.id === lastGood.id || record.createdAt.getTime() >= cutoff) continue;
     const path = resolve(record.filePath);
     // A record restored from another installation may point outside this volume.
-    if (path.startsWith(directory)) {
-      rmSync(path, { force: true });
-      rmSync(uploadsDirFor(path), { recursive: true, force: true });
-      rmSync(uploadManifestFor(uploadsDirFor(path)), { force: true });
-    }
+    if (path.startsWith(directory)) removeBackupSet(path);
     await prisma.backupRecord.delete({ where: { id: record.id } });
     removed++;
   }

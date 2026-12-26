@@ -3,8 +3,11 @@
  * Reusable across local Windows PowerShell and containerized Linux/Docker deployment workflows.
  *
  * Usage:
- *   pnpm --filter @kost/api cli:backup [--out <filePath>] [--password <pass>] [--plaintext] [--verify] [--json]
+ *   pnpm --filter @kost/api cli:backup [--out <filePath>] [--password <pass>] [--plaintext] [--database-only]
+ *                                    [--verify] [--json]
  *
+ * The uploaded images are saved beside the database (`<file>.uploads`), sealed as it is.
+ * `--database-only` leaves them out; upgrade recovery sets use it because they keep their own.
  * Follows the household's encryption setting (PD-16). `--password` seals with a
  * password instead; `--plaintext` writes an unencrypted copy on purpose, for a
  * recovery snapshot that stays on the same machine as the live database.
@@ -16,7 +19,7 @@ import { PrismaClient } from "@prisma/client";
 import { loadLocalDotenvIfPresent } from "../config/env";
 import { encryptBufferWithPassword, decryptBufferWithPassword } from "../modules/auth/crypto.util";
 import { configuredBackupKeys, decryptBackup, encryptBackup, requireActiveKey } from "../modules/data/backup-crypto";
-import { sqliteFilePath, storedEncryptionEnabled, writeSnapshot, type Seal } from "../modules/data/backup-files";
+import { sqliteFilePath, storedEncryptionEnabled, writeBackupSet, type Seal } from "../modules/data/backup-files";
 import { verifySqliteFile } from "./verify-db";
 
 async function main(): Promise<void> {
@@ -53,11 +56,14 @@ async function main(): Promise<void> {
   let integrityCheck = "not_run";
   let appliedMigrations: string[] = [];
   let latestMigration: string | null = null;
+  let uploads = 0;
+  const uploadDir = args.includes("--database-only") ? null : resolve(process.env["UPLOAD_DIR"] ?? "./data/uploads");
 
   const prisma = new PrismaClient();
   try {
     await prisma.$connect();
-    await writeSnapshot(prisma, finalPath, {
+    ({ uploads } = await writeBackupSet(prisma, finalPath, {
+      uploadDir,
       stagingParent: dirname(database),
       seal,
       verify: shouldVerify ? async (plain) => {
@@ -69,7 +75,7 @@ async function main(): Promise<void> {
         appliedMigrations = report.appliedMigrations;
         latestMigration = report.latestMigration;
       } : undefined,
-    });
+    }));
   } finally {
     await prisma.$disconnect();
   }
@@ -84,6 +90,7 @@ async function main(): Promise<void> {
         sizeBytes: buf.length,
         sha256,
         encrypted: Boolean(seal),
+        uploads,
         integrityCheck,
         appliedMigrations,
         latestMigration,
@@ -91,7 +98,8 @@ async function main(): Promise<void> {
     );
   } else {
     process.stdout.write(
-      `Backup created: ${finalPath} (${buf.length} bytes, ${seal ? "encrypted" : "NOT encrypted"}, sha256=${sha256})\n`,
+      `Backup created: ${finalPath} (${buf.length} bytes, ${seal ? "encrypted" : "NOT encrypted"}, `
+      + `${uploadDir ? `${uploads} uploaded file(s)` : "database only"}, sha256=${sha256})\n`,
     );
   }
 }

@@ -273,6 +273,10 @@ async function lifecycle() {
   check("a backup is encrypted", backup.isEncrypted === true && backup.fileName.endsWith(".kostenc"));
   const header = inVolume(`console.log(require("node:fs").readFileSync("/backups/${backup.fileName}").subarray(0,16).toString("latin1"))`, [`${backups}:/backups`]);
   check("the backup file is not a readable database", !header.startsWith("SQLite format"));
+  const download = await fetch(`${BASE}/backups/${backup.id}/download`, { headers: { Authorization: `Bearer ${token}` } });
+  const bundle = Buffer.from(await download.arrayBuffer());
+  check("a download is one file holding the backup and its images", download.ok && bundle.subarray(0, 8).toString("latin1") === "KOSTSET1", `${download.status}`);
+  check("the downloaded images are sealed", !bundle.includes(Buffer.from(PNG.split(",").at(-1), "base64")));
 
   docker(["exec", name, "node", "/app/apps/api/dist/cli/decrypt-backup.js", "--in", `/backups/${backup.fileName}`, "--out", "/tmp/readable.sqlite"]);
   const readable = docker(["exec", name, "node", "-e", `console.log(require("node:fs").readFileSync("/tmp/readable.sqlite").subarray(0,15).toString("latin1"))`]).stdout;
@@ -426,11 +430,12 @@ async function lifecycle() {
   if (!check("a second new installation becomes ready", await ready(name))) return;
   let other = (await setUp(name, "Replacement fixture")).accessToken;
   await reauthenticate(other);
-  const recovered = await api("POST", "backups/restore", { token: other, body: { archiveBase64: sealed, confirmRestore: true } });
+  const recovered = await api("POST", "backups/restore", { token: other, body: { archiveBase64: bundle.toString("base64"), confirmRestore: true } });
   check("a downloaded backup restores onto a new installation with the same keys", recovered.status === 200, `${recovered.status} ${recovered.body?.code ?? ""}`);
   if (await ready(name)) {
     other = await signIn(secret);
     check("sign-in, two-factor secret and data come back with it", (await expenseNames(other)).includes("Before backup"));
+    check("the profile image comes back with a downloaded backup", (await fetch(`${BASE}/me/avatar`, { headers: { Authorization: `Bearer ${other}` } })).ok);
   }
   remove(name);
 

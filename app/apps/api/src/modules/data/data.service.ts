@@ -36,11 +36,11 @@ import {
   isKeyEncryptedBackup,
   requireActiveKey,
 } from "./backup-crypto";
+import { isBackupBundle, packBackupBundle, unpackBackupBundle } from "./backup-bundle";
 import {
-  countMissingUploads, readUploadSet, removeAbandonedBackupWork, restoreUploadSet, writeSnapshot,
-  type Seal, type UploadFile,
+  countMissingUploads, openStoredFiles, readStoredSet, removeAbandonedBackupWork, restoreUploadSet,
+  uploadsDirFor, writeBackupSet, type Seal, type UploadFile,
 } from "./backup-files";
-import { uploadsDirFor } from "./scheduled-backup";
 import { jobStatuses } from "../notifications/job-status";
 import type { BackupEncryptionDto, CreateBackupDto, RestoreBackupDto } from "./data.dto";
 import { prepareRestoreCandidate } from "./restore-candidate";
@@ -300,8 +300,11 @@ export class DataManagementService {
     const stagingParent = dirname(resolveSqliteDbFilePath());
     mkdirSync(backupDir, { recursive: true });
     removeAbandonedBackupWork(stagingParent, backupDir);
-    // Consistent WAL-safe SQLite snapshot via VACUUM INTO (never copies a live .db file directly).
-    const written = await writeSnapshot(this.prisma, finalPath, { stagingParent, seal });
+    // Consistent WAL-safe SQLite snapshot via VACUUM INTO (never copies a live .db file directly),
+    // with the uploaded images beside it.
+    const written = await writeBackupSet(this.prisma, finalPath, {
+      stagingParent, seal, uploadDir: resolve(getEnv().UPLOAD_DIR),
+    });
     const isEncrypted = Boolean(seal);
     const checksumSha256 = written.sha256;
     const sizeBytes = BigInt(written.sizeBytes);
@@ -331,6 +334,7 @@ export class DataManagementService {
         fileName: record.fileName,
         isEncrypted,
         checksumSha256,
+        uploadedFiles: written.uploads,
       },
     });
 
@@ -368,6 +372,21 @@ export class DataManagementService {
       );
     }
 
+    // A download carries the images saved with the backup, so it is complete away from the server.
+    let saved: UploadFile[];
+    try {
+      saved = readStoredSet(uploadsDirFor(rec.filePath));
+    } catch {
+      throw new DomainException(
+        HttpStatus.INTERNAL_SERVER_ERROR,
+        "BACKUP_CHECKSUM_MISMATCH",
+        "Backup archive failed integrity checksum verification.",
+      );
+    }
+    const download = saved.length
+      ? { fileName: `${rec.fileName}.kostset`, buffer: packBackupBundle(buffer, saved) }
+      : { fileName: rec.fileName, buffer };
+
     await this.securityEvents.record({
       householdId: auth.householdId,
       actorUserId: auth.userId,
@@ -377,7 +396,7 @@ export class DataManagementService {
       metadata: { backupId: rec.id, fileName: rec.fileName },
     });
 
-    return { fileName: rec.fileName, buffer, checksumSha256: rec.checksumSha256 };
+    return { ...download, checksumSha256: createHash("sha256").update(download.buffer).digest("hex") };
   }
 
   /** Key problems reach the administrator as a stable code, never with key material. */
@@ -484,6 +503,7 @@ export class DataManagementService {
   private async restoreWhileQuiescent(auth: AuthContext, dto: RestoreBackupDto) {
     let rawArchive: Buffer;
     let uploadSet: string | undefined;
+    let bundled: UploadFile[] | undefined;
     if (dto.backupId) {
       const rec = await this.prisma.backupRecord.findUnique({ where: { id: dto.backupId } });
       if (!rec || rec.householdId !== auth.householdId || !existsSync(rec.filePath)) {
@@ -502,6 +522,19 @@ export class DataManagementService {
         "BACKUP_SOURCE_REQUIRED",
         "Provide either backupId or archiveBase64.",
       );
+    }
+
+    if (isBackupBundle(rawArchive)) {
+      try {
+        const bundle = unpackBackupBundle(rawArchive);
+        // A sealed backup holds only sealed files; a plain one among them was put there later.
+        if (/^KOSTENC[12]/.test(bundle.database.subarray(0, 8).toString("ascii"))
+          && bundle.files.some((file) => !file.path.endsWith(".kostenc"))) throw new Error("Mixed bundle");
+        rawArchive = bundle.database;
+        bundled = bundle.files;
+      } catch {
+        throw new DomainException(HttpStatus.BAD_REQUEST, "INVALID_BACKUP_ARCHIVE", "The backup file is damaged or incomplete.");
+      }
     }
 
     let sqliteBuffer = rawArchive;
@@ -532,10 +565,17 @@ export class DataManagementService {
 
     // Images saved with this backup are verified before anything changes.
     let uploads: UploadFile[] = [];
-    if (uploadSet && existsSync(uploadSet)) {
+    const saved = bundled ?? (uploadSet && existsSync(uploadSet) ? uploadSet : undefined);
+    if (saved) {
       try {
-        uploads = readUploadSet(uploadSet, (sealed) =>
-          this.withBackupKey(() => decryptBackup(sealed, configuredBackupKeys().all)));
+        const stored = typeof saved === "string" ? readStoredSet(saved) : saved;
+        uploads = openStoredFiles(stored, (sealed) => {
+          if (isKeyEncryptedBackup(sealed)) {
+            return this.withBackupKey(() => decryptBackup(sealed, configuredBackupKeys().all));
+          }
+          // Anything else must be sealed with the password given; plain content fails here.
+          return decryptBufferWithPassword(sealed, dto.password ?? "");
+        });
       } catch (err) {
         if (err instanceof DomainException) throw err;
         throw new DomainException(HttpStatus.BAD_REQUEST, "INVALID_BACKUP_ARCHIVE", "The files saved with this backup could not be verified.");

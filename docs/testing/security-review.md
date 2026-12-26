@@ -50,3 +50,4 @@ Known design choices that a reviewer may want changed. None is hidden behind a p
 - Database files are not encrypted at rest; only backups are.
 - One process per database; a second writer is not prevented by the application.
 - An administrator can restore an uploaded database file. It is opened by the SQLite built into Node and Prisma, which the image scan does not inventory. With encryption off, a crafted file needs only an administrator session and reauthentication.
+- A downloaded backup with images is a `.kostset` file. Its list of parts is not sealed; each sealed part is authenticated on its own, unsafe file names and plain files inside a sealed backup are refused, and images the database names that are missing are reported. See [what a backup holds](../deployment/backup-and-restore.md#what-a-backup-holds-implemented-behaviour).

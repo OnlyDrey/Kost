@@ -3,6 +3,9 @@
  * sealed with a configured backup key or with a password).
  * Usage:
  *   pnpm --filter @kost/api cli:restore --file <backupPath> [--password <pass>]
+ *
+ * The file is a backup on the server, with its images in `<backupPath>.uploads`, or a
+ * downloaded `.kostset` file that carries both.
  */
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -11,7 +14,10 @@ import { basename, dirname, join, resolve } from "node:path";
 import { loadLocalDotenvIfPresent } from "../config/env";
 import { decryptBufferWithPassword } from "../modules/auth/crypto.util";
 import { configuredBackupKeys, decryptBackup, isKeyEncryptedBackup } from "../modules/data/backup-crypto";
-import { countMissingUploads, readUploadSet, restoreUploadSet, storedEncryptionEnabled } from "../modules/data/backup-files";
+import { isBackupBundle, unpackBackupBundle } from "../modules/data/backup-bundle";
+import {
+  countMissingUploads, openStoredFiles, readStoredSet, restoreUploadSet, storedEncryptionEnabled,
+} from "../modules/data/backup-files";
 import { prepareRestoreCandidate } from "../modules/data/restore-candidate";
 
 const SQLITE_HEADER = "SQLite format 3\0";
@@ -38,7 +44,9 @@ async function main(): Promise<void> {
     throw new Error("DATABASE_URL must be a file: SQLite URL.");
   }
   const dbPath = resolve("prisma", decodeURIComponent(dbUrl.slice(5).split("?")[0]!));
-  const raw = readFileSync(resolve(fileArg));
+  const file = readFileSync(resolve(fileArg));
+  const bundle = isBackupBundle(file) ? unpackBackupBundle(file) : undefined;
+  const raw = bundle?.database ?? file;
   const isEncrypted = raw.subarray(0, 8).toString("ascii") === "KOSTENC1";
 
   const sqliteBuf = isKeyEncryptedBackup(raw)
@@ -72,8 +80,15 @@ async function main(): Promise<void> {
 
   // Images saved beside the backup are verified before anything changes.
   const uploadSet = `${resolve(fileArg)}.uploads`;
-  const uploads = uploadDir && existsSync(uploadSet)
-    ? readUploadSet(uploadSet, (sealed) => decryptBackup(sealed, configuredBackupKeys().all))
+  const holdsUploads = bundle ? bundle.files.length > 0 : existsSync(uploadSet);
+  if (bundle && /^KOSTENC[12]/.test(raw.subarray(0, 8).toString("ascii"))
+    && bundle.files.some((saved) => !saved.path.endsWith(".kostenc"))) {
+    throw new Error("The backup file is damaged: an encrypted backup cannot hold a readable file.");
+  }
+  const uploads = uploadDir && holdsUploads
+    ? openStoredFiles(bundle?.files ?? readStoredSet(uploadSet), (sealed) => isKeyEncryptedBackup(sealed)
+      ? decryptBackup(sealed, configuredBackupKeys().all)
+      : decryptBufferWithPassword(sealed, password ?? ""))
     : [];
   const missing = uploadDir ? countMissingUploads(staged, uploads, resolve(uploadDir)) : 0;
 
@@ -104,7 +119,7 @@ async function main(): Promise<void> {
   process.stdout.write("Restore verified. Sessions and setup credentials revoked; prior files retained in the recovery directory.\n");
   if (restored) process.stdout.write(`${restored} uploaded file(s) restored.\n`);
   if (missing) process.stdout.write(`Warning: ${missing} image(s) named in the database are not on this server.\n`);
-  if (!uploadDir && existsSync(uploadSet)) process.stdout.write("Uploaded files were not restored: set UPLOAD_DIR to restore them.\n");
+  if (!uploadDir && holdsUploads) process.stdout.write("Uploaded files were not restored: set UPLOAD_DIR to restore them.\n");
 }
 
 main().catch((err: unknown) => {

@@ -1,0 +1,187 @@
+import { execFileSync } from "child_process";
+import { createHash } from "crypto";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { join, resolve } from "path";
+import request from "supertest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { isBackupBundle, packBackupBundle, unpackBackupBundle } from "../src/modules/data/backup-bundle";
+import { decryptBackup, configuredBackupKeys } from "../src/modules/data/backup-crypto";
+import { restoreUploadSet, uploadManifestFor, uploadsDirFor, writeBackupSet } from "../src/modules/data/backup-files";
+import { createTestApp, issueTestSetupHeaders, type TestContext } from "./test-app";
+
+/** A 1x1 PNG. */
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+const IMAGE = Buffer.from(PNG, "base64");
+const root = resolve(__dirname, "..");
+
+/** Every ordinary backup holds the uploaded images, and restores them (O4). */
+describe("complete backups", () => {
+  let ctx: TestContext;
+  let auth: { Authorization: string };
+  const password = "Synthetic-only-complete-password";
+  const archivePassword = "Synthetic-archive-password";
+  const api = () => request(ctx.app.getHttpServer());
+  const avatars = () => join(ctx.tempDir, "uploads", "avatars");
+  const backups = () => join(ctx.tempDir, "backups");
+  const loseImages = () => { for (const name of readdirSync(avatars())) rmSync(join(avatars(), name)); };
+  const avatar = () => api().get("/api/v1/me/avatar").set(auth);
+  const restore = (body: object) => api().post("/api/v1/backups/restore").set(auth).send({ confirmRestore: true, ...body });
+  const marks = () => ctx.prisma.category.count({ where: { name: "Fixture marker" } });
+  const mark = () => api().post("/api/v1/registers/categories").set(auth).send({ name: "Fixture marker" }).expect(201);
+
+  async function create(body: object = {}) {
+    const { body: record } = await api().post("/api/v1/backups").set(auth).send(body).expect(201);
+    return ctx.prisma.backupRecord.findUniqueOrThrow({ where: { id: record.id as string } });
+  }
+  async function download(id: string) {
+    const response = await api().get(`/api/v1/backups/${id}/download`).set(auth).buffer(true)
+      .parse((res, done) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk: Buffer) => chunks.push(chunk));
+        res.on("end", () => done(null, Buffer.concat(chunks)));
+      }).expect(200);
+    const body = response.body as Buffer;
+    expect(response.headers["x-backup-sha256"]).toBe(createHash("sha256").update(body).digest("hex"));
+    return { body, fileName: String(response.headers["content-disposition"]) };
+  }
+  const tool = (script: string, args: string[], env: Record<string, string> = {}) => {
+    const windows = process.platform === "win32";
+    return execFileSync(join(root, "node_modules", ".bin", windows ? "tsx.cmd" : "tsx"),
+      [join(root, "src", "cli", script), ...args],
+      { cwd: root, encoding: "utf8", shell: windows, env: { ...process.env, ...env } });
+  };
+
+  beforeAll(async () => {
+    ctx = await createTestApp();
+    const init = await api().post("/api/v1/setup/initialize")
+      .set(await issueTestSetupHeaders(ctx)).send({
+        householdName: "Complete fixture", adminDisplayName: "Fixture Owner", adminUsername: "complete_owner",
+        adminPassword: password, initialPeriodKey: "2026-12",
+      }).expect(201);
+    auth = { Authorization: "Bearer " + init.body.accessToken };
+    await api().put("/api/v1/me/avatar").set(auth).send({ imageBase64: PNG }).expect(200);
+  }, 60_000);
+  afterAll(async () => { await ctx?.cleanup(); });
+
+  it("saves the images with a manual backup, sealed like the database", async () => {
+    const record = await create();
+    const set = join(uploadsDirFor(record.filePath), "avatars");
+    const [name] = readdirSync(set);
+    expect(name).toMatch(/\.png\.kostenc$/);
+    expect(decryptBackup(readFileSync(join(set, name!)), configuredBackupKeys().all)).toEqual(IMAGE);
+    expect(existsSync(uploadManifestFor(uploadsDirFor(record.filePath)))).toBe(true);
+    expect(readdirSync(backups()).filter((entry) => entry.endsWith(".partial"))).toEqual([]);
+  });
+
+  it("downloads one file that brings data and images back after both are lost", async () => {
+    const record = await create();
+    const file = await download(record.id);
+    expect(file.fileName).toContain(`${record.fileName}.kostset`);
+    expect(isBackupBundle(file.body)).toBe(true);
+    expect(file.body.includes(IMAGE)).toBe(false);
+    await mark();
+    loseImages();
+    const response = await restore({ archiveBase64: file.body.toString("base64") }).expect(200);
+    expect(response.body.uploads).toEqual({ restored: 1, missing: 0 });
+    expect(await marks()).toBe(0);
+    expect(Buffer.from((await avatar().expect(200)).body)).toEqual(IMAGE);
+  });
+
+  it("changes nothing for a damaged, cut short or unsafe download", async () => {
+    const good = (await download((await create()).id)).body;
+    const parts = unpackBackupBundle(good);
+    const flipped = Buffer.from(good);
+    flipped[flipped.length - 1]! ^= 1;
+    const escaping = packBackupBundle(parts.database, [{ path: "../outside.kostenc", content: parts.files[0]!.content }]);
+    const planted = packBackupBundle(parts.database, [{ path: "avatars/planted.png", content: IMAGE }]);
+    await mark();
+    loseImages();
+    for (const bad of [flipped, good.subarray(0, good.length - 10), escaping, planted]) {
+      const refused = await restore({ archiveBase64: bad.toString("base64") });
+      expect([refused.status, refused.body.code]).toEqual([400, "INVALID_BACKUP_ARCHIVE"]);
+    }
+    expect(await marks()).toBe(1);
+    expect(readdirSync(avatars())).toEqual([]);
+    expect(existsSync(join(ctx.tempDir, "outside"))).toBe(false);
+    expect(() => restoreUploadSet([{ path: "../outside", content: IMAGE }], avatars())).toThrow(/unsafe name/);
+    await restore({ archiveBase64: good.toString("base64") }).expect(200);
+    await avatar().expect(200);
+  });
+
+  it("seals the images with the password of a password backup", async () => {
+    const record = await create({ password: archivePassword });
+    const set = join(uploadsDirFor(record.filePath), "avatars");
+    expect(readFileSync(join(set, readdirSync(set)[0]!)).subarray(0, 8).toString("ascii")).toBe("KOSTENC1");
+    const file = (await download(record.id)).body;
+    loseImages();
+    await restore({ archiveBase64: file.toString("base64") }).expect(400);
+    expect(readdirSync(avatars())).toEqual([]);
+    const response = await restore({ archiveBase64: file.toString("base64"), password: archivePassword }).expect(200);
+    expect(response.body.uploads).toEqual({ restored: 1, missing: 0 });
+  });
+
+  it("holds the images in the safety copy taken before a restore", async () => {
+    await restore({ backupId: (await create()).id }).expect(200);
+    const safety = await ctx.prisma.backupRecord.findFirstOrThrow({
+      where: { trigger: "PRE_RESTORE" }, orderBy: { createdAt: "desc" },
+    });
+    expect(readdirSync(join(uploadsDirFor(safety.filePath), "avatars"))).toHaveLength(1);
+  });
+
+  it("leaves no backup behind when an image cannot be saved", async () => {
+    const target = join(backups(), "failing.sqlite.kostenc");
+    let sealedFiles = 0;
+    await expect(writeBackupSet(ctx.prisma, target, {
+      uploadDir: join(ctx.tempDir, "uploads"), stagingParent: ctx.tempDir,
+      seal: {
+        seal: (plain) => {
+          if (plain.equals(IMAGE) && sealedFiles++ === 0) throw new Error("synthetic sealing failure");
+          return plain;
+        },
+        open: (sealed) => sealed,
+      },
+    })).rejects.toThrow("synthetic sealing failure");
+    expect(readdirSync(backups()).filter((entry) => entry.startsWith("failing"))).toEqual([]);
+  });
+
+  it("saves and restores images from the command line, and leaves them out only when asked", () => {
+    const out = join(backups(), "from-cli.sqlite");
+    expect(tool("backup.ts", ["--out", out, "--verify"])).toContain("1 uploaded file(s)");
+    const written = `${out}.kostenc`;
+    expect(readdirSync(join(uploadsDirFor(written), "avatars"))).toHaveLength(1);
+
+    const databaseOnly = join(backups(), "from-cli-only.sqlite");
+    expect(tool("backup.ts", ["--out", databaseOnly, "--database-only"])).toContain("database only");
+    expect(existsSync(uploadsDirFor(`${databaseOnly}.kostenc`))).toBe(false);
+
+    const bundleFile = join(ctx.tempDir, "moved.kostset");
+    writeFileSync(bundleFile, packBackupBundle(readFileSync(written), readdirSync(join(uploadsDirFor(written), "avatars"))
+      .map((name) => ({ path: `avatars/${name}`, content: readFileSync(join(uploadsDirFor(written), "avatars", name)) }))));
+    const target = join(ctx.tempDir, "cli-target");
+    expect(tool("restore.ts", ["--confirm-stopped", "--file", bundleFile], {
+      DATABASE_URL: `file:${join(ctx.tempDir, "cli-restored.db")}`, UPLOAD_DIR: target,
+    })).toContain("1 uploaded file(s) restored");
+    const [image] = readdirSync(join(target, "avatars"));
+    expect(readFileSync(join(target, "avatars", image!))).toEqual(IMAGE);
+
+    const readable = join(ctx.tempDir, "readable");
+    tool("decrypt-backup.ts", ["--in", bundleFile, "--out", readable]);
+    expect(readFileSync(join(readable, "database.sqlite")).subarray(0, 15).toString()).toBe("SQLite format 3");
+    expect(readFileSync(join(readable, "uploads", "avatars", image!))).toEqual(IMAGE);
+  }, 120_000);
+
+  it("keeps the plain file for a backup without images, and images readable when encryption is off", async () => {
+    await api().put("/api/v1/backups/encryption").set(auth).send({ enabled: false, acknowledgeUnencrypted: true }).expect(200);
+    const plain = await create();
+    const set = join(uploadsDirFor(plain.filePath), "avatars");
+    expect(readFileSync(join(set, readdirSync(set)[0]!))).toEqual(IMAGE);
+    expect(isBackupBundle((await download(plain.id)).body)).toBe(true);
+
+    await api().delete("/api/v1/me/avatar").set(auth).expect(200);
+    for (const name of readdirSync(avatars())) rmSync(join(avatars(), name));
+    const without = await create();
+    const file = await download(without.id);
+    expect(file.body).toEqual(readFileSync(without.filePath));
+    expect(file.fileName).not.toContain("kostset");
+  });
+});

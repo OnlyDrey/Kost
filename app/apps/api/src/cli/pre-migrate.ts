@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { configuredBackupKeys, requireActiveKey } from "../modules/data/backup-crypto";
+import { configuredBackupKeys, encryptBackup, requireActiveKey } from "../modules/data/backup-crypto";
 import { copyUploads, storedEncryptionEnabled } from "../modules/data/backup-files";
 import { verifySqliteFile } from "./verify-db";
 
@@ -32,7 +32,8 @@ async function main() {
   // The backup tool verifies the snapshot before sealing it and follows the same setting.
   const output = execFileSync(
     process.execPath,
-    ["dist/cli/backup.js", "--out", join(staging, "database.sqlite"), "--verify", "--json"],
+    // The recovery set keeps its own copy of the uploads, apart from ordinary backups.
+    ["dist/cli/backup.js", "--out", join(staging, "database.sqlite"), "--database-only", "--verify", "--json"],
     { stdio: ["ignore", "pipe", "ignore"] },
   ).toString("utf8");
   const snapshot = JSON.parse(output.trim().split("\n").at(-1) ?? "{}") as { sha256?: string; appliedMigrations?: string[] };
@@ -40,7 +41,8 @@ async function main() {
   if (snapshot.sha256 !== sha256 || JSON.stringify(snapshot.appliedMigrations) !== JSON.stringify(report.appliedMigrations)) {
     throw new Error("Recovery snapshot failed verification.");
   }
-  copyUploads(resolve(process.env.UPLOAD_DIR ?? "/data/uploads"), join(staging, "uploads"), key);
+  copyUploads(resolve(process.env.UPLOAD_DIR ?? "/data/uploads"), join(staging, "uploads"),
+    key ? (plain) => encryptBackup(plain, key) : undefined);
   writeFileSync(join(staging, "manifest.json"), JSON.stringify({
     createdAt: new Date().toISOString(), database, sha256, encrypted: Boolean(key),
     appliedMigrations: snapshot.appliedMigrations,

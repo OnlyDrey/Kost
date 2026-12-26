@@ -5,12 +5,11 @@
  */
 import { createHash } from "node:crypto";
 import {
-  cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync,
+  existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync,
   rmSync, statSync, writeFileSync,
 } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { encryptBackup } from "./backup-crypto";
 
 const STAGING_PREFIX = ".kost-backup-staging-";
 const STALE_MS = 60 * 60 * 1000;
@@ -96,11 +95,59 @@ export async function writeSnapshot(
   }
 }
 
+/**
+ * An ordinary backup: the database snapshot and, beside it, the uploaded files and
+ * their checksums, sealed alike. Manual, scheduled, pre-restore and command-line
+ * backups are all written through here, so none of them leaves the images out.
+ * Upgrade recovery copies are separate and lay out their own folder.
+ */
+export async function writeBackupSet(
+  db: Parameters<typeof writeSnapshot>[0],
+  finalPath: string,
+  options: Parameters<typeof writeSnapshot>[2] & { uploadDir: string | null },
+): Promise<{ sha256: string; sizeBytes: number; uploads: number }> {
+  const set = uploadsDirFor(finalPath);
+  const partial = `${set}.partial`;
+  const { uploadDir, seal } = options;
+  let written: Awaited<ReturnType<typeof writeSnapshot>> | undefined;
+  let published = false;
+  try {
+    // Before and after the snapshot: an image replaced or added meanwhile is held either way.
+    if (uploadDir) addUploads(uploadDir, partial, seal?.seal);
+    written = await writeSnapshot(db, finalPath, options);
+    if (uploadDir) addUploads(uploadDir, partial, seal?.seal);
+    rmSync(set, { recursive: true, force: true });
+    rmSync(uploadManifestFor(set), { force: true });
+    if (existsSync(partial)) {
+      renameSync(partial, set);
+      published = true;
+    }
+    writeUploadManifest(set);
+    return { ...written, uploads: existsSync(set) ? storedFiles(set).length : 0 };
+  } catch (error) {
+    // Only what this call wrote; an earlier file of the same name stays.
+    rmSync(partial, { recursive: true, force: true });
+    if (written) rmSync(finalPath, { force: true });
+    if (published) rmSync(set, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+/** Removes a backup and everything saved beside it. */
+export function removeBackupSet(path: string): void {
+  rmSync(path, { force: true });
+  rmSync(uploadsDirFor(path), { recursive: true, force: true });
+  rmSync(uploadManifestFor(uploadsDirFor(path)), { force: true });
+}
+
 export interface UploadFile {
   /** Relative to the upload directory, with forward slashes. */
   path: string;
   content: Buffer;
 }
+
+/** Uploaded files belonging to one snapshot are kept beside it. */
+export const uploadsDirFor = (snapshotPath: string) => `${snapshotPath}.uploads`;
 
 /** Checksums of a set as stored, kept beside it. */
 export const uploadManifestFor = (set: string) => `${set}.sha256.json`;
@@ -118,24 +165,30 @@ export function writeUploadManifest(set: string): void {
 }
 
 /**
- * The files kept beside a snapshot, opened and verified. Throws when one named in
- * the manifest is missing or changed, or a sealed one does not open. Sets written
- * before there was a manifest have none to check.
+ * The files kept beside a snapshot, as stored and verified against their checksums.
+ * Throws when one named in the manifest is missing or changed. Sets written before
+ * there was a manifest have none to check.
  */
-export function readUploadSet(source: string, open: (sealed: Buffer) => Buffer): UploadFile[] {
+export function readStoredSet(source: string): UploadFile[] {
   const manifest = uploadManifestFor(source);
   const expected = existsSync(manifest) ? JSON.parse(readFileSync(manifest, "utf8")) as Record<string, string> : {};
   for (const [path, sum] of Object.entries(expected)) {
     const file = join(source, path);
     if (!existsSync(file) || sha256(readFileSync(file)) !== sum) throw new Error("A saved file is missing or damaged.");
   }
-  return storedFiles(source).map((path) => {
-    const content = readFileSync(join(source, path));
-    return path.endsWith(".kostenc")
-      ? { path: path.slice(0, -".kostenc".length), content: open(content) }
-      : { path, content };
-  });
+  if (!existsSync(source)) return [];
+  return storedFiles(source).map((path) => ({ path, content: readFileSync(join(source, path)) }));
 }
+
+/** Stored files made readable: those sealed as `<name>.kostenc` are opened under their own name. */
+export function openStoredFiles(files: UploadFile[], open: (sealed: Buffer) => Buffer): UploadFile[] {
+  return files.map(({ path, content }) => path.endsWith(".kostenc")
+    ? { path: path.slice(0, -".kostenc".length), content: open(content) }
+    : { path, content });
+}
+
+export const readUploadSet = (source: string, open: (sealed: Buffer) => Buffer): UploadFile[] =>
+  openStoredFiles(readStoredSet(source), open);
 
 /**
  * Puts back the files of a set that are absent or differ. Upload names are unique,
@@ -144,7 +197,9 @@ export function readUploadSet(source: string, open: (sealed: Buffer) => Buffer):
 export function restoreUploadSet(files: UploadFile[], target: string): number {
   let restored = 0;
   for (const { path, content } of files) {
-    const destination = join(target, path);
+    const destination = resolve(target, path);
+    // A downloaded archive names its own files; none may land outside the upload directory.
+    if (!destination.startsWith(resolve(target) + sep)) throw new Error("A saved file has an unsafe name.");
     if (existsSync(destination) && readFileSync(destination).equals(content)) continue;
     mkdirSync(dirname(destination), { recursive: true });
     const partial = `${destination}.partial`;
@@ -174,25 +229,36 @@ export function countMissingUploads(dbPath: string, files: UploadFile[], uploadD
   }
 }
 
-/** Copies uploaded files beside a snapshot; with a key, each file is sealed as `<name>.kostenc`. */
-export function copyUploads(source: string, target: string, key?: Buffer): void {
+/** Adds the files not yet in `target`; with a seal, each is stored as `<name>.kostenc`. */
+function addUploads(source: string, target: string, seal?: (plain: Buffer) => Buffer): void {
+  if (!existsSync(source)) return;
+  mkdirSync(target, { recursive: true, mode: 0o700 });
+  for (const entry of readdirSync(source, { withFileTypes: true })) {
+    const from = join(source, entry.name);
+    if (entry.isDirectory()) {
+      addUploads(from, join(target, entry.name), seal);
+    } else if (entry.isFile() && !entry.name.endsWith(".partial")) {
+      const to = join(target, seal ? `${entry.name}.kostenc` : entry.name);
+      if (existsSync(to)) continue;
+      let content: Buffer;
+      try {
+        content = readFileSync(from);
+      } catch (error) {
+        // Removed since the directory was listed.
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+        throw error;
+      }
+      writeFileSync(to, seal ? seal(content) : content, { mode: 0o600 });
+    }
+  }
+}
+
+/** Copies uploaded files into a new directory, for an upgrade recovery set. */
+export function copyUploads(source: string, target: string, seal?: (plain: Buffer) => Buffer): void {
   if (!existsSync(source)) return;
   const partial = `${target}.partial`;
   try {
-    if (!key) {
-      cpSync(source, partial, { recursive: true });
-    } else {
-      const seal = (from: string, to: string) => {
-        mkdirSync(to, { recursive: true, mode: 0o700 });
-        for (const entry of readdirSync(from, { withFileTypes: true })) {
-          if (entry.isDirectory()) seal(join(from, entry.name), join(to, entry.name));
-          else if (entry.isFile()) {
-            writeFileSync(join(to, `${entry.name}.kostenc`), encryptBackup(readFileSync(join(from, entry.name)), key), { mode: 0o600 });
-          }
-        }
-      };
-      seal(source, partial);
-    }
+    addUploads(source, partial, seal);
     renameSync(partial, target);
   } catch (error) {
     rmSync(partial, { recursive: true, force: true });

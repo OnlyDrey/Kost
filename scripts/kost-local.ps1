@@ -1205,9 +1205,10 @@ function Invoke-ApiDbBackup([string]$SourceDbPath, [string]$OutFilePath) {
   Push-Location $ApiDir
   try {
     if (Test-Path $tsxBin) {
-      $out = & $tsxBin $backupTs "--out" $OutFilePath "--plaintext" "--verify" "--json" 2>&1
+      # Database only: a recovery set keeps its own copy of the uploads, apart from ordinary backups.
+      $out = & $tsxBin $backupTs "--out" $OutFilePath "--database-only" "--plaintext" "--verify" "--json" 2>&1
     } else {
-      $out = Invoke-PnpmInApp @("--filter", "@kost/api", "cli:backup", "--out", $OutFilePath, "--plaintext", "--verify", "--json") 2>&1
+      $out = Invoke-PnpmInApp @("--filter", "@kost/api", "cli:backup", "--out", $OutFilePath, "--database-only", "--plaintext", "--verify", "--json") 2>&1
     }
     $rc = $LASTEXITCODE
   } finally {

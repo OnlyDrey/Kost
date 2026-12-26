@@ -3,9 +3,20 @@
 - Consistent SQLite backup using appropriate database backup mechanism and integrity validation; include uploaded assets and required application state/config and authentication secrets securely. Do not copy live database files blindly.
 - Daily scheduled backup, configurable timing and retention; manual UI download, pre-migration and pre-critical DB operations. Optional encryption; external backup of persistent storage supported. Avoid secrets and personal data in CI or public repo; verify backup accessibility permissions. Retention changes and failures logged, dashboard/status reports last successful backup.
 - Restore UI or CLI; validate supported versions, archive contents, integrity, size and authentication. Admin re-auth and explicit confirmation, maintenance mode, reject invalid archive; backup current state before critical change. Preserve recoverability on failure and roll back safely; no partial restore, no concurrent app writes. Audit restore, revoke stale sessions when necessary. CLI admin account/2FA recovery with operator filesystem restrictions and documented command only after implemented.
-- Verify backup → restore and migration upgrade in ephemeral test DB, corruption, wrong password, missing data, old format, failed migration and interrupted jobs. Real Docker smoke required. No restore procedure or scripts are claimed available yet.
+- Verify backup → restore and migration upgrade in ephemeral test DB, corruption, wrong password, missing data, old format, failed migration and interrupted jobs. Real Docker smoke required. What is implemented is described below.
 
 See [Docker](docker.md) and [test strategy](../testing/test-strategy.md).
+
+## What a backup holds (implemented behaviour)
+
+Every ordinary backup holds the database and the uploaded images: manual (in the app and `cli:backup`), scheduled, and the safety copy taken before a restore.
+
+- On the server it is the database file and, beside it, `<file>.uploads/` with its checksums in `<file>.uploads.sha256.json`. Both are sealed the same way: with the backup key, with the password of a password backup, or not at all.
+- A download is one file when the backup has images: `<file>.kostset`, holding the database and the images as they are kept on the server, so an encrypted backup stays encrypted. Each part is checksummed and, when sealed, authenticated on its own. The list of parts and their file names is readable; it holds nothing from the household. A backup without images downloads as the database file alone.
+- Each backup carries its own copy of the images, so the backup volume grows with them. Manual and pre-restore backups are not removed automatically.
+- Backups made before this hold what they held then: scheduled ones their `.uploads/` folder, manual and pre-restore ones the database only. They restore as before.
+- Not part of a backup: the deployment configuration and keys, which the operator keeps separately.
+- Upgrade recovery copies (`kost-local.ps1 upgrade`, the container's pre-migration set) are separate. They keep their own database and `uploads` copy and follow [their own retention](local-upgrade.md#automatic-cleanup).
 
 ## Interrupted restore (implemented behaviour)
 
@@ -15,18 +26,18 @@ Both the in-app restore and `cli:restore` prepare a staged copy first: sessions 
 - A failed restore returns `RESTORE_FAILED_ROLLED_BACK` and leaves current data in place. The pre-restore safety backup remains in the backup directory.
 - A killed process can leave `.kost-restore-swap-*` or `.kost-restore-check-*` directories beside the database. They contain database copies: confirm the application starts with the expected data, then remove them. They are never removed automatically.
 - `cli:restore` keeps the replaced database in `.kost-restore-<id>/previous-<name>`. Remove it only after verifying the restore. Older ones expire under [recovery copy retention](local-upgrade.md#automatic-cleanup); the newest stays.
-- Images saved beside a scheduled backup (`<file>.uploads/`) are restored with it, both in the app and by `cli:restore`. Before anything changes, the files are checked against the checksums beside the set (`<file>.uploads.sha256.json`) and every sealed file is opened; a missing, changed or unopenable file refuses the restore. To restore the data anyway, move the `.uploads` folder away first. Sets written before the checksum file have none to check. Files that are missing or differ are put back, and nothing is removed.
+- Images saved with a backup are restored with it, both in the app and by `cli:restore`, from `<file>.uploads/` or from a downloaded `.kostset` file. Before anything changes, the files are checked against their checksums and every sealed file is opened; a missing, changed or unopenable file refuses the restore. To restore the data of a backup on the server anyway, move its `.uploads` folder away first. Sets written before the checksum file have none to check. Files that are missing or differ are put back, and nothing is removed.
 - The restore reports how many images the restored data names that exist neither in the backup nor on the server (`uploads.missing` from the API, a warning from the command line, and in the security event). It does not refuse for this: a missing picture should not block the recovery of financial data.
 - `cli:restore` restores files only when `UPLOAD_DIR` is set in the environment (it is in the container image). It never takes it from a local `.env`.
-- Not covered: manual and pre-restore backups hold the database only, and so does a downloaded archive.
+- The app accepts an uploaded backup file up to `JSON_BODY_LIMIT` (default 2 MB, base64 included). Restore a larger one by its backup ID on the server, or with `cli:restore`.
 
 ## Scheduled backup (implemented behaviour)
 
 - The API writes one backup per day after the household's scheduled local time (`backupScheduleCron`, daily form `minute hour * * *`, default 03:00). The scheduler checks every 15 minutes, so a time missed while the service was down is caught up after it starts. It needs `SCHEDULER_ENABLED=true`.
-- Each backup is a `VACUUM INTO` snapshot that is verified (header, integrity, migrations, checksum) before it is recorded, with a copy of the uploads in `<file>.uploads/` beside it. With encryption on, both are sealed (below).
+- Each backup is a `VACUUM INTO` snapshot that is verified (header, integrity, migrations, checksum) before it is recorded, with [its images](#what-a-backup-holds-implemented-behaviour). With encryption on, both are sealed (below).
 - Retention (`backupRetentionDays`, default 30) removes only backups the job wrote itself, only after a new one succeeded, and never the newest intact one. Manual, pre-restore and `cli:backup` files are not removed. Upgrade, rollback, pre-migration and restore copies have [their own retention](local-upgrade.md#automatic-cleanup).
 - A failure is recorded as a failed `backup` job, notifies administrators once per day and is retried at the next check. Administrators see the last successful backup in the system status.
-- **Not covered:** an off-host copy, and the deployment configuration and keys, which the operator must keep separately. A restore from a scheduled backup on the server brings its `.uploads/` folder back (see above). After restoring a downloaded archive or a database from elsewhere, copy the matching folder into the upload directory yourself (decrypt it first if sealed).
+- **Not covered:** an off-host copy, and the deployment configuration and keys, which the operator must keep separately.
 
 ## Encryption and keys (implemented behaviour)
 
@@ -56,9 +67,11 @@ $bytes = New-Object byte[] 32
 
 ```powershell
 $env:DATABASE_URL = 'file:C:/path/to/kost.db'
-pnpm.cmd --filter '@kost/api' cli:restore --confirm-stopped --file 'C:\path\to\kost-scheduled-....sqlite.kostenc'
-pnpm.cmd --filter '@kost/api' cli:decrypt-backup --in 'C:\path\to\kost-scheduled-....sqlite.kostenc.uploads' --out 'C:\path\to\uploads-restored'
+$env:UPLOAD_DIR = 'C:/path/to/uploads'
+pnpm.cmd --filter '@kost/api' cli:restore --confirm-stopped --file 'C:\path\to\kost-backup-....sqlite.kostenc.kostset'
 ```
+
+To look inside without restoring, `cli:decrypt-backup --in <file.kostset> --out <new folder>` writes `database.sqlite` and `uploads/` as readable copies.
 
 In a container the same tools are `node dist/cli/restore.js` and `node dist/cli/decrypt-backup.js`. Restore needs an archive with the same database migrations as the installed version, so a backup from before an upgrade is restored with the earlier version and then upgraded.
 
