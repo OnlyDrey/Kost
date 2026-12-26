@@ -323,7 +323,9 @@ A refused session no longer signs the app out. The sign-in screen covers it, the
 
 Found by the new tests: after a different person signed in, a fast reload could leave the previous person's open form on screen. The workspace is now remounted on every discard.
 
-Limits: a draft does not survive closing or reloading the tab, which still warns. A chosen file in an upload field is kept like other input but was not tested. Not yet run in a real browser against a real server.
+Limits: a draft does not survive closing or reloading the tab, which still warns. A chosen file in an upload field is kept like other input but was not tested.
+
+Real browser: the opt-in [Chromium check](../../app/apps/api/test/browser-remediation.spec.ts) revokes the session under an open form at 375 px, signs in again, saves once, and checks sign-out across two tabs and the encryption controls. Passed on the built application with a synthetic database.
 
 ## Backup encryption (PD-16), 2026-12-26
 

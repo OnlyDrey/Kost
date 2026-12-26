@@ -71,3 +71,81 @@ it.skipIf(!playwrightPath)("opens the built real-backend dashboard at all reques
     delete process.env.CORS_ORIGINS;
   }
 }, 50000);
+
+it.skipIf(!playwrightPath)("keeps a draft through an expired session, and signs out across tabs, in a real browser", async () => {
+  process.env.STATIC_WEB_DIR = resolve("../web/dist");
+  process.env.CORS_ORIGINS = "http://127.0.0.1:3009";
+  const ctx = await createTestApp({ listenPort: 3009 });
+  try {
+    const password = "Synthetic-only-browser-password";
+    await request(ctx.app.getHttpServer()).post("/api/v1/setup/initialize")
+      .set(await issueTestSetupHeaders(ctx)).send({
+        householdName: "Chromium fixture", adminDisplayName: "Synthetic Browser Owner",
+        adminUsername: "browser_fixture", adminPassword: password, initialPeriodKey: "2026-12",
+      }).expect(201);
+    const { chromium } = createRequire(resolve("package.json"))(playwrightPath!);
+    const browser = await chromium.launch();
+    try {
+      const context = await browser.newContext({ viewport: { width: 375, height: 812 } });
+      const page = await context.newPage();
+      const failures: string[] = [];
+      page.on("pageerror", (error: Error) => failures.push(error.name));
+      const url = await ctx.app.getUrl();
+      const signIn = async () => {
+        await page.getByLabel(/^(Passord|Password)$/).fill(password);
+        await page.getByRole("button", { name: /^(Logg inn|Sign in)$/ }).click();
+      };
+      const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+      await page.goto(url);
+      await page.getByLabel(/Brukernavn eller e-post|Username or email/).fill("browser_fixture");
+      await signIn();
+      await page.getByRole("heading", { name: /^(Oversikt|Overview), Synthetic/ }).waitFor();
+
+      await page.goto(url + "/#/expenses/list");
+      await page.getByRole("button", { name: /^(Ny utgift|New expense)$/ }).click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByLabel(/^(Navn|Name)$/).fill("Draft across sign-in");
+      await dialog.getByLabel(/^(Endelig beløp|Final amount)$/).fill("123");
+      await ctx.prisma.session.updateMany({ data: { revokedAt: new Date() } });
+      await dialog.getByRole("button", { name: /^(Lagre|Save)$/ }).click();
+      await page.getByText(/Økten er utløpt|Your session has expired/).waitFor();
+      expect(await page.getByRole("dialog").count()).toBe(0);
+      expect(await fits()).toBe(true);
+      const storage = () => page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]));
+      expect(await storage()).not.toContain("Draft across sign-in");
+      await signIn();
+      await dialog.getByLabel(/^(Navn|Name)$/).waitFor();
+      expect(await dialog.getByLabel(/^(Navn|Name)$/).inputValue()).toBe("Draft across sign-in");
+      expect(await ctx.prisma.expense.count({ where: { name: "Draft across sign-in" } })).toBe(0);
+      await dialog.getByRole("button", { name: /^(Lagre|Save)$/ }).click();
+      await expect.poll(() => ctx.prisma.expense.count({ where: { name: "Draft across sign-in" } }), { timeout: 5000 }).toBe(1);
+
+      await page.goto(url + "/#/settings/system");
+      await page.getByRole("button", { name: /^(Slå av kryptering|Turn off encryption)$/ }).click();
+      expect(await fits()).toBe(true);
+      await page.getByRole("checkbox", { name: /ukrypterte|unencrypted/ }).check();
+      await page.getByRole("button", { name: /^(Bekreft: slå av|Confirm: turn off)$/ }).click();
+      await page.getByRole("button", { name: /^(Slå på kryptering|Turn on encryption)$/ }).click();
+      await page.getByRole("button", { name: /^(Slå av kryptering|Turn off encryption)$/ }).waitFor();
+      expect(await fits()).toBe(true);
+
+      // A second tab signs out; the first one drops what it was holding.
+      await page.goto(url + "/#/expenses/list");
+      await page.getByRole("button", { name: /^(Ny utgift|New expense)$/ }).click();
+      await dialog.getByLabel(/^(Navn|Name)$/).fill("Draft to be dropped");
+      const other = await context.newPage();
+      await other.goto(url);
+      await other.getByRole("heading", { name: /^(Oversikt|Overview), Synthetic/ }).waitFor();
+      await other.evaluate(() => localStorage.setItem("kost.session-change", `signed-out:${Date.now()}`));
+      await page.getByRole("heading", { name: /^(Logg inn|Sign in)$/ }).waitFor();
+      expect(await page.getByRole("dialog").count()).toBe(0);
+      expect(failures).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  } finally {
+    await ctx.cleanup();
+    delete process.env.STATIC_WEB_DIR;
+    delete process.env.CORS_ORIGINS;
+  }
+}, 90000);
