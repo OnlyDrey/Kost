@@ -8,7 +8,7 @@ For the owner or operator who accepts the release. It holds everything that test
 
 ## Already checked by CI
 
-No need to repeat these unless something here behaves differently. On a Linux AMD64 runner, with synthetic data, the [container checks](../../scripts/test-container.mjs) cover setup, persistent volumes and bind mounts, restart, SIGTERM and kill during writes, encrypted backup, restore, interrupted restore, wrong and missing keys, a full backup volume, upgrade from an earlier build, failed migration and rollback, Compose, Portainer, log rotation, a read-only root filesystem, 256 MB of memory, and HTTPS through a reference proxy. Browser tests run in Chromium and WebKit, including automated accessibility checks. A Windows job rehearses the local upgrade and rollback.
+No need to repeat these unless something here behaves differently. On a Linux AMD64 runner, with synthetic data, the [container checks](../../scripts/test-container.mjs) cover setup, persistent volumes and bind mounts, restart, SIGTERM and kill during writes, encrypted backup, restore, interrupted restore, restore of a downloaded backup with its images, wrong and missing keys, a full backup volume, upgrade from an earlier build, failed migration and rollback, Compose, Portainer, log rotation, a read-only root filesystem, 256 MB of memory, and HTTPS through a reference proxy. Browser tests run in Chromium and WebKit, including automated accessibility checks. A Windows job rehearses the local upgrade and rollback, the log rotation with a locked file and who can read the logs.
 
 ## Order
 
@@ -26,7 +26,7 @@ No need to repeat these unless something here behaves differently. On a Linux AM
 
 **Decided on 2026-12-26 and implemented**, so there is nothing to choose: O2 background job warnings without changing readiness ([behaviour](../deployment/docker.md#background-jobs)), O3 rotation of the Windows logs ([settings](../backend/integration-and-runtime-guide.md#log-files)) and O4 images in every ordinary backup ([behaviour](../deployment/backup-and-restore.md#what-a-backup-holds-implemented-behaviour)). The choices made while implementing them are listed under O6.
 
-- [ ] **O1 Image findings without a fix** (CISEC-08-06). Read the [assessment](../backend/dependency-advisory-assessment.md#container-image-findings) and choose one of its options. Nothing is accepted or suppressed until you do.
+- [ ] **O1 Image findings without a fix** (CISEC-08-06). Read the [assessment](../backend/dependency-advisory-assessment.md#container-image-findings) of all 61 and choose among its options A to F (they can be combined). Nothing is accepted or suppressed until you do.
 
 - [ ] **O5 Readings of earlier decisions.** Where an approved decision did not settle a point, this is how it was built. Answer each with *accept* or *change*; silence is not acceptance. "Proposed" is a recommendation, not a decision.
 
@@ -122,11 +122,8 @@ Status in the [plan](../development/TECHNICAL_IMPLEMENTATION_PLAN.md). All are p
 | PARITY-05-10 | Acceptance of the new loan, card and settlement forms | A product judgement | F1 |
 | UX-04-05 | Screen-reader check of errors and conflicts | Needs a person listening | G2 |
 | BACKUP-07-05 | Your keys and your off-host copy | Needs your secrets and a second device | A4, A5 |
-| RESTORE-07-06 | Restore of your own backup; which backups hold images | Needs your data and keys; a scope choice | O4, A4 |
-| OPS-09-04 | Whether jobs belong in readiness | Changes a stated requirement | O2 |
-| OPS-09-05 | Whether uncapped local Windows logs are acceptable | Changes a stated requirement | O3 |
 | SEC-08-05 | Independent review and the real proxy | The author of the code cannot clear it | S1, D1 to D4 |
-| CISEC-08-06 | Acceptance of unfixed base-image findings | A risk decision; Debian has no fix | O1 |
+| CISEC-08-06 | Choosing what to do about the unfixed image findings | A risk decision; Debian has no fix | O1 |
 | DOC-07-09 | A fresh operator follows the documents | Needs a person who has not seen them work | H1 |
 | CONTAINER-07-07 | Both deployments of one approved image on your host | No access to your host; no image is approved | B1, C1, C2 |
 | DEVICE-01-05 | Upgrades and rollback through your proxy on a phone | Needs your proxy and an iPhone | D4, E4 |

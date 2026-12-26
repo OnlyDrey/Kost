@@ -366,3 +366,18 @@ Plan status after this pass: 30 of 44 verified (DEL-03-01, UPDATE-02-04, CIOPS-1
 - **Contract check:** renaming the expense list's `allocations` field made `financial-wire.spec.ts` fail; the source was restored.
 - **Image:** `perl-base` removed (ADR 0005). The running server's memory map shows no library from util-linux, ACL, ncurses or system SQLite.
 - **Not done, needs the owner:** see the [manual acceptance checklist](../testing/manual-acceptance.md).
+
+## Decisions O1 to O5, 2026-12-26
+
+| Decision | Commits | Outcome |
+|---|---|---|
+| O2 job failures | `9c13c18` | Administrator warnings, state and last success; readiness unchanged |
+| O3 Windows logs | `11d632b`, `4efe0bd` | Rotation 10 MB, five files, 30 days; log folder limited to the account and the system |
+| O4 complete backups | `a64778f`, `7d7d937` | Images in every ordinary backup, one bundle for download and restore; recovery copies unchanged |
+| O1 image findings | `910d361`, `92855e8`, `2fd8cd9` | All 61 assessed, options measured with a temporary CI step that has been removed. Open: owner's choice |
+| O5 readings | `9c96b39` | Listed in full in the checklist with O6. Open: owner's answers |
+
+- CI: [run 51948548064](https://github.com/OnlyDrey/Kost/actions/runs/51948548064) on `11d632b` passed all six jobs. [Run 51950151992](https://github.com/OnlyDrey/Kost/actions/runs/51950151992) on `92855e8` passed 119 container checks but its temporary measurement step failed to build the trial image. [Run 51952936492](https://github.com/OnlyDrey/Kost/actions/runs/51952936492) on `2fd8cd9` passed all six jobs.
+- Image trial (not the candidate): removing the unused packages left 19 of 61 High findings; the server became ready and the `kost` command worked. Base images alone: distroless Node 24 had 11, Alpine Node 24 had 1 without a fix and 31 with one.
+- Plan status: 33 of 44 verified (RESTORE-07-06, OPS-09-04 and OPS-09-05 added), 10 implemented, 1 blocked, 5 deferred, 1 not applicable. Release remains **NOT READY**.
+

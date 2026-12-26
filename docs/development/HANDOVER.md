@@ -2,11 +2,11 @@
 
 ## Candidate checkpoint, 2026-12-26 (latest)
 
-This section supersedes the older sections below. Branch `v3.0.0`, pushed to `origin` with the owner's authorization. Nothing is merged, tagged, released, published or deployed, and no household data was modified. Release is **NOT READY**. Plan status: 30 of 44 work packages verified, 13 implemented and awaiting acceptance, 1 blocked, 5 deferred.
+This section supersedes the older sections below. Branch `v3.0.0`, pushed to `origin` with the owner's authorization. Nothing is merged, tagged, released, published or deployed, and no household data was modified. Release is **NOT READY**. Plan status: 33 of 44 work packages verified, 10 implemented and awaiting acceptance, 1 blocked, 5 deferred.
 
 ### Act on these first
 
-- **Next step:** the owner works through the [manual acceptance checklist](../testing/manual-acceptance.md), starting with its decisions (O1 to O5). It lists every open work package with what remains, why, and the procedure. No other technical work is known to be open.
+- **Next step:** the owner answers [decisions O1, O5 and O6](../testing/manual-acceptance.md#o-decisions), then works through the rest of the checklist. O1 is the choice for the 61 unfixed High image findings ([assessment](../backend/dependency-advisory-assessment.md#container-image-findings)); options B and C change the Dockerfile and need their own change and CI run. No other technical work is known to be open; a restore check for unknown schema objects is offered as hardening.
 - **Upgrade the local installation before restarting it**, with [the upgrade procedure](../deployment/local-upgrade.md). The working copy needs three migrations, its dependencies changed, and a running frontend dev server already serves screens an older backend refuses. Builds made in this work replaced `app/apps/api/dist` and `app/apps/web/dist`, and `prisma generate` updated the client the backend loads at its next start.
 - Earlier builds show [private groups to other members](../backend/sec-05-21-exposure.md) and record automatic loan payments without reducing principal (step 5 of the procedure checks for that, read-only).
 - `CORS_ORIGINS` is required by every deployment template and by production startup. `TRUST_PROXY=true` is only safe behind a reverse proxy.
@@ -15,30 +15,30 @@ This section supersedes the older sections below. Branch `v3.0.0`, pushed to `or
 
 ### Completed since the previous checkpoint
 
-- PD-20: recovery copies expire after 30 days by default; the newest verified copy of each kind and copies of an unfinished operation stay.
-- PD-21: a financial save with a lost answer is recognized after a browser restart, without storing the payload or replaying it.
-- Two-factor codes are single-use (migration `20261226020000_totp_last_used_step`).
-- A restore from a scheduled backup verifies and restores its images. Administrators see the last backup and failed jobs. Readiness also fails on a missing web app or an unfinished migration.
-- Image: production packages only, Debian 13, no Perl or package managers ([ADR 0005](../architecture/decisions/0005-runtime-image-without-perl.md)).
-- CI: browser and accessibility tests in Chromium and WebKit, container acceptance, SBOM and vulnerability scan, non-publishing release rehearsal, actions pinned to commits.
+- O2: administrators see each background job's state and last success, with a warning on the overview; readiness is unchanged.
+- O3: the local Windows logs rotate (10 MB, five files, 30 days, adjustable) and only the installing account and the system can read them.
+- O4: every ordinary backup holds the uploaded images; a download with images is a `.kostset` file. Upgrade recovery copies stay separate.
+- O1: all 61 High findings assessed with measured remediation options. Nothing accepted or suppressed; the owner chooses.
+- RESTORE-07-06, OPS-09-04 and OPS-09-05 are verified.
 
 ### Verification
 
 | Check | Result |
 |---|---|
-| API suite, local | 256 passed, 10 browser tests skipped here (they run in the CI browser jobs) |
+| API suite, local | 277 passed, 10 browser tests skipped here (they run in the CI browser jobs) |
 | Web and shared suite, local | 286 passed |
 | Both typechecks and ESLint, local | Passed |
-| CI on `0e6bdae` ([run 51932532936](https://github.com/OnlyDrey/Kost/actions/runs/51932532936)) | All six jobs passed; container checks 116 of 116 |
-| CI on `35c42c3`, the newest code ([run 51935928919](https://github.com/OnlyDrey/Kost/actions/runs/51935928919)) | All six jobs passed; container checks 116 of 116; no critical finding, no high or critical finding with a fix |
+| CI on `2fd8cd9`, the newest code ([run 51952936492](https://github.com/OnlyDrey/Kost/actions/runs/51952936492)) | All six jobs passed; container checks 119 of 119; no critical finding, no high or critical finding with a fix, 61 High without one |
 
-From `app/`: `pnpm.cmd typecheck`, `pnpm.cmd api:typecheck`, `pnpm.cmd lint`, `pnpm.cmd test`, `pnpm.cmd api:test`, `pnpm.cmd build`, `pnpm.cmd api:build`, `pnpm.cmd audit`. Browser tests, from `app/apps/api`: set `KOST_PLAYWRIGHT_PATH=playwright`, `KOST_BROWSER` to `chromium` or `webkit` and `KOST_WEB_DIST` to a built web app, then `pnpm.cmd exec vitest run test/browser-`. From the root: `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-upgrade-recovery.ps1`. Container checks need Linux with Docker and run only in CI.
+From `app/`: `pnpm.cmd typecheck`, `pnpm.cmd api:typecheck`, `pnpm.cmd lint`, `pnpm.cmd test`, `pnpm.cmd api:test`, `pnpm.cmd build`, `pnpm.cmd api:build`, `pnpm.cmd audit`. Browser tests, from `app/apps/api`: set `KOST_PLAYWRIGHT_PATH=playwright`, `KOST_BROWSER` to `chromium` or `webkit` and `KOST_WEB_DIST` to a built web app, then `pnpm.cmd exec vitest run test/browser-`. From the root: `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-upgrade-recovery.ps1` and the same with `test-log-rotation.ps1`. Container checks need Linux with Docker and run only in CI.
 
 ### Known gaps
 
 - Not accepted on a physical iPhone, the real reverse proxy, a screen reader or the owner's Portainer host. No independent security review.
 - The base image carries findings with no Debian fix ([assessment](../backend/dependency-advisory-assessment.md#container-image-findings)).
-- Scheduled backups stay on the same host. Manual and pre-restore backups hold no images. The live database and local upgrade recovery sets are not encrypted.
+- Scheduled backups stay on the same host. The live database and local upgrade recovery sets are not encrypted. A backup over 2 MB is restored by backup ID or with `cli:restore`, not by upload.
+- A restore does not refuse schema objects Kost did not create.
+- The full local start with `kost-local.ps1` was not run here with the new log runner; CI rehearses it on a Windows runner.
 - One earlier web run failed one of 176 tests; it did not recur and its name was not captured.
 
 ## Technical remediation checkpoint
