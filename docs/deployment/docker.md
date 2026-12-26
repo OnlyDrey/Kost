@@ -105,6 +105,10 @@ Use a disposable host or separate isolated stack with no access to household vol
 | A private HTTPS test ingress forwarding only the required origin | Complete setup with a synthetic admin, sign in and create a test expense. Use the intended CORS origin and secure cookie settings. | Financial requests work same-origin and the built shell and hashed assets load without CSP errors. | Check ingress trust and cookie attributes before changing app settings; never disable them to make production pass. |
 | Verified synthetic pre-upgrade bundle plus previous image digest and uploads | Recreate the container with the same named test volumes. Rehearse interrupted migration and then restore into a stopped compatible stack. | Original receipt, user ID, period and uploads survive; restore invalidates old sessions. During maintenance readiness returns 503. | Keep the failed volume and restore into a new test volume with the previous compatible digest. Treat missing data or an unusable verification result as a release blocker. |
 
+## Health and readiness
+
+`/api/v1/health` answers while the process runs. `/api/v1/ready` answers 503 when the database cannot be reached, a migration started and never finished, the web app files are missing or maintenance is on. Before first setup it answers 200 with `initialized: false`. The Compose and Portainer health checks use readiness. A failed scheduled backup raises a notification for administrators.
+
 ## Operational CLI inside the container
 
 - Generate first-run activation code: `kost setup-code`

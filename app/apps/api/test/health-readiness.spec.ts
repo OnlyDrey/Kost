@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import request from "supertest";
 import { expect, it } from "vitest";
 import { createTestApp, issueTestSetupHeaders } from "./test-app";
@@ -22,5 +25,28 @@ it("keeps liveness available but reports maintenance as not ready", async () => 
     expect(readiness.body).toMatchObject({ status: "maintenance", maintenanceMode: true, database: "ok" });
   } finally {
     await ctx.cleanup();
+  }
+});
+
+it("is not ready with a half-applied migration or without the web app it should serve", async () => {
+  const webDir = mkdtempSync(join(tmpdir(), "kost-shell-"));
+  process.env.STATIC_WEB_DIR = webDir;
+  const ctx = await createTestApp();
+  try {
+    const server = ctx.app.getHttpServer();
+    expect((await request(server).get("/api/v1/ready").expect(503)).body).toMatchObject({ status: "degraded", shell: "missing" });
+    writeFileSync(join(webDir, "index.html"), "<!doctype html>");
+    await request(server).get("/api/v1/ready").expect(200);
+    await ctx.prisma.$executeRawUnsafe(
+      "INSERT INTO _prisma_migrations (id,checksum,migration_name,started_at,applied_steps_count) VALUES ('x','x','29990101000000_interrupted',datetime('now'),0)",
+    );
+    const readiness = await request(server).get("/api/v1/ready").expect(503);
+    expect(readiness.body).toMatchObject({ status: "degraded", schema: "incomplete" });
+    expect(JSON.stringify(readiness.body)).not.toContain(webDir);
+    await request(server).get("/api/v1/health").expect(200);
+  } finally {
+    await ctx.cleanup();
+    delete process.env.STATIC_WEB_DIR;
+    rmSync(webDir, { recursive: true, force: true });
   }
 });

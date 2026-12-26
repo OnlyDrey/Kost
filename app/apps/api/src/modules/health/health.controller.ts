@@ -1,7 +1,10 @@
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 import { Controller, Get, HttpStatus, Res } from "@nestjs/common";
 import { ApiOperation, ApiTags } from "@nestjs/swagger";
 import type { Response } from "express";
 import { Public } from "../../common/decorators";
+import { getEnv } from "../../config/env";
 import { PrismaService } from "../../prisma/prisma.service";
 import { APP_VERSION, API_CONTRACT, MIN_WEB_CONTRACT } from "../../common/version";
 
@@ -33,6 +36,24 @@ export class HealthController {
       res.status(HttpStatus.SERVICE_UNAVAILABLE).json({
         status: "degraded",
         database: "unreachable",
+        timestamp: new Date().toISOString(),
+      });
+      return;
+    }
+
+    // A migration that started and never finished, and a web app that is configured but
+    // missing, both leave the database answering while the application cannot be used.
+    const unfinished = await this.prisma.$queryRawUnsafe<unknown[]>(
+      "SELECT 1 FROM _prisma_migrations WHERE finished_at IS NULL AND rolled_back_at IS NULL LIMIT 1",
+    );
+    const webDir = getEnv().STATIC_WEB_DIR;
+    const shellMissing = Boolean(webDir) && !existsSync(resolve(webDir, "index.html"));
+    if (unfinished.length || shellMissing) {
+      res.status(HttpStatus.SERVICE_UNAVAILABLE).json({
+        status: "degraded",
+        database: "ok",
+        ...(unfinished.length ? { schema: "incomplete" } : {}),
+        ...(shellMissing ? { shell: "missing" } : {}),
         timestamp: new Date().toISOString(),
       });
       return;

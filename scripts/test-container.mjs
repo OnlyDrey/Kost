@@ -417,6 +417,10 @@ async function refusals() {
   check("a broken entrypoint does not come up", !entry.started || (await exitCode(entry.name)) > 0);
   remove(entry.name);
 
+  ({ name } = start("no-shell", { args: ["--tmpfs", "/app/public"] }));
+  check("a container without the web app is alive but not ready", !(await ready(name, 30)) && (await fetch(`${BASE}/health`)).ok);
+  remove(name);
+
   const corrupt = volume("corrupt-data");
   inVolume(`require("node:fs").writeFileSync("/data/kost.db","not a database ".repeat(500))`, [`${corrupt}:/data`]);
   const original = hashOf(corrupt, "/data/kost.db");
