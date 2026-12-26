@@ -1,7 +1,7 @@
 # Backup and restore (target)
 
 - Consistent SQLite backup using appropriate database backup mechanism and integrity validation; include uploaded assets and required application state/config and authentication secrets securely. Do not copy live database files blindly.
-- Daily scheduled backup, configurable timing and retention; manual UI download, pre-migration and pre-critical DB operations. Optional password-encrypted export; external backup of persistent storage supported. Avoid secrets and personal data in CI or public repo; verify backup accessibility permissions. Retention changes and failures logged, dashboard/status reports last successful backup.
+- Daily scheduled backup, configurable timing and retention; manual UI download, pre-migration and pre-critical DB operations. Optional encryption; external backup of persistent storage supported. Avoid secrets and personal data in CI or public repo; verify backup accessibility permissions. Retention changes and failures logged, dashboard/status reports last successful backup.
 - Restore UI or CLI; validate supported versions, archive contents, integrity, size and authentication. Admin re-auth and explicit confirmation, maintenance mode, reject invalid archive; backup current state before critical change. Preserve recoverability on failure and roll back safely; no partial restore, no concurrent app writes. Audit restore, revoke stale sessions when necessary. CLI admin account/2FA recovery with operator filesystem restrictions and documented command only after implemented.
 - Verify backup → restore and migration upgrade in ephemeral test DB, corruption, wrong password, missing data, old format, failed migration and interrupted jobs. Real Docker smoke required. No restore procedure or scripts are claimed available yet.
 
@@ -20,9 +20,45 @@ Both the in-app restore and `cli:restore` prepare a staged copy first: sessions 
 ## Scheduled backup (implemented behaviour)
 
 - The API writes one backup per day after the household's scheduled local time (`backupScheduleCron`, daily form `minute hour * * *`, default 03:00). The scheduler checks every 15 minutes, so a time missed while the service was down is caught up after it starts. It needs `SCHEDULER_ENABLED=true`.
-- Each backup is a `VACUUM INTO` snapshot that is verified (header, integrity, migrations, checksum) before it is recorded, with a copy of the uploads in `<file>.uploads/` beside it.
+- Each backup is a `VACUUM INTO` snapshot that is verified (header, integrity, migrations, checksum) before it is recorded, with a copy of the uploads in `<file>.uploads/` beside it. With encryption on, both are sealed (below).
 - Retention (`backupRetentionDays`, default 30) removes only backups the job wrote itself, only after a new one succeeded, and never the newest intact one. Manual and pre-migration backups are not removed.
 - A failure is recorded as a failed `backup` job, notifies administrators once per day and is retried at the next check. Administrators see the last successful backup in the system status.
-- **Not encrypted:** the job holds no password. Restrict access to the backup volume.
-- **Not covered:** an off-host copy, and the encryption key and deployment configuration, which the operator must keep separately. Restoring through the application restores the database only; copy the matching `<file>.uploads/` folder into the upload directory yourself.
+- **Not covered:** an off-host copy, and the deployment configuration and keys, which the operator must keep separately. Restoring through the application restores the database only; copy the matching `<file>.uploads/` folder into the upload directory yourself (decrypt it first if sealed).
 
+## Encryption and keys (implemented behaviour)
+
+| Situation | Result |
+|---|---|
+| New installation | Encryption is on. |
+| Installation upgraded from an earlier version | Stays off. An administrator turns it on under Settings, System. Existing files are not changed. |
+| On, key configured | Scheduled, manual, pre-restore, pre-migration and `cli:backup` output is `KOSTENC2` (`*.kostenc`): AES-256-GCM from Node's crypto library. |
+| On, key missing or invalid | No backup is written. Manual backup answers `BACKUP_ENCRYPTION_KEY_MISSING`, the scheduled job records a failure and notifies administrators, and a container upgrade stops before migrating. |
+| Manual backup with a password | Sealed with the password (`KOSTENC1`), whatever the setting. |
+
+Turning encryption off needs an administrator, a recent password confirmation and an explicit acknowledgement, and is audited. A restore keeps the current setting, not the one stored in the restored data.
+
+**Key setup.** `BACKUP_ENCRYPTION_KEY` is 64 hex characters, different from `APP_ENCRYPTION_KEY`, supplied through the environment (`apps/api/.env` locally, the stack or Compose environment in containers). `kost-local.ps1 init-env` generates one for a new local installation. To make one in Windows PowerShell 5.1:
+
+```powershell
+$bytes = New-Object byte[] 32
+[System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+($bytes | ForEach-Object { $_.ToString('x2') }) -join ''
+```
+
+**Keep a copy of the key away from the backups**, for example in a password manager. Kost never writes it into a backup, a log or the backup directory, and there is no way to open a sealed backup without it. The system page shows a short key ID so you can tell which key a server holds.
+
+**Rotation.** Set the new key in `BACKUP_ENCRYPTION_KEY`, move the old one to `BACKUP_ENCRYPTION_PREVIOUS_KEYS` (comma separated) and restart. New backups use the new key and earlier files stay readable. They are not re-encrypted: remove an old key only when no backup sealed with it is still needed. If a key may have leaked, treat every backup it sealed as readable and delete the copies you control.
+
+**Recovery on a new server.** Install the same application version, set both keys (`APP_ENCRYPTION_KEY` for two-factor secrets, the backup key for the files), stop the application, then from `app/`:
+
+```powershell
+$env:DATABASE_URL = 'file:C:/path/to/kost.db'
+pnpm.cmd --filter '@kost/api' cli:restore --confirm-stopped --file 'C:\path\to\kost-scheduled-....sqlite.kostenc'
+pnpm.cmd --filter '@kost/api' cli:decrypt-backup --in 'C:\path\to\kost-scheduled-....sqlite.kostenc.uploads' --out 'C:\path\to\uploads-restored'
+```
+
+In a container the same tools are `node dist/cli/restore.js` and `node dist/cli/decrypt-backup.js`. Restore needs an archive with the same database migrations as the installed version, so a backup from before an upgrade is restored with the earlier version and then upgraded.
+
+**Not encrypted:** the live database and upload directory, the local upgrade recovery sets written by `kost-local.ps1 upgrade` (they stay beside the live database, hold no backup key, and should be removed once the upgrade is accepted), JSON exports, and anything written with `cli:backup --plaintext`.
+
+**Interrupted writes.** A backup appears under its final name only when complete and, if sealed, read back successfully. A killed process can leave `*.partial` files or a `.kost-backup-staging-*` directory (a plaintext copy) beside the database; the next backup removes those older than an hour.

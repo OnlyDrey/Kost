@@ -76,6 +76,8 @@ model HouseholdSettings {
   autoPaymentEnabled               Boolean   @default(false) @map("auto_payment_enabled")
   backupScheduleCron               String    @default("0 3 * * *") @map("backup_schedule_cron")
   backupRetentionDays              Int       @default(30) @map("backup_retention_days")
+  // On for new installations (set at setup); the column default keeps existing ones unchanged.
+  backupEncryptionEnabled          Boolean   @default(false) @map("backup_encryption_enabled")
   logLevel                         String    @default("info") @map("log_level")
   securityLogRetentionDays         Int       @default(365) @map("security_log_retention_days")
   technicalLogRetentionDays        Int       @default(90) @map("technical_log_retention_days")

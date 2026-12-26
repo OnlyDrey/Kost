@@ -16,6 +16,7 @@ Disabling revokes sessions and outstanding credentials without archiving the par
 | Session management | Server-side opaque sessions (`sessions` table, SHA-256 hashed tokens, configurable expiry & remember-me, remote revocation, logout-all) | TLS termination (`HTTPS`) required for `COOKIE_SECURE=true` |
 | CSRF protection | Double-submit token (`kost_csrf` + `X-CSRF-Token` timing-safe check on all cookie-authenticated mutations) | Same-origin reverse proxy routing |
 | Two-factor authentication | RFC 6238 TOTP (SHA-1, 6 digits, 30s), AES-256-GCM encrypted at rest via `APP_ENCRYPTION_KEY`; 10 hashed single-use recovery codes | Secure secret injection for `APP_ENCRYPTION_KEY` |
+| Backups (PD-16) | AES-256-GCM with a separate `BACKUP_ENCRYPTION_KEY`, on for new installations, fail-closed without a key, previous keys for rotation | Keep a copy of the key apart from the backups; the live database and local upgrade recovery sets are not encrypted |
 | Brute-force & abuse mitigation | Per-route `@nestjs/throttler` rate limiting + account lockout after 5 failed logins (15 min) + timing-equalized anti-enumeration login response | Optional edge WAF / IP rate limiting |
 | Re-authentication | Fresh password (+ TOTP) verification within configurable window (default 10 min) required for sensitive actions (`REAUTH_REQUIRED`) | N/A |
 | Authorization & privacy | Deny-by-default global guards, explicit `DENY` precedence, resource/group/ownership checks, strict private isolation (no automatic admin private access), reasoned time-limited temporary admin access | N/A |

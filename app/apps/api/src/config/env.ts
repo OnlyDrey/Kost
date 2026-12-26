@@ -21,6 +21,15 @@ const envSchema = z.object({
     .string()
     .regex(/^[0-9a-fA-F]{64}$/, "APP_ENCRYPTION_KEY must be a 64-char hex string (32 bytes)")
     .default("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"),
+  // Seals backups (PD-16). Kept apart from APP_ENCRYPTION_KEY and from the backups themselves.
+  BACKUP_ENCRYPTION_KEY: z
+    .string()
+    .regex(/^([0-9a-fA-F]{64})?$/, "BACKUP_ENCRYPTION_KEY must be a 64-char hex string (32 bytes)")
+    .default(""),
+  BACKUP_ENCRYPTION_PREVIOUS_KEYS: z
+    .string()
+    .regex(/^\s*([0-9a-fA-F]{64}(\s*,\s*[0-9a-fA-F]{64})*)?\s*$/, "BACKUP_ENCRYPTION_PREVIOUS_KEYS must be 64-char hex strings separated by commas")
+    .default(""),
   KOST_SETUP_MODE: z.enum(["interactive", "bootstrap"]).default("interactive"),
   SETUP_BOOTSTRAP_TOKEN: z.string().optional().default(""),
   STATIC_WEB_DIR: z.string().optional().default(""),
@@ -89,6 +98,9 @@ export function loadEnv(raw?: Record<string, string | undefined>): AppEnv {
     throw new Error(
       "Refusing to start in production with the default development APP_ENCRYPTION_KEY.",
     );
+  }
+  if (parsed.BACKUP_ENCRYPTION_KEY && parsed.BACKUP_ENCRYPTION_KEY.toLowerCase() === parsed.APP_ENCRYPTION_KEY.toLowerCase()) {
+    throw new Error("BACKUP_ENCRYPTION_KEY must differ from APP_ENCRYPTION_KEY.");
   }
   // The development origin is never assumed for a real installation.
   if (parsed.NODE_ENV === "production" && !source.CORS_ORIGINS?.trim()) {

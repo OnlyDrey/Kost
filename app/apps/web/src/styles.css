@@ -7294,3 +7294,10 @@ th {
   border-radius: 10px;
   background: var(--surface-muted);
 }
+
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+}

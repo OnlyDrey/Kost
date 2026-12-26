@@ -21,6 +21,8 @@ services:
       UPLOAD_DIR: "/data/uploads"
       # REQUIRED: 64-char hex key (generate via `openssl rand -hex 32`)
       APP_ENCRYPTION_KEY: "${APP_ENCRYPTION_KEY}"
+      BACKUP_ENCRYPTION_KEY: "${BACKUP_ENCRYPTION_KEY:-}"
+      BACKUP_ENCRYPTION_PREVIOUS_KEYS: "${BACKUP_ENCRYPTION_PREVIOUS_KEYS:-}"
       CORS_ORIGINS: "${CORS_ORIGINS:?Set CORS_ORIGINS to the exact HTTPS origin the app is opened from}"
       COOKIE_SECURE: "true"
       COOKIE_SAME_SITE: "lax"

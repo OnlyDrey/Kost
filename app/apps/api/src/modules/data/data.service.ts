@@ -7,7 +7,6 @@ import {
   renameSync,
   mkdtempSync,
   rmdirSync,
-  statSync,
   unlinkSync,
   writeFileSync,
 } from "fs";
@@ -28,7 +27,17 @@ import {
 } from "../auth/crypto.util";
 import { AuthorizationService } from "../authorization/authorization.service";
 import { SecurityEventsService } from "../security/security-events.service";
-import type { CreateBackupDto, RestoreBackupDto } from "./data.dto";
+import {
+  BackupKeyError,
+  backupKeyId,
+  configuredBackupKeys,
+  decryptBackup,
+  encryptBackup,
+  isKeyEncryptedBackup,
+  requireActiveKey,
+} from "./backup-crypto";
+import { removeAbandonedBackupWork, writeSnapshot, type Seal } from "./backup-files";
+import type { BackupEncryptionDto, CreateBackupDto, RestoreBackupDto } from "./data.dto";
 import { prepareRestoreCandidate } from "./restore-candidate";
 import { BACKUP_SCHEMA_VERSION } from "./backup-format";
 import { APP_VERSION } from "../../common/version";
@@ -264,42 +273,33 @@ export class DataManagementService {
     if (!auth.isAdmin) {
       throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Administrator role required.");
     }
-    const env = getEnv();
-    const backupDir = resolve(env.BACKUP_DIR);
-    mkdirSync(backupDir, { recursive: true });
+    const backupDir = resolve(getEnv().BACKUP_DIR);
+    const settings = await this.prisma.householdSettings.findUnique({
+      where: { householdId: auth.householdId }, select: { backupEncryptionEnabled: true },
+    });
+    let seal: Seal | undefined;
+    if (dto.password) {
+      const password = dto.password;
+      seal = {
+        seal: (plain) => encryptBufferWithPassword(plain, password),
+        open: (sealed) => decryptBufferWithPassword(sealed, password),
+      };
+    } else if (settings?.backupEncryptionEnabled) {
+      const keys = this.withBackupKey(() => configuredBackupKeys());
+      const key = this.withBackupKey(() => requireActiveKey(keys));
+      seal = { seal: (plain) => encryptBackup(plain, key), open: (sealed) => decryptBackup(sealed, keys.all) };
+    }
 
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-    const rawSnapshotPath = join(backupDir, `kost-backup-${stamp}.sqlite`);
-    const safeSqlPath = rawSnapshotPath.replace(/'/g, "''");
-
-    // Consistent WAL-safe SQLite snapshot via VACUUM INTO (never copies a live .db file directly)
-    await this.prisma.$executeRawUnsafe(`VACUUM INTO '${safeSqlPath}';`);
-
-    let finalPath = rawSnapshotPath;
-    let isEncrypted = false;
-    const rawBuf = readFileSync(rawSnapshotPath);
-
-    // Verify SQLite magic header on generated snapshot
-    if (rawBuf.subarray(0, 16).toString("ascii") !== SQLITE_HEADER) {
-      unlinkSync(rawSnapshotPath);
-      throw new DomainException(
-        HttpStatus.INTERNAL_SERVER_ERROR,
-        "BACKUP_INTEGRITY_FAILED",
-        "Generated backup failed SQLite header validation.",
-      );
-    }
-
-    let finalBuf: Buffer = rawBuf;
-    if (dto.password) {
-      finalBuf = encryptBufferWithPassword(rawBuf, dto.password);
-      finalPath = `${rawSnapshotPath}.kostenc`;
-      writeFileSync(finalPath, finalBuf);
-      unlinkSync(rawSnapshotPath);
-      isEncrypted = true;
-    }
-
-    const checksumSha256 = createHash("sha256").update(finalBuf).digest("hex");
-    const sizeBytes = BigInt(statSync(finalPath).size);
+    const finalPath = join(backupDir, `kost-backup-${stamp}.sqlite${seal ? ".kostenc" : ""}`);
+    const stagingParent = dirname(resolveSqliteDbFilePath());
+    mkdirSync(backupDir, { recursive: true });
+    removeAbandonedBackupWork(stagingParent, backupDir);
+    // Consistent WAL-safe SQLite snapshot via VACUUM INTO (never copies a live .db file directly).
+    const written = await writeSnapshot(this.prisma, finalPath, { stagingParent, seal });
+    const isEncrypted = Boolean(seal);
+    const checksumSha256 = written.sha256;
+    const sizeBytes = BigInt(written.sizeBytes);
 
     const record = await this.prisma.backupRecord.create({
       data: {
@@ -375,6 +375,63 @@ export class DataManagementService {
     return { fileName: rec.fileName, buffer, checksumSha256: rec.checksumSha256 };
   }
 
+  /** Key problems reach the administrator as a stable code, never with key material. */
+  private withBackupKey<T>(run: () => T): T {
+    try {
+      return run();
+    } catch (err) {
+      if (!(err instanceof BackupKeyError)) throw err;
+      const status = err.code === "BACKUP_ENCRYPTION_KEY_MISSING" ? HttpStatus.CONFLICT : HttpStatus.BAD_REQUEST;
+      throw new DomainException(status, err.code, err.message);
+    }
+  }
+
+  private encryptionState(enabled: boolean) {
+    let active: Buffer | undefined;
+    try {
+      active = configuredBackupKeys().active;
+    } catch {
+      active = undefined;
+    }
+    return { enabled, keyConfigured: Boolean(active), keyId: active ? backupKeyId(active).toString("hex") : null };
+  }
+
+  async setBackupEncryption(auth: AuthContext, dto: BackupEncryptionDto) {
+    if (!auth.isAdmin) {
+      throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Administrator role required.");
+    }
+    if (dto.enabled) {
+      this.withBackupKey(() => requireActiveKey());
+    } else if (!dto.acknowledgeUnencrypted) {
+      throw new DomainException(
+        HttpStatus.BAD_REQUEST,
+        "ENCRYPTION_ACKNOWLEDGEMENT_REQUIRED",
+        "Confirm that new backups will be readable by anyone who can read the files.",
+      );
+    }
+    await this.prisma.atomic(async (tx) => {
+      const settings = await tx.householdSettings.findUniqueOrThrow({ where: { householdId: auth.householdId } });
+      if (settings.backupEncryptionEnabled === dto.enabled) return;
+      await tx.householdSettings.update({
+        where: { householdId: auth.householdId },
+        data: { backupEncryptionEnabled: dto.enabled, version: { increment: 1 } },
+      });
+      await this.audit.record({
+        householdId: auth.householdId,
+        actorUserId: auth.userId,
+        actorName: auth.displayName,
+        module: "settings",
+        entityType: "household_settings",
+        entityId: settings.id,
+        action: "UPDATE",
+        subject: dto.enabled ? "Backup encryption turned on" : "Backup encryption turned off",
+        before: { backupEncryptionEnabled: settings.backupEncryptionEnabled },
+        after: { backupEncryptionEnabled: dto.enabled },
+      }, tx);
+    });
+    return this.encryptionState(dto.enabled);
+  }
+
   private async validateRestoreArchive(dbPath: string, archive: Buffer): Promise<void> {
     const dir = mkdtempSync(join(dirname(dbPath), ".kost-restore-check-"));
     const file = join(dir, "candidate.sqlite");
@@ -421,7 +478,6 @@ export class DataManagementService {
 
   private async restoreWhileQuiescent(auth: AuthContext, dto: RestoreBackupDto) {
     let rawArchive: Buffer;
-    let encrypted = false;
     if (dto.backupId) {
       const rec = await this.prisma.backupRecord.findUnique({ where: { id: dto.backupId } });
       if (!rec || rec.householdId !== auth.householdId || !existsSync(rec.filePath)) {
@@ -431,10 +487,8 @@ export class DataManagementService {
       if (createHash("sha256").update(rawArchive).digest("hex") !== rec.checksumSha256) {
         throw new DomainException(HttpStatus.BAD_REQUEST, "INVALID_BACKUP_ARCHIVE", "Backup checksum mismatch.");
       }
-      encrypted = rec.isEncrypted;
     } else if (dto.archiveBase64) {
       rawArchive = Buffer.from(dto.archiveBase64, "base64");
-      encrypted = rawArchive.subarray(0, 8).toString("ascii") === "KOSTENC1";
     } else {
       throw new DomainException(
         HttpStatus.BAD_REQUEST,
@@ -444,7 +498,10 @@ export class DataManagementService {
     }
 
     let sqliteBuffer = rawArchive;
-    if (encrypted) {
+    // The content says how it was sealed, whatever the record claims.
+    if (isKeyEncryptedBackup(rawArchive)) {
+      sqliteBuffer = this.withBackupKey(() => decryptBackup(rawArchive, configuredBackupKeys().all));
+    } else if (rawArchive.subarray(0, 8).toString("ascii") === "KOSTENC1") {
       if (!dto.password) {
         throw new DomainException(
           HttpStatus.BAD_REQUEST,
@@ -466,6 +523,10 @@ export class DataManagementService {
     const dbPath = resolveSqliteDbFilePath();
     await this.validateRestoreArchive(dbPath, sqliteBuffer);
 
+    const current = await this.prisma.householdSettings.findUnique({
+      where: { householdId: auth.householdId }, select: { backupEncryptionEnabled: true },
+    });
+
     // 1. Pre-restore safety backup after validation and before any mutation
     const preRestore = await this.createBackup(auth, { trigger: "PRE_RESTORE" });
 
@@ -480,6 +541,7 @@ export class DataManagementService {
       writeFileSync(candidate, sqliteBuffer, { mode: 0o600, flush: true });
       await prepareRestoreCandidate(candidate, {
         keepSessionId: auth.sessionId,
+        backupEncryptionEnabled: current?.backupEncryptionEnabled,
         record: async (db) => {
           const householdId = (await db.household.findUnique({
             where: { id: auth.householdId }, select: { id: true },
@@ -582,6 +644,7 @@ export class DataManagementService {
       memoryUsageBytes: process.memoryUsage().rss,
       database: dbHealth,
       maintenanceMode: Boolean(settings?.maintenanceMode),
+      backupEncryption: this.encryptionState(Boolean(settings?.backupEncryptionEnabled)),
       lastSuccessfulBackup: lastBackup,
       recentJobs,
     };

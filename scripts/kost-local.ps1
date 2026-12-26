@@ -1118,6 +1118,33 @@ function Invoke-ApiDbVerify([string]$SqlitePath) {
   return $parsed
 }
 
+# Backup keys are never written into a directory that holds backups (PD-16).
+$BackupKeyLine = '^\s*BACKUP_ENCRYPTION_(KEY|PREVIOUS_KEYS)\s*='
+
+function Copy-ConfigWithoutBackupKeys([string]$Source, [string]$Destination) {
+  $lines = @(Get-Content -LiteralPath $Source -Encoding UTF8)
+  $kept = @($lines | Where-Object { $_ -notmatch $BackupKeyLine })
+  if ($kept.Count -eq $lines.Count) {
+    Copy-Item -LiteralPath $Source -Destination $Destination -Force
+  } else {
+    Write-Utf8NoBom -Path $Destination -Content (($kept -join "`r`n") + "`r`n")
+  }
+}
+
+# Restoring configuration keeps the keys in use now; the saved copy has none.
+function Restore-ConfigKeepingBackupKeys([string]$Source, [string]$Destination) {
+  $keys = @()
+  if (Test-Path -LiteralPath $Destination) {
+    $keys = @(Get-Content -LiteralPath $Destination -Encoding UTF8 | Where-Object { $_ -match $BackupKeyLine })
+  }
+  if ($keys.Count -eq 0) {
+    Copy-Item -LiteralPath $Source -Destination $Destination -Force
+    return
+  }
+  $lines = @(Get-Content -LiteralPath $Source -Encoding UTF8 | Where-Object { $_ -notmatch $BackupKeyLine }) + $keys
+  Write-Utf8NoBom -Path $Destination -Content (($lines -join "`r`n") + "`r`n")
+}
+
 function Invoke-ApiDbBackup([string]$SourceDbPath, [string]$OutFilePath) {
   $tsxBin = Join-Path $ApiDir "node_modules\.bin\tsx.cmd"
   $backupTs = Join-Path $ApiDir "src\cli\backup.ts"
@@ -1129,9 +1156,9 @@ function Invoke-ApiDbBackup([string]$SourceDbPath, [string]$OutFilePath) {
   Push-Location $ApiDir
   try {
     if (Test-Path $tsxBin) {
-      $out = & $tsxBin $backupTs "--out" $OutFilePath "--verify" "--json" 2>&1
+      $out = & $tsxBin $backupTs "--out" $OutFilePath "--plaintext" "--verify" "--json" 2>&1
     } else {
-      $out = Invoke-PnpmInApp @("--filter", "@kost/api", "cli:backup", "--out", $OutFilePath, "--verify", "--json") 2>&1
+      $out = Invoke-PnpmInApp @("--filter", "@kost/api", "cli:backup", "--out", $OutFilePath, "--plaintext", "--verify", "--json") 2>&1
     }
     $rc = $LASTEXITCODE
   } finally {
@@ -1423,7 +1450,7 @@ function Invoke-Upgrade {
   }
 
   # 6. Back up configuration and persistent uploads (never log secret contents)
-  Copy-Item -Path $cfg.ApiEnvPath -Destination (Join-Path $configBackupDir "api.env") -Force
+  Copy-ConfigWithoutBackupKeys $cfg.ApiEnvPath (Join-Path $configBackupDir "api.env")
   if (Test-Path $cfg.WebEnvPath) {
     Copy-Item -Path $cfg.WebEnvPath -Destination (Join-Path $configBackupDir "web.env.local") -Force
   }
@@ -1481,6 +1508,7 @@ function Invoke-Upgrade {
   }
   Write-Utf8NoBom -Path (Join-Path $bundleDir "manifest.json") -Content (($manifestObj | ConvertTo-Json -Depth 6) + "`r`n")
   Write-Host "Recovery backup verified: $backupId (SHA-256: $($postBackupVerify.sha256))" -ForegroundColor Green
+  Write-Host "This local recovery set is NOT encrypted. It holds no backup key; remove it once the upgrade is accepted." -ForegroundColor Yellow
 
   # 9. Generate Prisma client and apply pending migrations
   $savedDb = $env:DATABASE_URL
@@ -1730,7 +1758,7 @@ function Invoke-Rollback {
     }
   }
   if (Test-Path $cfg.ApiEnvPath) {
-    Copy-Item -Path $cfg.ApiEnvPath -Destination (Join-Path $failDir "api.env") -Force
+    Copy-ConfigWithoutBackupKeys $cfg.ApiEnvPath (Join-Path $failDir "api.env")
   }
   if (Test-Path $cfg.WebEnvPath) {
     Copy-Item -Path $cfg.WebEnvPath -Destination (Join-Path $failDir "web.env.local") -Force
@@ -1760,7 +1788,7 @@ function Invoke-Rollback {
 
   $backedApiEnv = Join-Path $selected.BundleDir "config\api.env"
   if (Test-Path $backedApiEnv) {
-    Copy-Item -Path $backedApiEnv -Destination $cfg.ApiEnvPath -Force
+    Restore-ConfigKeepingBackupKeys $backedApiEnv $cfg.ApiEnvPath
   }
   $backedWebEnv = Join-Path $selected.BundleDir "config\web.env.local"
   if (Test-Path $backedWebEnv) {
@@ -1952,6 +1980,7 @@ switch ($Action) {
       Write-Host "Keeping existing $ApiEnvPath (never overwritten automatically)." -ForegroundColor Yellow
     } else {
       $encKey = New-HexSecret 32
+      $backupKey = New-HexSecret 32
       $db = if ($DatabaseUrl) { $DatabaseUrl } else { "file:../data/kost-integration.db" }
       $apiEnvContent = @"
 NODE_ENV=development
@@ -1962,6 +1991,7 @@ DATA_DIR="./data"
 BACKUP_DIR="./data/backups"
 UPLOAD_DIR="./data/uploads"
 APP_ENCRYPTION_KEY="$encKey"
+BACKUP_ENCRYPTION_KEY="$backupKey"
 KOST_SETUP_MODE="interactive"
 CORS_ORIGINS="http://localhost:$WebPort$(if ($ExternalDomain) { ',https://' + $ExternalDomain })"
 COOKIE_SECURE=false
@@ -1971,7 +2001,8 @@ LOG_LEVEL="info"
 SCHEDULER_ENABLED=true
 "@ + "`r`n"
       Write-Utf8NoBom -Path $ApiEnvPath -Content $apiEnvContent
-      Write-Host "Created $ApiEnvPath (UTF-8 without BOM) with freshly generated APP_ENCRYPTION_KEY and interactive setup mode." -ForegroundColor Green
+      Write-Host "Created $ApiEnvPath (UTF-8 without BOM) with freshly generated APP_ENCRYPTION_KEY, BACKUP_ENCRYPTION_KEY and interactive setup mode." -ForegroundColor Green
+      Write-Host "Keep a copy of BACKUP_ENCRYPTION_KEY somewhere else than the backups: without it, encrypted backups cannot be restored." -ForegroundColor Yellow
       Write-Host "After starting Kost, generate a one-time activation code with: .\scripts\kost-local.ps1 setup-code" -ForegroundColor Cyan
     }
 

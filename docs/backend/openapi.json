@@ -4374,6 +4374,31 @@
         ]
       }
     },
+    "/api/v1/backups/encryption": {
+      "put": {
+        "operationId": "DataController_setBackupEncryption",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupEncryptionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Turn backup encryption on or off (admin + re-authentication required)",
+        "tags": [
+          "data-backup-system"
+        ]
+      }
+    },
     "/api/v1/backups/{id}/download": {
       "get": {
         "operationId": "DataController_downloadBackup",
@@ -7482,6 +7507,22 @@
             "default": "MANUAL"
           }
         }
+      },
+      "BackupEncryptionDto": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Seal new backups with BACKUP_ENCRYPTION_KEY"
+          },
+          "acknowledgeUnencrypted": {
+            "type": "boolean",
+            "description": "Required to turn encryption off"
+          }
+        },
+        "required": [
+          "enabled"
+        ]
       },
       "RestoreBackupDto": {
         "type": "object",

@@ -1942,6 +1942,41 @@ describe("real mode expired session", () => {
   });
 });
 
+describe("real mode backup encryption", () => {
+  it("turns encryption off only after the consequence is accepted, and on again", async () => {
+    const base = makeWorkspaceFetch({ initialized: true, authenticated: true }).fetchMock;
+    const state = { enabled: true, keyConfigured: true, keyId: "0011223344556677" };
+    const sent: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/backups/encryption") && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body)) as { enabled: boolean };
+        sent.push(body);
+        state.enabled = body.enabled;
+        return jsonResponse(state);
+      }
+      if (url.includes("/system/status")) {
+        return jsonResponse({ version: "3.0.0-alpha.1", database: { ok: true, latencyMs: 2 }, backupEncryption: { ...state } });
+      }
+      return base(input, init);
+    }));
+    render(<App mode="real" baseUrl="/api/v1" />);
+    await waitFor(() => expect(screen.getByRole("heading", { name: /Oversikt/ })).toBeTruthy());
+    location.hash = "#/settings/system";
+    fireEvent(window, new HashChangeEvent("hashchange"));
+    fireEvent.click(await screen.findByRole("button", { name: "Slå av kryptering" }));
+    expect(screen.getByText(/hvem som helst med filen lese alt/)).toBeTruthy();
+    const confirm = screen.getByRole("button", { name: "Bekreft: slå av" }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    expect(sent).toEqual([]);
+    fireEvent.click(screen.getByRole("checkbox", { name: /ukrypterte sikkerhetskopier/ }));
+    fireEvent.click(confirm);
+    fireEvent.click(await screen.findByRole("button", { name: "Slå på kryptering" }));
+    await screen.findByRole("button", { name: "Slå av kryptering" });
+    expect(sent).toEqual([{ enabled: false, acknowledgeUnencrypted: true }, { enabled: true }]);
+  });
+});
+
 describe("incompatible server", () => {
   it("stops before loading or writing anything and says what to do", async () => {
     const calls: string[] = [];

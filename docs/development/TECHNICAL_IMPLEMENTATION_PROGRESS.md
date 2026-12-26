@@ -324,3 +324,9 @@ A refused session no longer signs the app out. The sign-in screen covers it, the
 Found by the new tests: after a different person signed in, a fast reload could leave the previous person's open form on screen. The workspace is now remounted on every discard.
 
 Limits: a draft does not survive closing or reloading the tab, which still warns. A chosen file in an upload field is kept like other input but was not tested. Not yet run in a real browser against a real server.
+
+## Backup encryption (PD-16), 2026-12-26
+
+One column (`household_settings.backup_encryption_enabled`, migration `20261226010000_backup_encryption_setting`, default off; setup turns it on). New files are `KOSTENC2`; password files and plaintext backups stay restorable. All backup writers go through one staged, rename-to-publish routine. `kost-local.ps1` generates the key for a new local installation and removes backup key lines from the configuration copies it puts in backup folders.
+
+Choices to check: an upgraded installation stays unencrypted until an administrator turns it on; the local upgrade recovery set stays unencrypted so that rollback works without the newer code; a new installation without the key has no backups until it is set, and says so.

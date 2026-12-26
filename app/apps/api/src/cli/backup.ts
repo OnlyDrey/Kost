@@ -3,16 +3,24 @@
  * Reusable across local Windows PowerShell and containerized Linux/Docker deployment workflows.
  *
  * Usage:
- *   pnpm --filter @kost/api cli:backup [--out <filePath>] [--password <pass>] [--verify] [--json]
+ *   pnpm --filter @kost/api cli:backup [--out <filePath>] [--password <pass>] [--plaintext] [--verify] [--json]
+ *
+ * Follows the household's encryption setting (PD-16). `--password` seals with a
+ * password instead; `--plaintext` writes an unencrypted copy on purpose, for a
+ * recovery snapshot that stays on the same machine as the live database.
  */
 import { createHash } from "crypto";
-import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "fs";
+import { readFileSync } from "fs";
 import { dirname, resolve } from "path";
 import { PrismaClient } from "@prisma/client";
-import { encryptBufferWithPassword } from "../modules/auth/crypto.util";
+import { loadLocalDotenvIfPresent } from "../config/env";
+import { encryptBufferWithPassword, decryptBufferWithPassword } from "../modules/auth/crypto.util";
+import { configuredBackupKeys, decryptBackup, encryptBackup, requireActiveKey } from "../modules/data/backup-crypto";
+import { sqliteFilePath, storedEncryptionEnabled, writeSnapshot, type Seal } from "../modules/data/backup-files";
 import { verifySqliteFile } from "./verify-db";
 
 async function main(): Promise<void> {
+  loadLocalDotenvIfPresent();
   const args = process.argv.slice(2);
   const getArg = (flag: string): string | undefined => {
     const idx = args.indexOf(flag);
@@ -22,44 +30,51 @@ async function main(): Promise<void> {
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const outArg = getArg("--out") ?? `./data/backups/kost-cli-${stamp}.sqlite`;
   const password = getArg("--password");
+  const plaintext = args.includes("--plaintext");
   const shouldVerify = args.includes("--verify");
   const asJson = args.includes("--json");
 
-  const targetPath = resolve(outArg);
-  mkdirSync(dirname(targetPath), { recursive: true });
+  const database = sqliteFilePath();
+  if (!database) throw new Error("DATABASE_URL must be a file: SQLite URL.");
 
-  const prisma = new PrismaClient();
-  try {
-    await prisma.$connect();
-    const safeSqlPath = targetPath.replace(/'/g, "''");
-    await prisma.$executeRawUnsafe(`VACUUM INTO '${safeSqlPath}';`);
-  } finally {
-    await prisma.$disconnect();
+  let seal: Seal | undefined;
+  if (password) {
+    seal = {
+      seal: (plain) => encryptBufferWithPassword(plain, password),
+      open: (sealed) => decryptBufferWithPassword(sealed, password),
+    };
+  } else if (!plaintext && storedEncryptionEnabled(database)) {
+    const keys = configuredBackupKeys();
+    const key = requireActiveKey(keys);
+    seal = { seal: (plain) => encryptBackup(plain, key), open: (sealed) => decryptBackup(sealed, keys.all) };
   }
+  const finalPath = resolve(seal ? `${outArg}.kostenc` : outArg);
 
   let integrityCheck = "not_run";
   let appliedMigrations: string[] = [];
   let latestMigration: string | null = null;
 
-  if (shouldVerify) {
-    const report = await verifySqliteFile(targetPath);
-    if (!report.ok) {
-      throw new Error(report.error ?? `Backup verification failed (${report.integrityCheck}).`);
-    }
-    integrityCheck = report.integrityCheck;
-    appliedMigrations = report.appliedMigrations;
-    latestMigration = report.latestMigration;
+  const prisma = new PrismaClient();
+  try {
+    await prisma.$connect();
+    await writeSnapshot(prisma, finalPath, {
+      stagingParent: dirname(database),
+      seal,
+      verify: shouldVerify ? async (plain) => {
+        const report = await verifySqliteFile(plain);
+        if (!report.ok) {
+          throw new Error(report.error ?? `Backup verification failed (${report.integrityCheck}).`);
+        }
+        integrityCheck = report.integrityCheck;
+        appliedMigrations = report.appliedMigrations;
+        latestMigration = report.latestMigration;
+      } : undefined,
+    });
+  } finally {
+    await prisma.$disconnect();
   }
 
-  let finalPath = targetPath;
-  let buf: Buffer = readFileSync(targetPath);
-  if (password) {
-    buf = encryptBufferWithPassword(buf, password);
-    finalPath = `${targetPath}.kostenc`;
-    writeFileSync(finalPath, buf);
-    unlinkSync(targetPath);
-  }
-
+  const buf = readFileSync(finalPath);
   const sha256 = createHash("sha256").update(buf).digest("hex");
 
   if (asJson) {
@@ -68,7 +83,7 @@ async function main(): Promise<void> {
         filePath: finalPath,
         sizeBytes: buf.length,
         sha256,
-        encrypted: Boolean(password),
+        encrypted: Boolean(seal),
         integrityCheck,
         appliedMigrations,
         latestMigration,
@@ -76,7 +91,7 @@ async function main(): Promise<void> {
     );
   } else {
     process.stdout.write(
-      `Backup created: ${finalPath} (${buf.length} bytes, sha256=${sha256})\n`,
+      `Backup created: ${finalPath} (${buf.length} bytes, ${seal ? "encrypted" : "NOT encrypted"}, sha256=${sha256})\n`,
     );
   }
 }

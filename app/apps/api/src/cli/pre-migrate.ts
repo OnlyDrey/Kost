@@ -1,6 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { configuredBackupKeys, requireActiveKey } from "../modules/data/backup-crypto";
+import { copyUploads, storedEncryptionEnabled } from "../modules/data/backup-files";
 import { verifySqliteFile } from "./verify-db";
 
 async function main() {
@@ -20,20 +23,27 @@ async function main() {
   }
   if (candidate.every(name => report.appliedMigrations.includes(name))) return;
 
+  // With encryption on, a missing key stops here: no migration without its recovery set.
+  const key = storedEncryptionEnabled(file) ? requireActiveKey(configuredBackupKeys()) : undefined;
   const backups = resolve(process.env.BACKUP_DIR ?? "/backups");
   mkdirSync(backups, { recursive: true, mode: 0o700 });
   const staging = mkdtempSync(join(backups, ".staging-"));
-  const snapshot = join(staging, "database.sqlite");
-  execFileSync(process.execPath, ["dist/cli/backup.js", "--out", snapshot, "--verify"], { stdio: "ignore" });
-  const verified = await verifySqliteFile(snapshot);
-  if (!verified.ok || JSON.stringify(verified.appliedMigrations) !== JSON.stringify(report.appliedMigrations)) {
+  const database = key ? "database.sqlite.kostenc" : "database.sqlite";
+  // The backup tool verifies the snapshot before sealing it and follows the same setting.
+  const output = execFileSync(
+    process.execPath,
+    ["dist/cli/backup.js", "--out", join(staging, "database.sqlite"), "--verify", "--json"],
+    { stdio: ["ignore", "pipe", "ignore"] },
+  ).toString("utf8");
+  const snapshot = JSON.parse(output.trim().split("\n").at(-1) ?? "{}") as { sha256?: string; appliedMigrations?: string[] };
+  const sha256 = createHash("sha256").update(readFileSync(join(staging, database))).digest("hex");
+  if (snapshot.sha256 !== sha256 || JSON.stringify(snapshot.appliedMigrations) !== JSON.stringify(report.appliedMigrations)) {
     throw new Error("Recovery snapshot failed verification.");
   }
-  const uploads = resolve(process.env.UPLOAD_DIR ?? "/data/uploads");
-  if (existsSync(uploads)) cpSync(uploads, join(staging, "uploads"), { recursive: true, errorOnExist: true, force: false });
+  copyUploads(resolve(process.env.UPLOAD_DIR ?? "/data/uploads"), join(staging, "uploads"), key);
   writeFileSync(join(staging, "manifest.json"), JSON.stringify({
-    createdAt: new Date().toISOString(), database: "database.sqlite", sha256: verified.sha256,
-    appliedMigrations: verified.appliedMigrations,
+    createdAt: new Date().toISOString(), database, sha256, encrypted: Boolean(key),
+    appliedMigrations: snapshot.appliedMigrations,
   }) + "\n", { mode: 0o600 });
   renameSync(staging, join(backups, "pre-migration-" + staging.split(".staging-").at(-1)));
   process.stdout.write("Verified pre-migration recovery set recorded.\n");

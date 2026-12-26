@@ -20,6 +20,8 @@ services:
       BACKUP_DIR: "/backups"
       UPLOAD_DIR: "/data/uploads"
       APP_ENCRYPTION_KEY: "${APP_ENCRYPTION_KEY:?Set 64-hex-char APP_ENCRYPTION_KEY before starting}"
+      BACKUP_ENCRYPTION_KEY: "${BACKUP_ENCRYPTION_KEY:-}"
+      BACKUP_ENCRYPTION_PREVIOUS_KEYS: "${BACKUP_ENCRYPTION_PREVIOUS_KEYS:-}"
       CORS_ORIGINS: "${CORS_ORIGINS:?Set CORS_ORIGINS to the exact HTTPS origin the app is opened from}"
       COOKIE_SECURE: "${COOKIE_SECURE:-true}"
       COOKIE_SAME_SITE: "${COOKIE_SAME_SITE:-lax}"

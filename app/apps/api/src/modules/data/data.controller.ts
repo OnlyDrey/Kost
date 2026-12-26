@@ -6,6 +6,7 @@ import {
   HttpStatus,
   Param,
   Post,
+  Put,
   Res,
 } from "@nestjs/common";
 import { ApiOperation, ApiTags } from "@nestjs/swagger";
@@ -15,7 +16,7 @@ import {
   RequireReauth,
   type AuthContext,
 } from "../../common/decorators";
-import { CreateBackupDto, ImportDataDto, RestoreBackupDto } from "./data.dto";
+import { BackupEncryptionDto, CreateBackupDto, ImportDataDto, RestoreBackupDto } from "./data.dto";
 import { DataManagementService } from "./data.service";
 
 @ApiTags("data-backup-system")
@@ -53,6 +54,13 @@ export class DataController {
   @ApiOperation({ summary: "Create a consistent WAL-safe SQLite backup with optional AES-256-GCM encryption (admin)" })
   createBackup(@CurrentAuth() auth: AuthContext, @Body() dto: CreateBackupDto) {
     return this.service.createBackup(auth, dto);
+  }
+
+  @RequireReauth()
+  @Put("backups/encryption")
+  @ApiOperation({ summary: "Turn backup encryption on or off (admin + re-authentication required)" })
+  setBackupEncryption(@CurrentAuth() auth: AuthContext, @Body() dto: BackupEncryptionDto) {
+    return this.service.setBackupEncryption(auth, dto);
   }
 
   @RequireReauth()

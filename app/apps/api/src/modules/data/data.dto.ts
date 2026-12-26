@@ -20,6 +20,17 @@ export class CreateBackupDto {
   trigger?: "MANUAL" | "SCHEDULED" | "PRE_MIGRATION" | "PRE_RESTORE";
 }
 
+export class BackupEncryptionDto {
+  @ApiProperty({ description: "Seal new backups with BACKUP_ENCRYPTION_KEY" })
+  @IsBoolean()
+  enabled!: boolean;
+
+  @ApiPropertyOptional({ description: "Required to turn encryption off" })
+  @IsOptional()
+  @IsBoolean()
+  acknowledgeUnencrypted?: boolean;
+}
+
 export class RestoreBackupDto {
   @ApiPropertyOptional({ description: "Existing backup record ID to restore from" })
   @IsOptional()

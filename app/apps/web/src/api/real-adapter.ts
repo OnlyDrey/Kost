@@ -78,7 +78,7 @@ export interface RealBackupSummary {
   id: string;
   fileName: string;
   sizeBytes: number;
-  encrypted: boolean;
+  isEncrypted: boolean;
   createdAt: string;
   status: string;
 }
@@ -119,6 +119,7 @@ export interface RealWorkspaceMeta {
     /** Unset when the server did not say; the interface then reports it as unknown. */
     databaseOk?: boolean;
     migrationsApplied?: number;
+    backupEncryption?: { enabled: boolean; keyConfigured: boolean; keyId: string | null };
   } | null;
   backups: RealBackupSummary[];
   sessions: RealSessionSummary[];
@@ -839,6 +840,12 @@ export class RealBackendClient {
     });
   }
 
+  async setBackupEncryption(enabled: boolean): Promise<void> {
+    await this.http.request("PUT", "/backups/encryption", {
+      body: enabled ? { enabled } : { enabled, acknowledgeUnencrypted: true },
+    });
+  }
+
   async exportData(): Promise<Record<string, unknown>> {
     return this.http.request("GET", "/data/export");
   }
@@ -1546,6 +1553,8 @@ export class RealBackendClient {
               typeof systemStatusRaw.migrationsApplied === "number"
                 ? systemStatusRaw.migrationsApplied
                 : undefined,
+            backupEncryption: systemStatusRaw.backupEncryption as
+              { enabled: boolean; keyConfigured: boolean; keyId: string | null } | undefined,
           }
         : null,
       backups: safeArray<RealBackupSummary>(backupsRaw),

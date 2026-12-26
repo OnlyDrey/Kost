@@ -6,7 +6,12 @@ import { Prisma, PrismaClient } from "@prisma/client";
  */
 export async function prepareRestoreCandidate(
   file: string,
-  options: { keepSessionId?: string; record?: (db: Prisma.TransactionClient) => Promise<void> } = {},
+  options: {
+    keepSessionId?: string;
+    /** The installation's current choice; restoring old data does not change it. */
+    backupEncryptionEnabled?: boolean;
+    record?: (db: Prisma.TransactionClient) => Promise<void>;
+  } = {},
 ): Promise<void> {
   const prisma = new PrismaClient({
     datasources: { db: { url: `file:${file.replace(/\\/g, "/")}?connection_limit=1` } },
@@ -25,7 +30,12 @@ export async function prepareRestoreCandidate(
         data: { invalidatedAt: now },
       });
       await db.setupSession.updateMany({ where: { revokedAt: null }, data: { revokedAt: now } });
-      await db.householdSettings.updateMany({ data: { maintenanceMode: false } });
+      await db.householdSettings.updateMany({
+        data: {
+          maintenanceMode: false,
+          ...(options.backupEncryptionEnabled === undefined ? {} : { backupEncryptionEnabled: options.backupEncryptionEnabled }),
+        },
+      });
       await options.record?.(db);
     });
   } finally {

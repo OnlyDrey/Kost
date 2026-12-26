@@ -95,6 +95,7 @@ import {
 import { householdDate } from "./api/real-adapter";
 import { BuildUpdateNotice } from "./components/BuildUpdateNotice";
 import { BuildDiagnostics } from "./components/BuildDiagnostics";
+import { BackupEncryption } from "./components/BackupEncryption";
 import { RefinanceEditor } from "./components/RefinanceEditor";
 import { ApiError, isSessionLost, randomIdempotencyKey } from "./api/http-client";
 import { errorMessage } from "./api/error-messages";
@@ -6247,13 +6248,28 @@ function AppWorkspace({
                     {t("Eksporter data", "Export data")}
                   </Button>
                 </div>
+                {realMeta.systemStatus?.backupEncryption && (
+                  <BackupEncryption
+                    state={realMeta.systemStatus.backupEncryption}
+                    t={t}
+                    onChange={(enabled) => {
+                      void realClient
+                        .setBackupEncryption(enabled)
+                        .then(async () => {
+                          await onReloadWorkspace?.(period);
+                          setToast(enabled ? t("Kryptering slått på", "Encryption turned on") : t("Kryptering slått av", "Encryption turned off"));
+                        })
+                        .catch(fail);
+                    }}
+                  />
+                )}
                 {realMeta.backups.length > 0 && (
                   <div className="stack system-backup-list">
                     {realMeta.backups.slice(0, 5).map((b) => (
                       <Line
                         key={b.id}
                         label={b.fileName}
-                        value={`${Math.max(1, Math.round(b.sizeBytes / 1024))} KB`}
+                        value={`${Math.max(1, Math.round(b.sizeBytes / 1024))} KB · ${b.isEncrypted ? t("kryptert", "encrypted") : t("ikke kryptert", "not encrypted")}`}
                       />
                     ))}
                   </div>

@@ -327,6 +327,8 @@ export class AuthService {
 
       const settings = await tx.householdSettings.create({
         data: {
+          // PD-16: new installations seal their backups; a missing key fails loudly.
+          backupEncryptionEnabled: true,
           householdId: household.id,
           currencySymbol,
           timeZone,

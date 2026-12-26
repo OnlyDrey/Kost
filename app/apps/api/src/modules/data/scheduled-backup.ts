@@ -1,10 +1,12 @@
 import { createHash, randomUUID } from "crypto";
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from "fs";
-import { join, resolve, sep } from "path";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "fs";
+import { dirname, join, resolve, sep } from "path";
 import { verifySqliteFile } from "../../cli/verify-db";
 import { getEnv } from "../../config/env";
 import { addDaysIso, todayInTimeZone } from "../../domain/dates";
 import type { PrismaService } from "../../prisma/prisma.service";
+import { configuredBackupKeys, decryptBackup, encryptBackup, requireActiveKey } from "./backup-crypto";
+import { copyUploads, removeAbandonedBackupWork, sqliteFilePath, writeSnapshot } from "./backup-files";
 import { BACKUP_SCHEMA_VERSION } from "./backup-format";
 
 /** The one schedule form supported: a daily time, "minute hour * * *". */
@@ -40,22 +42,34 @@ export async function writeScheduledBackup(prisma: PrismaService, householdId: s
   const env = getEnv();
   const directory = resolve(env.BACKUP_DIR);
   mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const fileName = `kost-scheduled-${now.toISOString().replace(/[:.]/g, "-")}-${randomUUID().slice(0, 8)}.sqlite`;
+  const settings = await prisma.householdSettings.findUnique({
+    where: { householdId }, select: { backupEncryptionEnabled: true },
+  });
+  // Without a key this fails here: an encrypted backup is never replaced by a plain one.
+  const keys = configuredBackupKeys();
+  const key = settings?.backupEncryptionEnabled ? requireActiveKey(keys) : undefined;
+  const database = sqliteFilePath();
+  const stagingParent = database ? dirname(database) : directory;
+  removeAbandonedBackupWork(stagingParent, directory);
+  const fileName = `kost-scheduled-${now.toISOString().replace(/[:.]/g, "-")}-${randomUUID().slice(0, 8)}.sqlite${key ? ".kostenc" : ""}`;
   const path = join(directory, fileName);
   try {
-    await prisma.$executeRawUnsafe(`VACUUM INTO '${path.replace(/'/g, "''")}';`);
-    const report = await verifySqliteFile(path);
-    if (!report.ok) throw new Error("Scheduled backup failed verification.");
-    const uploads = resolve(env.UPLOAD_DIR);
-    if (existsSync(uploads)) cpSync(uploads, uploadsDirFor(path), { recursive: true });
+    const written = await writeSnapshot(prisma, path, {
+      stagingParent,
+      seal: key ? { seal: (plain) => encryptBackup(plain, key), open: (sealed) => decryptBackup(sealed, keys.all) } : undefined,
+      verify: async (plain) => {
+        if (!(await verifySqliteFile(plain)).ok) throw new Error("Scheduled backup failed verification.");
+      },
+    });
+    copyUploads(resolve(env.UPLOAD_DIR), uploadsDirFor(path), key);
     return await prisma.backupRecord.create({
       data: {
         householdId,
         fileName,
         filePath: path,
-        sizeBytes: BigInt(statSync(path).size),
-        checksumSha256: report.sha256,
-        isEncrypted: false,
+        sizeBytes: BigInt(written.sizeBytes),
+        checksumSha256: written.sha256,
+        isEncrypted: Boolean(key),
         trigger: "SCHEDULED",
         schemaVersion: BACKUP_SCHEMA_VERSION,
         status: "COMPLETED",

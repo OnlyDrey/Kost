@@ -1,5 +1,6 @@
 /**
- * Operator CLI tool for restoring a validated SQLite backup (supports encrypted .kostenc files).
+ * Operator CLI tool for restoring a validated SQLite backup (supports encrypted .kostenc files,
+ * sealed with a configured backup key or with a password).
  * Usage:
  *   pnpm --filter @kost/api cli:restore --file <backupPath> [--password <pass>]
  */
@@ -7,7 +8,10 @@ import { copyFileSync, existsSync, mkdtempSync, readFileSync, renameSync, unlink
 import { DatabaseSync } from "node:sqlite";
 import { verifySqliteFile } from "./verify-db";
 import { basename, dirname, join, resolve } from "node:path";
+import { loadLocalDotenvIfPresent } from "../config/env";
 import { decryptBufferWithPassword } from "../modules/auth/crypto.util";
+import { configuredBackupKeys, decryptBackup, isKeyEncryptedBackup } from "../modules/data/backup-crypto";
+import { storedEncryptionEnabled } from "../modules/data/backup-files";
 import { prepareRestoreCandidate } from "../modules/data/restore-candidate";
 
 const SQLITE_HEADER = "SQLite format 3\0";
@@ -26,7 +30,9 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
+  // The database must be named by the operator; the local .env only supplies keys.
   const dbUrl = process.env["DATABASE_URL"] ?? "";
+  loadLocalDotenvIfPresent();
   if (!dbUrl.startsWith("file:")) {
     throw new Error("DATABASE_URL must be a file: SQLite URL.");
   }
@@ -34,7 +40,9 @@ async function main(): Promise<void> {
   const raw = readFileSync(resolve(fileArg));
   const isEncrypted = raw.subarray(0, 8).toString("ascii") === "KOSTENC1";
 
-  const sqliteBuf = isEncrypted
+  const sqliteBuf = isKeyEncryptedBackup(raw)
+    ? decryptBackup(raw, configuredBackupKeys().all)
+    : isEncrypted
     ? (() => {
         if (!password) throw new Error("Encrypted backup requires --password");
         return decryptBufferWithPassword(raw, password);
@@ -61,7 +69,10 @@ async function main(): Promise<void> {
     if (stageDb.prepare("PRAGMA foreign_key_check").get()) throw new Error("Archive has invalid references.");
   } finally { stageDb.close(); }
 
-  await prepareRestoreCandidate(staged);
+  // Restoring old data does not change whether this installation encrypts its backups.
+  await prepareRestoreCandidate(staged, {
+    backupEncryptionEnabled: existsSync(dbPath) ? storedEncryptionEnabled(dbPath) : undefined,
+  });
   if (!(await verifySqliteFile(staged)).ok) throw new Error("Staged database failed final verification.");
 
   // API and jobs must remain stopped. The live name always holds a complete

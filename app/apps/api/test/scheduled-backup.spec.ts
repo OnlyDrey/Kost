@@ -1,8 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "fs";
+import { createHash } from "crypto";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { join } from "path";
 import request from "supertest";
 import { verifySqliteFile } from "../src/cli/verify-db";
+import { configuredBackupKeys, decryptBackup } from "../src/modules/data/backup-crypto";
 import { dueBackupDate, uploadsDirFor } from "../src/modules/data/scheduled-backup";
 import { NotificationsAndJobsService } from "../src/modules/notifications/notifications.service";
 import { createTestApp, issueTestSetupHeaders, type TestContext } from "./test-app";
@@ -52,10 +54,17 @@ describe("scheduled backup job", () => {
     expect(await run("2026-10-01")).toEqual({ skipped: true, reason: "already_succeeded" });
     const [record, ...others] = await records();
     expect(others).toEqual([]);
-    expect(record).toMatchObject({ trigger: "SCHEDULED", status: "COMPLETED", createdByUserId: null });
-    const report = await verifySqliteFile(record!.filePath);
-    expect(report).toMatchObject({ ok: true, sha256: record!.checksumSha256 });
-    expect(existsSync(join(uploadsDirFor(record!.filePath), "avatars", "synthetic.txt"))).toBe(true);
+    // A new installation seals the snapshot and the uploads beside it (PD-16).
+    expect(record).toMatchObject({ trigger: "SCHEDULED", status: "COMPLETED", createdByUserId: null, isEncrypted: true });
+    const keys = configuredBackupKeys().all;
+    const sealed = readFileSync(record!.filePath);
+    expect(createHash("sha256").update(sealed).digest("hex")).toBe(record!.checksumSha256);
+    const opened = join(ctx.tempDir, "opened.sqlite");
+    writeFileSync(opened, decryptBackup(sealed, keys));
+    expect(await verifySqliteFile(opened)).toMatchObject({ ok: true });
+    const upload = readFileSync(join(uploadsDirFor(record!.filePath), "avatars", "synthetic.txt.kostenc"));
+    expect(upload.includes("synthetic upload")).toBe(false);
+    expect(decryptBackup(upload, keys).toString()).toBe("synthetic upload");
     const status = await request(ctx.app.getHttpServer()).get("/api/v1/system/status")
       .set({ Authorization: `Bearer ${token}` }).expect(200);
     expect(status.body.lastSuccessfulBackup.id).toBe(record!.id);

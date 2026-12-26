@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import request from "supertest";
-import { copyFileSync, readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { dirname, join } from "node:path";
+import { configuredBackupKeys, decryptBackup } from "../src/modules/data/backup-crypto";
 import { PrismaService } from "../src/prisma/prisma.service";
 import { createTestApp, issueTestSetupHeaders, type TestContext } from "./test-app";
 
@@ -32,6 +33,13 @@ describe("restore interruption", () => {
     } finally { db.close(); }
   };
 
+  /** New installations seal backups; tests that look inside one open a copy first. */
+  const opened = (sealedPath: string, name: string) => {
+    const file = join(ctx.tempDir, name);
+    writeFileSync(file, decryptBackup(readFileSync(sealedPath), configuredBackupKeys().all));
+    return file;
+  };
+
   beforeAll(async () => {
     ctx = await createTestApp();
     const init = await api().post("/api/v1/setup/initialize")
@@ -52,8 +60,7 @@ describe("restore interruption", () => {
 
   it("leaves current data untouched when the staged copy cannot be prepared", async () => {
     const record = await ctx.prisma.backupRecord.findUniqueOrThrow({ where: { id: backupId } });
-    const broken = join(ctx.tempDir, "broken-archive.sqlite");
-    copyFileSync(record.filePath, broken);
+    const broken = opened(record.filePath, "broken-archive.sqlite");
     const db = new DatabaseSync(broken);
     db.exec("CREATE TRIGGER fail_prepare BEFORE INSERT ON security_events BEGIN SELECT RAISE(ABORT, 'injected'); END");
     db.close();
@@ -108,7 +115,8 @@ describe("restore interruption", () => {
     const safety = await ctx.prisma.backupRecord.findUniqueOrThrow({
       where: { id: response.body.preRestoreBackupId },
     });
-    const copy = new DatabaseSync(safety.filePath, { readOnly: true });
+    expect(safety.isEncrypted).toBe(true);
+    const copy = new DatabaseSync(opened(safety.filePath, "safety-copy.sqlite"), { readOnly: true });
     try {
       expect(copy.prepare("SELECT COUNT(*) AS n FROM categories WHERE name LIKE 'Fixture marker%'").get()!.n).toBe(2);
     } finally { copy.close(); }
