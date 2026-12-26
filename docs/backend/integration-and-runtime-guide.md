@@ -135,6 +135,7 @@ Helper script (Windows PowerShell 5.1 compatible): [`scripts/kost-local.ps1`](..
 - The file being written is never removed. Old files are removed at start, after a rotation and hourly, so a stopped installation keeps its files until it next starts.
 - If another program holds a log so that it cannot be renamed, output keeps going into it, past the limit, and the error log names the file. Rotation is retried and resumes when the file is released. A file that cannot be removed is retried the same way.
 - The runner adds nothing to the logs but those notices. What the server logs, and what it redacts, is unchanged.
+- `start` limits `.kost-runtime` to your account and the system, so other accounts on the computer cannot read the logs.
 - `backend.runner.*.log` and `frontend.runner.*.log` hold the runner's own output and are empty unless it fails.
 
 A container logs to its runtime, which rotates there; these settings do not apply to it.

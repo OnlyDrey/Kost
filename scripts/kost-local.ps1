@@ -597,9 +597,8 @@ function Invoke-StartManaged {
   $viteBin = Resolve-ViteBin
   $nodeExe = (Get-Command node).Source
 
-  if (-not (Test-Path $RuntimeDir)) {
-    New-Item -ItemType Directory -Path $RuntimeDir -Force | Out-Null
-  }
+  # Logs and process state are for this account and the system; files inside inherit the rule.
+  Protect-PrivateDirectory $RuntimeDir | Out-Null
 
   # 5. Start managed NestJS backend on 127.0.0.1:$effectiveApiPort
   Write-Host "Starting NestJS backend on 127.0.0.1:$effectiveApiPort..." -ForegroundColor Cyan

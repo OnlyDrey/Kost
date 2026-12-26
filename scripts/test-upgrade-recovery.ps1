@@ -126,6 +126,12 @@ VITE_KOST_API_BASE_URL=/api/v1
   Assert-True ((Get-Item -LiteralPath (Join-Path $SynthRuntime "backend.stdout.log")).Length -gt 0) "The backend's output reaches its log"
   Assert-True ((Get-Item -LiteralPath (Join-Path $SynthRuntime "backend.runner.stderr.log")).Length -eq 0) "The log runner reported no error"
 
+  $allowed = @("S-1-5-18", [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
+  $readers = @((Get-Acl (Join-Path $SynthRuntime "backend.stdout.log")).Access |
+    ForEach-Object { $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value } |
+    Where-Object { $allowed -notcontains $_ })
+  Assert-True ((Get-Acl $SynthRuntime).AreAccessRulesProtected -and $readers.Count -eq 0) "Only the installing account and the system can read the logs"
+
   # Check backup-list & NTFS ACLs
   $listOut = (& $ScriptPath backup-list @commonArgs 6>&1) -join "`n"
   Assert-True ($LASTEXITCODE -eq 0 -and $listOut -match "VERIFIED") "backup-list reports VERIFIED backup"
