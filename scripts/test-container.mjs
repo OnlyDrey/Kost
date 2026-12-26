@@ -3,10 +3,13 @@
  * Acceptance checks for the integrated container image, on disposable volumes with
  * synthetic data only. Publishes nothing and touches no other container or volume.
  *
- *   node scripts/test-container.mjs <image> [<earlier-image>] [--deployments]
+ *   node scripts/test-container.mjs <image> [<earlier-image>] [--isolated-compose] [--deployments]
  *
  * With an earlier image the upgrade and rollback checks run too. Every container
  * and volume it creates is named kost-acceptance-* and removed again.
+ *
+ * --isolated-compose also runs deploy/validation/compose.yml, a Compose stack of its
+ * own (kost-validation, port 33101) that is safe beside other installations.
  *
  * --deployments also runs the Compose file and the Portainer stack template as
  * written. They use the real container name and port 3001 and give Portainer the
@@ -19,6 +22,7 @@ import { join } from "node:path";
 import { createHmac, randomBytes } from "node:crypto";
 
 const deployments = process.argv.includes("--deployments");
+const isolatedStack = process.argv.includes("--isolated-compose");
 const [image, earlierImage] = process.argv.slice(2).filter((argument) => !argument.startsWith("--"));
 if (!image) {
   console.error("Usage: node scripts/test-container.mjs <image> [<earlier-image>]");
@@ -745,6 +749,65 @@ async function compose() {
   }
 }
 
+/** The isolated stack: setup, restart, recreation, an encrypted backup and its upload. */
+async function isolatedCompose() {
+  const port = 33101;
+  const name = "kost-validation-app";
+  const environment = {
+    APP_ENCRYPTION_KEY: APP_KEY, BACKUP_ENCRYPTION_KEY: BACKUP_KEY,
+    KOST_VALIDATION_IMAGE: image, KOST_VALIDATION_PORT: String(port),
+  };
+  Object.assign(process.env, environment);
+  BASE = `http://127.0.0.1:${port}/api/v1`;
+  const run = (...args) => docker(["compose", "-f", "deploy/validation/compose.yml", ...args]);
+  try {
+    // A run that was cut off may have left this stack behind; nothing else has its name.
+    run("down", "-v", "--remove-orphans");
+    run("up", "-d", "--no-build");
+    containers.add(name);
+    if (!check("isolated stack: the container becomes healthy", await healthy(name))) return;
+    checkHardening("isolated stack", name);
+    const initialized = await setUp(name, "Isolated fixture");
+    check("isolated stack: an expense is stored", (await addExpense(initialized.accessToken, initialized.sharedGroupId, "Before backup")).status === 201);
+    let token = await signIn();
+    await reauthenticate(token);
+    const backup = await expectOk("POST", "backups", { token, body: {} });
+    check("isolated stack: a new installation encrypts its backup", backup.isEncrypted === true && backup.fileName.endsWith(".kostenc"));
+    const download = await fetch(`${BASE}/backups/${backup.id}/download`, { headers: { Authorization: `Bearer ${token}` } });
+    const file = Buffer.from(await download.arrayBuffer());
+    check("isolated stack: the backup downloads", download.ok && file.length === Number(download.headers.get("content-length")), `${download.status}`);
+    check("isolated stack: an expense is added after the backup", (await addExpense(token, initialized.sharedGroupId, "After backup")).status === 201);
+
+    logs.push(output(name));
+    run("restart");
+    if (!check("isolated stack: ready after a restart", await ready(name))) return;
+    check("isolated stack: data survives a restart", (await expenseNames(await signIn())).includes("After backup"));
+    logs.push(output(name));
+    run("down");
+    run("up", "-d", "--no-build");
+    if (!check("isolated stack: healthy after down and up", await healthy(name))) return;
+    token = await signIn();
+    check("isolated stack: data survives recreating the stack", (await expenseNames(token)).includes("After backup"));
+
+    await reauthenticate(token);
+    const form = new FormData();
+    form.set("confirmRestore", "true");
+    form.set("backup", new Blob([file]), "backup.kostset");
+    const restored = await fetch(`${BASE}/backups/restore/upload`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form });
+    check("isolated stack: the encrypted backup restores from an uploaded file", restored.status === 200, `${restored.status} ${restored.status === 200 ? "" : await restored.text()}`);
+    if (!check("isolated stack: ready after the restore", await ready(name))) return;
+    const names = await expenseNames(await signIn());
+    check("isolated stack: the restore returns the data of the backup", names.includes("Before backup") && !names.includes("After backup"), names.join(", "));
+    check("isolated stack: the upload leaves no temporary files", docker(["exec", name, "sh", "-c", "ls -A /data | grep -c '^.kost-restore-' || true"]).stdout === "0");
+    logs.push(output(name));
+  } finally {
+    run("down", "-v", "--remove-orphans");
+    containers.delete(name);
+    for (const key of Object.keys(environment)) delete process.env[key];
+    BASE = `${ORIGIN}/api/v1`;
+  }
+}
+
 /** The stack template deployed and redeployed through Portainer's API. */
 async function portainer() {
   const PORTAINER = "portainer/portainer-ce:2.45.6@sha256:5f54937b7cd8db38d917f529153ad77bdd79752fc6beef9b34b45c6ef305ab9f";
@@ -842,6 +905,7 @@ function report() {
 try {
   measured.push(`image size: ${(Number(docker(["image", "inspect", "-f", "{{.Size}}", image]).stdout) / 1024 / 1024).toFixed(0)} MiB`);
   const scenarios = [["lifecycle", lifecycle], ["refusals", refusals], ["upgrade", earlierImage ? upgrade : null],
+    ["isolated stack", isolatedStack ? isolatedCompose : null],
     ["bind mount", deployments ? bindMounts : null], ["reverse proxy", deployments ? behindProxy : null],
     ["Compose", deployments ? compose : null], ["Portainer", deployments ? portainer : null]];
   for (const [title, scenario] of scenarios) {

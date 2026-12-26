@@ -1,0 +1,48 @@
+# Isolated test stack for container validation. Synthetic data only: never point it at the volumes,
+# keys or ports of a real installation. Its container, volumes and network are all named
+# kost-validation*, and `docker compose -f deploy/validation/compose.yml down -v` removes them.
+#
+# Driven by scripts/test-container.mjs --isolated-compose, which sets the variables below and
+# generates throwaway keys. See docs/testing/linux-docker-validation.md.
+name: kost-validation
+
+services:
+  kost:
+    image: ${KOST_VALIDATION_IMAGE:?Set the image under test}
+    container_name: kost-validation-app
+    restart: "no"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    ports:
+      - "127.0.0.1:${KOST_VALIDATION_PORT:-33101}:3001"
+    environment:
+      APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:?Set a throwaway key}
+      BACKUP_ENCRYPTION_KEY: ${BACKUP_ENCRYPTION_KEY:?Set a throwaway key}
+      CORS_ORIGINS: http://127.0.0.1:${KOST_VALIDATION_PORT:-33101}
+      # Plain HTTP on the loopback address only.
+      COOKIE_SECURE: "false"
+    volumes:
+      - data:/data
+      - backups:/backups
+    networks:
+      - isolated
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/api/v1/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+
+volumes:
+  data:
+  backups:
+
+networks:
+  isolated:

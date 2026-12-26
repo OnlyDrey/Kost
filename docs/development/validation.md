@@ -39,6 +39,8 @@ Each step ends as **PASS**, **FAIL**, **BLOCKED** (something needed is missing, 
 
 The container checks were developed on Linux. Running them through Docker Desktop on Windows is untested.
 
+**A Linux Docker server** runs the container part without PowerShell or Node: see [container validation on Linux](../testing/linux-docker-validation.md). Full also runs an isolated Compose stack there and here ([`compose.yml`](../../deploy/validation/compose.yml)).
+
 **A running installation.** Standard and Full rebuild `app/apps/api/dist` in the working copy, which a local installation started from it loads at its next start: follow [the upgrade procedure](../deployment/local-upgrade.md) before restarting it. If its engine file blocks generating the database client, that step is BLOCKED.
 
 A local run uses the existing working copy and installed packages. It does not prove that a clean checkout installs, so before a release run Full in a fresh clone.

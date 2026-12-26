@@ -327,6 +327,8 @@ function Invoke-ContainerChecks {
 
   $acceptance = @("scripts/test-container.mjs", "kost-local-validate")
   if ($hasEarlier) { $acceptance += "kost-local-earlier" }
+  # A Compose stack of its own, safe beside other installations.
+  $acceptance += "--isolated-compose"
   if ($DisposableDockerHost) { $acceptance += "--deployments" }
   $accepted = Invoke-Step $steps[3] $RepoRoot $Node $acceptance
   if (-not $DisposableDockerHost) {
