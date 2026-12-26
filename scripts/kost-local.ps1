@@ -982,6 +982,10 @@ function Protect-PrivateDirectory([string]$DirPath) {
     $ds.AddAccessRule($userRule)
     $ds.AddAccessRule($sysRule)
     [System.IO.Directory]::SetAccessControl($DirPath, $ds)
+    # Read back: a volume without NTFS permissions can accept the call and keep nothing.
+    if (-not [System.IO.Directory]::GetAccessControl($DirPath).AreAccessRulesProtected) {
+      throw "the volume did not keep the access rules"
+    }
     return $true
   } catch {
     Write-Host "Warning: Could not apply restricted NTFS ACL to '$DirPath': $($_.Exception.Message)" -ForegroundColor Yellow
@@ -1442,7 +1446,12 @@ function Invoke-Upgrade {
 
   # 5. Create protected backup bundle and consistent SQLite VACUUM INTO backup
   Protect-PrivateDirectory $cfg.BackupDir | Out-Null
-  Protect-PrivateDirectory $bundleDir | Out-Null
+  # The recovery set is an unencrypted copy of the database and api.env: never write it unprotected.
+  if (-not (Protect-PrivateDirectory $bundleDir)) {
+    Remove-Item -LiteralPath $bundleDir -ErrorAction SilentlyContinue
+    Write-Host "Upgrade aborted: access to the recovery folder could not be restricted. Nothing was copied or migrated. Put BACKUP_DIR on an NTFS volume you control." -ForegroundColor Red
+    exit 1
+  }
   $configBackupDir = Join-Path $bundleDir "config"
   $uploadsBackupDir = Join-Path $bundleDir "uploads"
   New-Item -ItemType Directory -Path $configBackupDir -Force | Out-Null

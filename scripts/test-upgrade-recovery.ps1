@@ -102,7 +102,7 @@ VITE_KOST_API_BASE_URL=/api/v1
   }
 
   # 1. Dry-run upgrade (zero changes)
-  Write-Host "`n[1/7] Testing upgrade -DryRun..." -ForegroundColor Cyan
+  Write-Host "`n[1/8] Testing upgrade -DryRun..." -ForegroundColor Cyan
   $preHash = (Get-FileHash -Path $SynthDb -Algorithm SHA256).Hash
   & $ScriptPath upgrade -DryRun @commonArgs
   Assert-True ($LASTEXITCODE -eq 0) "upgrade -DryRun exited 0"
@@ -110,7 +110,7 @@ VITE_KOST_API_BASE_URL=/api/v1
   Assert-True ((Get-ChildItem $SynthBackups -Directory -ErrorAction SilentlyContinue | Measure-Object).Count -eq 0) "upgrade -DryRun created zero backups"
 
   # 2. Full successful upgrade (ce95478 schema -> c4df78f schema + live start + health/ready/proxy)
-  Write-Host "`n[2/7] Testing full upgrade + live startup + backup-list + NTFS ACLs..." -ForegroundColor Cyan
+  Write-Host "`n[2/8] Testing full upgrade + live startup + backup-list + NTFS ACLs..." -ForegroundColor Cyan
   & $ScriptPath upgrade -SkipGenerate @commonArgs
   Assert-True ($LASTEXITCODE -eq 0) "Full upgrade succeeded and started Kost on isolated ports $TestApiPort/$TestWebPort"
 
@@ -132,7 +132,7 @@ VITE_KOST_API_BASE_URL=/api/v1
   Assert-True ($LASTEXITCODE -eq 0) "Synthetic upgraded instance stopped cleanly"
 
   # 3. Failed backup scenario (corrupt source DB -> aborts cleanly before migrate/start)
-  Write-Host "`n[3/7] Testing failed backup scenario..." -ForegroundColor Cyan
+  Write-Host "`n[3/8] Testing failed backup scenario..." -ForegroundColor Cyan
   $badDb = Join-Path $TestRoot "corrupt-source.db"
   Set-Content -Path $badDb -Value "corrupt-not-sqlite" -Encoding ASCII
   $r3 = Invoke-ScriptCapture @(
@@ -145,7 +145,7 @@ VITE_KOST_API_BASE_URL=/api/v1
   Assert-True ($r3.ExitCode -ne 0) "Upgrade aborted cleanly on corrupt source DB"
 
   # 4. Failed migration scenario (pre-existing conflicting column -> backup preserved, migration fails, app NOT started!)
-  Write-Host "`n[4/7] Testing failed migration scenario (never starts app)..." -ForegroundColor Cyan
+  Write-Host "`n[4/8] Testing failed migration scenario (never starts app)..." -ForegroundColor Cyan
   $failMigDb = Join-Path $TestRoot "fail-mig.db"
   Seed-PreUpgradeDb $failMigDb
   # Inject duplicate column first_name so 20261223070000 ALTER TABLE fails cleanly
@@ -168,7 +168,7 @@ VITE_KOST_API_BASE_URL=/api/v1
   Assert-True $portStillClosed "Application was NEVER started after failed migration"
 
   # 5. Failed startup scenario (port conflict on TestApiPort -> upgrade aborts & preserves backup)
-  Write-Host "`n[5/7] Testing failed startup (port conflict)..." -ForegroundColor Cyan
+  Write-Host "`n[5/8] Testing failed startup (port conflict)..." -ForegroundColor Cyan
   $blocker = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $TestApiPort)
   $blocker.Start()
   try {
@@ -185,7 +185,7 @@ VITE_KOST_API_BASE_URL=/api/v1
   }
 
   # 6. Invalid backup checksum scenario (tampered backup strictly rejected before modifying active DB)
-  Write-Host "`n[6/7] Testing invalid backup checksum rejection..." -ForegroundColor Cyan
+  Write-Host "`n[6/8] Testing invalid backup checksum rejection..." -ForegroundColor Cyan
   $tamperDir = Join-Path $SynthBackups "upgrade-tampered-test"
   Copy-Item -Path $bundleDir -Destination $tamperDir -Recurse -Force
   $tamperManifestPath = Join-Path $tamperDir "manifest.json"
@@ -206,7 +206,7 @@ VITE_KOST_API_BASE_URL=/api/v1
   Assert-True (((Get-FileHash -Path $SynthDb -Algorithm SHA256).Hash) -eq $dbHashBeforeTamperRollback) "Active DB remained untouched after checksum rejection"
 
   # 7. Existing invalid rollback worktree rejection + valid worktree rollback + worktree reuse!
-  Write-Host "`n[7/7] Testing rollback worktree validation, full recovery & worktree reuse..." -ForegroundColor Cyan
+  Write-Host "`n[7/8] Testing rollback worktree validation, full recovery & worktree reuse..." -ForegroundColor Cyan
   $badWt = Join-Path $TestRoot "not-a-worktree"
   New-Item -ItemType Directory -Path $badWt -Force | Out-Null
   $r7bad = Invoke-ScriptCapture @(
@@ -248,7 +248,33 @@ VITE_KOST_API_BASE_URL=/api/v1
   )
   Assert-True ($r7reuse.ExitCode -eq 0 -and $r7reuse.Output -match "Reusing validated rollback worktree") "Rollback safely reused existing validated clean rollback worktree"
 
-  Write-Host "`nALL 7 SYNTHETIC UPGRADE & ROLLBACK SCENARIOS PASSED!" -ForegroundColor Green
+  # 8. A recovery folder whose access cannot be restricted gets no unencrypted copy.
+  Write-Host "`n[8/8] Testing upgrade refusal when the recovery folder cannot be protected..." -ForegroundColor Cyan
+  $openDir = Join-Path $TestRoot "unprotectable-backups"
+  New-Item -ItemType Directory -Path $openDir -Force | Out-Null
+  # "Owner rights" limited to Modify takes away the right to change permissions, including on new subfolders.
+  $rules = New-Object System.Security.AccessControl.DirectorySecurity
+  $rules.SetAccessRuleProtection($true, $false)
+  foreach ($sid in @([System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value, "S-1-3-4")) {
+    $rules.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule(
+      (New-Object System.Security.Principal.SecurityIdentifier($sid)), "Modify", "ContainerInherit,ObjectInherit", "None", "Allow")))
+  }
+  [System.IO.Directory]::SetAccessControl($openDir, $rules)
+  $openDb = Join-Path $TestRoot "unprotectable.db"
+  Seed-PreUpgradeDb $openDb
+  $openHash = (Get-FileHash -Path $openDb -Algorithm SHA256).Hash
+  $r8 = Invoke-ScriptCapture @(
+    "upgrade", "-SkipGenerate", "-NoStart",
+    "-ApiPort", "$TestApiPort", "-WebPort", "$TestWebPort",
+    "-DatabaseUrl", ("file:" + ($openDb -replace '\\', '/')),
+    "-RuntimeDirPath", $SynthRuntime, "-BackupDirOverride", $openDir,
+    "-ApiEnvOverride", $SynthApiEnv, "-WebEnvOverride", $SynthWebEnv
+  )
+  Assert-True ($r8.ExitCode -ne 0 -and $r8.Output -match "could not be restricted") "Upgrade aborted when the recovery folder cannot be protected"
+  Assert-True (@(Get-ChildItem -LiteralPath $openDir -Recurse -Force).Count -eq 0) "No database, configuration or upload copy was written"
+  Assert-True (((Get-FileHash -Path $openDb -Algorithm SHA256).Hash) -eq $openHash) "The database was not migrated"
+
+  Write-Host "`nALL 8 SYNTHETIC UPGRADE & ROLLBACK SCENARIOS PASSED!" -ForegroundColor Green
 } finally {
   $ErrorActionPreference = "Continue"
   # Clean up synthetic instance, worktree, branch & temp directory (never touches main v3.0.0 or owner's DB)
