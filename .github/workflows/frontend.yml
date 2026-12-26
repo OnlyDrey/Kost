@@ -161,28 +161,41 @@ jobs:
       - name: Measure remediation options for the image findings
         if: success() || failure()
         run: |
-          set -uo pipefail
+          set +e
+          note() { printf '::notice title=%s::%s\n' "$1" "$(printf '%s' "$2" | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"; }
           purge="mount login util-linux bsdutils libmount1 libblkid1 libsmartcols1 liblastlog2-2 libuuid1 ncurses-bin ncurses-base libtinfo6 libsqlite3-0 bash"
-          printf 'FROM kost-ci\nUSER root\nRUN dpkg --purge --force-remove-essential --force-depends %s\nUSER kost\n' "$purge" | docker build -t kost-slimmed -
+          docker run --name slimming --user root --entrypoint sh kost-ci -c "
+            for p in $purge; do dpkg --purge --force-remove-essential --force-depends \$p >/tmp/log 2>&1 || { echo \"kept \$p:\"; tail -4 /tmp/log; }; done
+            rm -f /tmp/log
+            echo 'still installed:'; for p in $purge; do dpkg -s \$p 2>/dev/null | grep -q '^Status: install ok installed' && printf '%s ' \$p; done; echo
+            echo 'setuid or setgid left:'; find / -xdev -type f -perm /6000 2>/dev/null | tr '\n' ' '" > "$RUNNER_TEMP/slimming.log" 2>&1
+          note "O1 purge" "$(cat "$RUNNER_TEMP/slimming.log")"
+          config=$(docker image inspect kost-ci --format '{{json .Config.Entrypoint}}|{{json .Config.Cmd}}')
+          entry=${config%%|*}; command=${config##*|}
+          changes=(--change 'USER kost')
+          [ "$entry" != null ] && changes+=(--change "ENTRYPOINT $entry")
+          [ "$command" != null ] && changes+=(--change "CMD $command")
+          docker commit "${changes[@]}" slimming kost-slimmed >/dev/null
           docker run -d --name slimmed --cap-drop ALL --security-opt no-new-privileges \
             -e APP_ENCRYPTION_KEY=0000000000000000000000000000000000000000000000000000000000000001 \
-            -e CORS_ORIGINS=https://kost.example.test kost-slimmed
+            -e CORS_ORIGINS=https://kost.example.test kost-slimmed >/dev/null
           started=no
           for _ in $(seq 1 45); do
-            if docker exec slimmed node -e "fetch('http://127.0.0.1:3001/api/v1/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"; then started=yes; break; fi
+            if docker exec slimmed node -e "fetch('http://127.0.0.1:3001/api/v1/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" 2>/dev/null; then started=yes; break; fi
             sleep 2
           done
           status=$(docker exec slimmed kost setup-status >/dev/null 2>&1 && echo works || echo fails)
-          echo "::notice title=O1 slimmed image::purged: $purge; server ready: $started; kost CLI: $status"
-          docker rm -f slimmed >/dev/null
+          note "O1 slimmed image" "server ready: $started; kost CLI: $status
+          $([ "$started" = yes ] || docker logs slimmed 2>&1 | tail -8)"
+          docker rm -f slimmed slimming >/dev/null
           scan() { # label image
-            echo "::notice title=O1::next image scan is $1 ($2)"
-            bash scripts/scan-image.sh "$2" "$RUNNER_TEMP/o1-$1" || echo "scan of $1 ended with $?"
+            note "O1 scan $1" "$(GITHUB_ACTIONS= bash scripts/scan-image.sh "$2" "$RUNNER_TEMP/o1-$1" 2>&1)"
           }
           scan slimmed kost-slimmed
           for base in node:24-alpine gcr.io/distroless/nodejs24-debian13; do
-            docker pull -q "$base" && scan "$(echo "$base" | tr '/:' '--')" "$base"
+            docker pull -q "$base" >/dev/null && scan "$(echo "$base" | tr '/:' '--')" "$base"
           done
+          true
       - name: Rehearse the release without publishing
         if: success() || failure()
         run: node scripts/release-rehearsal.mjs image kost-ci "$RUNNER_TEMP/supply-chain/release-record.json"
