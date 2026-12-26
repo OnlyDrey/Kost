@@ -24,6 +24,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\kost-local.ps1
 Get-NetTCPConnection -State Listen -LocalPort 3001,5173 -ErrorAction SilentlyContinue
 ```
 
+The script no longer has a built-in external host name. If you reach Kost through your own domain, keep its `https` address in `CORS_ORIGINS`, or set `KOST_EXTERNAL_DOMAIN`.
+
 `stop` ends only the processes the script started. If you started the backend or frontend yourself, press Ctrl+C in those windows. The last command must print nothing.
 
 ## 2. Install dependencies

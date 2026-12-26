@@ -1,6 +1,6 @@
 # Kost v3.0.0 release readiness
 
-**Local candidate check, 26 December 2026:** recommendation remains **NOT READY**. Source `be961d5` passed the local suites on a clean export, and the synthetic upgrade and rollback scenarios passed; see the [handover](HANDOVER.md#candidate-checkpoint-2026-12-26-latest) for results and external gates. The defects listed in the table below are the state on 24 December; current status per finding is in the [implementation plan](TECHNICAL_IMPLEMENTATION_PLAN.md). No checkbox is ticked, because no CI run or container image exists for this candidate.
+**Local candidate check, 26 December 2026:** recommendation remains **NOT READY**. Source `9890b49` passed the local suites on a clean export, and the synthetic upgrade and rollback scenarios passed; see the [handover](HANDOVER.md#candidate-checkpoint-2026-12-26-latest) for results and external gates. The defects listed in the table below are the state on 24 December; current status per finding is in the [implementation plan](TECHNICAL_IMPLEMENTATION_PLAN.md). No checkbox is ticked, because no CI run or container image exists for this candidate.
 
 Remediation checkpoint: both original P0 regressions passed in an isolated API suite. Do not interpret that as candidate acceptance; remaining parity, recovery, security, container and device gates are open. See [current progress](TECHNICAL_IMPLEMENTATION_PROGRESS.md).
 

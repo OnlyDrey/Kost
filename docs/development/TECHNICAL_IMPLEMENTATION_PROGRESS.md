@@ -336,3 +336,10 @@ The upgrade tool looked for the rollback commit only among the last 80 and fell 
 - The loan check, key and cleanup commands in [local upgrade](../deployment/local-upgrade.md) ran as written in Windows PowerShell 5.1 on synthetic files.
 - The Docker smoke procedure ended with `down -v` under the default project name; it now uses a separate name and stops if a `kost-app` container exists. It has still never been run.
 - The 13 implemented packages are reconciled against their remaining checks in the [manual acceptance checklist](../testing/manual-acceptance.md#work-packages-waiting-on-these-checks). None becomes Verified from this work; counts are unchanged.
+
+## Privacy rewrite before the first push, 2026-12-26
+
+- The earlier pre-push scan did not look for personal details. A review found some copied into test fixtures, examples and notes. With the owner's approval the unpublished commits were replayed with fictional data, after one new commit that changes the same kinds of detail in files already published. Published history was not modified.
+- Commit IDs in this and other records were updated. Results recorded against a commit were produced before the rewrite, on code that differs only in fictional data and the external host lookup.
+- New results on `9890b49`, from a clean export: API 228 passed including the three Chromium tests; web and shared 258; both typechecks, ESLint and both builds; OpenAPI regenerated with no difference; `pnpm audit --prod` clean. From the repository: upgrade and rollback suite 8 of 8, and host lookup checked in Windows PowerShell 5.1.
+- Rescan of everything the push would send: no replaced detail, secret, database, archive or environment file, and no name or amount that matches the installation's recovery copy (opened read-only).

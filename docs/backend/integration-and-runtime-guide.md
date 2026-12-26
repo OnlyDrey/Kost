@@ -54,7 +54,7 @@ Safe placeholder templates live at:
 | `VITE_KOST_API_MODE` | `real` or `mock` | Selects active frontend data mode. **Never place secrets in `VITE_*` variables.** |
 | `VITE_KOST_API_BASE_URL` | `/api` | Same-origin API prefix (normalized to `/api/v1`). |
 | `KOST_API_PORT` | `3001` | Target loopback port for the Vite `/api` development proxy. |
-| `KOST_EXTERNAL_DOMAIN` | `kost.example.com` | Added to Vite `server.allowedHosts` (also supports existing `$env:__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS`). |
+| `KOST_EXTERNAL_DOMAIN` | `kost.example.com` | Added to Vite `server.allowedHosts` (also supports existing `$env:__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS`). Unset, the local script uses the first `https` host name in `CORS_ORIGINS`. |
 
 ---
 

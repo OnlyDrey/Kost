@@ -2,13 +2,16 @@
 
 ## Candidate checkpoint, 2026-12-26 (latest)
 
-This section supersedes the older sections below. Candidate source: `be961d5` on `v3.0.0`, plus documentation commits and one later change to the upgrade tool (`9f1de34`). Committed locally; nothing pushed, published or deployed, and no household data touched. Release is **NOT READY**. Plan status: 25 of 44 work packages verified, 13 implemented and awaiting acceptance, 2 in progress, 2 planned, 2 blocked, 5 deferred.
+This section supersedes the older sections below. Candidate source: `9890b49` on `v3.0.0`, plus documentation-only commits. The owner approved pushing the branch; nothing is merged, tagged, released or deployed, and no household data is modified. Release is **NOT READY**. Plan status: 25 of 44 work packages verified, 13 implemented and awaiting acceptance, 2 in progress, 2 planned, 2 blocked, 5 deferred.
 
 ### Act on these first
 
 - **Upgrade the local installation before restarting it**, with [the upgrade procedure](../deployment/local-upgrade.md). The working copy needs two new database columns, its dependencies changed, and a running frontend dev server already serves screens an older backend refuses. Builds made in this work replaced `app/apps/api/dist` and `app/apps/web/dist`, and `prisma generate` updated the client the backend loads at its next start.
 - Earlier builds show [private groups to other members](../backend/sec-05-21-exposure.md) and record automatic loan payments without reducing principal (step 5 of the procedure checks for that, read-only).
 - `CORS_ORIGINS` is required by every deployment template and by production startup.
+
+- **History was rewritten before the first push** to replace personal details with fictional data; unpublished commit IDs changed. Use only fictional names, addresses, host names and figures in committed files. The local branch `local-only/pre-anonymization-20261226` keeps the old commits: never push it, and never use `git push --all` or `--mirror`.
+- **External host name.** `kost-local.ps1` has no built-in domain. It uses `-ExternalDomain`, then `KOST_EXTERNAL_DOMAIN`, then the first `https` host name in `CORS_ORIGINS`.
 
 ### Completed since the previous checkpoint
 
@@ -25,16 +28,16 @@ This section supersedes the older sections below. Candidate source: `be961d5` on
 
 | Check | Source | Result |
 |---|---|---|
-| API suite including three Chromium tests | clean export of `be961d5` | 228 passed |
-| Web and shared suite | clean export of `be961d5` | 258 passed |
-| Both typechecks, ESLint, API and web builds | clean export of `be961d5` | Passed |
-| OpenAPI regeneration | clean export of `be961d5` | No difference, 144 paths |
-| `pnpm audit --prod` | clean export of `be961d5` | No known vulnerabilities |
-| Full `pnpm audit` | clean export of `be961d5` | 2 moderate `minimatch` advisories in lint tooling |
-| Synthetic upgrade and rollback (8 scenarios) | repository at `9f1de34` | Passed, rollback to `600d23f` |
-| Container pre-migration step | built output, synthetic database, by hand | Stops without a key; writes a sealed set with one |
+| API suite including three Chromium tests | clean export of `9890b49` | 228 passed |
+| Web and shared suite | clean export of `9890b49` | 258 passed |
+| Both typechecks, ESLint, API and web builds | clean export of `9890b49` | Passed |
+| OpenAPI regeneration | clean export of `9890b49` | No difference, 144 paths |
+| `pnpm audit --prod` | clean export of `9890b49` | No known vulnerabilities |
+| Full `pnpm audit` | clean export of the same dependencies before the rewrite | 2 moderate `minimatch` advisories in lint tooling |
+| Synthetic upgrade and rollback (8 scenarios) | repository at `9890b49` | Passed, rollback to `600d23f` |
+| Container pre-migration step | built output before the rewrite, synthetic database, by hand | Stops without a key; writes a sealed set with one |
 
-Lockfile SHA-256 starts `b82f6ac0eaaba440`, OpenAPI `5a1ebff4e670cd63`. From `app/`: `pnpm.cmd typecheck`, `pnpm.cmd api:typecheck`, `pnpm.cmd lint`, `pnpm.cmd api:build`, `pnpm.cmd build`, `pnpm.cmd api:test`, `pnpm.cmd test`, `pnpm.cmd --filter @kost/api openapi:generate`, `pnpm.cmd audit --prod`. From the root: `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-upgrade-recovery.ps1`. The browser tests need `KOST_PLAYWRIGHT_PATH` and a built web app.
+Lockfile SHA-256 starts `b82f6ac0eaaba440`, OpenAPI `a787ceeecc2142fc`. From `app/`: `pnpm.cmd typecheck`, `pnpm.cmd api:typecheck`, `pnpm.cmd lint`, `pnpm.cmd api:build`, `pnpm.cmd build`, `pnpm.cmd api:test`, `pnpm.cmd test`, `pnpm.cmd --filter @kost/api openapi:generate`, `pnpm.cmd audit --prod`. From the root: `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-upgrade-recovery.ps1`. The browser tests need `KOST_PLAYWRIGHT_PATH` and a built web app.
 
 ### Known gaps
 
@@ -46,7 +49,6 @@ Lockfile SHA-256 starts `b82f6ac0eaaba440`, OpenAPI `5a1ebff4e670cd63`. From `ap
 
 ### Owner decisions and choices to check
 
-- Push `v3.0.0` (fast-forward). The remote branch still has the private-group flaw.
 - Recovery copies are removed by hand; say if the upgrade tool should remove old ones itself.
 - A resubmission after a browser restart is not recognized (INTENT-04-04); accept it or ask for the operation identity to be stored.
 - PD-06 reading: a closed-month payment without a linked contribution is added to the open month's paid total.
