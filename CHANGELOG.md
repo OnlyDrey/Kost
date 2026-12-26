@@ -10,6 +10,7 @@ First version of the independent v3 rewrite: household expenses and income, allo
 - Muted text and avatar initials are slightly darker, and a chosen accent colour is darkened where needed for readable contrast. The default green is unchanged.
 - The container image is based on Debian 13 and holds only production packages; it has no Perl or package managers.
 - A financial save whose answer was lost is checked against the server after a browser restart. Nothing is sent again by itself.
+- A restore accepts only a database whose migrations and schema are exactly what Kost made; added or changed tables, columns, indexes, views and triggers are refused.
 - Every backup now holds the uploaded images, manual and pre-restore ones included. A download with images is one `.kostset` file that restores both.
 - Administrators see the last backup and each background job's status and last successful run under Settings, Data and system, and a warning on the overview when a job fails, stalls or misses two days. A failed job does not change readiness.
 - The local Windows installation rotates its logs: 10 MB per file, five rotated files per log, removed after 30 days, all adjustable. Only the installing account and the system can read the log folder.

@@ -11,7 +11,6 @@ import {
   writeFileSync,
 } from "fs";
 import { basename, dirname, join, resolve } from "path";
-import { DatabaseSync } from "node:sqlite";
 import { HttpStatus, Injectable } from "@nestjs/common";
 import { z } from "zod";
 import type { AuthContext } from "../../common/decorators";
@@ -44,6 +43,7 @@ import {
 import { jobStatuses } from "../notifications/job-status";
 import type { BackupEncryptionDto, CreateBackupDto, RestoreBackupDto } from "./data.dto";
 import { prepareRestoreCandidate } from "./restore-candidate";
+import { RestoreSchemaError, verifyRestoreDatabase } from "./restore-schema";
 import { BACKUP_SCHEMA_VERSION } from "./backup-format";
 import { APP_VERSION } from "../../common/version";
 
@@ -456,28 +456,25 @@ export class DataManagementService {
     return this.encryptionState(dto.enabled);
   }
 
+  /** The uploaded database is untrusted: nothing about it is assumed before it is proven. */
   private async validateRestoreArchive(dbPath: string, archive: Buffer): Promise<void> {
     const dir = mkdtempSync(join(dirname(dbPath), ".kost-restore-check-"));
     const file = join(dir, "candidate.sqlite");
-    const appliedMigrations = `SELECT migration_name FROM _prisma_migrations
-      WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name`;
     try {
       writeFileSync(file, archive, { mode: 0o600 });
-      const inspected = new DatabaseSync(file, { readOnly: true });
-      try {
-        const integrity = inspected.prepare("PRAGMA integrity_check").all();
-        const references = inspected.prepare("PRAGMA foreign_key_check").get();
-        const candidate = inspected.prepare(appliedMigrations).all();
-        const active = await this.prisma.$queryRawUnsafe<Array<{ migration_name: string }>>(appliedMigrations);
-        if (integrity.length !== 1 || integrity[0]?.integrity_check !== "ok" || references ||
-            candidate.length === 0 || JSON.stringify(candidate) !== JSON.stringify(active)) {
-          throw new Error("Incompatible or inconsistent archive");
-        }
-      } finally {
-        inspected.close();
+      const applied = verifyRestoreDatabase(file);
+      const active = await this.prisma.$queryRawUnsafe<Array<{ migration_name: string }>>(
+        `SELECT migration_name FROM _prisma_migrations
+          WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name`,
+      );
+      if (JSON.stringify(applied) !== JSON.stringify(active.map((row) => row.migration_name))) {
+        throw new RestoreSchemaError("It is from another database version.");
       }
-    } catch {
-      throw new DomainException(HttpStatus.BAD_REQUEST, "INVALID_BACKUP_ARCHIVE", "Backup integrity or schema verification failed.");
+    } catch (error) {
+      // The reason names Kost's own schema objects, never content of the file.
+      const reason = error instanceof RestoreSchemaError ? error.message : "It could not be checked.";
+      this.logger.warn("Restore refused", { reason });
+      throw new DomainException(HttpStatus.BAD_REQUEST, "INVALID_BACKUP_ARCHIVE", `The backup was not restored. ${reason}`);
     } finally {
       for (const suffix of ["", "-wal", "-shm", "-journal"]) {
         if (existsSync(file + suffix)) unlinkSync(file + suffix);

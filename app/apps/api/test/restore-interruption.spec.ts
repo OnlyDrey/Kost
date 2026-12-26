@@ -7,6 +7,19 @@ import { configuredBackupKeys, decryptBackup } from "../src/modules/data/backup-
 import { PrismaService } from "../src/prisma/prisma.service";
 import { createTestApp, issueTestSetupHeaders, type TestContext } from "./test-app";
 
+/** Set to fail the next preparation of a staged copy from inside its own transaction. */
+const preparation = vi.hoisted(() => ({ failNext: false }));
+vi.mock("../src/modules/data/restore-candidate", async (load) => {
+  const real = await load<typeof import("../src/modules/data/restore-candidate")>();
+  return {
+    prepareRestoreCandidate: (...[file, options]: Parameters<typeof real.prepareRestoreCandidate>) => {
+      if (!preparation.failNext) return real.prepareRestoreCandidate(file, options);
+      preparation.failNext = false;
+      return real.prepareRestoreCandidate(file, { ...options, record: async () => { throw new Error("injected"); } });
+    },
+  };
+});
+
 describe("restore interruption", () => {
   let ctx: TestContext;
   let auth: { Authorization: string };
@@ -80,13 +93,8 @@ describe("restore interruption", () => {
   const current = ["Fixture marker before backup", "Fixture marker later change"];
 
   it("leaves current data untouched when the staged copy cannot be prepared", async () => {
-    const record = await ctx.prisma.backupRecord.findUniqueOrThrow({ where: { id: backupId } });
-    const broken = opened(record.filePath, "broken-archive.sqlite");
-    const db = new DatabaseSync(broken);
-    db.exec("CREATE TRIGGER fail_prepare BEFORE INSERT ON security_events BEGIN SELECT RAISE(ABORT, 'injected'); END");
-    db.close();
-
-    const response = await restore({ archiveBase64: readFileSync(broken).toString("base64") }).expect(400);
+    preparation.failNext = true;
+    const response = await restore({ backupId }).expect(400);
     expect(response.body.code).toBe("RESTORE_FAILED_ROLLED_BACK");
     expect(JSON.stringify(response.body)).not.toContain("injected");
     expect(await categories()).toEqual(current);

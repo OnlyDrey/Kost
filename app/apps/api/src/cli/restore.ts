@@ -19,6 +19,7 @@ import {
   countMissingUploads, openStoredFiles, readStoredSet, restoreUploadSet, storedEncryptionEnabled,
 } from "../modules/data/backup-files";
 import { prepareRestoreCandidate } from "../modules/data/restore-candidate";
+import { verifyRestoreDatabase } from "../modules/data/restore-schema";
 
 const SQLITE_HEADER = "SQLite format 3\0";
 
@@ -65,19 +66,14 @@ async function main(): Promise<void> {
   const recoveryDir = mkdtempSync(join(dirname(dbPath), ".kost-restore-"));
   const staged = join(recoveryDir, "incoming.sqlite");
   writeFileSync(staged, sqliteBuf, { mode: 0o600 });
-  const incoming = await verifySqliteFile(staged);
-  if (!incoming.ok || !incoming.appliedMigrations.length) throw new Error("Archive integrity or schema verification failed.");
+  // Untrusted until its schema, integrity and references are proven; see restore-schema.
+  const applied = verifyRestoreDatabase(staged);
   if (existsSync(dbPath)) {
     const current = await verifySqliteFile(dbPath);
-    if (!current.ok || JSON.stringify(current.appliedMigrations) !== JSON.stringify(incoming.appliedMigrations)) {
+    if (!current.ok || JSON.stringify(current.appliedMigrations) !== JSON.stringify(applied)) {
       throw new Error("Archive and installed schema do not match. Use the compatible application and recovery set.");
     }
   }
-  const stageDb = new DatabaseSync(staged, { readOnly: true });
-  try {
-    if (stageDb.prepare("PRAGMA foreign_key_check").get()) throw new Error("Archive has invalid references.");
-  } finally { stageDb.close(); }
-
   // Images saved beside the backup are verified before anything changes.
   const uploadSet = `${resolve(fileArg)}.uploads`;
   const holdsUploads = bundle ? bundle.files.length > 0 : existsSync(uploadSet);

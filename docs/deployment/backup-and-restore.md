@@ -18,6 +18,18 @@ Every ordinary backup holds the database and the uploaded images: manual (in the
 - Not part of a backup: the deployment configuration and keys, which the operator keeps separately.
 - Upgrade recovery copies (`kost-local.ps1 upgrade`, the container's pre-migration set) are separate. They keep their own database and `uploads` copy and follow [their own retention](local-upgrade.md#automatic-cleanup).
 
+## What a restore accepts (implemented behaviour)
+
+A database offered for restore is treated as untrusted, whether it came from the backup directory or was uploaded. Before any of its rows are used, and before anything is changed, both the in-app restore and `cli:restore` require that:
+
+- its migration history is an unbroken run of the migrations this version ships, each finished once and with the checksum of the shipped file;
+- its tables, columns, constraints and indexes are exactly what those migrations produce, with no view, trigger, virtual table or anything else added, removed or redefined;
+- SQLite's integrity and reference checks pass.
+
+A file that fails is refused and the installation is left as it was. The in-app restore additionally requires the same migrations as installed, as does `cli:restore` over an existing database. Onto an empty volume, `cli:restore` also takes a backup from an earlier version, which the next start upgrades.
+
+A database changed by hand, for example by adding an index or running `ANALYZE`, is refused too.
+
 ## Interrupted restore (implemented behaviour)
 
 Both the in-app restore and `cli:restore` prepare a staged copy first: sessions and setup credentials are revoked and maintenance mode is cleared before one rename makes it the live database. At any instant the live file is therefore either the complete prior database or a safe restored one.

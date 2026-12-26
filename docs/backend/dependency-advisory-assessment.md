@@ -67,7 +67,7 @@ CI inventories the built image and fails on any high or critical finding that ha
 
 ### Beyond the 61
 
-Node and Prisma carry their own copies of SQLite (and Node its own OpenSSL), which this scan does not inventory, so it says nothing about them. They do open an uploaded database during a restore. By reading the code (not by test): a restore checks integrity, references and the migration list, not that the database holds only Kost's tables, so an administrator's upload could bring triggers or FTS5 tables with it. It takes an administrator who signs in again, and at most 2 MB through the app. See the [review point](../testing/security-review.md#points-to-judge).
+Node and Prisma carry their own copies of SQLite (and Node its own OpenSSL), which this scan does not inventory, so it says nothing about them. They do open an uploaded database during a restore. That database must have exactly the schema Kost's migrations produce, so it cannot bring triggers or FTS5 tables; its pages and rows are still parsed by those copies of SQLite. It takes an administrator who signs in again. See the [review point](../testing/security-review.md#points-to-judge).
 
 ### Remediation options
 
@@ -85,8 +85,6 @@ Measured by a temporary CI step on `2fd8cd9` ([run 51952936492](https://github.c
 Left after C: gcc 6, glibc 4, util-linux `login` 4, OpenSSL 3, ACL 2.
 
 **Recommendation, not a decision:** B and C, then accept the remaining 19 until a rebuild brings fixes, and scan the published image again. They remove the programs an attacker inside the container could use, at the cost of an unsupported package removal that every base update must be checked against. If you prefer no forced removal, take B alone.
-
-A separate hardening, outside the 61: have a restore refuse a database whose schema holds anything Kost did not create.
 
 ## Current state, 2026-12-25
 
