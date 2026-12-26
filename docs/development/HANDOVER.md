@@ -1,72 +1,62 @@
 # Development handover
 
-## Candidate checkpoint, 2026-12-25 (latest)
+## Candidate checkpoint, 2026-12-26 (latest)
 
-This section supersedes the older sections below. Candidate source: `a54a64a` on `v3.0.0`, plus documentation-only commits. Committed locally; nothing pushed, published or deployed, and no household data touched. Release is **NOT READY**. Plan status: 21 of 41 work packages verified, 12 implemented and awaiting acceptance, 4 in progress, 2 planned, 2 blocked.
+This section supersedes the older sections below. Candidate source: `be961d5` on `v3.0.0`, plus documentation-only commits. Committed locally; nothing pushed, published or deployed, and no household data touched. Release is **NOT READY**. Plan status: 25 of 44 work packages verified, 13 implemented and awaiting acceptance, 2 in progress, 2 planned, 2 blocked, 5 deferred.
 
 ### Act on these first
 
-- **Existing installations:** back up, then upgrade. Earlier builds show [private groups to other members](../backend/sec-05-21-exposure.md) (P0 05-21) and record automatic loan payments without reducing principal (P0 05-20; run the [read-only check](TECHNICAL_IMPLEMENTATION_PROGRESS.md#checking-existing-records-for-05-20) on a copy).
-- **`CORS_ORIGINS` is now required** by every deployment template and by production startup. An installation that relied on a template default must set it first.
-- The local instance on this machine runs a backend compiled on 24 December while its web server serves current sources. The new screens can therefore report parts as unavailable, or reach a server without the new validations. Restart it after a backup. The builds in this work replaced `app/apps/api/dist`, so a restart starts the new code, including the daily backup.
-- Anything built from a clean checkout of an earlier commit of this candidate line did not compile: `restore-candidate.ts` was ignored by Git and is now tracked.
+- **Upgrade the local installation before restarting it**, with [the upgrade procedure](../deployment/local-upgrade.md). The working copy needs two new database columns, its dependencies changed, and a running frontend dev server already serves screens an older backend refuses. Builds made in this work replaced `app/apps/api/dist` and `app/apps/web/dist`, and `prisma generate` updated the client the backend loads at its next start.
+- Earlier builds show [private groups to other members](../backend/sec-05-21-exposure.md) and record automatic loan payments without reducing principal (step 5 of the procedure checks for that, read-only).
+- `CORS_ORIGINS` is required by every deployment template and by production startup.
 
 ### Completed since the previous checkpoint
 
-- Corrections of recorded payments and settlements, from their history or a pick list.
-- Save conflicts keep the draft and compare it with the latest version; a typed correction survives "the transaction changed".
-- Daily scheduled backup with retention, failure notice and translated server notifications.
-- Operation identity on every create command, kept across retries from the web. The header stays optional for older clients; household, salary and rule configuration take no key.
-- Loan, card and settlement operations in the interface (extra repayment, rate change, deferral, reconciliation, closing, card invoice and repayment, coverage, balance adjustment, repayment plan). Coverage, adjustments and plans accept only the group's own participants.
-- Unavailable parts of the workspace are named, a lost connection is retried, and closing a month shows the server's missing contributions.
-- Explicit group members and default rules, an upper bound on amounts, a page-level error boundary and an honest About status.
-- Required allowed origins, SEC-05-21 exposure note, phone-width layout fixes.
-- CI definitions for the committed API description, package boundaries and the Windows upgrade scenarios.
-
-Details and evidence per item are in the [progress record](TECHNICAL_IMPLEMENTATION_PROGRESS.md) and the [plan](TECHNICAL_IMPLEMENTATION_PLAN.md). No schema migration was added.
+- PD-15: an expired session keeps the unsaved draft until the same person signs in again.
+- PD-16: backup encryption with a separate, rotatable key; on for new installations, off for existing ones; no unencrypted fallback ([keys and recovery](../deployment/backup-and-restore.md#encryption-and-keys-implemented-behaviour)).
+- PD-17: a closed month's bill can be paid; it is booked in the open month and the statement is unchanged.
+- Fixed: debts between two people disappeared after a month closed; corrected payments were not counted on their bill; the integrity check flagged corrected installments.
+- Fixed: the upgrade tool recorded the current code as rollback target once the matching commit was more than 80 commits back.
+- New migrations: `20261226000000_payment_accounting_period`, `20261226010000_backup_encryption_setting`.
 
 ### Verification of the candidate
 
-`a54a64a` differs from `c768a14` in one web test file only.
-
 | Check | Source | Result |
 |---|---|---|
-| API suite including the opt-in Chromium test | clean export of `c768a14` | 207 passed |
-| Both typechecks, ESLint, API and web builds | clean export of `c768a14` | Passed; web typecheck and ESLint rerun on `a54a64a` |
-| OpenAPI regeneration | clean export of `c768a14` | No difference, 143 paths |
-| Web and shared suite | `a54a64a` | 250 passed in each of 10 consecutive runs |
-| Synthetic upgrade and rollback (7 scenarios) | `a54a64a`, from the repository | Passed, including rollback to `600d23f` |
-| `pnpm audit --prod` | clean export of `c768a14` | No known vulnerabilities |
-| Full `pnpm audit` | `a54a64a` | 2 moderate `minimatch` advisories in lint tooling |
-| Chromium at 375 and 1280 px (new operation forms, loan details, cards, unavailable notice) | before `c768a14` | No horizontal overflow or page errors; temporary script, not kept |
+| API suite including three Chromium tests | clean export of `be961d5` | 228 passed |
+| Web and shared suite | clean export of `be961d5` | 258 passed |
+| Both typechecks, ESLint, API and web builds | clean export of `be961d5` | Passed |
+| OpenAPI regeneration | clean export of `be961d5` | No difference, 144 paths |
+| `pnpm audit --prod` | clean export of `be961d5` | No known vulnerabilities |
+| Full `pnpm audit` | clean export of `be961d5` | 2 moderate `minimatch` advisories in lint tooling |
+| Synthetic upgrade and rollback (7 scenarios) | repository, with the rollback fix; later commits are tests and documents | Passed, rollback to `600d23f` |
+| Container pre-migration step | built output, synthetic database, by hand | Stops without a key; writes a sealed set with one |
 
-From `app/`: `pnpm.cmd typecheck`, `pnpm.cmd api:typecheck`, `pnpm.cmd lint`, `pnpm.cmd api:build`, `pnpm.cmd build`, `pnpm.cmd api:test`, `pnpm.cmd test`, `pnpm.cmd --filter @kost/api openapi:generate`, `pnpm.cmd audit --prod`. From the root: `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-upgrade-recovery.ps1`. The browser test needs `KOST_PLAYWRIGHT_PATH`.
+Lockfile SHA-256 starts `b82f6ac0eaaba440`, OpenAPI `5a1ebff4e670cd63`. From `app/`: `pnpm.cmd typecheck`, `pnpm.cmd api:typecheck`, `pnpm.cmd lint`, `pnpm.cmd api:build`, `pnpm.cmd build`, `pnpm.cmd api:test`, `pnpm.cmd test`, `pnpm.cmd --filter @kost/api openapi:generate`, `pnpm.cmd audit --prod`. From the root: `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-upgrade-recovery.ps1`. The browser tests need `KOST_PLAYWRIGHT_PATH` and a built web app.
 
 ### Known gaps
 
 - The operation identity is held in memory, so a resubmission after a browser restart is not recognized (INTENT-04-04).
-- Restoring through the app excludes uploads. Scheduled backups are unencrypted and stay on the same host. No process-kill or full-disk rehearsal.
-- No screen-reader pass. Compatibility is checked when the web app loads; the server does not reject an old open tab.
-- The CI jobs have never run, including the new OpenAPI check and Windows upgrade job.
-- One earlier web run failed one of 176 tests; it did not recur and its name was not captured. A different, newer test had a race in the test itself, found and fixed in `a54a64a`.
+- Restoring through the app excludes uploads. Scheduled backups stay on the same host. No process-kill or real full-disk rehearsal. The live database and local upgrade recovery sets are not encrypted.
+- No screen-reader, WebKit or real-device pass.
+- The CI jobs have never run.
+- One earlier web run failed one of 176 tests; it did not recur and its name was not captured.
 
-### Owner decisions
+### Owner decisions and choices to check
 
-- Must scheduled backups be encrypted, and where would the password be kept?
-- PD-06 reading for review: a closed-month payment without a linked contribution is added to the open month's paid total.
+- Approve the push of `v3.0.0` (84 or more commits, fast-forward). The remote branch still has the private-group flaw.
+- PD-06 reading: a closed-month payment without a linked contribution is added to the open month's paid total.
+- PD-17 choices: the amount is limited to what is still owed; the right needed is that of correcting a closed month; a settlement pending at closing moves to the month it is confirmed in; a debt between two people is one running balance.
+- PD-16 choices: an upgraded installation stays unencrypted until turned on; the local upgrade recovery set stays unencrypted so that rollback works without the newer code.
 - `TRUST_PROXY=true` is only safe behind a reverse proxy.
-- Pushing the branch: the remote `v3.0.0` still has the SEC-05-21 flaw.
 
 ### External release gates
 
-- Docker and Portainer acceptance, including startup migration with the new dependency floors and the required origin.
-- Real proxy and TLS ingress, physical iPhone, WebKit, ARM64.
+- CI run on this candidate (checks, audit, Windows upgrade, container smoke).
+- Docker and Portainer acceptance, including startup migration and backup keys; real proxy and TLS ingress, physical iPhone, WebKit, ARM64.
+- Screen-reader check, owner acceptance of the new forms (PARITY-05-10).
 - Image layer scan and SBOM, independent security review.
-- CI run on this candidate, image digest mapping, publication provenance and explicit owner authorization.
-
-### Next work package
-
-No work package can be closed further on this machine without one of the above. Next: the owner decisions, owner acceptance of the new forms (PARITY-05-10), then a CI run and the container acceptance (CONTAINER-07-07, OPS-07-08).
+- Image digest mapping, publication provenance and explicit owner authorization.
 
 ## Technical remediation checkpoint
 

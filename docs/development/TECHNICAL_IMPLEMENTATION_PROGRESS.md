@@ -153,7 +153,7 @@ Server notifications other than salary changes showed their type code in the int
 
 ## Final verification, 2026-12-25
 
-Candidate `f812242`. New results on this source: API 157 passed including the opt-in Chromium test; web and shared 176; both typechecks, ESLint and both builds; OpenAPI regenerated with no difference (140 paths); all seven synthetic upgrade and rollback scenarios passed; production dependency audit clean, two moderate advisories in lint tooling. Lockfile SHA-256 starts `e022140bbba54f3a`, OpenAPI `9a9ccac9b556b638`. Gaps and external gates are listed in the [handover](HANDOVER.md#candidate-checkpoint-2026-12-25-latest).
+Candidate `f812242`. New results on this source: API 157 passed including the opt-in Chromium test; web and shared 176; both typechecks, ESLint and both builds; OpenAPI regenerated with no difference (140 paths); all seven synthetic upgrade and rollback scenarios passed; production dependency audit clean, two moderate advisories in lint tooling. Lockfile SHA-256 starts `e022140bbba54f3a`, OpenAPI `9a9ccac9b556b638`. Gaps and external gates are listed in the handover of that date.
 
 ## Verified follow-up
 
