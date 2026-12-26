@@ -76,8 +76,9 @@ RUN printf '#!/bin/sh\nset -eu\ncd /app/apps/api\nexec node /app/apps/api/dist/c
     chmod +x /app/docker-entrypoint.sh && \
     chown -R kost:kost /app /data /backups
 
-# The server never installs packages; drop the package managers from the final image.
-RUN rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-*
+# The server never installs packages or runs Perl; drop both from the final image (ADR 0005).
+RUN rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-* && \
+    dpkg --purge --force-remove-essential --force-depends perl-base
 
 USER kost
 
