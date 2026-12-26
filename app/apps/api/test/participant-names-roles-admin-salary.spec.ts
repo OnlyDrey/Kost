@@ -72,11 +72,14 @@ describe("Participant structured names, designated member role, admin salary per
     expect(meRes.body.middleName).toBe("Marie");
     expect(meRes.body.lastName).toBe("Solberg");
 
+    const nameVersion = async () =>
+      (await ctx.prisma.participant.findUniqueOrThrow({ where: { id: adminPid } })).version;
+
     // Reject empty firstName on profile update
     await request(ctx.app.getHttpServer())
       .patch("/api/v1/me/profile")
       .set("Authorization", `Bearer ${adminToken}`)
-      .send({ firstName: "   " })
+      .send({ firstName: "   ", version: await nameVersion() })
       .expect(400);
 
     // Updating firstName without sending displayName syncs displayName to firstName
@@ -87,6 +90,7 @@ describe("Participant structured names, designated member role, admin salary per
         firstName: "Emma",
         middleName: "",
         lastName: "Solberg",
+        version: await nameVersion(),
       })
       .expect(200);
     expect(updatedProfile.body.participant.firstName).toBe("Emma");

@@ -352,6 +352,55 @@ describe("User & Account Lifecycle Frontend (18.6)", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it("compares and reapplies an own-name draft that another session has overtaken (O5.9)", async () => {
+    const saves: Array<Record<string, unknown>> = [];
+    const mockClient = {
+      checkUsernameAvailability: vi.fn(),
+      updateMyProfile: vi.fn(async (payload: Record<string, unknown>) => {
+        saves.push(payload);
+        if (payload.version !== 4) {
+          throw new ApiError({ message: "Changed", status: 409, code: "VERSION_CONFLICT" });
+        }
+        return { id: "u-aksel", username: "aksel", email: null, version: 5 };
+      }),
+    } as unknown as RealBackendClient;
+    const loadLatest = vi.fn(async () => ({
+      person: { ...baseAdmin, firstName: "Sam", lastName: "Fjell" },
+      version: 4,
+    }));
+    const onClose = vi.fn();
+
+    render(
+      <EditProfileModal
+        person={{ ...baseAdmin, firstName: "Robin", lastName: "Fjell" }}
+        version={3}
+        loadLatest={loadLatest}
+        people={[baseAdmin]}
+        isRealMode
+        totpEnabled={false}
+        realClient={mockClient}
+        t={t}
+        onSaveMock={vi.fn()}
+        onToast={vi.fn()}
+        onClose={onClose}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText("Etternavn"), { target: { value: "Vik" } });
+    fireEvent.click(screen.getByRole("button", { name: "Lagre" }));
+    await waitFor(() => expect(screen.getByRole("dialog", { name: "Endret av noen andre" })).toBeTruthy());
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Their first name is taken over, the own last name is kept, and nothing is sent until saved again.
+    fireEvent.click(screen.getByRole("button", { name: "Bruk mine endringer på nytt" }));
+    expect((screen.getByLabelText("Fornavn *") as HTMLInputElement).value).toBe("Sam");
+    expect((screen.getByLabelText("Etternavn") as HTMLInputElement).value).toBe("Vik");
+    expect(saves).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Lagre" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(saves[1]).toMatchObject({ firstName: "Sam", lastName: "Vik", version: 4 });
+  });
+
   it("renders ActivateAccountScreen and ResetPasswordScreen with password policy validation and completion flow", async () => {
     const mockClient = {
       activateAccount: vi.fn(async () => ({

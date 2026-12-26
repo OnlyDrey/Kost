@@ -355,6 +355,12 @@ export class HouseholdService {
       include: { participant: true },
     });
 
+    // A name is replaced only by someone who has seen the current one, as for any other record.
+    const sendsName = [dto.firstName, dto.middleName, dto.lastName, dto.displayName].some((value) => value !== undefined);
+    if (sendsName && dto.version !== currentUser.participant.version) {
+      throwVersionConflict(currentUser.participant.version, "Participant");
+    }
+
     const parsedEmail = this.normalizeOptionalEmail(dto.email);
     const emailChanged =
       parsedEmail.provided &&
@@ -439,7 +445,7 @@ export class HouseholdService {
         }
         if (normalizedNames) {
           await tx.participant.update({
-            where: { id: auth.participantId },
+            where: { id: auth.participantId, version: currentUser.participant.version },
             data: {
               firstName: normalizedNames.firstName,
               middleName: normalizedNames.middleName,

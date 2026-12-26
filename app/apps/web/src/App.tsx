@@ -4769,6 +4769,18 @@ function AppWorkspace({
       body: (
         <EditProfileModal
           person={p}
+          version={realMeta?.versions[`participant:${p.id}`]}
+          loadLatest={
+            onReloadWorkspace
+              ? async () => {
+                  const loaded = await onReloadWorkspace(period);
+                  setData(loaded.data);
+                  const latest = loaded.data.people.find((row) => row.id === p.id);
+                  if (!latest) throw new Error("Profile is no longer available");
+                  return { person: latest, version: loaded.meta.versions[`participant:${p.id}`] };
+                }
+              : undefined
+          }
           people={data.people}
           isRealMode={isRealMode}
           totpEnabled={Boolean(realMeta?.me.totpEnabled)}

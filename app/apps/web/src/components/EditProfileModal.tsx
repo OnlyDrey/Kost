@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from "react";
+import { createPortal } from "react-dom";
 import { AlertTriangle, Check, Lock, X } from "lucide-react";
 import type { Person } from "@kost/contracts";
 import { validateUsername } from "@kost/domain";
@@ -7,6 +8,8 @@ import { ApiError } from "../api/http-client";
 import type { RealBackendClient } from "../api/real-adapter";
 import { usernameFeedbackMessage } from "./UserAccountModal";
 import { errorMessage } from "../api/error-messages";
+import { EditConflictDialog } from "./EditConflictDialog";
+import { conflictRows, reapplyDraft, type ConflictChoices, type ConflictRow } from "./editConflict";
 
 type Translate = (nb: string, en: string) => string;
 
@@ -20,8 +23,19 @@ type AvailabilityState =
       reason: "EMPTY" | "TOO_SHORT" | "TOO_LONG" | "INVALID_CHARS" | "RESERVED" | "TAKEN";
     };
 
+/** The fields this form edits, as the comparison reads them. */
+const profileFields = (person: Person) => ({
+  firstName: person.firstName?.trim() || person.name.trim().split(/\s+/)[0] || "",
+  middleName: person.middleName ?? "",
+  lastName: person.lastName ?? "",
+  username: person.username ?? "",
+  email: person.email ?? "",
+});
+
 export function EditProfileModal({
   person,
+  version,
+  loadLatest,
   people,
   isRealMode,
   totpEnabled,
@@ -33,6 +47,10 @@ export function EditProfileModal({
   onClose,
 }: {
   person: Person;
+  /** Version of the name the form started from. */
+  version?: number;
+  /** The record as it is now, read after the server refuses a save made from an old one. */
+  loadLatest?: () => Promise<{ person: Person; version?: number }>;
   people: Person[];
   isRealMode: boolean;
   totpEnabled: boolean;
@@ -43,13 +61,14 @@ export function EditProfileModal({
   onToast: (message: string) => void;
   onClose: () => void;
 }) {
-  const initialFirst =
-    person.firstName?.trim() || person.name.trim().split(/\s+/)[0] || "";
-  const [firstName, setFirstName] = useState(initialFirst);
-  const [middleName, setMiddleName] = useState(person.middleName ?? "");
-  const [lastName, setLastName] = useState(person.lastName ?? "");
-  const [username, setUsername] = useState(person.username ?? "");
-  const [email, setEmail] = useState(person.email ?? "");
+  // What the draft is compared with; replaced by the latest version after a conflict.
+  const [base, setBase] = useState(() => ({ ...profileFields(person), version }));
+  const [conflict, setConflict] = useState<{ latest: ReturnType<typeof profileFields>; version?: number; rows: ConflictRow[] }>();
+  const [firstName, setFirstName] = useState(base.firstName);
+  const [middleName, setMiddleName] = useState(base.middleName);
+  const [lastName, setLastName] = useState(base.lastName);
+  const [username, setUsername] = useState(base.username);
+  const [email, setEmail] = useState(base.email);
   const [availability, setAvailability] = useState<AvailabilityState>({ kind: "unchanged" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -70,7 +89,7 @@ export function EditProfileModal({
       setAvailability({ kind: "invalid", reason: "EMPTY" });
       return;
     }
-    if (trimmed.toLowerCase() === (person.username ?? "").trim().toLowerCase()) {
+    if (trimmed.toLowerCase() === base.username.trim().toLowerCase()) {
       setAvailability({ kind: "unchanged" });
       return;
     }
@@ -114,7 +133,7 @@ export function EditProfileModal({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [username, person.username, person.id, isRealMode, realClient, people]);
+  }, [username, base.username, person.id, isRealMode, realClient, people]);
 
   const performSave = async () => {
     const fn = firstName.trim();
@@ -128,7 +147,7 @@ export function EditProfileModal({
       return;
     }
     const local = validateUsername(un);
-    if (!local.valid && un !== person.username) {
+    if (!local.valid && un !== base.username) {
       setAvailability({ kind: "invalid", reason: local.reason });
       return;
     }
@@ -154,8 +173,8 @@ export function EditProfileModal({
     setBusy(true);
     setError("");
     try {
-      const usernameChanged = un !== (person.username ?? "");
-      const emailChanged = em !== (person.email ?? "");
+      const usernameChanged = un !== base.username;
+      const emailChanged = em !== base.email;
       await realClient.updateMyProfile({
         firstName: fn,
         middleName: mn,
@@ -163,6 +182,7 @@ export function EditProfileModal({
         displayName: fn,
         ...(usernameChanged ? { username: un } : {}),
         ...(emailChanged ? { email: em || null } : {}),
+        version: base.version,
       });
       await onSavedReal?.();
       onToast(t("Profilen er oppdatert", "Profile updated"));
@@ -175,10 +195,44 @@ export function EditProfileModal({
         setReauthError("");
         return;
       }
+      if (err instanceof ApiError && err.code === "VERSION_CONFLICT" && loadLatest) {
+        setNeedsReauth(false);
+        try {
+          const latest = await loadLatest();
+          const theirs = profileFields(latest.person);
+          const mine = { firstName: fn, middleName: mn, lastName: ln, username: un, email: em };
+          setConflict({ latest: theirs, version: latest.version, rows: conflictRows(base, mine, theirs, [
+            { key: "firstName", label: t("Fornavn", "First name") },
+            { key: "middleName", label: t("Mellomnavn", "Middle name") },
+            { key: "lastName", label: t("Etternavn", "Last name") },
+            { key: "username", label: t("Brukernavn", "Username") },
+            { key: "email", label: t("E-post", "Email") },
+          ]) });
+        } catch {
+          setError(t("Kunne ikke hente siste versjon. Utkastet er beholdt; prøv å lagre igjen.",
+            "Could not load the latest version. Your draft is kept; try saving again."));
+          return;
+        }
+      }
       setError(errorMessage(err, t));
     } finally {
       setBusy(false);
     }
+  };
+
+  /** Refills the form from the latest version, with the chosen changes put back. Nothing is saved. */
+  const resolveConflict = (choices?: ConflictChoices) => {
+    if (!conflict) return;
+    const draft = { firstName, middleName, lastName, username, email };
+    const next = choices ? reapplyDraft(conflict.latest, draft, conflict.rows, choices) : conflict.latest;
+    setBase({ ...conflict.latest, version: conflict.version });
+    setFirstName(next.firstName);
+    setMiddleName(next.middleName);
+    setLastName(next.lastName);
+    setUsername(next.username);
+    setEmail(next.email);
+    setError("");
+    setConflict(undefined);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -276,6 +330,7 @@ export function EditProfileModal({
   }
 
   return (
+    <>
     <form className="registration-form" onSubmit={handleSubmit}>
       <div className="registration-fields registry-fields">
         <Field label={t("Fornavn *", "First name *")}>
@@ -347,5 +402,13 @@ export function EditProfileModal({
         </Button>
       </div>
     </form>
+    {conflict && createPortal(
+      <EditConflictDialog rows={conflict.rows} available t={t}
+        onReapply={(choices) => resolveConflict(choices)}
+        onUseLatest={() => resolveConflict()}
+        onClose={() => setConflict(undefined)} />,
+      document.body,
+    )}
+    </>
   );
 }

@@ -763,6 +763,7 @@ export class RealBackendClient {
     displayName?: string;
     username?: string;
     email?: string | null;
+    version?: number;
   }): Promise<{
     id: string;
     username: string;
@@ -2075,6 +2076,7 @@ export class RealBackendClient {
               lastName,
               displayName: firstName,
               ...(item.email ? { email: item.email } : {}),
+              version: meta.versions[`participant:${item.id}`],
             },
           });
         }

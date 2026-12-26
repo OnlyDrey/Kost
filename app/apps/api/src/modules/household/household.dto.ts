@@ -203,6 +203,12 @@ export class UpdateProfileDto {
   @IsString()
   displayName?: string;
 
+  @ApiPropertyOptional({ description: "Participant version the names were read at. Required with any name field." })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  version?: number;
+
   @ApiPropertyOptional({ description: "New username (requires recent re-authentication)" })
   @IsOptional()
   @IsString()

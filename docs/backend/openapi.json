@@ -4977,6 +4977,10 @@
           "displayName": {
             "type": "string"
           },
+          "version": {
+            "type": "number",
+            "description": "Participant version the names were read at. Required with any name field."
+          },
           "username": {
             "type": "string",
             "description": "New username (requires recent re-authentication)"
