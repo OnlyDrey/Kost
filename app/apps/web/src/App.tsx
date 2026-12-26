@@ -6423,6 +6423,30 @@ function AppWorkspace({
                   )
                 }
               />
+              {realMeta?.systemStatus?.failedJobs && (
+                <>
+                  <Line
+                    label={t("Siste sikkerhetskopi", "Latest backup")}
+                    value={realMeta.systemStatus.lastBackupAt
+                      ? displayTimestamp(realMeta.systemStatus.lastBackupAt, data.systemSettings.timeZone)
+                      : t("Ingen ennå", "None yet")}
+                  />
+                  <Line
+                    label={t("Bakgrunnsjobber", "Background jobs")}
+                    value={realMeta.systemStatus.failedJobs.length ? (
+                      <Chip tone="warning">
+                        {t("Feilet", "Failed")}: {realMeta.systemStatus.failedJobs.map((job) =>
+                          job === "backup" ? t("sikkerhetskopi", "backup")
+                            : job === "alerts" ? t("varsler", "alerts")
+                              : job === "auto-payment" ? t("automatisk betaling", "automatic payment")
+                                : t("opprydding", "cleanup")).join(", ")}
+                      </Chip>
+                    ) : (
+                      <Chip tone="success">{t("Ingen feil", "No failures")}</Chip>
+                    )}
+                  />
+                </>
+              )}
             </div>
             <Button onClick={async () => {
               try {

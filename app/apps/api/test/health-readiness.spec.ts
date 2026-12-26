@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import request from "supertest";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { createTestApp, issueTestSetupHeaders } from "./test-app";
 
 it("keeps liveness available but reports maintenance as not ready", async () => {
@@ -48,5 +48,19 @@ it("is not ready with a half-applied migration or without the web app it should 
     await ctx.cleanup();
     delete process.env.STATIC_WEB_DIR;
     rmSync(webDir, { recursive: true, force: true });
+  }
+});
+
+it("is not ready while the database cannot be reached, and recovers", async () => {
+  const ctx = await createTestApp();
+  try {
+    const server = ctx.app.getHttpServer();
+    const probe = vi.spyOn(ctx.prisma, "checkHealth").mockResolvedValue({ ok: false, latencyMs: 1 });
+    expect((await request(server).get("/api/v1/ready").expect(503)).body).toMatchObject({ status: "degraded", database: "unreachable" });
+    await request(server).get("/api/v1/health").expect(200);
+    probe.mockRestore();
+    await request(server).get("/api/v1/ready").expect(200);
+  } finally {
+    await ctx.cleanup();
   }
 });

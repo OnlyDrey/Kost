@@ -120,12 +120,20 @@ export interface RealWorkspaceMeta {
     databaseOk?: boolean;
     migrationsApplied?: number;
     backupEncryption?: { enabled: boolean; keyConfigured: boolean; keyId: string | null };
+    lastBackupAt?: string;
+    /** Background jobs whose most recent run failed. Unset when the server did not report jobs. */
+    failedJobs?: string[];
   } | null;
   backups: RealBackupSummary[];
   sessions: RealSessionSummary[];
   notifications: RealNotificationItem[];
   templateToSubscriptionId: Record<string, string>;
 }
+
+/** Runs arrive newest first; a later success clears an earlier failure. */
+const failedJobNames = (runs: Array<{ jobName: string; status: string }>) =>
+  runs.filter((run, index) => run.status === "FAILED" && runs.findIndex((other) => other.jobName === run.jobName) === index)
+    .map((run) => run.jobName);
 
 const minorToNum = (v: string | number | null | undefined): number => {
   const n = typeof v === "number" ? v
@@ -1564,6 +1572,10 @@ export class RealBackendClient {
                 : undefined,
             backupEncryption: systemStatusRaw.backupEncryption as
               { enabled: boolean; keyConfigured: boolean; keyId: string | null } | undefined,
+            lastBackupAt: (systemStatusRaw.lastSuccessfulBackup as { createdAt?: string } | null | undefined)?.createdAt,
+            failedJobs: Array.isArray(systemStatusRaw.recentJobs)
+              ? failedJobNames(systemStatusRaw.recentJobs as Array<{ jobName: string; status: string }>)
+              : undefined,
           }
         : null,
       backups: safeArray<RealBackupSummary>(backupsRaw),

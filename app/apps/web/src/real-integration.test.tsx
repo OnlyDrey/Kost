@@ -2182,3 +2182,26 @@ describe("incompatible server", () => {
     expect(calls.every((url) => url.endsWith("/setup/status"))).toBe(true);
   });
 });
+
+it("shows administrators the latest backup and which background job last failed", async () => {
+  const base = makeWorkspaceFetch({ initialized: true, authenticated: true }).fetchMock;
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).includes("/system/status")) return jsonResponse({
+      version: "3.0.0-alpha.1", database: { ok: true, latencyMs: 2 },
+      lastSuccessfulBackup: { createdAt: "2026-12-09T03:00:00.000Z" },
+      // Newest first: the backup failed after an earlier success; the alerts recovered.
+      recentJobs: [
+        { jobName: "backup", status: "FAILED" }, { jobName: "alerts", status: "SUCCEEDED" },
+        { jobName: "backup", status: "SUCCEEDED" }, { jobName: "alerts", status: "FAILED" },
+      ],
+    });
+    return base(input, init);
+  }));
+  render(<App mode="real" baseUrl="/api/v1" />);
+  await waitFor(() => expect(screen.getByRole("heading", { name: /Oversikt/ })).toBeTruthy());
+  location.hash = "#/settings/system";
+  fireEvent(window, new HashChangeEvent("hashchange"));
+  expect(await screen.findByText("Feilet: sikkerhetskopi")).toBeTruthy();
+  expect(screen.getByText("Siste sikkerhetskopi")).toBeTruthy();
+  expect(document.body.textContent).toContain("09.12.2026");
+});
