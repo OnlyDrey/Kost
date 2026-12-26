@@ -31,6 +31,13 @@ RUN pnpm --filter @kost/api db:generate && \
     pnpm --filter @kost/api build && \
     pnpm --filter @kost/web build
 
+# ---- Production dependencies ----
+# The same lockfile again, with only what the server, its CLI and migrations need.
+FROM builder AS production
+RUN rm -rf node_modules apps/*/node_modules packages/*/node_modules && \
+    pnpm install --frozen-lockfile --prod --filter @kost/api && \
+    cd apps/api && ./node_modules/.bin/prisma generate
+
 # ---- Runtime stage ----
 FROM node:24-bookworm-slim AS runner
 WORKDIR /app
@@ -53,8 +60,8 @@ ENV STATIC_WEB_DIR="/app/public"
 ENV KOST_SETUP_MODE="interactive"
 ENV SCHEDULER_ENABLED=true
 
-COPY --from=builder /workspace/node_modules ./node_modules
-COPY --from=builder /workspace/apps/api/node_modules ./apps/api/node_modules
+COPY --from=production /workspace/node_modules ./node_modules
+COPY --from=production /workspace/apps/api/node_modules ./apps/api/node_modules
 COPY --from=builder /workspace/apps/api/package.json ./apps/api/package.json
 COPY --from=builder /workspace/apps/api/dist ./apps/api/dist
 COPY --from=builder /workspace/apps/api/prisma ./apps/api/prisma
@@ -68,6 +75,9 @@ RUN printf '#!/bin/sh\nset -eu\ncd /app/apps/api\nexec node /app/apps/api/dist/c
     sed -i 's/\r$//' /app/docker-entrypoint.sh && \
     chmod +x /app/docker-entrypoint.sh && \
     chown -R kost:kost /app /data /backups
+
+# The server never installs packages; drop the package managers from the final image.
+RUN rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-*
 
 USER kost
 

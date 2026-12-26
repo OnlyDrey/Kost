@@ -268,6 +268,12 @@ async function lifecycle() {
   const readable = docker(["exec", name, "node", "-e", `console.log(require("node:fs").readFileSync("/tmp/readable.sqlite").subarray(0,15).toString("latin1"))`]).stdout;
   check("an encrypted backup can be decrypted inside the container for a rollback", readable === "SQLite format 3");
 
+  // The operator commands must work in the image with only production packages.
+  check("the database check command works", docker(["exec", name, "node", "/app/apps/api/dist/cli/verify-db.js", "--file", "/data/kost.db"], { allowFailure: true }).status === 0);
+  const recovery = docker(["exec", name, "node", "/app/apps/api/dist/cli/recover-admin.js"], { allowFailure: true });
+  check("the administrator recovery command is available", recovery.stderr.includes("Usage:"), recovery.stderr.slice(-200));
+  check("no test or build tooling is in the image", docker(["exec", name, "sh", "-c", "ls /app/node_modules/.pnpm | grep -cE '^(vitest|eslint|playwright|vite)@' || true"]).stdout === "0");
+
   const restarted = Date.now();
   docker(["restart", name]);
   if (!check("the server is ready again after a restart", await ready(name))) return;
@@ -372,6 +378,14 @@ async function lifecycle() {
     await reauthenticate(token2);
     const refused = await api("POST", "backups/restore", { token: token2, body: { archiveBase64: sealed, confirmRestore: true } });
     check("a backup sealed with another key is refused", refused.status >= 400, `${refused.status}`);
+  }
+  remove(name);
+
+  // Only the volumes and a temporary directory need to be writable.
+  ({ name } = start("app", { data, backups, args: ["--read-only", "--tmpfs", "/tmp"] }));
+  if (check("the server is ready with a read-only root filesystem", await ready(name))) {
+    token = await signIn(secret);
+    check("a backup works with a read-only root filesystem", (await api("POST", "backups", { token, body: {} })).status === 201);
   }
   remove(name);
 
