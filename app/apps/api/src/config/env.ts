@@ -49,6 +49,16 @@ const envSchema = z.object({
     z.coerce.number().int().min(0).max(3650).default(30),
   ),
   JSON_BODY_LIMIT: z.string().default("2mb"),
+  // Largest backup file the restore upload accepts. It is streamed to disk, not held in memory.
+  BACKUP_UPLOAD_LIMIT: z.preprocess(
+    (value) => (value === "" ? undefined : value),
+    z.string().regex(/^\s*[1-9]\d*\s*(kb|mb|gb)\s*$/i, "BACKUP_UPLOAD_LIMIT must be a size such as 250mb")
+      .default("250mb")
+      .transform((value) => {
+        const [, size, unit] = /(\d+)\s*(kb|mb|gb)/i.exec(value)!;
+        return Number(size) * 1024 ** ({ kb: 1, mb: 2, gb: 3 }[unit!.toLowerCase() as "kb" | "mb" | "gb"]);
+      }),
+  ),
 });
 
 export type AppEnv = z.infer<typeof envSchema>;

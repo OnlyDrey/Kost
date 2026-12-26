@@ -52,7 +52,11 @@ describe("backup encryption (PD-16)", () => {
     const stored = readFileSync((await record(made.id)).filePath);
     expect(stored.subarray(0, 8).toString("ascii")).toBe("KOSTENC2");
     for (const secret of ["SQLite format 3", HOUSEHOLD, "adminone"]) expect(stored.includes(secret)).toBe(false);
-    expect(files()).toEqual([made.fileName]);
+    // Beside it, only the signed list of its parts, which holds nothing from the household.
+    const manifest = `${made.fileName}.uploads.sha256.json`;
+    expect(files()).toEqual([made.fileName, manifest]);
+    const listed = readFileSync(join(ctx.tempDir, "backups", manifest), "utf8");
+    for (const secret of [HOUSEHOLD, "adminone"]) expect(listed).not.toContain(secret);
     expect(leftovers()).toEqual([]);
   });
 

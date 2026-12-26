@@ -11,12 +11,21 @@ See [Docker](docker.md) and [test strategy](../testing/test-strategy.md).
 
 Every ordinary backup holds the database and the uploaded images: manual (in the app and `cli:backup`), scheduled, and the safety copy taken before a restore.
 
-- On the server it is the database file and, beside it, `<file>.uploads/` with its checksums in `<file>.uploads.sha256.json`. Both are sealed the same way: with the backup key, with the password of a password backup, or not at all.
-- A download is one file when the backup has images: `<file>.kostset`, holding the database and the images as they are kept on the server, so an encrypted backup stays encrypted. Each part is checksummed and, when sealed, authenticated on its own. The list of parts and their file names is readable; it holds nothing from the household. A backup without images downloads as the database file alone.
+- On the server it is the database file, `<file>.uploads/` with the images, and `<file>.uploads.sha256.json`, a signed manifest of all of them. Database and images are sealed the same way: with the backup key, with the password of a password backup, or not at all.
+- A download is one file when the backup has images: `<file>.kostset`, holding the manifest, the database and the images as they are kept on the server, so an encrypted backup stays encrypted. A backup without images downloads as the database file alone.
 - Each backup carries its own copy of the images, so the backup volume grows with them. Manual and pre-restore backups are not removed automatically.
 - Backups made before this hold what they held then: scheduled ones their `.uploads/` folder, manual and pre-restore ones the database only. They restore as before.
 - Not part of a backup: the deployment configuration and keys, which the operator keeps separately.
 - Upgrade recovery copies (`kost-local.ps1 upgrade`, the container's pre-migration set) are separate. They keep their own database and `uploads` copy and follow [their own retention](local-upgrade.md#automatic-cleanup).
+
+## What proves a backup unchanged (implemented behaviour)
+
+The manifest names every part in order with its size and checksum, and carries an HMAC-SHA256 made with the password of a password backup, otherwise with `BACKUP_ENCRYPTION_KEY`, otherwise (encryption off and no backup key) with `APP_ENCRYPTION_KEY`. A part that is missing, replaced, moved or added is refused, whether the set is restored from the server or from a file. The manifest is not encrypted: it shows sizes, checksums and the server's own file names, nothing from the household.
+
+- **Another installation.** A `.kostset` can only be proven with the key that signed it. Set the same keys on the new server. Without them it answers `BACKUP_KEY_UNKNOWN` for a backup key, or `BACKUP_UNAUTHENTICATED` for the application key; `cli:restore --accept-unauthenticated` restores it anyway, on your judgement. A manifest that can be checked and does not match is never accepted.
+- **Saved images lost on the server.** A restore refuses a backup whose manifest lists images that are gone. `cli:restore --database-only` restores the data without them.
+- **A database file on its own** (no `.kostset`) is proven by its seal when encrypted. An unencrypted one cannot be proven unchanged; it is still accepted, as before, and nothing shows that images once belonged with it.
+- **Earlier backups.** Sets on the server from before signed manifests are checked against their checksums only and restore as before; downloading one signs it as it is then. The unsigned `.kostset` of development builds before this one restores only with `cli:restore --accept-unauthenticated`.
 
 ## What a restore accepts (implemented behaviour)
 
@@ -37,11 +46,20 @@ Both the in-app restore and `cli:restore` prepare a staged copy first: sessions 
 - The in-app restore keeps the signed-in administrator's own session if the archive contains it.
 - A failed restore returns `RESTORE_FAILED_ROLLED_BACK` and leaves current data in place. The pre-restore safety backup remains in the backup directory.
 - A killed process can leave `.kost-restore-swap-*` or `.kost-restore-check-*` directories beside the database. They contain database copies: confirm the application starts with the expected data, then remove them. They are never removed automatically.
+- `.kost-restore-upload-*` and `.kost-restore-incoming-*` hold only the uploaded file and readable copies of it. They are removed when the restore ends, however it ends, and after a killed process when the application next starts.
 - `cli:restore` keeps the replaced database in `.kost-restore-<id>/previous-<name>`. Remove it only after verifying the restore. Older ones expire under [recovery copy retention](local-upgrade.md#automatic-cleanup); the newest stays.
 - Images saved with a backup are restored with it, both in the app and by `cli:restore`, from `<file>.uploads/` or from a downloaded `.kostset` file. Before anything changes, the files are checked against their checksums and every sealed file is opened; a missing, changed or unopenable file refuses the restore. To restore the data of a backup on the server anyway, move its `.uploads` folder away first. Sets written before the checksum file have none to check. Files that are missing or differ are put back, and nothing is removed.
 - The restore reports how many images the restored data names that exist neither in the backup nor on the server (`uploads.missing` from the API, a warning from the command line, and in the security event). It does not refuse for this: a missing picture should not block the recovery of financial data.
 - `cli:restore` restores files only when `UPLOAD_DIR` is set in the environment (it is in the container image). It never takes it from a local `.env`.
-- The app accepts an uploaded backup file up to `JSON_BODY_LIMIT` (default 2 MB, base64 included). Restore a larger one by its backup ID on the server, or with `cli:restore`.
+
+## Restoring from an uploaded file (implemented behaviour)
+
+`POST /api/v1/backups/restore/upload` takes `multipart/form-data` with the file in `backup`, `confirmRestore=true` and, for a password backup, `password`. It needs an administrator who has recently confirmed their password, and accepts a `.kostset` or a database file. There is no screen for it in the app yet.
+
+- The file is written to the data volume as it arrives and is never held in memory whole.
+- `BACKUP_UPLOAD_LIMIT` (default `250mb`) is its largest size. Ordinary requests keep `JSON_BODY_LIMIT` (default 2 MB), which also bounds the older `archiveBase64` form of `/backups/restore`.
+- A reverse proxy in front of Kost has its own body limit; raise it to match.
+- Leave free space on the data volume of about three times the file while it restores: the upload, its readable copy and the safety backup.
 
 ## Scheduled backup (implemented behaviour)
 

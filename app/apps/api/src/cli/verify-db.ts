@@ -7,10 +7,10 @@
  *   pnpm --filter @kost/api cli:verify-db --file <sqlitePath> [--json]
  */
 import { DatabaseSync } from "node:sqlite";
-import { createHash } from "crypto";
-import { existsSync, readFileSync, statSync } from "fs";
+import { existsSync, statSync } from "fs";
 import { resolve } from "path";
 import { PrismaClient } from "@prisma/client";
+import { fileMagic, filePart } from "../modules/data/backup-bundle";
 
 const SQLITE_HEADER = "SQLite format 3\0";
 
@@ -45,10 +45,8 @@ export async function verifySqliteFile(filePath: string): Promise<DbVerification
   }
 
   const stat = statSync(resolved);
-  const buf = readFileSync(resolved);
-  const sha256 = createHash("sha256").update(buf).digest("hex");
-  const sqliteHeaderValid =
-    buf.length >= 16 && buf.subarray(0, 16).toString("ascii") === SQLITE_HEADER;
+  const { sha256 } = filePart(resolved);
+  const sqliteHeaderValid = fileMagic(resolved).toString("ascii") === SQLITE_HEADER;
 
   if (!sqliteHeaderValid || stat.size < 4096) {
     return {

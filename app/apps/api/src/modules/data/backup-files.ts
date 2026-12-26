@@ -5,15 +5,20 @@
  */
 import { createHash } from "node:crypto";
 import {
-  existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync,
+  copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync,
   rmSync, statSync, writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import {
+  BackupSetError, filePart, isSafeBackupPath, parseManifest, signManifest, trustedManifest,
+  type Part, type SignedManifest,
+} from "./backup-bundle";
 
 const STAGING_PREFIX = ".kost-backup-staging-";
 const STALE_MS = 60 * 60 * 1000;
 const sha256 = (data: Buffer) => createHash("sha256").update(data).digest("hex");
+const sameContent = (part: Part, other: Part) => part.size === other.size && part.sha256 === other.sha256;
 
 export interface Seal {
   seal: (plain: Buffer) => Buffer;
@@ -99,12 +104,13 @@ export async function writeSnapshot(
  * An ordinary backup: the database snapshot and, beside it, the uploaded files and
  * their checksums, sealed alike. Manual, scheduled, pre-restore and command-line
  * backups are all written through here, so none of them leaves the images out.
- * Upgrade recovery copies are separate and lay out their own folder.
+ * A signed manifest beside them names every part. Upgrade recovery copies are
+ * separate and lay out their own folder.
  */
 export async function writeBackupSet(
   db: Parameters<typeof writeSnapshot>[0],
   finalPath: string,
-  options: Parameters<typeof writeSnapshot>[2] & { uploadDir: string | null },
+  options: Parameters<typeof writeSnapshot>[2] & { uploadDir: string | null; password?: string },
 ): Promise<{ sha256: string; sizeBytes: number; uploads: number }> {
   const set = uploadsDirFor(finalPath);
   const partial = `${set}.partial`;
@@ -122,7 +128,7 @@ export async function writeBackupSet(
       renameSync(partial, set);
       published = true;
     }
-    writeUploadManifest(set);
+    writeUploadManifest(set, { size: written.sizeBytes, sha256: written.sha256 }, options.password);
     return { ...written, uploads: existsSync(set) ? storedFiles(set).length : 0 };
   } catch (error) {
     // Only what this call wrote; an earlier file of the same name stays.
@@ -143,13 +149,14 @@ export function removeBackupSet(path: string): void {
 export interface UploadFile {
   /** Relative to the upload directory, with forward slashes. */
   path: string;
-  content: Buffer;
+  /** Where the bytes are now. */
+  source: string;
 }
 
 /** Uploaded files belonging to one snapshot are kept beside it. */
 export const uploadsDirFor = (snapshotPath: string) => `${snapshotPath}.uploads`;
 
-/** Checksums of a set as stored, kept beside it. */
+/** The signed manifest of a backup, kept beside it. */
 export const uploadManifestFor = (set: string) => `${set}.sha256.json`;
 
 const storedFiles = (directory: string): string[] =>
@@ -158,37 +165,59 @@ const storedFiles = (directory: string): string[] =>
     return entry.isFile() ? [entry.name] : [];
   });
 
-export function writeUploadManifest(set: string): void {
-  if (!existsSync(set)) return;
-  const sums = storedFiles(set).map((path) => [path, sha256(readFileSync(join(set, path)))]);
-  writeFileSync(uploadManifestFor(set), JSON.stringify(Object.fromEntries(sums)), { mode: 0o600 });
+const filesOf = (set: string) => (existsSync(set) ? storedFiles(set).sort() : []);
+
+export function writeUploadManifest(set: string, database: Part, password?: string): void {
+  const files = filesOf(set).map((path) => ({ path, ...filePart(join(set, path)) }));
+  writeFileSync(uploadManifestFor(set), JSON.stringify(signManifest({ database, files }, password)), { mode: 0o600 });
 }
 
 /**
- * The files kept beside a snapshot, as stored and verified against their checksums.
- * Throws when one named in the manifest is missing or changed. Sets written before
- * there was a manifest have none to check.
+ * The files kept beside a snapshot, as stored and verified against its manifest:
+ * nothing missing, changed or added. Without a password, the MAC of a password
+ * backup is left unproven (`forDownload`), and it is proven when restored.
+ * Sets written before manifests were signed hold checksums only, or nothing.
  */
-export function readStoredSet(source: string): UploadFile[] {
-  const manifest = uploadManifestFor(source);
-  const expected = existsSync(manifest) ? JSON.parse(readFileSync(manifest, "utf8")) as Record<string, string> : {};
-  for (const [path, sum] of Object.entries(expected)) {
-    const file = join(source, path);
-    if (!existsSync(file) || sha256(readFileSync(file)) !== sum) throw new Error("A saved file is missing or damaged.");
+export function readStoredSet(
+  source: string,
+  options: { database?: Part; password?: string; acceptUnauthenticated?: boolean; forDownload?: boolean } = {},
+): { files: UploadFile[]; signed?: SignedManifest } {
+  const damaged = () => new BackupSetError("A saved file is missing, changed or unexpected.");
+  const manifestFile = uploadManifestFor(source);
+  const listed = existsSync(manifestFile)
+    ? JSON.parse(readFileSync(manifestFile, "utf8")) as Record<string, unknown>
+    : {};
+  const stored = filesOf(source);
+  const files = (paths: string[]) => paths.map((path) => ({ path, source: join(source, path) }));
+  if (typeof listed["manifest"] === "string" && typeof listed["mac"] === "string") {
+    const signed = { manifest: listed["manifest"], mac: listed["mac"] };
+    const unproven = options.forDownload && parseManifest(signed.manifest).key.kind === "password";
+    const manifest = unproven ? parseManifest(signed.manifest) : trustedManifest(signed, options);
+    if (options.database && !sameContent(options.database, manifest.database)) throw damaged();
+    if (manifest.files.length !== stored.length || !manifest.files.every((file) =>
+      stored.includes(file.path) && sameContent(filePart(join(source, file.path)), file))) throw damaged();
+    return { files: files(manifest.files.map((file) => file.path)), signed };
   }
-  if (!existsSync(source)) return [];
-  return storedFiles(source).map((path) => ({ path, content: readFileSync(join(source, path)) }));
+  for (const [path, sum] of Object.entries(listed)) {
+    if (!isSafeBackupPath(path) || !stored.includes(path) || filePart(join(source, path)).sha256 !== sum) throw damaged();
+  }
+  return { files: files(stored) };
 }
 
-/** Stored files made readable: those sealed as `<name>.kostenc` are opened under their own name. */
-export function openStoredFiles(files: UploadFile[], open: (sealed: Buffer) => Buffer): UploadFile[] {
-  return files.map(({ path, content }) => path.endsWith(".kostenc")
-    ? { path: path.slice(0, -".kostenc".length), content: open(content) }
-    : { path, content });
+/**
+ * Stored files made readable in `directory`: those sealed as `<name>.kostenc` are
+ * opened under their own name, and the rest are used where they are.
+ */
+export function openStoredFiles(
+  files: UploadFile[], directory: string, open: (sealed: string, destination: string) => void,
+): UploadFile[] {
+  return files.map((file, index) => {
+    if (!file.path.endsWith(".kostenc")) return file;
+    const source = join(directory, `opened-${index}`);
+    open(file.source, source);
+    return { path: file.path.slice(0, -".kostenc".length), source };
+  });
 }
-
-export const readUploadSet = (source: string, open: (sealed: Buffer) => Buffer): UploadFile[] =>
-  openStoredFiles(readStoredSet(source), open);
 
 /**
  * Puts back the files of a set that are absent or differ. Upload names are unique,
@@ -196,14 +225,14 @@ export const readUploadSet = (source: string, open: (sealed: Buffer) => Buffer):
  */
 export function restoreUploadSet(files: UploadFile[], target: string): number {
   let restored = 0;
-  for (const { path, content } of files) {
+  for (const { path, source } of files) {
     const destination = resolve(target, path);
     // A downloaded archive names its own files; none may land outside the upload directory.
     if (!destination.startsWith(resolve(target) + sep)) throw new Error("A saved file has an unsafe name.");
-    if (existsSync(destination) && readFileSync(destination).equals(content)) continue;
+    if (existsSync(destination) && sameContent(filePart(destination), filePart(source))) continue;
     mkdirSync(dirname(destination), { recursive: true });
     const partial = `${destination}.partial`;
-    writeFileSync(partial, content, { mode: 0o600, flush: true });
+    copyFileSync(source, partial);
     renameSync(partial, destination);
     restored++;
   }

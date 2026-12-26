@@ -1,10 +1,10 @@
 import { execFileSync } from "child_process";
 import { createHash } from "crypto";
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { join, resolve } from "path";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { isBackupBundle, packBackupBundle, unpackBackupBundle } from "../src/modules/data/backup-bundle";
+import { bundleHeader, isBackupBundle, signManifest, unpackBackupBundle } from "../src/modules/data/backup-bundle";
 import { decryptBackup, configuredBackupKeys } from "../src/modules/data/backup-crypto";
 import { restoreUploadSet, uploadManifestFor, uploadsDirFor, writeBackupSet } from "../src/modules/data/backup-files";
 import { createTestApp, issueTestSetupHeaders, type TestContext } from "./test-app";
@@ -13,6 +13,14 @@ import { createTestApp, issueTestSetupHeaders, type TestContext } from "./test-a
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 const IMAGE = Buffer.from(PNG, "base64");
 const root = resolve(__dirname, "..");
+
+interface Stored { path: string; content: Buffer }
+const part = (content: Buffer) => ({ size: content.length, sha256: createHash("sha256").update(content).digest("hex") });
+/** A set put together and signed with this installation's own key, whatever it holds. */
+const pack = (database: Buffer, files: Stored[]) => Buffer.concat([
+  bundleHeader(signManifest({ database: part(database), files: files.map((file) => ({ path: file.path, ...part(file.content) })) })),
+  database, ...files.map((file) => file.content),
+]);
 
 /** Every ordinary backup holds the uploaded images, and restores them (O4). */
 describe("complete backups", () => {
@@ -44,6 +52,22 @@ describe("complete backups", () => {
     expect(response.headers["x-backup-sha256"]).toBe(createHash("sha256").update(body).digest("hex"));
     return { body, fileName: String(response.headers["content-disposition"]) };
   }
+  /** The stored database and files of a downloaded set. */
+  function unpack(bundle: Buffer) {
+    const directory = mkdtempSync(join(ctx.tempDir, "unpacked-"));
+    const file = join(directory, "bundle");
+    writeFileSync(file, bundle);
+    const parts = unpackBackupBundle(file, (index) => join(directory, `part-${index}`));
+    return {
+      database: readFileSync(parts.database),
+      files: parts.files.map(({ path, source }) => ({ path, content: readFileSync(source) })),
+    };
+  }
+  const isBundle = (content: Buffer) => {
+    const file = join(ctx.tempDir, "downloaded");
+    writeFileSync(file, content);
+    return isBackupBundle(file);
+  };
   const tool = (script: string, args: string[], env: Record<string, string> = {}) => {
     const windows = process.platform === "win32";
     return execFileSync(join(root, "node_modules", ".bin", windows ? "tsx.cmd" : "tsx"),
@@ -77,7 +101,7 @@ describe("complete backups", () => {
     const record = await create();
     const file = await download(record.id);
     expect(file.fileName).toContain(`${record.fileName}.kostset`);
-    expect(isBackupBundle(file.body)).toBe(true);
+    expect(isBundle(file.body)).toBe(true);
     expect(file.body.includes(IMAGE)).toBe(false);
     await mark();
     loseImages();
@@ -89,11 +113,11 @@ describe("complete backups", () => {
 
   it("changes nothing for a damaged, cut short or unsafe download", async () => {
     const good = (await download((await create()).id)).body;
-    const parts = unpackBackupBundle(good);
+    const parts = unpack(good);
     const flipped = Buffer.from(good);
     flipped[flipped.length - 1]! ^= 1;
-    const escaping = packBackupBundle(parts.database, [{ path: "../outside.kostenc", content: parts.files[0]!.content }]);
-    const planted = packBackupBundle(parts.database, [{ path: "avatars/planted.png", content: IMAGE }]);
+    const escaping = pack(parts.database, [{ path: "../outside.kostenc", content: parts.files[0]!.content }]);
+    const planted = pack(parts.database, [{ path: "avatars/planted.png", content: IMAGE }]);
     await mark();
     loseImages();
     for (const bad of [flipped, good.subarray(0, good.length - 10), escaping, planted]) {
@@ -103,7 +127,9 @@ describe("complete backups", () => {
     expect(await marks()).toBe(1);
     expect(readdirSync(avatars())).toEqual([]);
     expect(existsSync(join(ctx.tempDir, "outside"))).toBe(false);
-    expect(() => restoreUploadSet([{ path: "../outside", content: IMAGE }], avatars())).toThrow(/unsafe name/);
+    const source = join(ctx.tempDir, "outside-source");
+    writeFileSync(source, IMAGE);
+    expect(() => restoreUploadSet([{ path: "../outside", source }], avatars())).toThrow(/unsafe name/);
     await restore({ archiveBase64: good.toString("base64") }).expect(200);
     await avatar().expect(200);
   });
@@ -155,7 +181,7 @@ describe("complete backups", () => {
     expect(existsSync(uploadsDirFor(`${databaseOnly}.kostenc`))).toBe(false);
 
     const bundleFile = join(ctx.tempDir, "moved.kostset");
-    writeFileSync(bundleFile, packBackupBundle(readFileSync(written), readdirSync(join(uploadsDirFor(written), "avatars"))
+    writeFileSync(bundleFile, pack(readFileSync(written), readdirSync(join(uploadsDirFor(written), "avatars"))
       .map((name) => ({ path: `avatars/${name}`, content: readFileSync(join(uploadsDirFor(written), "avatars", name)) }))));
     const target = join(ctx.tempDir, "cli-target");
     expect(tool("restore.ts", ["--confirm-stopped", "--file", bundleFile], {
@@ -175,7 +201,7 @@ describe("complete backups", () => {
     const plain = await create();
     const set = join(uploadsDirFor(plain.filePath), "avatars");
     expect(readFileSync(join(set, readdirSync(set)[0]!))).toEqual(IMAGE);
-    expect(isBackupBundle((await download(plain.id)).body)).toBe(true);
+    expect(isBundle((await download(plain.id)).body)).toBe(true);
 
     await api().delete("/api/v1/me/avatar").set(auth).expect(200);
     for (const name of readdirSync(avatars())) rmSync(join(avatars(), name));

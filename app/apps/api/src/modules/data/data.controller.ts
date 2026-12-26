@@ -8,15 +8,20 @@ import {
   Post,
   Put,
   Res,
+  UploadedFile,
+  UseGuards,
+  UseInterceptors,
 } from "@nestjs/common";
-import { ApiOperation, ApiTags } from "@nestjs/swagger";
+import { ApiBody, ApiConsumes, ApiOperation, ApiTags } from "@nestjs/swagger";
 import type { Response } from "express";
+import { pipeline } from "node:stream/promises";
 import {
   CurrentAuth,
   RequireReauth,
   type AuthContext,
 } from "../../common/decorators";
-import { BackupEncryptionDto, CreateBackupDto, ImportDataDto, RestoreBackupDto } from "./data.dto";
+import { AdministratorGuard, BACKUP_UPLOAD_FIELD, BackupUploadInterceptor } from "./backup-upload";
+import { BackupEncryptionDto, CreateBackupDto, ImportDataDto, RestoreBackupDto, RestoreUploadDto } from "./data.dto";
 import { DataManagementService } from "./data.service";
 
 @ApiTags("data-backup-system")
@@ -74,8 +79,10 @@ export class DataController {
     const file = await this.service.getBackupFileForDownload(auth, id);
     res.setHeader("Content-Type", "application/octet-stream");
     res.setHeader("Content-Disposition", `attachment; filename="${file.fileName}"`);
+    res.setHeader("Content-Length", String(file.sizeBytes));
     res.setHeader("X-Backup-Sha256", file.checksumSha256);
-    res.status(HttpStatus.OK).send(file.buffer);
+    res.status(HttpStatus.OK);
+    await pipeline(file.stream(), res);
   }
 
   @RequireReauth()
@@ -84,6 +91,26 @@ export class DataController {
   @ApiOperation({ summary: "Restore database from backup in maintenance mode with pre-restore safety backup & rollback (admin + re-auth)" })
   restoreBackup(@CurrentAuth() auth: AuthContext, @Body() dto: RestoreBackupDto) {
     return this.service.restoreBackup(auth, dto);
+  }
+
+  @RequireReauth()
+  @UseGuards(AdministratorGuard)
+  @Post("backups/restore/upload")
+  @HttpCode(HttpStatus.OK)
+  @UseInterceptors(BackupUploadInterceptor)
+  @ApiConsumes("multipart/form-data")
+  @ApiBody({ schema: { type: "object", required: [BACKUP_UPLOAD_FIELD, "confirmRestore"], properties: {
+    [BACKUP_UPLOAD_FIELD]: { type: "string", format: "binary" },
+    password: { type: "string" },
+    confirmRestore: { type: "string", enum: ["true"] },
+  } } })
+  @ApiOperation({ summary: "Restore from an uploaded backup file up to BACKUP_UPLOAD_LIMIT (admin + re-auth)" })
+  restoreUpload(
+    @CurrentAuth() auth: AuthContext,
+    @UploadedFile() file: { path: string } | undefined,
+    @Body() dto: RestoreUploadDto,
+  ) {
+    return this.service.restoreUploadedBackup(auth, file?.path, dto);
   }
 
   @Get("system/status")

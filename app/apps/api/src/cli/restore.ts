@@ -1,27 +1,26 @@
 /**
- * Operator CLI tool for restoring a validated SQLite backup (supports encrypted .kostenc files,
- * sealed with a configured backup key or with a password).
- * Usage:
- *   pnpm --filter @kost/api cli:restore --file <backupPath> [--password <pass>]
+ * Operator CLI tool that restores a backup: a file in the backup directory, with its
+ * images in `<backupPath>.uploads`, a downloaded `.kostset` file that carries both,
+ * or a database file alone. The API must be stopped.
  *
- * The file is a backup on the server, with its images in `<backupPath>.uploads`, or a
- * downloaded `.kostset` file that carries both.
+ * Usage:
+ *   pnpm --filter @kost/api cli:restore --confirm-stopped --file <backupPath> [--password <pass>]
+ *
+ *   --database-only           restore the data although its saved files cannot be used
+ *   --accept-unauthenticated  restore a backup that cannot be proven unchanged, because it
+ *                             was made with a key this installation does not have
  */
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, renameSync, rmSync, unlinkSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { verifySqliteFile } from "./verify-db";
 import { basename, dirname, join, resolve } from "node:path";
 import { loadLocalDotenvIfPresent } from "../config/env";
-import { decryptBufferWithPassword } from "../modules/auth/crypto.util";
-import { configuredBackupKeys, decryptBackup, isKeyEncryptedBackup } from "../modules/data/backup-crypto";
-import { isBackupBundle, unpackBackupBundle } from "../modules/data/backup-bundle";
 import {
-  countMissingUploads, openStoredFiles, readStoredSet, restoreUploadSet, storedEncryptionEnabled,
+  countMissingUploads, restoreUploadSet, storedEncryptionEnabled, uploadsDirFor,
 } from "../modules/data/backup-files";
+import { openBackupForRestore, restoreWorkDirectory } from "../modules/data/restore-input";
 import { prepareRestoreCandidate } from "../modules/data/restore-candidate";
 import { verifyRestoreDatabase } from "../modules/data/restore-schema";
-
-const SQLITE_HEADER = "SQLite format 3\0";
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
@@ -33,7 +32,8 @@ async function main(): Promise<void> {
   const fileArg = getArg("--file");
   const password = getArg("--password");
   if (!fileArg || !args.includes("--confirm-stopped")) {
-    process.stderr.write("Usage: cli:restore --confirm-stopped --file <backupPath> [--password <pass>]\n");
+    process.stderr.write("Usage: cli:restore --confirm-stopped --file <backupPath> [--password <pass>] "
+      + "[--database-only] [--accept-unauthenticated]\n");
     process.exit(1);
   }
 
@@ -45,48 +45,38 @@ async function main(): Promise<void> {
     throw new Error("DATABASE_URL must be a file: SQLite URL.");
   }
   const dbPath = resolve("prisma", decodeURIComponent(dbUrl.slice(5).split("?")[0]!));
-  const file = readFileSync(resolve(fileArg));
-  const bundle = isBackupBundle(file) ? unpackBackupBundle(file) : undefined;
-  const raw = bundle?.database ?? file;
-  const isEncrypted = raw.subarray(0, 8).toString("ascii") === "KOSTENC1";
-
-  const sqliteBuf = isKeyEncryptedBackup(raw)
-    ? decryptBackup(raw, configuredBackupKeys().all)
-    : isEncrypted
-    ? (() => {
-        if (!password) throw new Error("Encrypted backup requires --password");
-        return decryptBufferWithPassword(raw, password);
-      })()
-    : raw;
-
-  if (sqliteBuf.subarray(0, 16).toString("ascii") !== SQLITE_HEADER) {
-    throw new Error("Invalid SQLite backup archive.");
+  const workDirectory = restoreWorkDirectory(dirname(dbPath), "incoming");
+  try {
+    await restore(dbPath, resolve(fileArg), uploadDir, workDirectory, {
+      password,
+      databaseOnly: args.includes("--database-only"),
+      acceptUnauthenticated: args.includes("--accept-unauthenticated"),
+    });
+  } finally {
+    rmSync(workDirectory, { recursive: true, force: true });
   }
+}
 
-  const recoveryDir = mkdtempSync(join(dirname(dbPath), ".kost-restore-"));
-  const staged = join(recoveryDir, "incoming.sqlite");
-  writeFileSync(staged, sqliteBuf, { mode: 0o600 });
-  // Untrusted until its schema, integrity and references are proven; see restore-schema.
-  const applied = verifyRestoreDatabase(staged);
+async function restore(
+  dbPath: string, file: string, uploadDir: string | undefined, workDirectory: string,
+  options: { password?: string; databaseOnly: boolean; acceptUnauthenticated: boolean },
+): Promise<void> {
+  // Everything about the incoming backup is verified before anything changes.
+  const incoming = openBackupForRestore({ file, set: uploadsDirFor(file), ...options }, workDirectory);
+  const applied = verifyRestoreDatabase(incoming.database);
   if (existsSync(dbPath)) {
     const current = await verifySqliteFile(dbPath);
     if (!current.ok || JSON.stringify(current.appliedMigrations) !== JSON.stringify(applied)) {
       throw new Error("Archive and installed schema do not match. Use the compatible application and recovery set.");
     }
   }
-  // Images saved beside the backup are verified before anything changes.
-  const uploadSet = `${resolve(fileArg)}.uploads`;
-  const holdsUploads = bundle ? bundle.files.length > 0 : existsSync(uploadSet);
-  if (bundle && /^KOSTENC[12]/.test(raw.subarray(0, 8).toString("ascii"))
-    && bundle.files.some((saved) => !saved.path.endsWith(".kostenc"))) {
-    throw new Error("The backup file is damaged: an encrypted backup cannot hold a readable file.");
-  }
-  const uploads = uploadDir && holdsUploads
-    ? openStoredFiles(bundle?.files ?? readStoredSet(uploadSet), (sealed) => isKeyEncryptedBackup(sealed)
-      ? decryptBackup(sealed, configuredBackupKeys().all)
-      : decryptBufferWithPassword(sealed, password ?? ""))
-    : [];
-  const missing = uploadDir ? countMissingUploads(staged, uploads, resolve(uploadDir)) : 0;
+  const holdsUploads = incoming.files.length > 0;
+  const uploads = uploadDir ? incoming.files : [];
+  const missing = uploadDir ? countMissingUploads(incoming.database, uploads, resolve(uploadDir)) : 0;
+
+  const recoveryDir = mkdtempSync(join(dirname(dbPath), ".kost-restore-"));
+  const staged = join(recoveryDir, "incoming.sqlite");
+  copyFileSync(incoming.database, staged);
 
   // Restoring old data does not change whether this installation encrypts its backups.
   await prepareRestoreCandidate(staged, {

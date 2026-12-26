@@ -39,6 +39,7 @@ services:
       LOG_LEVEL: "${LOG_LEVEL:-info}"
       SCHEDULER_ENABLED: "true"
       RECOVERY_RETENTION_DAYS: "${RECOVERY_RETENTION_DAYS:-30}"
+      BACKUP_UPLOAD_LIMIT: "${BACKUP_UPLOAD_LIMIT:-250mb}"
     volumes:
       - kost_data:/data
       - kost_backups:/backups

@@ -97,16 +97,31 @@ describe("restoring a backup with its uploaded files", () => {
     await api().put("/api/v1/me/avatar").set(auth).send({ imageBase64: PNG }).expect(200);
   }, 60_000);
 
-  it("refuses a set with a file gone, and says so when an image is nowhere to be found", async () => {
+  it("refuses a set with files gone, and restores the data alone only when the operator says so", async () => {
     const saved = await backUp("2026-12-11");
     for (const name of readdirSync(avatars())) rmSync(join(avatars(), name));
     rmSync(saved);
     const refused = await restore();
     expect([refused.status, refused.body.code]).toEqual([400, "INVALID_BACKUP_ARCHIVE"]);
-    // Without its set the data can still be restored, and the loss is reported.
+    // The manifest still lists them, so losing the whole set is noticed too.
     rmSync(join(saved, "..", ".."), { recursive: true });
-    const response = await restore().expect(200);
-    expect(response.body.uploads).toEqual({ restored: 0, missing: 1 });
-    await avatar().expect(404);
-  });
+    expect((await restore().expect(400)).body.code).toBe("INVALID_BACKUP_ARCHIVE");
+    // The data is not lost with them: the command line restores it alone and reports the images.
+    const record = await ctx.prisma.backupRecord.findUniqueOrThrow({ where: { id: backupId } });
+    const root = resolve(__dirname, "..");
+    const windows = process.platform === "win32";
+    const recover = (extra: string[]) => execFileSync(
+      join(root, "node_modules", ".bin", windows ? "tsx.cmd" : "tsx"),
+      [join(root, "src", "cli", "restore.ts"), "--confirm-stopped", "--file", record.filePath, ...extra],
+      {
+        cwd: root, encoding: "utf8", shell: windows, stdio: "pipe",
+        env: {
+          ...process.env, DATABASE_URL: `file:${join(ctx.tempDir, "cli-data-only.db")}`,
+          UPLOAD_DIR: join(ctx.tempDir, "cli-data-only"),
+        },
+      },
+    );
+    expect(() => recover([])).toThrow(/missing, changed or unexpected/);
+    expect(recover(["--database-only"])).toContain("Warning: 1 image(s)");
+  }, 60_000);
 });

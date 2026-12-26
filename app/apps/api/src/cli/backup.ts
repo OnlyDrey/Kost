@@ -66,6 +66,7 @@ async function main(): Promise<void> {
       uploadDir,
       stagingParent: dirname(database),
       seal,
+      password,
       verify: shouldVerify ? async (plain) => {
         const report = await verifySqliteFile(plain);
         if (!report.ok) {

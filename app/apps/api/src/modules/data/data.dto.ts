@@ -31,6 +31,18 @@ export class BackupEncryptionDto {
   acknowledgeUnencrypted?: boolean;
 }
 
+/** Text fields of the multipart restore upload, beside the file field `backup`. */
+export class RestoreUploadDto {
+  @ApiPropertyOptional({ description: "Password if the backup is sealed with one" })
+  @IsOptional()
+  @IsString()
+  password?: string;
+
+  @ApiProperty({ enum: ["true"], description: "Explicit confirmation required before restoring the database" })
+  @IsIn(["true"])
+  confirmRestore!: "true";
+}
+
 export class RestoreBackupDto {
   @ApiPropertyOptional({ description: "Existing backup record ID to restore from" })
   @IsOptional()

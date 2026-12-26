@@ -12,6 +12,7 @@ First version of the independent v3 rewrite: household expenses and income, allo
 - A financial save whose answer was lost is checked against the server after a browser restart. Nothing is sent again by itself.
 - A restore accepts only a database whose migrations and schema are exactly what Kost made; added or changed tables, columns, indexes, views and triggers are refused.
 - Every backup now holds the uploaded images, manual and pre-restore ones included. A download with images is one `.kostset` file that restores both.
+- A backup set carries a signed manifest, so a missing, replaced, reordered or added part is refused. Backup files up to `BACKUP_UPLOAD_LIMIT` (250 MB) can be uploaded for restore through the API; ordinary requests keep the 2 MB limit.
 - Administrators see the last backup and each background job's status and last successful run under Settings, Data and system, and a warning on the overview when a job fails, stalls or misses two days. A failed job does not change readiness.
 - The local Windows installation rotates its logs: 10 MB per file, five rotated files per log, removed after 30 days, all adjustable. Only the installing account and the system can read the log folder.
 - Old upgrade and restore copies are removed after 30 days by default (`RECOVERY_RETENTION_DAYS`); the newest verified copy of each kind is kept.

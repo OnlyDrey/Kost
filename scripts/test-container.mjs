@@ -275,7 +275,7 @@ async function lifecycle() {
   check("the backup file is not a readable database", !header.startsWith("SQLite format"));
   const download = await fetch(`${BASE}/backups/${backup.id}/download`, { headers: { Authorization: `Bearer ${token}` } });
   const bundle = Buffer.from(await download.arrayBuffer());
-  check("a download is one file holding the backup and its images", download.ok && bundle.subarray(0, 8).toString("latin1") === "KOSTSET1", `${download.status}`);
+  check("a download is one file holding the backup and its images", download.ok && bundle.subarray(0, 8).toString("latin1") === "KOSTSET2", `${download.status}`);
   check("the downloaded images are sealed", !bundle.includes(Buffer.from(PNG.split(",").at(-1), "base64")));
 
   docker(["exec", name, "node", "/app/apps/api/dist/cli/decrypt-backup.js", "--in", `/backups/${backup.fileName}`, "--out", "/tmp/readable.sqlite"]);

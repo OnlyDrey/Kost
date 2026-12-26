@@ -212,12 +212,25 @@ export function decryptBufferWithPassword(payload: Buffer, password: string): Bu
     decipher.setAuthTag(tag);
     return Buffer.concat([decipher.update(encrypted), decipher.final()]);
   } catch {
-    throw new DomainException(
-      HttpStatus.BAD_REQUEST,
-      "BACKUP_DECRYPT_FAILED",
-      "Could not decrypt backup archive. Check password or archive integrity.",
-    );
+    throw passwordArchiveFailure();
   }
+}
+
+export const passwordArchiveFailure = () => new DomainException(
+  HttpStatus.BAD_REQUEST,
+  "BACKUP_DECRYPT_FAILED",
+  "Could not decrypt backup archive. Check password or archive integrity.",
+);
+
+/** Magic, salt, IV and tag: what precedes the ciphertext of a password archive. */
+export const PASSWORD_ARCHIVE_HEADER_BYTES = 52;
+
+/** A decipher for a password archive from its header, for reading the rest in parts. */
+export function passwordArchiveDecipher(header: Buffer, password: string) {
+  const key = deriveBackupKeySync(password, header.subarray(8, 24));
+  const decipher = createDecipheriv("aes-256-gcm", key, header.subarray(24, 36), { authTagLength: 16 });
+  decipher.setAuthTag(header.subarray(36, PASSWORD_ARCHIVE_HEADER_BYTES));
+  return decipher;
 }
 
 function deriveBackupKeySync(password: string, salt: Buffer): Buffer {

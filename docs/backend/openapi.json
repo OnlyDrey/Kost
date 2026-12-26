@@ -4448,6 +4448,50 @@
         ]
       }
     },
+    "/api/v1/backups/restore/upload": {
+      "post": {
+        "operationId": "DataController_restoreUpload",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "backup",
+                  "confirmRestore"
+                ],
+                "properties": {
+                  "backup": {
+                    "type": "string",
+                    "format": "binary"
+                  },
+                  "password": {
+                    "type": "string"
+                  },
+                  "confirmRestore": {
+                    "type": "string",
+                    "enum": [
+                      "true"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Restore from an uploaded backup file up to BACKUP_UPLOAD_LIMIT (admin + re-auth)",
+        "tags": [
+          "data-backup-system"
+        ]
+      }
+    },
     "/api/v1/system/status": {
       "get": {
         "operationId": "DataController_systemStatus",

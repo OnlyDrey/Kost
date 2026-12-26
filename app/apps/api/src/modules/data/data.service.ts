@@ -1,17 +1,19 @@
 import { createHash } from "crypto";
 import {
   copyFileSync,
+  createReadStream,
   existsSync,
   mkdirSync,
-  readFileSync,
   renameSync,
   mkdtempSync,
   rmdirSync,
+  rmSync,
   unlinkSync,
   writeFileSync,
 } from "fs";
 import { basename, dirname, join, resolve } from "path";
-import { HttpStatus, Injectable } from "@nestjs/common";
+import { Readable } from "node:stream";
+import { HttpStatus, Injectable, type OnModuleInit } from "@nestjs/common";
 import { z } from "zod";
 import type { AuthContext } from "../../common/decorators";
 import { DomainException } from "../../common/errors";
@@ -32,23 +34,27 @@ import {
   configuredBackupKeys,
   decryptBackup,
   encryptBackup,
-  isKeyEncryptedBackup,
   requireActiveKey,
 } from "./backup-crypto";
-import { isBackupBundle, packBackupBundle, unpackBackupBundle } from "./backup-bundle";
+import { BackupSetError, bundleChunks, bundleHeader, filePart, signManifest, type FilePart } from "./backup-bundle";
 import {
-  countMissingUploads, openStoredFiles, readStoredSet, removeAbandonedBackupWork, restoreUploadSet,
-  uploadsDirFor, writeBackupSet, type Seal, type UploadFile,
+  countMissingUploads, readStoredSet, removeAbandonedBackupWork, restoreUploadSet,
+  sqliteFilePath, uploadsDirFor, writeBackupSet, type Seal,
 } from "./backup-files";
+import { openBackupForRestore, removeAbandonedRestoreWork, restoreWorkDirectory } from "./restore-input";
 import { jobStatuses } from "../notifications/job-status";
-import type { BackupEncryptionDto, CreateBackupDto, RestoreBackupDto } from "./data.dto";
+import type { BackupEncryptionDto, CreateBackupDto, RestoreBackupDto, RestoreUploadDto } from "./data.dto";
 import { prepareRestoreCandidate } from "./restore-candidate";
 import { RestoreSchemaError, verifyRestoreDatabase } from "./restore-schema";
 import { BACKUP_SCHEMA_VERSION } from "./backup-format";
 import { APP_VERSION } from "../../common/version";
 
 const SCHEMA_VERSION = BACKUP_SCHEMA_VERSION;
-const SQLITE_HEADER = "SQLite format 3\0";
+
+/** Where the backup to restore is, before it has been opened or checked. */
+type RestoreSource =
+  | { backupId: string }
+  | { archive: (workDirectory: string) => string };
 
 const registerImportItem = z.object({
   name: z.string().min(1).max(120),
@@ -91,7 +97,7 @@ function resolveSqliteDbFilePath(): string {
 }
 
 @Injectable()
-export class DataManagementService {
+export class DataManagementService implements OnModuleInit {
   private readonly logger = new StructuredLogger();
 
   constructor(
@@ -100,6 +106,12 @@ export class DataManagementService {
     private readonly audit: AuditService,
     private readonly securityEvents: SecurityEventsService,
   ) {}
+
+  /** Nothing is being restored yet, so what an interrupted restore left can go. */
+  onModuleInit(): void {
+    const database = sqliteFilePath();
+    if (database) removeAbandonedRestoreWork(dirname(database));
+  }
 
   // ---- VERSIONED OWN-FORMAT EXPORT & IMPORT (FR-065) ----
 
@@ -303,7 +315,7 @@ export class DataManagementService {
     // Consistent WAL-safe SQLite snapshot via VACUUM INTO (never copies a live .db file directly),
     // with the uploaded images beside it.
     const written = await writeBackupSet(this.prisma, finalPath, {
-      stagingParent, seal, uploadDir: resolve(getEnv().UPLOAD_DIR),
+      stagingParent, seal, uploadDir: resolve(getEnv().UPLOAD_DIR), password: dto.password,
     });
     const isEncrypted = Boolean(seal);
     const checksumSha256 = written.sha256;
@@ -362,9 +374,8 @@ export class DataManagementService {
       throw new DomainException(HttpStatus.NOT_FOUND, "BACKUP_NOT_FOUND", "Backup file not found.");
     }
 
-    const buffer = readFileSync(rec.filePath);
-    const actualChecksum = createHash("sha256").update(buffer).digest("hex");
-    if (actualChecksum !== rec.checksumSha256) {
+    const database = filePart(rec.filePath);
+    if (database.sha256 !== rec.checksumSha256) {
       throw new DomainException(
         HttpStatus.INTERNAL_SERVER_ERROR,
         "BACKUP_CHECKSUM_MISMATCH",
@@ -373,9 +384,9 @@ export class DataManagementService {
     }
 
     // A download carries the images saved with the backup, so it is complete away from the server.
-    let saved: UploadFile[];
+    let saved: ReturnType<typeof readStoredSet>;
     try {
-      saved = readStoredSet(uploadsDirFor(rec.filePath));
+      saved = readStoredSet(uploadsDirFor(rec.filePath), { database, forDownload: true });
     } catch {
       throw new DomainException(
         HttpStatus.INTERNAL_SERVER_ERROR,
@@ -383,9 +394,7 @@ export class DataManagementService {
         "Backup archive failed integrity checksum verification.",
       );
     }
-    const download = saved.length
-      ? { fileName: `${rec.fileName}.kostset`, buffer: packBackupBundle(buffer, saved) }
-      : { fileName: rec.fileName, buffer };
+    const download = await this.downloadOf(rec.filePath, rec.fileName, database, saved);
 
     await this.securityEvents.record({
       householdId: auth.householdId,
@@ -396,7 +405,31 @@ export class DataManagementService {
       metadata: { backupId: rec.id, fileName: rec.fileName },
     });
 
-    return { ...download, checksumSha256: createHash("sha256").update(download.buffer).digest("hex") };
+    return download;
+  }
+
+  /** The database file alone, or one authenticated file holding it and its images. */
+  private async downloadOf(
+    path: string, fileName: string, database: { size: number; sha256: string }, saved: ReturnType<typeof readStoredSet>,
+  ) {
+    if (!saved.files.length) {
+      return {
+        fileName, sizeBytes: database.size, checksumSha256: database.sha256,
+        stream: (): Readable => createReadStream(path),
+      };
+    }
+    const parts: FilePart[] = saved.files.map((file) => ({ path: file.path, ...filePart(file.source) }));
+    // Sets written before manifests were signed are signed as they are sent.
+    const signed = saved.signed ?? signManifest({ database, files: parts });
+    const sources = [path, ...saved.files.map((file) => file.source)];
+    const hash = createHash("sha256");
+    for await (const chunk of bundleChunks(signed, sources)) hash.update(chunk);
+    return {
+      fileName: `${fileName}.kostset`,
+      sizeBytes: bundleHeader(signed).length + parts.reduce((total, part) => total + part.size, database.size),
+      checksumSha256: hash.digest("hex"),
+      stream: (): Readable => Readable.from(bundleChunks(signed, sources), { objectMode: false }),
+    };
   }
 
   /** Key problems reach the administrator as a stable code, never with key material. */
@@ -457,12 +490,78 @@ export class DataManagementService {
   }
 
   /** The uploaded database is untrusted: nothing about it is assumed before it is proven. */
-  private async validateRestoreArchive(dbPath: string, archive: Buffer): Promise<void> {
-    const dir = mkdtempSync(join(dirname(dbPath), ".kost-restore-check-"));
-    const file = join(dir, "candidate.sqlite");
+  async restoreBackup(auth: AuthContext, dto: RestoreBackupDto) {
+    const { backupId, archiveBase64 } = dto;
+    const source: RestoreSource | undefined = backupId ? { backupId } : archiveBase64 ? {
+      archive: (workDirectory) => {
+        const file = join(workDirectory, "archive");
+        writeFileSync(file, Buffer.from(archiveBase64, "base64"), { mode: 0o600 });
+        return file;
+      },
+    } : undefined;
+    return this.restoreFrom(auth, source, dto.confirmRestore, dto.password);
+  }
+
+  /** `file` is the upload as received; its interceptor removes it afterwards. */
+  async restoreUploadedBackup(auth: AuthContext, file: string | undefined, dto: RestoreUploadDto) {
+    return this.restoreFrom(auth, file ? { archive: () => file } : undefined, dto.confirmRestore === "true", dto.password);
+  }
+
+  private async restoreFrom(
+    auth: AuthContext, source: RestoreSource | undefined, confirmed: boolean, password: string | undefined,
+  ) {
+    if (!auth.isAdmin) {
+      throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Administrator role required.");
+    }
+    if (!confirmed) {
+      throw new DomainException(
+        HttpStatus.BAD_REQUEST,
+        "RESTORE_CONFIRMATION_REQUIRED",
+        "Explicit confirmRestore=true is required to restore the database.",
+      );
+    }
+    if (!source) {
+      throw new DomainException(
+        HttpStatus.BAD_REQUEST,
+        "BACKUP_SOURCE_REQUIRED",
+        "Provide a backupId or a backup file.",
+      );
+    }
+    return databaseAdmission.runExclusive(async () => {
+      const dbPath = resolveSqliteDbFilePath();
+      // Readable copies of the incoming backup live here, on the data volume, for this restore only.
+      const workDirectory = restoreWorkDirectory(dirname(dbPath), "incoming");
+      try {
+        return await this.restoreWhileQuiescent(auth, source, password, dbPath, workDirectory);
+      } finally {
+        rmSync(workDirectory, { recursive: true, force: true });
+      }
+    });
+  }
+
+  /** Opens and validates the incoming backup. Nothing outside the work directory changes. */
+  private async openIncoming(
+    auth: AuthContext, source: RestoreSource, password: string | undefined, workDirectory: string,
+  ) {
+    let file: string;
+    let set: string | undefined;
+    if ("backupId" in source) {
+      const rec = await this.prisma.backupRecord.findUnique({ where: { id: source.backupId } });
+      if (!rec || rec.householdId !== auth.householdId || !existsSync(rec.filePath)) {
+        throw new DomainException(HttpStatus.NOT_FOUND, "BACKUP_NOT_FOUND", "Backup not found.");
+      }
+      if (filePart(rec.filePath).sha256 !== rec.checksumSha256) {
+        throw new DomainException(HttpStatus.BAD_REQUEST, "INVALID_BACKUP_ARCHIVE", "Backup checksum mismatch.");
+      }
+      file = rec.filePath;
+      set = uploadsDirFor(rec.filePath);
+    } else {
+      file = source.archive(workDirectory);
+    }
+
     try {
-      writeFileSync(file, archive, { mode: 0o600 });
-      const applied = verifyRestoreDatabase(file);
+      const incoming = openBackupForRestore({ file, set, password }, workDirectory);
+      const applied = verifyRestoreDatabase(incoming.database);
       const active = await this.prisma.$queryRawUnsafe<Array<{ migration_name: string }>>(
         `SELECT migration_name FROM _prisma_migrations
           WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name`,
@@ -470,114 +569,21 @@ export class DataManagementService {
       if (JSON.stringify(applied) !== JSON.stringify(active.map((row) => row.migration_name))) {
         throw new RestoreSchemaError("It is from another database version.");
       }
-    } catch (error) {
-      // The reason names Kost's own schema objects, never content of the file.
-      const reason = error instanceof RestoreSchemaError ? error.message : "It could not be checked.";
-      this.logger.warn("Restore refused", { reason });
-      throw new DomainException(HttpStatus.BAD_REQUEST, "INVALID_BACKUP_ARCHIVE", `The backup was not restored. ${reason}`);
-    } finally {
-      for (const suffix of ["", "-wal", "-shm", "-journal"]) {
-        if (existsSync(file + suffix)) unlinkSync(file + suffix);
-      }
-      rmdirSync(dir);
+      return incoming;
+    } catch (err) {
+      if (err instanceof DomainException) throw err;
+      if (err instanceof BackupKeyError) return this.withBackupKey(() => { throw err; });
+      if (err instanceof BackupSetError) throw new DomainException(HttpStatus.BAD_REQUEST, err.code, err.message);
+      this.logger.warn("Restore refused", { reason: err instanceof RestoreSchemaError ? err.message : "unreadable" });
+      throw new DomainException(HttpStatus.BAD_REQUEST, "INVALID_BACKUP_ARCHIVE",
+        err instanceof RestoreSchemaError ? `The backup was not restored. ${err.message}` : "Backup verification failed.");
     }
   }
 
-  async restoreBackup(auth: AuthContext, dto: RestoreBackupDto) {
-    if (!auth.isAdmin) {
-      throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Administrator role required.");
-    }
-    if (!dto.confirmRestore) {
-      throw new DomainException(
-        HttpStatus.BAD_REQUEST,
-        "RESTORE_CONFIRMATION_REQUIRED",
-        "Explicit confirmRestore=true is required to restore the database.",
-      );
-    }
-    return databaseAdmission.runExclusive(() => this.restoreWhileQuiescent(auth, dto));
-  }
-
-  private async restoreWhileQuiescent(auth: AuthContext, dto: RestoreBackupDto) {
-    let rawArchive: Buffer;
-    let uploadSet: string | undefined;
-    let bundled: UploadFile[] | undefined;
-    if (dto.backupId) {
-      const rec = await this.prisma.backupRecord.findUnique({ where: { id: dto.backupId } });
-      if (!rec || rec.householdId !== auth.householdId || !existsSync(rec.filePath)) {
-        throw new DomainException(HttpStatus.NOT_FOUND, "BACKUP_NOT_FOUND", "Backup not found.");
-      }
-      rawArchive = readFileSync(rec.filePath);
-      uploadSet = uploadsDirFor(rec.filePath);
-      if (createHash("sha256").update(rawArchive).digest("hex") !== rec.checksumSha256) {
-        throw new DomainException(HttpStatus.BAD_REQUEST, "INVALID_BACKUP_ARCHIVE", "Backup checksum mismatch.");
-      }
-    } else if (dto.archiveBase64) {
-      rawArchive = Buffer.from(dto.archiveBase64, "base64");
-    } else {
-      throw new DomainException(
-        HttpStatus.BAD_REQUEST,
-        "BACKUP_SOURCE_REQUIRED",
-        "Provide either backupId or archiveBase64.",
-      );
-    }
-
-    if (isBackupBundle(rawArchive)) {
-      try {
-        const bundle = unpackBackupBundle(rawArchive);
-        // A sealed backup holds only sealed files; a plain one among them was put there later.
-        if (/^KOSTENC[12]/.test(bundle.database.subarray(0, 8).toString("ascii"))
-          && bundle.files.some((file) => !file.path.endsWith(".kostenc"))) throw new Error("Mixed bundle");
-        rawArchive = bundle.database;
-        bundled = bundle.files;
-      } catch {
-        throw new DomainException(HttpStatus.BAD_REQUEST, "INVALID_BACKUP_ARCHIVE", "The backup file is damaged or incomplete.");
-      }
-    }
-
-    let sqliteBuffer = rawArchive;
-    // The content says how it was sealed, whatever the record claims.
-    if (isKeyEncryptedBackup(rawArchive)) {
-      sqliteBuffer = this.withBackupKey(() => decryptBackup(rawArchive, configuredBackupKeys().all));
-    } else if (rawArchive.subarray(0, 8).toString("ascii") === "KOSTENC1") {
-      if (!dto.password) {
-        throw new DomainException(
-          HttpStatus.BAD_REQUEST,
-          "BACKUP_PASSWORD_REQUIRED",
-          "Backup archive is encrypted; password is required.",
-        );
-      }
-      sqliteBuffer = decryptBufferWithPassword(rawArchive, dto.password);
-    }
-
-    if (sqliteBuffer.subarray(0, 16).toString("ascii") !== SQLITE_HEADER) {
-      throw new DomainException(
-        HttpStatus.BAD_REQUEST,
-        "INVALID_BACKUP_ARCHIVE",
-        "Archive is not a valid SQLite database backup.",
-      );
-    }
-
-    const dbPath = resolveSqliteDbFilePath();
-    await this.validateRestoreArchive(dbPath, sqliteBuffer);
-
-    // Images saved with this backup are verified before anything changes.
-    let uploads: UploadFile[] = [];
-    const saved = bundled ?? (uploadSet && existsSync(uploadSet) ? uploadSet : undefined);
-    if (saved) {
-      try {
-        const stored = typeof saved === "string" ? readStoredSet(saved) : saved;
-        uploads = openStoredFiles(stored, (sealed) => {
-          if (isKeyEncryptedBackup(sealed)) {
-            return this.withBackupKey(() => decryptBackup(sealed, configuredBackupKeys().all));
-          }
-          // Anything else must be sealed with the password given; plain content fails here.
-          return decryptBufferWithPassword(sealed, dto.password ?? "");
-        });
-      } catch (err) {
-        if (err instanceof DomainException) throw err;
-        throw new DomainException(HttpStatus.BAD_REQUEST, "INVALID_BACKUP_ARCHIVE", "The files saved with this backup could not be verified.");
-      }
-    }
+  private async restoreWhileQuiescent(
+    auth: AuthContext, source: RestoreSource, password: string | undefined, dbPath: string, workDirectory: string,
+  ) {
+    const incoming = await this.openIncoming(auth, source, password, workDirectory);
     const uploadDir = resolve(getEnv().UPLOAD_DIR);
 
     const current = await this.prisma.householdSettings.findUnique({
@@ -595,8 +601,8 @@ export class DataManagementService {
     let swapped = false;
     let recovered = true;
     try {
-      writeFileSync(candidate, sqliteBuffer, { mode: 0o600, flush: true });
-      const missingUploads = countMissingUploads(candidate, uploads, uploadDir);
+      copyFileSync(incoming.database, candidate);
+      const missingUploads = countMissingUploads(candidate, incoming.files, uploadDir);
       await prepareRestoreCandidate(candidate, {
         keepSessionId: auth.sessionId,
         backupEncryptionEnabled: current?.backupEncryptionEnabled,
@@ -614,7 +620,7 @@ export class DataManagementService {
               eventType: "BACKUP_RESTORED",
               severity: "HIGH",
               metadataJson: JSON.stringify({
-                restoredFromBackupId: dto.backupId ?? "uploaded-archive",
+                restoredFromBackupId: "backupId" in source ? source.backupId : "uploaded-archive",
                 preRestoreSafetyBackupId: preRestore.id,
                 missingUploads,
               }),
@@ -624,7 +630,7 @@ export class DataManagementService {
       });
 
       // Added first: an unused image is harmless if the database step then fails.
-      const restoredUploads = restoreUploadSet(uploads, uploadDir);
+      const restoredUploads = restoreUploadSet(incoming.files, uploadDir);
 
       // Fold the WAL into the live file so that it alone is the complete prior state.
       await this.prisma.$queryRawUnsafe("PRAGMA wal_checkpoint(TRUNCATE);");
