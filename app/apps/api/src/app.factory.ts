@@ -5,7 +5,7 @@ import { HttpStatus, INestApplication, ValidationPipe } from "@nestjs/common";
 import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
 import cookieParser from "cookie-parser";
 import express from "express";
-import { databaseAdmission } from "./common/maintenance-admission";
+import { admitRequests, databaseAdmission } from "./common/maintenance-admission";
 import helmet from "helmet";
 import { AllExceptionsFilter, DomainException } from "./common/errors";
 import { RequestCorrelationMiddleware, StructuredLogger } from "./common/logger";
@@ -51,20 +51,7 @@ export function configureApp(app: INestApplication, env: AppEnv): void {
     res.setHeader("Pragma", "no-cache");
     next();
   });
-  app.use("/api", (req: express.Request, res: express.Response, next: express.NextFunction) => {
-    if (databaseAdmission.closed) {
-      res.status(503).json({ code: "MAINTENANCE_MODE", message: "Database maintenance is in progress." });
-      return;
-    }
-    const admission = databaseAdmission.enter();
-    // A closed socket is not proof that its write has finished. If a request
-    // cannot drain, fail the restore instead of replacing an in-use database.
-    res.once("finish", admission.finish);
-    // A request whose body never arrived in full never reached its handler, so
-    // nothing is writing for it: a cut-off upload must not block a later restore.
-    req.once("close", () => { if (!req.complete) admission.finish(); });
-    admission.run(next);
-  });
+  app.use("/api", admitRequests(databaseAdmission));
 
   const allowedOrigins = env.CORS_ORIGINS.split(",")
     .map((origin) => origin.trim())

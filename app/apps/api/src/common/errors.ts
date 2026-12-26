@@ -166,6 +166,8 @@ export class AllExceptionsFilter implements ExceptionFilter {
       });
     }
 
+    // A download that failed part way has already answered; only the log remains.
+    if (response.headersSent) return;
     response.status(status).json(body);
   }
 

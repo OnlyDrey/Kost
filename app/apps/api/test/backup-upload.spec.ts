@@ -227,6 +227,27 @@ describe("backup upload and restore", () => {
     await upload(good).expect(200);
   });
 
+  it("can restore after a download the client did not finish", async () => {
+    const good = await download((await create()).id);
+    const bulk = join(ctx.tempDir, "uploads", "artwork", "bulk.png");
+    // Far more than the sockets can hold, so the server is still sending when the client leaves.
+    writeFileSync(bulk, Buffer.alloc(32 * 1024 * 1024));
+    const record = await create();
+    const { port } = ctx.app.getHttpServer().address() as AddressInfo;
+    await new Promise<void>((done, fail) => {
+      const socket = connect(port, "127.0.0.1", () => {
+        socket.write([
+          `GET /api/v1/backups/${record.id}/download HTTP/1.1`, "Host: localhost",
+          `Authorization: Bearer ${token}`, "", "",
+        ].join("\r\n"));
+      });
+      socket.once("data", () => { socket.destroy(); done(); });
+      socket.on("error", fail);
+    });
+    rmSync(bulk);
+    await upload(good).expect(200);
+  });
+
   it("removes what an interrupted restore left when the application starts again", async () => {
     const left = join(ctx.tempDir, ".kost-restore-incoming-interrupted");
     mkdirSync(left);

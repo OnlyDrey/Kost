@@ -82,7 +82,17 @@ export class DataController {
     res.setHeader("Content-Length", String(file.sizeBytes));
     res.setHeader("X-Backup-Sha256", file.checksumSha256);
     res.status(HttpStatus.OK);
-    await pipeline(file.stream(), res);
+    try {
+      await pipeline(file.stream(), res);
+    } catch (error) {
+      // A client may leave early, even with every byte already received.
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ERR_STREAM_PREMATURE_CLOSE" && code !== "ERR_STREAM_UNABLE_TO_PIPE") throw error;
+    } finally {
+      // A failed pipeline destroys the response without ending it, and ending it
+      // is what tells the maintenance gate this request is over.
+      res.end();
+    }
   }
 
   @RequireReauth()
