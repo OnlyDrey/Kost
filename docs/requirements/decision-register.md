@@ -60,6 +60,10 @@ The owner's instruction numbered these PD-01 to PD-04. They are recorded as PD-1
 | **PD-19** | — | ARM64 is outside the mandatory scope of v3.0.0. AMD64 is the required container platform; ARM64 is not a release gate and is not advertised until really verified. |
 | **PD-20** | — | Recovery copies are removed automatically after 30 days by default; the period is configurable and the cleanup can be turned off. The latest verified copy is always kept, copies needed by an unfinished upgrade, rollback or restore are never removed, only recognised Kost artifacts are touched, and permissions stay restrictive. |
 
+| **PD-21** | — | Duplicate protection for financial writes continues across browser restarts. The browser keeps only opaque operation references; the server's operation status is authoritative and scoped to the account that sent them. Nothing uncertain is replayed automatically, and intentional repeated payments remain possible. |
+
+Choices made within PD-21: a reference is the account ID, the random operation identity and a time, at most 50, in `localStorage`; it covers the writes the server keeps a receipt for (loan closure, approvals and reversals are protected by record state instead); looking up an identity with no receipt sets it aside so a late request cannot post.
+
 Choices made within PD-20: "latest verified" is applied to each kind of copy separately, and copies newer than it are kept too. Recorded backups (manual, scheduled, pre-restore) are not recovery copies here and keep their existing rules.
 
 ## Remaining open validation gates

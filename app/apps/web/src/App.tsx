@@ -144,6 +144,7 @@ import type { FormField } from "./components/formField";
 import { cardAction, loanAction as loanOperation, settlementAction, type ActionContext, type ActionRequest, type FinancialAction } from "./components/financialActions";
 import { RepaymentPlans } from "./components/RepaymentPlans";
 import { UnavailableParts } from "./components/UnavailableParts";
+import { UnconfirmedSaves } from "./components/UnconfirmedSaves";
 import { notificationTitle } from "./components/notificationText";
 import { EditConflictDialog } from "./components/EditConflictDialog";
 import { conflictRows, reapplyDraft, type ConflictChoices, type ConflictField, type ConflictRow } from "./components/editConflict";
@@ -620,6 +621,8 @@ function RealAppGate({ baseUrl }: { baseUrl: string }) {
 
   /** Forgets everything typed or loaded in this tab. */
   const discardWorkspace = () => {
+    client.http.operations.releaseAll();
+    client.http.operations.owner = "";
     workspaceGeneration.current++;
     workspaceRequest.current?.abort();
     current.current = null;
@@ -1293,6 +1296,12 @@ function AppWorkspace({
   const canReloadApplication = () =>
     !editorDirty.current && !pendingSave.current && !document.querySelector('[role="dialog"], form');
   const unconfirmedSave = useRef<{ signature: string; key: string } | undefined>(undefined);
+  const [saveCheck, setSaveCheck] = useState(0);
+  /** This page gives up on an identity: find out whether it was recorded (PD-21). */
+  const giveUpOn = (key: string) => {
+    realClient?.http.operations.release(key);
+    setSaveCheck((n) => n + 1);
+  };
   /**
    * The server refused a save made from stale values. Keeps the draft, loads the
    * latest authorized version and, for an edit in a form, opens the comparison.
@@ -1345,6 +1354,8 @@ function AppWorkspace({
     let accepted = false;
     const prior = unconfirmedSave.current;
     const key = prior?.signature === signature ? prior.key : randomIdempotencyKey();
+    // A different save replaces one that never got an answer; that one is not retried.
+    if (prior && prior.key !== key) giveUpOn(prior.key);
     unconfirmedSave.current = { signature, key };
     void send(key)
       .then(async () => {
@@ -1358,7 +1369,10 @@ function AppWorkspace({
       })
       .catch(async (err) => {
         // A refused session says nothing about an earlier step of the same save, so its identity is kept.
-        if (err instanceof ApiError && err.status >= 400 && err.status < 500 && !isSessionLost(err)) unconfirmedSave.current = undefined;
+        if (err instanceof ApiError && err.status >= 400 && err.status < 500 && !isSessionLost(err)) {
+          unconfirmedSave.current = undefined;
+          if (!accepted) giveUpOn(key);
+        }
         if (!accepted && onConflict && err instanceof ApiError && err.code === "VERSION_CONFLICT") {
           await onConflict();
           return;
@@ -7054,6 +7068,15 @@ function AppWorkspace({
               parts={realMeta?.unavailable}
               t={t}
               onRetry={() => void onReloadWorkspace?.(period).catch((err: unknown) => setToast(errorMessage(err, t)))}
+            />
+          )}
+          {realClient && !suspended && (
+            <UnconfirmedSaves
+              client={realClient}
+              check={saveCheck}
+              locale={en ? "en-GB" : "nb-NO"}
+              t={t}
+              onRecorded={() => void onReloadWorkspace?.(period).then((latest) => setData(latest.data)).catch(() => undefined)}
             />
           )}
           <div className="page-content">

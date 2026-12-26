@@ -1,3 +1,5 @@
+import { PendingOperations } from "./pending-operations";
+
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
@@ -55,6 +57,8 @@ export const isSessionLost = (error: unknown) =>
 export class HttpClient {
   /** Told once per refused request, so the app can ask for a new sign-in wherever it happened. */
   onSessionLost?: () => void;
+  /** Unanswered writes that survive a browser restart as opaque references (PD-21). */
+  readonly operations = new PendingOperations();
   private csrfToken = "";
   private setupCsrfToken = "";
 
@@ -126,6 +130,9 @@ export class HttpClient {
         headers["Idempotency-Key"] = randomIdempotencyKey();
       }
     }
+    // Noted before it leaves, so that a restart while it is on its way is covered too.
+    const identity = headers["Idempotency-Key"] ?? (options.body as { idempotencyKey?: unknown } | undefined)?.idempotencyKey;
+    const tracked = method === "POST" && typeof identity === "string" ? this.operations.begin(path, identity) : undefined;
 
     let response: Response;
     let text: string;
@@ -144,6 +151,7 @@ export class HttpClient {
       });
       text = await response.text();
     } catch {
+      tracked?.unanswered();
       throw new ApiError({
         status: 0,
         code: controller.signal.aborted ? "REQUEST_INTERRUPTED" : "BACKEND_UNREACHABLE",
@@ -189,13 +197,18 @@ export class HttpClient {
             ? parsed.currentVersion
             : undefined,
       });
+      // A server error or an ended session says nothing certain; a reused identity means something is recorded.
+      if (response.status >= 500 || isSessionLost(refusal)) tracked?.unanswered();
+      else if (refusal.code !== "IDEMPOTENCY_KEY_REUSED") tracked?.refused();
       if (isSessionLost(refusal)) this.onSessionLost?.();
       throw refusal;
     }
 
     if (response.status !== 204 && text && parsed === undefined) {
+      tracked?.unanswered();
       throw new ApiError({ status: 502, code: "INVALID_RESPONSE", message: "Kost returned an invalid response." });
     }
+    tracked?.confirmed();
     return (parsed ?? undefined) as T;
   }
 }

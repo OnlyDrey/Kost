@@ -851,6 +851,14 @@ export class RealBackendClient {
   }
 
   /** One recorded financial operation. The same key sent again is the same operation, never a second one. */
+  /** Asks what happened to writes that got no answer. Nothing is sent again. */
+  async resolveOperations(keys: string[]) {
+    const result = await this.http.request<{ operations: Array<{ key: string; status: "RECORDED" | "NOT_RECORDED"; operation?: string }> }>(
+      "POST", "/operations/resolve", { body: { keys } },
+    );
+    return result.operations;
+  }
+
   async postAction(path: string, body: Record<string, unknown>, intentKey: string): Promise<void> {
     await this.http.request("POST", path, { body, headers: { "Idempotency-Key": intentKey } });
   }
@@ -932,6 +940,7 @@ export class RealBackendClient {
   }> {
     const read = <T>(method: "GET", path: string) => this.http.request<T>(method, path, { signal });
     const me = await this.getMe(signal);
+    this.http.operations.owner = me.userId;
     let canCreateVendor = false;
     const { missing, panel, ledger } = workspaceReads(signal);
 

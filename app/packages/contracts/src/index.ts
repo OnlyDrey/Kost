@@ -247,3 +247,36 @@ export interface KostApi {
   read(): Data;
   execute(command: Command): Data;
 }
+
+/**
+ * The writes the server keeps an operation receipt for, by operation name (PD-21).
+ * A browser may only remember, and ask about, a write listed here.
+ */
+export const recordedOperations = {
+  "create-expense": "/expenses",
+  "duplicate-expense": "/expenses/:id/duplicate",
+  "template-from-expense": "/expenses/:id/create-template",
+  "create-template": "/recurring-templates",
+  "create-subscription": "/subscriptions",
+  "subscription-price-version": "/subscriptions/:id/price-versions",
+  "expense-payment": "/expenses/:id/payments",
+  contribution: "/contributions",
+  "coverage-attribution": "/contributions/coverage",
+  settlement: "/settlements",
+  "balance-adjustment": "/balance-adjustments",
+  "repayment-plan": "/repayment-plans",
+  "transaction-correction": "/transaction-corrections",
+  "period-correction": "/periods/:id/corrections",
+  "create-loan": "/loans",
+  refinance: "/loans/refinance",
+  "loan-rate-change": "/loans/:id/rate-change",
+  "loan-deferral": "/loans/:id/deferral",
+  recordExtraRepayment: "/loans/:id/extra-repayment",
+  "loan-reconcile": "/loans/:id/reconcile",
+  "create-card": "/credit-cards",
+  "credit-card-invoice": "/credit-cards/:id/invoices",
+  repayCreditCardCarriedDebt: "/credit-cards/:id/debt-repayments",
+  "create-private-loan": "/private-loans",
+  recordPrivateLoanRepayment: "/private-loans/:id/repayments",
+} as const;
+export type RecordedOperation = keyof typeof recordedOperations;

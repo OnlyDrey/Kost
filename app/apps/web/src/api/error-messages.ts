@@ -34,6 +34,7 @@ const messages: Record<string, [nb: string, en: string]> = {
   PAYMENT_HAS_CORRECTIONS: ["Betalingen er korrigert. Korriger den på nytt i stedet for å reversere den.", "This payment has been corrected. Correct it again instead of reversing it."],
   CHECKLIST_CHANGED: ["Kontrollisten er endret. Gå gjennom den på nytt.", "The checklist changed. Review it again."],
   IDEMPOTENCY_KEY_REUSED: ["Denne innsendingen er allerede brukt. Lukk skjemaet og prøv på nytt.", "This submission was already used. Close the form and try again."],
+  OPERATION_ABANDONED: ["Denne lagringen ble satt til side og kan ikke sendes på nytt. Sjekk listen, og legg det inn på nytt om det mangler.", "This save was set aside and cannot be sent again. Check the list, then enter it again if it is missing."],
   EXTRA_REPAYMENT_EXCEEDS_BALANCE: ["Avdraget er større enn restgjelden.", "The repayment is larger than the remaining debt."],
   REPAYMENT_EXCEEDS_CARRIED_DEBT: ["Nedbetalingen er større enn den videreførte gjelden.", "The repayment is larger than the carried debt."],
   TERM_PAYMENT_BELOW_INTEREST: ["Terminbeløpet dekker ikke renter og gebyr. Velg å endre terminbeløpet.", "The installment does not cover interest and fees. Choose to change the installment."],

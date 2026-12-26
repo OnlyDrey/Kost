@@ -1770,6 +1770,173 @@ describe("real mode draft protection", () => {
   });
 });
 
+describe("real mode saves without an answer, after a restart (PD-21)", () => {
+  const KEY = "kost.unconfirmed-operations";
+  type Answer = "lost" | "ok" | "refused" | "no-session";
+  function server(answers: Answer[]) {
+    const base = makeWorkspaceFetch({ initialized: true, authenticated: true }).fetchMock;
+    const state = {
+      userId: "u-nora", recorded: new Set<string>(), sent: [] as string[], asked: [] as string[][],
+      offline: false, session: true,
+    };
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/auth/login")) { state.session = true; return jsonResponse({ csrfToken: "csrf-again" }); }
+      if (!state.session && !url.endsWith("/setup/status")) return jsonResponse({ code: "SESSION_INVALID", message: "Session expired." }, 401);
+      if (url.endsWith("/auth/me")) {
+        return jsonResponse({
+          user: { id: state.userId, participantId: "p-nora", householdId: "h-1", username: "nora", displayName: "Nora Nord" },
+          isAdmin: true, roleKeys: ["admin"],
+        });
+      }
+      if (url.endsWith("/operations/resolve")) {
+        const { keys } = JSON.parse(String(init!.body)) as { keys: string[] };
+        state.asked.push(keys);
+        if (state.offline) throw new TypeError("connection lost");
+        return jsonResponse({ operations: keys.map((key) => state.recorded.has(key)
+          ? { key, status: "RECORDED", operation: "settlement", recordedAt: "2026-12-10T10:00:00Z" }
+          : { key, status: "NOT_RECORDED" }) });
+      }
+      if (url.endsWith("/settlements") && init?.method === "POST") {
+        const key = (init.headers as Record<string, string>)["Idempotency-Key"]!;
+        const answer = answers[state.sent.length] ?? "ok";
+        state.sent.push(key);
+        if (answer === "no-session") { state.session = false; return jsonResponse({ code: "SESSION_INVALID", message: "Session expired." }, 401); }
+        if (answer === "refused") return jsonResponse({ code: "VALIDATION_ERROR", message: "Refused." }, 400);
+        state.recorded.add(key);
+        if (answer === "lost") throw new TypeError("connection lost");
+        return jsonResponse({ id: "s-1" }, 201);
+      }
+      if (url.includes("/participants")) return jsonResponse({ items: [
+        { id: "p-nora", displayName: "Nora Nord", status: "ACTIVE", version: 1 },
+        { id: "p-ola", displayName: "Ola Nord", status: "ACTIVE", version: 1 },
+      ] });
+      return base(input, init);
+    }));
+    return state;
+  }
+  const start = async () => {
+    location.hash = "#/home";
+    render(<App mode="real" baseUrl="/api/v1" />);
+    await waitFor(() => expect(screen.getByRole("heading", { name: /Oversikt/ })).toBeTruthy());
+  };
+  async function fill(amount = "50") {
+    location.hash = "#/settlements/settlement";
+    fireEvent(window, new HashChangeEvent("hashchange"));
+    fireEvent.click(await screen.findByRole("button", { name: "Registrer oppgjør" }));
+    const dialog = screen.getByRole("dialog", { name: "Registrer oppgjør" });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: /Beløp/ }), { target: { value: amount } });
+    return { dialog, submit: () => fireEvent.submit(dialog.querySelector("form")!) };
+  }
+  const references = () => JSON.parse(localStorage.getItem(KEY) ?? "[]") as Array<Record<string, unknown>>;
+  const restart = async () => { cleanup(); sessionStorage.clear(); await start(); };
+  const closed = () => waitFor(() => expect(screen.queryByRole("dialog", { name: "Registrer oppgjør" })).toBeNull());
+
+  it("says a lost save was recorded, stores only an opaque reference, and sends nothing again", async () => {
+    const state = server(["lost"]);
+    await start();
+    const form = await fill();
+    form.submit();
+    form.submit();
+    await within(form.dialog).findByRole("alert");
+    expect(state.sent).toHaveLength(1);
+    expect(references()).toEqual([{ owner: "u-nora", key: state.sent[0], at: expect.any(Number) }]);
+    const stored = [localStorage, sessionStorage]
+      .flatMap((store) => Array.from({ length: store.length }, (_, i) => store.getItem(store.key(i)!))).join(" ");
+    for (const value of ["5000", "p-ola", "p-nora", "Ola", "csrf"]) expect(stored).not.toContain(value);
+
+    await restart();
+    await screen.findByText(/Oppgjør – er registrert/);
+    expect(state.asked).toEqual([[state.sent[0]]]);
+    expect(state.sent).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Lukk" }));
+    expect(localStorage.getItem(KEY)).toBeNull();
+    await restart();
+    expect(screen.queryByText(/er registrert/)).toBeNull();
+    expect(state.asked).toHaveLength(1);
+  });
+
+  it("says when nothing was recorded, and says nothing about saves that were answered", async () => {
+    const state = server(["ok", "ok", "refused"]);
+    await start();
+    for (let turn = 0; turn < 2; turn++) {
+      (await fill()).submit();
+      await closed();
+    }
+    // The same payment twice on purpose: two identities, nothing left behind.
+    expect(new Set(state.sent).size).toBe(2);
+    const refused = await fill();
+    refused.submit();
+    await within(refused.dialog).findByRole("alert");
+    expect(localStorage.getItem(KEY)).toBeNull();
+
+    localStorage.setItem(KEY, JSON.stringify([{ owner: "u-nora", key: "never-arrived", at: 1 }]));
+    await restart();
+    await screen.findByText(/ble ikke registrert/);
+    expect(state.asked).toEqual([["never-arrived"]]);
+  });
+
+  it("asks only for the account that sent it", async () => {
+    const state = server(["lost"]);
+    await start();
+    const form = await fill();
+    form.submit();
+    await within(form.dialog).findByRole("alert");
+
+    state.userId = "u-ola";
+    await restart();
+    await screen.findByRole("heading", { name: /Oversikt/ });
+    expect(state.asked).toEqual([]);
+    expect(screen.queryByText(/fikk ikke svar/)).toBeNull();
+    expect(references()).toHaveLength(1);
+
+    state.userId = "u-nora";
+    await restart();
+    await screen.findByText(/er registrert/);
+  });
+
+  it("does not set aside a save the open form will repeat after a new sign-in", async () => {
+    const state = server(["no-session"]);
+    await start();
+    const form = await fill();
+    form.submit();
+    fireEvent.change(await screen.findByLabelText("Passord"), { target: { value: "synthetic password" } });
+    fireEvent.click(screen.getByRole("button", { name: "Logg inn" }));
+    await screen.findByText(/Logget inn igjen/);
+    expect(state.asked).toEqual([]);
+    expect(state.sent).toHaveLength(1);
+    form.submit();
+    await closed();
+    expect(state.sent[1]).toBe(state.sent[0]);
+    expect(localStorage.getItem(KEY)).toBeNull();
+  });
+
+  it("reports on a lost save when a different one replaces it, without waiting for a restart", async () => {
+    const state = server(["lost", "ok"]);
+    await start();
+    const form = await fill();
+    form.submit();
+    await within(form.dialog).findByRole("alert");
+    fireEvent.change(within(form.dialog).getByRole("textbox", { name: /Beløp/ }), { target: { value: "60" } });
+    form.submit();
+    await closed();
+    await screen.findByText(/er registrert/);
+    expect(state.asked).toEqual([[state.sent[0]]]);
+  });
+
+  it("warns when it cannot find out, and asks again on request", async () => {
+    const state = server([]);
+    state.offline = true;
+    localStorage.setItem(KEY, JSON.stringify([{ owner: "u-nora", key: "unknown-outcome", at: 1 }]));
+    await start();
+    await screen.findByText(/vet ikke om en tidligere lagring/);
+    state.offline = false;
+    fireEvent.click(screen.getByRole("button", { name: "Sjekk igjen" }));
+    await screen.findByText(/ble ikke registrert/);
+    expect(state.sent).toEqual([]);
+  });
+});
+
 describe("real mode expired session", () => {
   const password = "right synthetic password";
   async function editBill() {

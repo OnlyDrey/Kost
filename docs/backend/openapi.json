@@ -4462,6 +4462,31 @@
           "data-backup-system"
         ]
       }
+    },
+    "/api/v1/operations/resolve": {
+      "post": {
+        "operationId": "OperationsController_resolve",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveOperationsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Look up unanswered operations; one not recorded is refused from then on",
+        "tags": [
+          "operations"
+        ]
+      }
     }
   },
   "info": {
@@ -7546,6 +7571,21 @@
         },
         "required": [
           "confirmRestore"
+        ]
+      },
+      "ResolveOperationsDto": {
+        "type": "object",
+        "properties": {
+          "keys": {
+            "description": "Operation identifiers this account sent and got no answer for",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "keys"
         ]
       }
     }

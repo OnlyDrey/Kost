@@ -14,6 +14,7 @@ import { HealthModule } from "./modules/health/health.module";
 import { HouseholdModule } from "./modules/household/household.module";
 import { LoansModule } from "./modules/loans/loans.module";
 import { NotificationsModule } from "./modules/notifications/notifications.module";
+import { OperationsModule } from "./modules/operations/operations.module";
 import { PaymentsModule } from "./modules/payments/payments.module";
 import { PeriodsModule } from "./modules/periods/periods.module";
 import { RegistersModule } from "./modules/registers/registers.module";
@@ -52,6 +53,7 @@ import { PrismaModule } from "./prisma/prisma.module";
     ReportsModule,
     NotificationsModule,
     DataManagementModule,
+    OperationsModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },

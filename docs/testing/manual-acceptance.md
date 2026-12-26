@@ -48,7 +48,7 @@ Run them in this order; each needs the one before.
 
 - [ ] **F1 New loan, card and settlement forms.** Record each operation once. Expected: the preview matches the saved result and the balances.
 - [ ] **F2 Conflicts and double submit.** Edit one record in two windows, then save both. Expected: the second shows a comparison, nothing is overwritten. Double-click save: one record.
-- [ ] **F3 Interrupted save.** Stop the server, save, restart, save again from the same form: one record. If you closed the browser in between, check the list before entering it again.
+- [ ] **F3 Interrupted save.** Stop the server, save, restart, save again from the same form: one record. Repeat, but close the browser instead: on the next sign-in Kost says whether it was recorded, and nothing is sent again.
 
 ### Accessibility
 
