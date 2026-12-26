@@ -199,12 +199,29 @@ it.skipIf(!playwrightPath)("offers a new build to two tabs without taking a draf
       expect(await dirty.getByRole("dialog").getByLabel(/^(Navn|Name)$/).inputValue()).toBe("Draft during deployment");
       expect(await build(dirty)).toBe(installed);
 
+      // The reload itself fails: the next attempt loads the new build, still signed in.
+      let failed = 0;
+      await clean.route((target: URL) => target.pathname === "/", (route: { abort: () => Promise<void>; continue: () => Promise<void> }) =>
+        failed++ === 0 ? route.abort() : route.continue());
       await clean.getByRole("button", { name: /^(Oppdater nå|Update now)$/ }).click();
+      await expect.poll(() => failed, { timeout: 10000 }).toBe(1);
+      await clean.waitForLoadState("load").catch(() => undefined);
+      await clean.goto(url);
       await expect.poll(() => build(clean), { timeout: 10000 }).toBe("synthetic-next-build");
       // Still signed in, and nothing further to offer.
       await overview(clean);
       expect(await notice(clean).count()).toBe(0);
       expect(await dirty.getByRole("dialog").getByLabel(/^(Navn|Name)$/).inputValue()).toBe("Draft during deployment");
+
+      // Rolled back to the earlier build: offered like any other, and the sign-in stays.
+      for (const file of ["build.json", "index.html"]) {
+        writeFileSync(join(served, file), readFileSync(join(served, file), "utf8").split("synthetic-next-build").join(installed!));
+      }
+      await clean.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await notice(clean).waitFor();
+      await clean.getByRole("button", { name: /^(Oppdater nå|Update now)$/ }).click();
+      await expect.poll(() => build(clean), { timeout: 10000 }).toBe(installed);
+      await overview(clean);
     } finally {
       await browser.close();
     }
