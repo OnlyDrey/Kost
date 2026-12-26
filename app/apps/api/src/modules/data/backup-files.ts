@@ -102,18 +102,38 @@ export interface UploadFile {
   content: Buffer;
 }
 
-/** The files kept beside a snapshot, opened and verified. Throws when a sealed one does not open. */
+/** Checksums of a set as stored, kept beside it. */
+export const uploadManifestFor = (set: string) => `${set}.sha256.json`;
+
+const storedFiles = (directory: string): string[] =>
+  readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    if (entry.isDirectory()) return storedFiles(join(directory, entry.name)).map((path) => `${entry.name}/${path}`);
+    return entry.isFile() ? [entry.name] : [];
+  });
+
+export function writeUploadManifest(set: string): void {
+  if (!existsSync(set)) return;
+  const sums = storedFiles(set).map((path) => [path, sha256(readFileSync(join(set, path)))]);
+  writeFileSync(uploadManifestFor(set), JSON.stringify(Object.fromEntries(sums)), { mode: 0o600 });
+}
+
+/**
+ * The files kept beside a snapshot, opened and verified. Throws when one named in
+ * the manifest is missing or changed, or a sealed one does not open. Sets written
+ * before there was a manifest have none to check.
+ */
 export function readUploadSet(source: string, open: (sealed: Buffer) => Buffer): UploadFile[] {
-  return readdirSync(source, { withFileTypes: true }).flatMap((entry) => {
-    const from = join(source, entry.name);
-    if (entry.isDirectory()) {
-      return readUploadSet(from, open).map((file) => ({ ...file, path: `${entry.name}/${file.path}` }));
-    }
-    if (!entry.isFile()) return [];
-    const content = readFileSync(from);
-    return entry.name.endsWith(".kostenc")
-      ? [{ path: entry.name.slice(0, -".kostenc".length), content: open(content) }]
-      : [{ path: entry.name, content }];
+  const manifest = uploadManifestFor(source);
+  const expected = existsSync(manifest) ? JSON.parse(readFileSync(manifest, "utf8")) as Record<string, string> : {};
+  for (const [path, sum] of Object.entries(expected)) {
+    const file = join(source, path);
+    if (!existsSync(file) || sha256(readFileSync(file)) !== sum) throw new Error("A saved file is missing or damaged.");
+  }
+  return storedFiles(source).map((path) => {
+    const content = readFileSync(join(source, path));
+    return path.endsWith(".kostenc")
+      ? { path: path.slice(0, -".kostenc".length), content: open(content) }
+      : { path, content };
   });
 }
 

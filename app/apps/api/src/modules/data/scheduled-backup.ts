@@ -6,7 +6,9 @@ import { getEnv } from "../../config/env";
 import { addDaysIso, todayInTimeZone } from "../../domain/dates";
 import type { PrismaService } from "../../prisma/prisma.service";
 import { configuredBackupKeys, decryptBackup, encryptBackup, requireActiveKey } from "./backup-crypto";
-import { copyUploads, removeAbandonedBackupWork, sqliteFilePath, writeSnapshot } from "./backup-files";
+import {
+  copyUploads, removeAbandonedBackupWork, sqliteFilePath, uploadManifestFor, writeSnapshot, writeUploadManifest,
+} from "./backup-files";
 import { BACKUP_SCHEMA_VERSION } from "./backup-format";
 
 /** The one schedule form supported: a daily time, "minute hour * * *". */
@@ -62,6 +64,7 @@ export async function writeScheduledBackup(prisma: PrismaService, householdId: s
       },
     });
     copyUploads(resolve(env.UPLOAD_DIR), uploadsDirFor(path), key);
+    writeUploadManifest(uploadsDirFor(path));
     return await prisma.backupRecord.create({
       data: {
         householdId,
@@ -79,6 +82,7 @@ export async function writeScheduledBackup(prisma: PrismaService, householdId: s
   } catch (error) {
     rmSync(path, { force: true });
     rmSync(uploadsDirFor(path), { recursive: true, force: true });
+    rmSync(uploadManifestFor(uploadsDirFor(path)), { force: true });
     throw error;
   }
 }
@@ -107,6 +111,7 @@ export async function pruneScheduledBackups(
     if (path.startsWith(directory)) {
       rmSync(path, { force: true });
       rmSync(uploadsDirFor(path), { recursive: true, force: true });
+      rmSync(uploadManifestFor(uploadsDirFor(path)), { force: true });
     }
     await prisma.backupRecord.delete({ where: { id: record.id } });
     removed++;

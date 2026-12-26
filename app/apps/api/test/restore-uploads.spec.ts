@@ -1,5 +1,5 @@
 import { execFileSync } from "child_process";
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { join, resolve } from "path";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -59,7 +59,7 @@ describe("restoring a backup with its uploaded files", () => {
     writeFileSync(sealed, damaged);
     const refused = await restore();
     writeFileSync(sealed, original);
-    expect([refused.status, refused.body.code]).toEqual([400, "BACKUP_ARCHIVE_DAMAGED"]);
+    expect([refused.status, refused.body.code]).toEqual([400, "INVALID_BACKUP_ARCHIVE"]);
     expect(await marks()).toBe(1);
     expect(readdirSync(avatars())).toEqual(["added-later.png"]);
   });
@@ -97,14 +97,16 @@ describe("restoring a backup with its uploaded files", () => {
     await api().put("/api/v1/me/avatar").set(auth).send({ imageBase64: PNG }).expect(200);
   }, 60_000);
 
-  it("says when an image the data names is nowhere to be found", async () => {
+  it("refuses a set with a file gone, and says so when an image is nowhere to be found", async () => {
     const saved = await backUp("2026-12-11");
     for (const name of readdirSync(avatars())) rmSync(join(avatars(), name));
     rmSync(saved);
+    const refused = await restore();
+    expect([refused.status, refused.body.code]).toEqual([400, "INVALID_BACKUP_ARCHIVE"]);
+    // Without its set the data can still be restored, and the loss is reported.
+    rmSync(join(saved, "..", ".."), { recursive: true });
     const response = await restore().expect(200);
-    // The other file in the set comes back; the image the data names is gone.
-    expect(response.body.uploads).toEqual({ restored: 1, missing: 1 });
-    expect(existsSync(join(avatars(), "added-later.png"))).toBe(true);
+    expect(response.body.uploads).toEqual({ restored: 0, missing: 1 });
     await avatar().expect(404);
   });
 });
