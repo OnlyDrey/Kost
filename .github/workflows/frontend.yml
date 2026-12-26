@@ -48,6 +48,12 @@ jobs:
       - run: pnpm api:test
       - run: pnpm build
       - run: pnpm api:build
+      - name: Check the version, the tag rules and that two builds of one commit differ only in build ID
+        run: |
+          node ../scripts/release-rehearsal.mjs check
+          cp -r apps/web/dist "${RUNNER_TEMP}/dist-first"
+          pnpm --filter @kost/web build
+          node ../scripts/release-rehearsal.mjs builds "${RUNNER_TEMP}/dist-first" apps/web/dist
       - name: Check that the committed API description is current
         run: |
           DATABASE_URL="file:${RUNNER_TEMP}/openapi.db" pnpm --filter @kost/api openapi:generate
@@ -147,6 +153,9 @@ jobs:
       - name: Inventory and scan the tested image
         if: success() || failure()
         run: bash scripts/scan-image.sh kost-ci "$RUNNER_TEMP/supply-chain"
+      - name: Rehearse the release without publishing
+        if: success() || failure()
+        run: node scripts/release-rehearsal.mjs image kost-ci "$RUNNER_TEMP/supply-chain/release-record.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: success() || failure()
         with:
