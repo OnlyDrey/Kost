@@ -38,7 +38,7 @@ for (const { vulnerability, artifact } of report.matches) {
   counts[key] = (counts[key] ?? 0) + 1;
   if (!fixed && ["High", "Critical"].includes(vulnerability.severity)) {
     const found = unfixed.get(artifact.name) ?? new Set();
-    unfixed.set(artifact.name, found.add(vulnerability.id));
+    unfixed.set(artifact.name, found.add(vulnerability.severity === "Critical" ? `${vulnerability.id} (critical)` : vulnerability.id));
   }
   if (fixed && ["High", "Critical"].includes(vulnerability.severity)) {
     fixable.add(`${vulnerability.severity} ${vulnerability.id} ${artifact.name} ${artifact.version} -> ${vulnerability.fix.versions.join(", ")}`);

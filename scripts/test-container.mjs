@@ -311,6 +311,13 @@ async function lifecycle() {
   const names = await expenseNames(token);
   check("the restore returns the data of the backup", names.includes("Before backup") && !names.includes("After backup"), names.join(", "));
 
+  // What the running server has loaded, for judging image findings that have no fix.
+  const maps = docker(["exec", name, "cat", "/proc/1/maps"]).stdout;
+  const loaded = [...new Set((maps.match(/\/\S+\.so[\w.]*(?:\.node)?/g) ?? []).map((path) => path.split("/").at(-1)))].sort();
+  measured.push(`libraries loaded by the server: ${loaded.join(" ")}`);
+  const unused = loaded.filter((library) => /^lib(acl|mount|blkid|uuid|smartcols|lastlog2|sqlite3|tinfo|ncurses|perl)/.test(library));
+  check("the server loads none of the unused system libraries", loaded.some((library) => library.startsWith("libquery_engine")) && unused.length === 0, unused.join(" ") || "database engine not found");
+
   const sealed = inVolume(`console.log(require("node:fs").readFileSync("/backups/${backup.fileName}").toString("base64"))`, [`${backups}:/backups`]);
   await reauthenticate(token, secret);
   const broken = Buffer.from(sealed, "base64");
