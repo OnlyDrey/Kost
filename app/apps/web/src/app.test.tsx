@@ -138,7 +138,7 @@ describe("frontend shell", () => {
     fireEvent.click(screen.getByRole("button", { name: "Mer" }));
     const more = screen.getByRole("dialog", { name: "Mer" });
     fireEvent.click(
-      within(more).getByRole("button", { name: "Åpne min profil" }),
+      within(more).getByRole("button", { name: /Åpne min profil/ }),
     );
     expect(screen.getByRole("heading", { name: "Min profil" })).toBeTruthy();
     expect(
@@ -166,7 +166,7 @@ describe("frontend shell", () => {
     expect(
       screen.getByRole("heading", { name: "Oversikt, Emma" }),
     ).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Åpne min profil" }));
+    fireEvent.click(screen.getByRole("button", { name: /Åpne min profil/ }));
     expect(screen.getByRole("heading", { name: "Min profil" })).toBeTruthy();
     fireEvent.click(screen.getAllByRole("button", { name: "Kost – Hjem" })[1]!);
     expect(location.hash).toBe("#/home");
@@ -1014,7 +1014,7 @@ describe("expense register columns and centralized preferences", () => {
     fireEvent.click(screen.getByText("Periode åpnet"));
     expect(screen.getByText("01.12.2026 09:00")).toBeTruthy();
     expect(api.read().history[0]!.date).toBe("2026-12-01T09:00:00Z");
-    fireEvent.click(sidebar.getByRole("button", { name: "Åpne min profil" }));
+    fireEvent.click(sidebar.getByRole("button", { name: /Åpne min profil/ }));
     expect(screen.getByRole("combobox", { name: "Språk" })).toBeTruthy();
     expect(screen.queryByRole("combobox", { name: "Valutasymbol" })).toBeNull();
   });

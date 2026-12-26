@@ -99,6 +99,7 @@ import { BackupEncryption } from "./components/BackupEncryption";
 import { RefinanceEditor } from "./components/RefinanceEditor";
 import { ApiError, isSessionLost, randomIdempotencyKey } from "./api/http-client";
 import { errorMessage } from "./api/error-messages";
+import { readableAccent } from "./accent";
 import {
   RealBackendClient,
   type RealWorkspaceMeta,
@@ -1274,7 +1275,7 @@ function AppWorkspace({
       applyThemeToDocument(data.preferences.theme);
       document.documentElement.style.setProperty(
         "--accent",
-        data.preferences.accent,
+        readableAccent(data.preferences.accent),
       );
       document.documentElement.lang = data.preferences.language;
       if (isRealMode) {
@@ -4308,7 +4309,7 @@ function AppWorkspace({
                 onClick={() => navigate("month", "expenses", c.id)}
               >
                 <span className="row">
-                  <ArtworkItem item={c} category={c} showName compact />
+                  <ArtworkItem item={c} category={c} showName compact />{" "}
                   <span className="category-chart-value">
                     <strong>{money(v, 0)}</strong>
                     <ChevronRight size={15} aria-hidden="true" />
@@ -4788,8 +4789,7 @@ function AppWorkspace({
       <button
         type="button"
         className={`${placement} profile-entry`}
-        aria-label={t("Åpne min profil", "Open my profile")}
-        aria-describedby={`${placement}-identity`}
+        aria-label={`${profileName}, ${roleLabel(profile.role)} – ${t("Åpne min profil", "Open my profile")}`}
         onClick={() => navigate("profile")}
       >
         <UserAvatar
@@ -4797,8 +4797,8 @@ function AppWorkspace({
           src={data.preferences.profileAvatar}
           size="sm"
         />
-        <span className="grow" id={`${placement}-identity`}>
-          <strong>{profileName}</strong>
+        <span className="grow">
+          <strong>{profileName}</strong>{" "}
           <small>
             <RoleIndicator role={profile.role} label={roleLabel(profile.role)} />
           </small>
@@ -5108,10 +5108,6 @@ function AppWorkspace({
                     <Button
                       tone="ghost"
                       className="profile-link profile-security-row"
-                      aria-label={t(
-                        "Tofaktorautentisering (2FA)",
-                        "Two-factor authentication (2FA)",
-                      )}
                       onClick={() => {
                         if (realMeta.me.totpEnabled) {
                           edit(
@@ -5238,7 +5234,6 @@ function AppWorkspace({
                     <Button
                       tone="ghost"
                       className="profile-link profile-security-row"
-                      aria-label={t("Aktive økter", "Active sessions")}
                       onClick={() =>
                         setModal({
                           title: t("Aktive økter", "Active sessions"),
@@ -5839,7 +5834,7 @@ function AppWorkspace({
                   <>
                     <Button
                       className="rlist-action-compact"
-                      aria-label={t("Registrer avdrag", "Record repayment")}
+                      aria-label={t("Registrer avdrag", "Repay: record repayment")}
                       onClick={() =>
                         edit(
                           t("Registrer avdrag", "Record repayment"),
@@ -5914,7 +5909,7 @@ function AppWorkspace({
                 {isRealMode && realClient && (
                   <Button
                     className="rlist-action-compact"
-                    aria-label={t("Faktura og nedbetaling", "Invoice and repayment") + ": " + c.name}
+                    aria-label={t("Registrer faktura og nedbetaling", "Record invoice and repayment") + ": " + c.name}
                     onClick={() => setModal({
                       title: c.name,
                       body: (

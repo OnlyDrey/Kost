@@ -756,7 +756,7 @@ describe("dual-mode real backend & redesigned auth/onboarding experience", () =>
     expect(lastTotp).toBe("123456");
 
     // Navigate to profile and sign out
-    fireEvent.click(screen.getByRole("button", { name: "Åpne min profil" }));
+    fireEvent.click(screen.getByRole("button", { name: /Åpne min profil/ }));
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Logg ut" })).toBeTruthy(),
     );
@@ -922,7 +922,7 @@ describe("dual-mode real backend & redesigned auth/onboarding experience", () =>
     // 2. Profile page shows full composed name in Profile Header (no separate read-only name rows),
     //    keeps structured First/Middle/Last fields separate in the Edit Profile modal,
     //    uses firstName as display name across the app, and renders Sikkerhet as its own tile
-    fireEvent.click(screen.getByRole("button", { name: "Åpne min profil" }));
+    fireEvent.click(screen.getByRole("button", { name: /Åpne min profil/ }));
     await waitFor(() =>
       expect(screen.getByRole("heading", { name: "Nora Marie Nord" })).toBeTruthy(),
     );

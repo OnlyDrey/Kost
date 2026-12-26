@@ -8,7 +8,7 @@
   --surface-muted: #edf1ee;
   --line: #dce3de;
   --text: #22312a;
-  --muted: #64736b;
+  --muted: #5f6e66;
   --accent: #356953;
   --accent-text: #fff;
   --accent-ink: var(--accent);
@@ -1964,7 +1964,7 @@ th {
   --surface: #fff;
   --surface-muted: #edf1ee;
   --text: #22312a;
-  --muted: #64736b;
+  --muted: #5f6e66;
   --line: #dce3de;
   --accent: #356953;
   display: grid;
@@ -5567,7 +5567,7 @@ th {
   place-items: center;
   border-radius: 999px;
   overflow: hidden;
-  background: color-mix(in srgb, var(--accent) 16%, var(--surface-muted));
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface-muted));
   color: var(--accent-ink);
   font-weight: 650;
   letter-spacing: -0.02em;

@@ -17,7 +17,7 @@ PR checks fast subset lint/format/type/unit/integration and focused browser test
 
 ## Browser tests
 
-`app/apps/api/test/browser-*.spec.ts` drive the built web app in a real browser against the real API on a disposable database with synthetic data. They cover layout at seven widths, session renewal, updates and a save whose answer was lost across a browser restart. They are skipped unless `KOST_PLAYWRIGHT_PATH` is set. From `app/`:
+`app/apps/api/test/browser-*.spec.ts` drive the built web app in a real browser against the real API on a disposable database with synthetic data. They cover layout at seven widths, session renewal, updates, a save whose answer was lost across a browser restart, and accessibility: an axe-core scan of every screen and the expense dialog for WCAG 2.0 to 2.2 A and AA rules at 320 and 1280 px in both themes and with every offered accent, plus signing in and adding an expense with the keyboard alone. An automated scan does not replace a screen-reader check. They are skipped unless `KOST_PLAYWRIGHT_PATH` is set. From `app/`:
 
 ```powershell
 pnpm.cmd build

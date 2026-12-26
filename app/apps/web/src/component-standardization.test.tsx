@@ -82,7 +82,7 @@ describe("User identity & contextual name standardization", () => {
     const { container } = render(<App api={{ ...api, read: () => data }} />);
     fireEvent.click(screen.getByRole("button", { name: en ? "More" : "Mer" }));
     const more = screen.getByRole("dialog", { name: en ? "More" : "Mer" });
-    const entry = within(more).getByRole("button", { name: en ? "Open my profile" : "Åpne min profil" });
+    const entry = within(more).getByRole("button", { name: en ? /Open my profile/ : /Åpne min profil/ });
     for (const button of [entry, container.querySelector(".sidebar-person")!]) {
       expect(button.querySelector("strong")?.textContent).toBe(name);
       expect(button.querySelector(".role-indicator")?.textContent).toBe(label);

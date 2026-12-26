@@ -186,8 +186,8 @@ export function AuthShell({
           <div className="auth-controls">
             <HeaderDropdown
               triggerLabel={t(
-                `Velg språk (valgt: ${lang === "nb" ? "Norsk bokmål" : "English"})`,
-                `Choose language (selected: ${lang === "nb" ? "Norsk bokmål" : "English"})`,
+                "NO – Velg språk (valgt: Norsk bokmål)",
+                "EN – Choose language (selected: English)",
               )}
               triggerContent={
                 <>
@@ -230,8 +230,8 @@ export function AuthShell({
 
             <HeaderDropdown
               triggerLabel={t(
-                `Velg utseende (valgt: ${themeLabel})`,
-                `Choose appearance (selected: ${themeLabel})`,
+                `${themeLabel} – velg utseende`,
+                `${themeLabel} – choose appearance`,
               )}
               triggerContent={
                 <>
