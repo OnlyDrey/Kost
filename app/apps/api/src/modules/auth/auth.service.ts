@@ -626,7 +626,8 @@ export class AuthService {
     };
   }
 
-  private verifyTotpCode(encryptedSecret: string, code: string): boolean {
+  /** Accepts a code once: the same or an earlier 30-second step is refused afterwards. */
+  private async consumeTotpCode(userId: string, encryptedSecret: string, code: string): Promise<boolean> {
     const env = getEnv();
     const base32 = decryptSecret(encryptedSecret, env.APP_ENCRYPTION_KEY);
     const totp = new OTPAuth.TOTP({
@@ -636,8 +637,16 @@ export class AuthService {
       period: 30,
       secret: OTPAuth.Secret.fromBase32(base32),
     });
-    const delta = totp.validate({ token: code.trim(), window: 1 });
-    return delta !== null;
+    const now = Date.now();
+    const delta = totp.validate({ token: code.trim(), window: 1, timestamp: now });
+    if (delta === null) return false;
+    const step = Math.floor(now / 30_000) + delta;
+    // One conditional write, so two requests carrying the same code cannot both pass.
+    const claimed = await this.prisma.totpSecret.updateMany({
+      where: { userId, OR: [{ lastUsedStep: null }, { lastUsedStep: { lt: step } }] },
+      data: { lastUsedStep: step },
+    });
+    return claimed.count === 1;
   }
 
   async login(dto: LoginDto, meta: RequestMeta) {
@@ -731,7 +740,8 @@ export class AuthService {
       let secondFactorVerified = false;
       let attemptedRecoveryCode = false;
       if (dto.totpCode) {
-        secondFactorVerified = this.verifyTotpCode(
+        secondFactorVerified = await this.consumeTotpCode(
+          user.id,
           user.totpSecret.encryptedSecret,
           dto.totpCode,
         );
@@ -934,7 +944,7 @@ export class AuthService {
     if (user.totpSecret?.isEnabled) {
       if (
         !dto.totpCode ||
-        !this.verifyTotpCode(user.totpSecret.encryptedSecret, dto.totpCode)
+        !(await this.consumeTotpCode(user.id, user.totpSecret.encryptedSecret, dto.totpCode))
       ) {
         throw new DomainException(
           HttpStatus.UNAUTHORIZED,
@@ -1525,7 +1535,7 @@ export class AuthService {
       }
       await tx.totpSecret.upsert({
         where: { userId: auth.userId },
-        update: { encryptedSecret, isEnabled: false, verifiedAt: null },
+        update: { encryptedSecret, isEnabled: false, verifiedAt: null, lastUsedStep: null },
         create: { userId: auth.userId, encryptedSecret, isEnabled: false },
       });
     });
@@ -1557,7 +1567,7 @@ export class AuthService {
       );
     }
 
-    if (!this.verifyTotpCode(record.encryptedSecret, dto.code)) {
+    if (!(await this.consumeTotpCode(auth.userId, record.encryptedSecret, dto.code))) {
       throw new DomainException(
         HttpStatus.BAD_REQUEST,
         "INVALID_TOTP_CODE",

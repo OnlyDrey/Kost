@@ -281,6 +281,8 @@ model TotpSecret {
   encryptedSecret String    @map("encrypted_secret")
   isEnabled       Boolean   @default(false) @map("is_enabled")
   verifiedAt      DateTime? @map("verified_at")
+  // Time step of the last accepted code, so that no code is accepted twice.
+  lastUsedStep    Int?      @map("last_used_step")
   createdAt       DateTime  @default(now()) @map("created_at")
   updatedAt       DateTime  @updatedAt @map("updated_at")
 

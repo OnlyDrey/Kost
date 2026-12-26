@@ -196,10 +196,11 @@ describe("WP-02 Identity, Auth, Sessions, TOTP & Invitations", () => {
       secret: OTPAuth.Secret.fromBase32(secretBase32),
     });
 
+    const enrolmentCode = totp.generate();
     const enableRes = await request(ctx.app.getHttpServer())
       .post("/api/v1/auth/totp/enable")
       .set("Authorization", `Bearer ${jonToken}`)
-      .send({ code: totp.generate() })
+      .send({ code: enrolmentCode })
       .expect(200);
 
     expect(enableRes.body.enabled).toBe(true);
@@ -213,15 +214,16 @@ describe("WP-02 Identity, Auth, Sessions, TOTP & Invitations", () => {
       .expect(401);
     expect(needTotp.body.code).toBe("TOTP_REQUIRED");
 
-    // Login with valid live TOTP succeeds
-    await request(ctx.app.getHttpServer())
+    const signIn = (totpCode: string) => request(ctx.app.getHttpServer())
       .post("/api/v1/auth/login")
-      .send({
-        identifier: "jon",
-        password: "JonNewPassword!2026",
-        totpCode: totp.generate(),
-      })
-      .expect(200);
+      .send({ identifier: "jon", password: "JonNewPassword!2026", totpCode });
+    // The code that enrolled has been used.
+    expect((await signIn(enrolmentCode).expect(401)).body.code).toBe("INVALID_TOTP_CODE");
+
+    // Login with a later live code succeeds, once, also when sent twice at the same time.
+    const next = totp.generate({ timestamp: Date.now() + 30_000 });
+    const both = await Promise.all([signIn(next), signIn(next)]);
+    expect(both.map((res) => res.status).sort()).toEqual([200, 401]);
 
     // Login with a recovery code succeeds once
     await request(ctx.app.getHttpServer())

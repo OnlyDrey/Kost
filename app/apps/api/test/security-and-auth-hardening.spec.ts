@@ -571,7 +571,7 @@ describe("QA-06, PD-07, PD-12 & PD-14 Security, Privacy, Authorization & Auth Po
     await request(ctx.app.getHttpServer())
       .post("/api/v1/auth/reauthenticate")
       .set("Authorization", `Bearer ${pToken}`)
-      .send({ password: "eight888", totpCode: totpGen.generate() })
+      .send({ password: "eight888", totpCode: totpGen.generate({ timestamp: Date.now() + 30_000 }) })
       .expect(200);
 
     await request(ctx.app.getHttpServer())
