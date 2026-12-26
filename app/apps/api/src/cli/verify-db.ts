@@ -5,12 +5,17 @@
  *
  * Usage:
  *   pnpm --filter @kost/api cli:verify-db --file <sqlitePath> [--json]
+ *   pnpm --filter @kost/api cli:verify-db --file <sqlitePath> --restorable
+ *
+ * `--restorable` says whether a restore would accept the database's schema and
+ * content, so that a difference is found before the backup is needed.
  */
 import { DatabaseSync } from "node:sqlite";
 import { existsSync, statSync } from "fs";
 import { resolve } from "path";
 import { PrismaClient } from "@prisma/client";
 import { fileMagic, filePart } from "../modules/data/backup-bundle";
+import { verifyRestoreDatabase } from "../modules/data/restore-schema";
 
 const SQLITE_HEADER = "SQLite format 3\0";
 
@@ -191,6 +196,12 @@ async function main(): Promise<void> {
   if (!fileArg) {
     process.stderr.write("Usage: cli:verify-db --file <sqlitePath> [--json]\n");
     process.exit(1);
+  }
+
+  if (args.includes("--restorable")) {
+    const migrations = verifyRestoreDatabase(resolve(fileArg)).length;
+    process.stdout.write(`A restore would accept this database (${migrations} migrations).\n`);
+    process.exit(0);
   }
 
   if (args.includes("--financial")) {

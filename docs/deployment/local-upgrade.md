@@ -71,6 +71,17 @@ Set-Location ..
 
 If `BACKUP_DIR` in your configuration points elsewhere, use the `Backup path` printed in step 4. `unpostedAutoInstallments` above 0 means `affectedAutoPayments` lists payment, loan and month. Nothing is repaired automatically; compare each with the lender's statement and record a reconciliation for the loan where the balance is wrong.
 
+Also confirm that this copy could be restored by the new version, which accepts only the schema its own migrations make:
+
+```powershell
+Set-Location .\app
+pnpm.cmd --silent --filter '@kost/api' cli:verify-db --file $copy --restorable
+if ($LASTEXITCODE -ne 0) { Write-Warning 'This database would be refused by a restore. Keep the recovery set and report the message.' }
+Set-Location ..
+```
+
+A refusal means the database differs from what Kost creates, for example through a change made by hand. The application runs, but its backups could not be restored by upload or by ID until that is resolved.
+
 ## 6. Backups
 
 The scheduled backup runs daily at 03:00 household time and keeps 30 days, while the application is running with `SCHEDULER_ENABLED=true`:
@@ -108,6 +119,9 @@ Reload open browser tabs with Ctrl+F5 and sign in. The app refuses to load if th
 
 ## After the upgrade
 
+- Backups are checked more strictly and signed. A `.kostset` downloaded from an earlier development build restores only with `cli:restore --accept-unauthenticated`, and one whose images are gone only with `--database-only` ([backup and restore](backup-and-restore.md#what-proves-a-backup-unchanged-implemented-behaviour)).
+- Saving your own name from two places now shows a conflict in the second instead of overwriting the first.
+- `BACKUP_UPLOAD_LIMIT` (default `250mb`) may be set in `apps/api/.env`; nothing needs to change.
 - A debt that was never recorded as settled appears again in the open month. If money was in fact handed over, record a settlement for it.
 - A payment corrected earlier now also counts in what its bill shows as paid.
 - A bill in a closed month can be paid from its detail view; it is booked in the open month.

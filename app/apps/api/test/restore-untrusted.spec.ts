@@ -89,6 +89,15 @@ describe("restore schema validation", () => {
     expect(await marks()).toBe(1);
   });
 
+  it("says from the command line, before it is needed, whether a file would be accepted", () => {
+    const windows = process.platform === "win32";
+    const check = (file: string) => execFileSync(join(root, "node_modules", ".bin", windows ? "tsx.cmd" : "tsx"),
+      [join(root, "src", "cli", "verify-db.ts"), "--file", file, "--restorable"],
+      { cwd: root, encoding: "utf8", shell: windows, stdio: "pipe" });
+    expect(check(good)).toContain("A restore would accept this database");
+    expect(() => check(variant("CREATE TABLE planted (value TEXT)"))).toThrow(/unexpected table/);
+  }, 60_000);
+
   it("refuses something that is not a database", () => {
     const file = join(ctx.tempDir, "noise.sqlite");
     writeFileSync(file, Buffer.concat([Buffer.from("SQLite format 3\0"), Buffer.alloc(8000, 7)]));
