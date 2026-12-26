@@ -109,6 +109,10 @@ Use a disposable host or separate isolated stack with no access to household vol
 
 `/api/v1/health` answers while the process runs. `/api/v1/ready` answers 503 when the database cannot be reached, a migration started and never finished, the web app files are missing or maintenance is on. Before first setup it answers 200 with `initialized: false`. The Compose and Portainer health checks use readiness. A failed scheduled backup raises a notification for administrators.
 
+### Background jobs
+
+A background job that fails never changes readiness. Alerts, automatic payments, cleanup, scheduled backups and the removal of old recovery copies each commit their work atomically, so a failure leaves something undone rather than something wrong, and restarting a healthy server would not help. Administrators see it instead: a warning on the overview, and under **Data and system** each job with its status and its last successful run. A job is shown as *failed* when its latest finished run failed, *stalled* when a run has not finished after an hour, and *overdue* when none has succeeded for two days on a server that has been up for more than an hour. A failed scheduled backup also raises a notification. Act on a backup warning: until it clears, no new automatic backup is being made.
+
 ## Operational CLI inside the container
 
 - Generate first-run activation code: `kost setup-code`

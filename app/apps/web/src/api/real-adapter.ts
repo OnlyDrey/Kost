@@ -83,6 +83,13 @@ export interface RealBackupSummary {
   status: string;
 }
 
+export interface RealJobStatus {
+  name: string;
+  state: "ok" | "failed" | "stalled" | "overdue" | "none";
+  lastSuccessAt: string | null;
+  lastFailureAt: string | null;
+}
+
 export interface RealWorkspaceMeta {
   canCreateVendor?: boolean;
   unavailable?: WorkspacePart[];
@@ -121,19 +128,14 @@ export interface RealWorkspaceMeta {
     migrationsApplied?: number;
     backupEncryption?: { enabled: boolean; keyConfigured: boolean; keyId: string | null };
     lastBackupAt?: string;
-    /** Background jobs whose most recent run failed. Unset when the server did not report jobs. */
-    failedJobs?: string[];
+    /** Unset when the server did not report jobs. */
+    jobs?: RealJobStatus[];
   } | null;
   backups: RealBackupSummary[];
   sessions: RealSessionSummary[];
   notifications: RealNotificationItem[];
   templateToSubscriptionId: Record<string, string>;
 }
-
-/** Runs arrive newest first; a later success clears an earlier failure. */
-const failedJobNames = (runs: Array<{ jobName: string; status: string }>) =>
-  runs.filter((run, index) => run.status === "FAILED" && runs.findIndex((other) => other.jobName === run.jobName) === index)
-    .map((run) => run.jobName);
 
 const minorToNum = (v: string | number | null | undefined): number => {
   const n = typeof v === "number" ? v
@@ -1573,9 +1575,7 @@ export class RealBackendClient {
             backupEncryption: systemStatusRaw.backupEncryption as
               { enabled: boolean; keyConfigured: boolean; keyId: string | null } | undefined,
             lastBackupAt: (systemStatusRaw.lastSuccessfulBackup as { createdAt?: string } | null | undefined)?.createdAt,
-            failedJobs: Array.isArray(systemStatusRaw.recentJobs)
-              ? failedJobNames(systemStatusRaw.recentJobs as Array<{ jobName: string; status: string }>)
-              : undefined,
+            jobs: Array.isArray(systemStatusRaw.jobs) ? systemStatusRaw.jobs as RealJobStatus[] : undefined,
           }
         : null,
       backups: safeArray<RealBackupSummary>(backupsRaw),

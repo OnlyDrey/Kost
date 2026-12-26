@@ -41,6 +41,7 @@ import {
   type Seal, type UploadFile,
 } from "./backup-files";
 import { uploadsDirFor } from "./scheduled-backup";
+import { jobStatuses } from "../notifications/job-status";
 import type { BackupEncryptionDto, CreateBackupDto, RestoreBackupDto } from "./data.dto";
 import { prepareRestoreCandidate } from "./restore-candidate";
 import { BACKUP_SCHEMA_VERSION } from "./backup-format";
@@ -672,6 +673,10 @@ export class DataManagementService {
       backupEncryption: this.encryptionState(Boolean(settings?.backupEncryptionEnabled)),
       lastSuccessfulBackup: lastBackup,
       recentJobs,
+      jobs: await jobStatuses(this.prisma, {
+        householdId: auth.householdId,
+        autoPaymentEnabled: Boolean(settings?.autoPaymentEnabled),
+      }),
     };
   }
 }

@@ -680,6 +680,28 @@ main {
   align-items: center;
   gap: 10px;
 }
+.job-alert {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border: 1px solid color-mix(in srgb, var(--warning), transparent 65%);
+  border-radius: 13px;
+  background: var(--warning-bg);
+  color: var(--warning);
+}
+.job-alert > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.job-state {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
 .welcome h2 {
   font-size: 25px;
   margin-top: 4px;

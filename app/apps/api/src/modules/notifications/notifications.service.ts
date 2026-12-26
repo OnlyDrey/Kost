@@ -12,6 +12,20 @@ import { expensesWithCorrections, paidTotal, withCorrections } from "../payments
 import { sqliteFilePath } from "../data/backup-files";
 import { pruneRecoveryCopies } from "../data/recovery-retention";
 import { dueBackupDate, pruneScheduledBackups, writeScheduledBackup } from "../data/scheduled-backup";
+import type { JobName } from "./job-status";
+
+interface RunOutcome {
+  status: "SUCCEEDED" | "FAILED";
+  summaryJson: string | null;
+  errorMessage: string | null;
+}
+
+/** A message may hold server paths or household text; only the error class is kept. */
+const errorClass = (err: unknown) => (err instanceof Error ? err.name : "UnknownError");
+const succeededRun = (summary: object): RunOutcome =>
+  ({ status: "SUCCEEDED", summaryJson: JSON.stringify(summary), errorMessage: null });
+const failedRun = (err: unknown): RunOutcome =>
+  ({ status: "FAILED", summaryJson: null, errorMessage: errorClass(err) });
 
 interface AutoPaymentWarning {
   code: "AUTO_PAY_PAYER_INVALID" | "AUTO_PAY_FAILED";
@@ -184,16 +198,24 @@ export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestro
 
   /**
    * PD-20: removes expired upgrade and restore copies. Like backup retention it uses
-   * the real clock. A run is recorded only when it removed or failed to remove something.
+   * the real clock. Each removal or failure has its own record; the quiet runs of a
+   * day share one, so there is always a last successful run to show.
    */
   async runRecoveryRetentionJob(now = new Date()) {
     const env = getEnv();
-    const result = pruneRecoveryCopies({
-      backupDir: env.BACKUP_DIR,
-      databaseFile: sqliteFilePath(),
-      retentionDays: env.RECOVERY_RETENTION_DAYS,
-      now,
-    });
+    const dailyKey = `recovery-retention:${now.toISOString().slice(0, 10)}`;
+    let result: ReturnType<typeof pruneRecoveryCopies>;
+    try {
+      result = pruneRecoveryCopies({
+        backupDir: env.BACKUP_DIR,
+        databaseFile: sqliteFilePath(),
+        retentionDays: env.RECOVERY_RETENTION_DAYS,
+        now,
+      });
+    } catch (err: unknown) {
+      await this.recordRun(null, "recovery-retention", `${dailyKey}:error`, failedRun(err));
+      throw err;
+    }
     if (result.removed.length || result.failed.length) {
       const failed = result.failed.length > 0;
       if (failed) this.logger.warn("Some recovery copies could not be cleaned up", { folders: result.failed });
@@ -206,6 +228,8 @@ export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestro
           summaryJson: JSON.stringify({ removed: result.removed, failed: result.failed }),
         },
       });
+    } else {
+      await this.recordRun(null, "recovery-retention", dailyKey, succeededRun({ removed: [], failed: [] }));
     }
     return result;
   }
@@ -229,33 +253,25 @@ export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestro
 
       const record = await writeScheduledBackup(this.store, householdId, now);
       const prunedCount = await pruneScheduledBackups(this.store, householdId, opts.retentionDays, now);
-      await this.recordBackupRun(householdId, runKey, {
-        status: "SUCCEEDED",
-        summaryJson: JSON.stringify({ backupId: record.id, prunedCount }),
-        errorMessage: null,
-      });
+      await this.recordRun(householdId, "backup", runKey, succeededRun({ backupId: record.id, prunedCount }));
       return { backupId: record.id, prunedCount };
     } catch (err: unknown) {
-      // The message may hold server paths; only the error class is stored.
-      await this.recordBackupRun(householdId, runKey, {
-        status: "FAILED",
-        summaryJson: null,
-        errorMessage: err instanceof Error ? err.name : "UnknownError",
-      });
+      await this.recordRun(householdId, "backup", runKey, failedRun(err));
       await this.notifyBackupFailure(householdId, runKey);
       throw err;
     }
   }
 
-  private async recordBackupRun(
-    householdId: string,
+  private async recordRun(
+    householdId: string | null,
+    jobName: JobName,
     runKey: string,
-    outcome: { status: string; summaryJson: string | null; errorMessage: string | null },
+    outcome: RunOutcome,
   ) {
     const data = { ...outcome, finishedAt: new Date() };
     await this.prisma.backgroundJobRun.upsert({
       where: { runKey },
-      create: { householdId, jobName: "backup", runKey, ...data },
+      create: { householdId, jobName, runKey, ...data },
       update: data,
     });
   }
@@ -288,9 +304,7 @@ export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestro
     try {
       return await run();
     } catch (err: unknown) {
-      this.logger.error("Background job failed", {
-        job, error: err instanceof Error ? err.name : "UnknownError",
-      });
+      this.logger.error("Background job failed", { job, error: errorClass(err) });
       return { failed: true };
     }
   }
@@ -519,7 +533,7 @@ export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestro
         data: {
           status: "FAILED",
           finishedAt: new Date(),
-          errorMessage: err instanceof Error ? err.message : String(err),
+          errorMessage: errorClass(err),
         },
       });
       throw err;
@@ -552,11 +566,18 @@ export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestro
   ) {
     if (!autoPaymentEnabled) return { skipped: true, reason: "disabled", markedCount: 0, warnings: [] };
 
-    const due = await this.prisma.expense.findMany({
-      where: this.duePaymentWhere(householdId, today),
-      select: { id: true },
-      orderBy: [{ dueDate: "asc" }, { id: "asc" }],
-    });
+    const runKey = `autopay:${householdId}:${today}`;
+    let due: Array<{ id: string }>;
+    try {
+      due = await this.prisma.expense.findMany({
+        where: this.duePaymentWhere(householdId, today),
+        select: { id: true },
+        orderBy: [{ dueDate: "asc" }, { id: "asc" }],
+      });
+    } catch (err: unknown) {
+      await this.recordRun(householdId, "auto-payment", runKey, failedRun(err));
+      throw err;
+    }
 
     let markedCount = 0;
     const warnings: AutoPaymentWarning[] = [];
@@ -575,19 +596,12 @@ export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestro
       }
     }
 
-    const runKey = `autopay:${householdId}:${today}`;
-    const outcome = {
+    await this.recordRun(householdId, "auto-payment", runKey, {
       status: failedExpenseIds.length ? "FAILED" : "SUCCEEDED",
-      finishedAt: new Date(),
       summaryJson: JSON.stringify({ markedCount, failedExpenseIds }),
       errorMessage: failedExpenseIds.length
         ? `${failedExpenseIds.length} automatic payment(s) failed`
         : null,
-    };
-    await this.prisma.backgroundJobRun.upsert({
-      where: { runKey },
-      create: { householdId, jobName: "auto-payment", runKey, ...outcome },
-      update: outcome,
     });
 
     return { markedCount, warnings };
@@ -683,26 +697,32 @@ export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestro
     const secCutoff = new Date(
       now.getTime() - securityLogRetentionDays * 24 * 60 * 60 * 1000,
     );
+    const runKey = `retention:${householdId}:${today}`;
 
-    const [expiredSessions, expiredIdempotency, oldSecEvents] = await Promise.all([
-      this.prisma.session.deleteMany({
-        where: {
-          expiresAt: { lt: new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000) },
-        },
-      }),
-      this.prisma.idempotencyRecord.deleteMany({
-        where: { expiresAt: { lt: now } },
-      }),
-      this.prisma.securityEvent.deleteMany({
-        where: { householdId, createdAt: { lt: secCutoff } },
-      }),
-    ]);
-
-    return {
-      today,
-      cleanedSessions: expiredSessions.count,
-      cleanedIdempotency: expiredIdempotency.count,
-      cleanedSecurityEvents: oldSecEvents.count,
-    };
+    try {
+      const [expiredSessions, expiredIdempotency, oldSecEvents] = await Promise.all([
+        this.prisma.session.deleteMany({
+          where: {
+            expiresAt: { lt: new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000) },
+          },
+        }),
+        this.prisma.idempotencyRecord.deleteMany({
+          where: { expiresAt: { lt: now } },
+        }),
+        this.prisma.securityEvent.deleteMany({
+          where: { householdId, createdAt: { lt: secCutoff } },
+        }),
+      ]);
+      const cleaned = {
+        cleanedSessions: expiredSessions.count,
+        cleanedIdempotency: expiredIdempotency.count,
+        cleanedSecurityEvents: oldSecEvents.count,
+      };
+      await this.recordRun(householdId, "retention", runKey, succeededRun(cleaned));
+      return { today, ...cleaned };
+    } catch (err: unknown) {
+      await this.recordRun(householdId, "retention", runKey, failedRun(err));
+      throw err;
+    }
   }
 }

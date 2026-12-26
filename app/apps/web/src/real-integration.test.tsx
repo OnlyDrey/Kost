@@ -2207,25 +2207,28 @@ describe("incompatible server", () => {
   });
 });
 
-it("shows administrators the latest backup and which background job last failed", async () => {
+it("warns administrators about a failed background job and shows when each last succeeded", async () => {
   const base = makeWorkspaceFetch({ initialized: true, authenticated: true }).fetchMock;
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     if (String(input).includes("/system/status")) return jsonResponse({
       version: "3.0.0-alpha.1", database: { ok: true, latencyMs: 2 },
       lastSuccessfulBackup: { createdAt: "2026-12-09T03:00:00.000Z" },
-      // Newest first: the backup failed after an earlier success; the alerts recovered.
-      recentJobs: [
-        { jobName: "backup", status: "FAILED" }, { jobName: "alerts", status: "SUCCEEDED" },
-        { jobName: "backup", status: "SUCCEEDED" }, { jobName: "alerts", status: "FAILED" },
+      jobs: [
+        { name: "backup", state: "failed", lastSuccessAt: "2026-12-08T03:00:00.000Z", lastFailureAt: "2026-12-10T03:00:00.000Z" },
+        { name: "alerts", state: "ok", lastSuccessAt: "2026-12-10T01:00:00.000Z", lastFailureAt: null },
+        { name: "retention", state: "none", lastSuccessAt: null, lastFailureAt: null },
       ],
     });
     return base(input, init);
   }));
   render(<App mode="real" baseUrl="/api/v1" />);
   await waitFor(() => expect(screen.getByRole("heading", { name: /Oversikt/ })).toBeTruthy());
-  location.hash = "#/settings/system";
-  fireEvent(window, new HashChangeEvent("hashchange"));
-  expect(await screen.findByText("Feilet: sikkerhetskopi")).toBeTruthy();
-  expect(screen.getByText("Siste sikkerhetskopi")).toBeTruthy();
-  expect(document.body.textContent).toContain("09.12.2026");
+  expect(screen.getByRole("status").textContent).toContain("Sikkerhetskopiering (feilet)");
+  expect(screen.getByRole("status").textContent).not.toContain("Varsler");
+  fireEvent.click(screen.getByRole("button", { name: "Vis status" }));
+  expect(await screen.findByText("Siste sikkerhetskopi")).toBeTruthy();
+  expect(screen.getByText("Sikkerhetskopiering")).toBeTruthy();
+  expect(screen.getByText("Feilet")).toBeTruthy();
+  expect(screen.getByText("Ingen vellykket kjøring ennå")).toBeTruthy();
+  expect(document.body.textContent).toContain("Sist vellykket 08.12.2026");
 });

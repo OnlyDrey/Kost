@@ -218,10 +218,17 @@ describe("recovery copy retention job", () => {
     await ctx?.cleanup();
   });
 
-  it("runs with the scheduled jobs and records only a run that removed something", async () => {
+  it("runs with the scheduled jobs, sharing one record between quiet runs and keeping each removal", async () => {
     const jobs = ctx.app.get(NotificationsAndJobsService);
-    const records = () => ctx.prisma.backgroundJobRun.findMany({ where: { jobName: "recovery-retention" } });
+    const records = () => ctx.prisma.backgroundJobRun.findMany({
+      where: { jobName: "recovery-retention", summaryJson: { not: JSON.stringify({ removed: [], failed: [] }) } },
+    });
+    const quiet = () => ctx.prisma.backgroundJobRun.findMany({
+      where: { jobName: "recovery-retention", summaryJson: JSON.stringify({ removed: [], failed: [] }) },
+    });
     expect((await jobs.runAllScheduledJobs())["recoveryCopies"]).toEqual({ status: "done", removed: [], failed: [] });
+    await jobs.runAllScheduledJobs();
+    expect(await quiet()).toHaveLength(1);
     expect(await records()).toEqual([]);
 
     const expired = upgradeSet(90, "0001");

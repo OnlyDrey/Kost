@@ -65,6 +65,13 @@ describe.skipIf(!playwrightPath)("automated accessibility checks in a real brows
     await post("private-loans", { name: "Lent", direction: "LENT", counterpartyName: "Friend", initialPrincipalMinor: "5000", loanDate: "2026-12-03" });
     await post("contributions", { groupId: app.groupId, participantId: app.participantId, periodKey: "2026-12", amountMinor: "10000", contributionDate: "2026-12-07" });
     await post("subscriptions", { name: "Streaming", groupId: app.groupId, amountMinor: "12900", startDate: "2026-12-01" });
+    // A failed job, so the warning on the overview and the job rows are scanned as well.
+    await app.ctx.prisma.backgroundJobRun.create({
+      data: {
+        householdId: (await app.ctx.prisma.household.findFirstOrThrow()).id, jobName: "backup",
+        runKey: "fixture:backup", status: "FAILED", finishedAt: new Date(), errorMessage: "Error",
+      },
+    });
     browser = await browserType().launch();
   }, 120_000);
   afterAll(async () => { await browser?.close(); await app?.stop(); });
@@ -79,6 +86,7 @@ describe.skipIf(!playwrightPath)("automated accessibility checks in a real brows
     await page.getByRole("button", { name: /^(Logg inn|Sign in)$/ }).waitFor();
     failures.push(...await violations(page, "sign-in"));
     await signIn(page, app.url);
+    await page.locator(".job-alert").waitFor();
     for (const [size, width] of Object.entries(WIDTHS)) {
       await page.setViewportSize({ width, height: 900 });
       for (const route of ROUTES) {

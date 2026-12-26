@@ -105,6 +105,7 @@ import {
   type RealWorkspaceMeta,
   type SetupStatus,
 } from "./api/real-adapter";
+import { jobName, jobStateName, needsAttention } from "./components/jobText";
 import {
   ActivateAccountScreen,
   ActivationScreen,
@@ -4332,6 +4333,7 @@ function AppWorkspace({
       </div>
     </Card>
   );
+  const troubledJobs = isAdmin ? (realMeta?.systemStatus?.jobs ?? []).filter(needsAttention) : [];
   const dashboard = () => (
     <>
       <div className="welcome">
@@ -4350,6 +4352,15 @@ function AppWorkspace({
           {t("Tilpass", "Customize")}
         </Button>
       </div>
+      {troubledJobs.length > 0 && (
+        <div className="job-alert" role="status">
+          <span>
+            {t("Bakgrunnsjobber trenger oppmerksomhet", "Background jobs need attention")}:{" "}
+            {troubledJobs.map((job) => `${jobName(job.name, t)} (${jobStateName(job.state, t).toLowerCase()})`).join(", ")}
+          </span>
+          <Button onClick={() => navigate("settings", "system")}>{t("Vis status", "Show status")}</Button>
+        </div>
+      )}
       <div className="metric-grid">
         {data.preferences.widgets.map((id) => {
           const c = cards.find((c) => c.id === id);
@@ -6423,7 +6434,7 @@ function AppWorkspace({
                   )
                 }
               />
-              {realMeta?.systemStatus?.failedJobs && (
+              {realMeta?.systemStatus?.jobs && (
                 <>
                   <Line
                     label={t("Siste sikkerhetskopi", "Latest backup")}
@@ -6431,20 +6442,24 @@ function AppWorkspace({
                       ? displayTimestamp(realMeta.systemStatus.lastBackupAt, data.systemSettings.timeZone)
                       : t("Ingen ennå", "None yet")}
                   />
-                  <Line
-                    label={t("Bakgrunnsjobber", "Background jobs")}
-                    value={realMeta.systemStatus.failedJobs.length ? (
-                      <Chip tone="warning">
-                        {t("Feilet", "Failed")}: {realMeta.systemStatus.failedJobs.map((job) =>
-                          job === "backup" ? t("sikkerhetskopi", "backup")
-                            : job === "alerts" ? t("varsler", "alerts")
-                              : job === "auto-payment" ? t("automatisk betaling", "automatic payment")
-                                : t("opprydding", "cleanup")).join(", ")}
-                      </Chip>
-                    ) : (
-                      <Chip tone="success">{t("Ingen feil", "No failures")}</Chip>
-                    )}
-                  />
+                  {realMeta.systemStatus.jobs.map((job) => (
+                    <Line
+                      key={job.name}
+                      label={jobName(job.name, t)}
+                      value={
+                        <span className="job-state">
+                          <Chip tone={needsAttention(job) ? "warning" : job.state === "ok" ? "success" : "neutral"}>
+                            {jobStateName(job.state, t)}
+                          </Chip>
+                          <small className="muted">
+                            {job.lastSuccessAt
+                              ? `${t("Sist vellykket", "Last successful")} ${displayTimestamp(job.lastSuccessAt, data.systemSettings.timeZone)}`
+                              : t("Ingen vellykket kjøring ennå", "No successful run yet")}
+                          </small>
+                        </span>
+                      }
+                    />
+                  ))}
                 </>
               )}
             </div>
