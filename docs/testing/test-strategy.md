@@ -13,7 +13,7 @@ Risk-based coverage; strict critical financial and security tests. Tests alongsi
 | Performance / stability | synthetic larger list/report workloads, bounded memory/jobs, concurrency SQLite, container restart recovery |
 | Docker/release | smoke health, non-root, volumes, migration/upgrade/restore, AMD64/ARM64 real verification, security/dependency/image scan, reproducible tags |
 
-PR checks fast subset lint/format/type/unit/integration and focused browser tests. Full suite CI before release incl. container, migration/restore, accessibility and vulnerability scanning. AI runs targeted local tests, developer runs extensive tests manually, CI automatic. Report commands/versions/pass/fail/skips; review independently and fix confirmed defects. No stable when critical/high security issues or known blocking failures exist.
+Validation is local ([validation](../development/validation.md)): targeted tests with typechecks and lint before a commit, the whole application at milestones, and Full validation incl. container, migration/restore, browser, accessibility and vulnerability scanning before release. GitHub Actions is started by hand only. Report commands/versions/pass/fail/blocked/skips; review independently and fix confirmed defects. No stable when critical/high security issues or known blocking failures exist.
 
 ## Browser tests
 

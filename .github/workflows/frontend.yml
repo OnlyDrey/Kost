@@ -1,25 +1,8 @@
 name: Application checks
+# Started by hand only, and only with the owner's approval. Routine validation is local:
+# scripts/validate.ps1 (see docs/development/validation.md).
 on:
-  push:
-    branches: [v3.0.0]
-    paths:
-      - "app/**"
-      - "deploy/**"
-      - "scripts/**"
-      - ".dockerignore"
-      - "docs/assets/branding/**"
-      - "docs/backend/openapi.json"
-      - ".github/workflows/frontend.yml"
-  pull_request:
-    branches: [v3.0.0]
-    paths:
-      - "app/**"
-      - "deploy/**"
-      - "scripts/**"
-      - ".dockerignore"
-      - "docs/assets/branding/**"
-      - "docs/backend/openapi.json"
-      - ".github/workflows/frontend.yml"
+  workflow_dispatch:
 permissions:
   contents: read
 defaults:

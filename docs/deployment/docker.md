@@ -1,6 +1,6 @@
 # Docker Compose & Portainer Deployment Guide
 
-> **Platform status:** Multi-stage `linux/amd64` Dockerfile, Docker Compose, and Portainer stack manifests are implemented and statically verified. CI builds the AMD64 image and checks readiness, the non-root user, static files and a restart (passed on `07bef46`). Setup, persistent volumes, Compose, Portainer and the full smoke procedure remain **pending on a host with Docker** (see [Docker validation procedure](../backend/docker-validation-procedure.md)). Do not claim ARM64 or iOS PWA installation validated before real testing.
+> **Platform status:** Multi-stage `linux/amd64` Dockerfile, Docker Compose, and Portainer stack manifests are implemented and statically verified. The container checks of [validation](../development/validation.md) build the AMD64 image and check it on disposable volumes; their last complete run is recorded in the [handover](../development/HANDOVER.md). Setup, persistent volumes, Compose, Portainer and the full smoke procedure remain **pending on a host with Docker** (see [Docker validation procedure](../backend/docker-validation-procedure.md)). Do not claim ARM64 or iOS PWA installation validated before real testing.
 
 ## Architecture
 
@@ -93,11 +93,11 @@ Use this when the new image does not start after an upgrade, or must be abandone
 
 4. Start `<previous>` with the same volumes and settings, check `/api/v1/ready`, sign in and check the data. Then delete the `.failed` files. Uploaded images are not changed by a migration; the set's `uploads` directory holds a copy (decrypt it the same way when encrypted).
 
-CI rehearses this with disposable volumes: an upgrade from an earlier release, the rollback, and a migration that fails part-way ([script](../../scripts/test-container.mjs)). It does not replace a rehearsal on your own host.
+The container checks rehearse this with disposable volumes: an upgrade from an earlier release, the rollback, and a migration that fails part-way ([script](../../scripts/test-container.mjs)). It does not replace a rehearsal on your own host.
 
 ### Isolated Compose and Portainer acceptance
 
-Use a disposable host or separate isolated stack with no access to household volumes. Do not run the integrated Compose smoke with the production project name or container name. CI builds from the repository root with `docker build --platform linux/amd64 -t kost-ci -f app/apps/api/Dockerfile .`, runs the [container checks](../../scripts/test-container.mjs) on disposable volumes (including Compose, a Portainer stack and a reference HTTPS proxy) and publishes nothing. The server started and wrote a backup within 256 MB of memory there. The table below is what remains for your own host.
+Use a disposable host or separate isolated stack with no access to household volumes. Do not run the integrated Compose smoke with the production project name or container name. [Full validation](../development/validation.md) builds from the repository root with `docker build --platform linux/amd64 -f app/apps/api/Dockerfile .`, runs the [container checks](../../scripts/test-container.mjs) on disposable volumes (with `-DisposableDockerHost` also Compose, a Portainer stack and a reference HTTPS proxy) and publishes nothing. The server started and wrote a backup within 256 MB of memory there. The table below is what remains for your own host.
 
 | Preconditions | Action | Expected result | If it fails |
 |---|---|---|---|

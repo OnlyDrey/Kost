@@ -6,7 +6,7 @@ Clone/check out `v3.0.0` (independent root). Do not merge old branches. Feature 
 
 ## Commands
 
-Foundation only: no build/start commands yet. WP-01 explicitly creates package scripts for install, dev, typecheck, lint, format, unit tests, build, contract checks. Later frontend tests and CI include browser/mobile, accessibility and Docker smoke when applicable. Developer runs extensive local tests manually per user preference; agents run targeted checks. Do not provide unsupported install instructions. Update this file at each work package with verified commands.
+Install with `pnpm install --frozen-lockfile` in `app/`. Validate with [`scripts/validate.ps1`](validation.md): Quick before a commit, Standard at a milestone, Full before release acceptance. It calls the package scripts in [`app/package.json`](../../app/package.json), which can also be run one by one. Routine validation is local; no workflow starts by itself. Do not provide unsupported install instructions.
 
 ## API client and fixtures
 

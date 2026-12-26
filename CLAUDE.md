@@ -1,5 +1,12 @@
 @AGENTS.md
 
+## Validation is local (permanent)
+
+- All routine validation runs locally with `scripts/validate.ps1`; see [validation](docs/development/validation.md).
+- No GitHub Actions workflow may start automatically. `workflow_dispatch` is the only trigger. Never start a workflow without the owner's explicit approval.
+- Targeted tests (`-Mode Quick`) before each commit, `-Mode Standard` at milestones, `-Mode Full` before release acceptance. Do not run the whole suite for every commit.
+- A missing prerequisite is BLOCKED, never PASS. Report blocked checks as blocked.
+
 ## Progress reporting
 
 Use structured Markdown status reports with headings, bullet points and a progress bar, not single-sentence updates. Never pause or wait for approval after reporting.

@@ -20,7 +20,7 @@
 ## Work and quality
 
 - Use small, dependency-ordered work packages and Conventional Commits. Update relevant docs and tests in the same change. Branch name `v3.0.0`, versions `3.0.0-alpha.N`, beta, rc, then stable once all required scope is verified.
-- Run targeted tests for the change; report commands and results accurately. Do not run extensive local suites unless explicitly requested, and do not weaken tests to conceal defects. CI runs full release checks. Require regression tests for confirmed defects when practical.
+- Run targeted tests for the change; report commands and results accurately. Do not run the entire suite for every commit; run broader validation at milestones and Full validation before release acceptance, all locally with `scripts/validate.ps1` ([validation](docs/development/validation.md)). Report a missing prerequisite as BLOCKED, never as passed. GitHub Actions runs only when started by hand with the owner's approval. Do not weaken tests to conceal defects. Require regression tests for confirmed defects when practical.
 - Perform independent code review of your own changes; check security, permissions, responsive behavior, error states, calculation invariants and compatibility. Do not claim real mobile, ARM64, install or production acceptance without verification.
 - Update HANDOVER with completed work, known gaps, next work package, exact commands and blockers. Never merge, tag a release or publish an image without explicit release authorization.
 - Do not substitute plans, screenshots or placeholders for implementation. Clearly identify incomplete functionality and illustrative behavior.

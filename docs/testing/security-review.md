@@ -6,7 +6,7 @@ For a reviewer who did not write the code. **The review has not been performed.*
 
 - One Node process (NestJS) serving the web app and `/api/v1`, SQLite on a local volume, behind one HTTPS reverse proxy. Single household per installation. Roles: administrator, group manager, member, viewer.
 - Review a disposable installation with synthetic data only ([quick start](../deployment/docker.md#quick-start--docker-compose-interactive-activation-default)). Never attach household volumes. Keep raw findings private.
-- Record the commit, image ID and the CI run. The run's artifacts hold the SBOM, the vulnerability report and the release record.
+- Record the commit, image ID and the Full validation report. `.validation/supply-chain/` holds the SBOM, the vulnerability report and the release record.
 - Background: [security architecture and threat model](../backend/security-and-threat-model.md), [API description](../backend/openapi.json), [decisions](../requirements/decision-register.md).
 
 ## Evidence to check
@@ -21,7 +21,7 @@ For a reviewer who did not write the code. **The review has not been performed.*
 | No passwords, keys, codes or request contents in logs | [log privacy](../../app/apps/api/test/log-privacy.spec.ts), log check in the [container script](../../scripts/test-container.mjs) |
 | Backups sealed, wrong or damaged key refused, no unsealed fallback | [backup encryption](../../app/apps/api/test/backup-encryption.spec.ts), container script |
 | Non-root, dropped capabilities, owner-only database, read-only root | container script |
-| Dependencies and image | CI audit and [image scan](../../scripts/scan-image.sh) |
+| Dependencies and image | Dependency audit and [image scan](../../scripts/scan-image.sh) in [validation](../development/validation.md) |
 
 ## Checks for the reviewer
 

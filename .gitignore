@@ -28,3 +28,5 @@ backups/
 uploads/
 .kost-runtime/
 .DS_Store
+.validation/
+.validate-dist/

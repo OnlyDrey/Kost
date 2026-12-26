@@ -1,14 +1,14 @@
 # Kost v3.0.0 manual acceptance checklist
 
-For the owner or operator who accepts the release. It holds everything that tests and CI cannot show. **Nothing on this list has been performed yet, and the release is NOT READY until it has.**
+For the owner or operator who accepts the release. It holds everything that automated validation cannot show. **Nothing on this list has been performed yet, and the release is NOT READY until it has.**
 
 **Rules.** Use synthetic data and a disposable stack, except in section A, which is your own installation. Never attach the household's volumes to a test stack. For each item record date, commit, platform, result and a sanitized note. A box is ticked only for the exact candidate being released; a code change reopens the items it affects.
 
 **Not required:** ARM64 is outside the mandatory v3.0.0 scope ([PD-19](../requirements/decision-register.md)). Do not advertise it.
 
-## Already checked by CI
+## Checked by automation
 
-No need to repeat these unless something here behaves differently. On a Linux AMD64 runner, with synthetic data, the [container checks](../../scripts/test-container.mjs) cover setup, persistent volumes and bind mounts, restart, SIGTERM and kill during writes, encrypted backup, restore, interrupted restore, restore of a downloaded backup with its images, wrong and missing keys, a full backup volume, upgrade from an earlier build, failed migration and rollback, Compose, Portainer, log rotation, a read-only root filesystem, 256 MB of memory, and HTTPS through a reference proxy. Browser tests run in Chromium and WebKit, including automated accessibility checks. A Windows job rehearses the local upgrade and rollback, the log rotation with a locked file and who can read the logs.
+Validation runs locally ([how](../development/validation.md)); nothing runs on GitHub by itself. No need to repeat these by hand unless something behaves differently. On a Linux AMD64 runner, with synthetic data, for the commit named in the [handover](../development/HANDOVER.md), the [container checks](../../scripts/test-container.mjs) cover setup, persistent volumes and bind mounts, restart, SIGTERM and kill during writes, encrypted backup, restore, interrupted restore, restore of a downloaded backup with its images, wrong and missing keys, a full backup volume, upgrade from an earlier build, failed migration and rollback, Compose, Portainer, log rotation, a read-only root filesystem, 256 MB of memory, and HTTPS through a reference proxy. Browser tests run in Chromium and WebKit, including automated accessibility checks. A Windows job rehearses the local upgrade and rollback, the log rotation with a locked file and who can read the logs.
 
 ## Order
 
@@ -19,7 +19,7 @@ No need to repeat these unless something here behaves differently. On a Linux AM
 | 3 | [B. Docker](#b-docker-host) and [C. Portainer](#c-portainer) | Your AMD64 host |
 | 4 | [D. Reverse proxy and TLS](#d-reverse-proxy-and-tls) | B or C |
 | 5 | [E. iPhone](#e-iphone-and-installed-app), [F. Forms](#f-forms), [G. Accessibility](#g-accessibility) | D |
-| 6 | [S. Security review](#s-independent-security-review), [H. Fresh operator](#h-fresh-operator) | A frozen candidate |
+| 6 | [V. Full validation](#v-full-validation), [S. Security review](#s-independent-security-review), [H. Fresh operator](#h-fresh-operator) | A frozen candidate |
 | 7 | [R. Release](#r-release) | Everything above |
 
 ## O. Decisions
@@ -94,6 +94,10 @@ No need to repeat these unless something here behaves differently. On a Linux AM
 - [ ] **G2 Screen reader.** VoiceOver (iPhone or Mac) or NVDA. Expected: fields, errors, the conflict comparison, the update notice and status labels are announced with their meaning.
 - [ ] **G3 Zoom.** 200 % zoom, both themes and languages. Expected: nothing clipped, no sideways scrolling. (320 px width is automated.)
 
+## V. Full validation
+
+- [ ] **V1 The candidate commit.** In a fresh clone on a machine with Docker and no Kost installation, run [`validate.ps1 -Mode Full -DisposableDockerHost`](../development/validation.md). Expected: the result is PASS, no step is FAIL or BLOCKED, and the report names the candidate commit with no uncommitted file.
+
 ## S. Independent security review
 
 - [ ] **S1 Review.** Someone who did not write the code performs [the review pack](security-review.md) (its checks S1 to S10) and judges its open points. Expected: each check has a recorded pass, fail or accepted risk, and no material finding is open.
@@ -109,7 +113,7 @@ No need to repeat these unless something here behaves differently. On a Linux AM
 
 ## Optional
 
-- [ ] Image size and memory on your host. CI measured about 280 MiB and under 100 MiB idle.
+- [ ] Image size and memory on your host. The container checks measured about 280 MiB and under 100 MiB idle.
 - [ ] A read-only root filesystem, if your host supports it (`--read-only --tmpfs /tmp`).
 
 ## Unfinished work packages

@@ -77,11 +77,21 @@ Push-Location app; pnpm dev; Pop-Location
 
 Open `http://localhost:5173`. **Do not enter real financial data in mock mode.**
 
+## Validation
+
+Validation runs locally; GitHub Actions is started by hand only. See [validation](docs/development/validation.md).
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\validate.ps1 -Mode Quick      # before a commit
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\validate.ps1 -Mode Standard   # at a milestone
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\validate.ps1 -Mode Full       # before release
+```
+
 ## Repository layout
 
 ```text
 Kost/
-├── .github/workflows/  # CI workflows (pnpm workspace under app/)
+├── .github/workflows/  # Manual-only workflows (routine validation is local)
 ├── app/                # pnpm workspace (apps/api, apps/web, packages/*)
 ├── deploy/             # Docker Compose & Portainer stack manifests
 ├── docs/               # Specifications, architecture, backend QA, guides & branding

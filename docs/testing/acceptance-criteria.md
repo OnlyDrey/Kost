@@ -21,4 +21,4 @@ All FR/NFR IDs apply for target stable release; trace requirements in test names
 
 ## Release gate
 
-All mandatory functionality implemented, economic precision verified incl. unresolved-rule approvals; critical tests, CI, vulnerability checks and production data integrity pass; no known critical/high security vulnerability or blocking bug; visual desktop/mobile and accessibility accepted; actual install/upgrade/restore/device PWA validated, docs accurate; user approves release. Never equate UI demo acceptance with stable release readiness.
+All mandatory functionality implemented, economic precision verified incl. unresolved-rule approvals; critical tests, Full local validation with no failed or blocked step, vulnerability checks and production data integrity pass; no known critical/high security vulnerability or blocking bug; visual desktop/mobile and accessibility accepted; actual install/upgrade/restore/device PWA validated, docs accurate; user approves release. Never equate UI demo acceptance with stable release readiness.
