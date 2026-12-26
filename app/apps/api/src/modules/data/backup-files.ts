@@ -96,6 +96,64 @@ export async function writeSnapshot(
   }
 }
 
+export interface UploadFile {
+  /** Relative to the upload directory, with forward slashes. */
+  path: string;
+  content: Buffer;
+}
+
+/** The files kept beside a snapshot, opened and verified. Throws when a sealed one does not open. */
+export function readUploadSet(source: string, open: (sealed: Buffer) => Buffer): UploadFile[] {
+  return readdirSync(source, { withFileTypes: true }).flatMap((entry) => {
+    const from = join(source, entry.name);
+    if (entry.isDirectory()) {
+      return readUploadSet(from, open).map((file) => ({ ...file, path: `${entry.name}/${file.path}` }));
+    }
+    if (!entry.isFile()) return [];
+    const content = readFileSync(from);
+    return entry.name.endsWith(".kostenc")
+      ? [{ path: entry.name.slice(0, -".kostenc".length), content: open(content) }]
+      : [{ path: entry.name, content }];
+  });
+}
+
+/**
+ * Puts back the files of a set that are absent or differ. Upload names are unique,
+ * so files added since the snapshot stay, and nothing is removed.
+ */
+export function restoreUploadSet(files: UploadFile[], target: string): number {
+  let restored = 0;
+  for (const { path, content } of files) {
+    const destination = join(target, path);
+    if (existsSync(destination) && readFileSync(destination).equals(content)) continue;
+    mkdirSync(dirname(destination), { recursive: true });
+    const partial = `${destination}.partial`;
+    writeFileSync(partial, content, { mode: 0o600, flush: true });
+    renameSync(partial, destination);
+    restored++;
+  }
+  return restored;
+}
+
+/** How many images a database names that neither the set nor the upload directory holds. */
+export function countMissingUploads(dbPath: string, files: UploadFile[], uploadDir: string): number {
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const named = db.prepare(`
+      SELECT 'avatars/' || profile_avatar_path AS path FROM user_preferences WHERE profile_avatar_path IS NOT NULL
+      UNION SELECT 'artwork/' || artwork_value FROM categories WHERE artwork_kind = 'image'
+      UNION SELECT 'artwork/' || artwork_value FROM vendors WHERE artwork_kind = 'image'
+      UNION SELECT 'artwork/' || artwork_value FROM payment_methods WHERE artwork_kind = 'image'`).all();
+    const held = new Set(files.map((file) => file.path));
+    // Only names this server gives its own files; other artwork values live in the database.
+    return named.map((row) => String(row.path))
+      .filter((path) => /^\w+\/[\w-]+\.(png|jpe?g|webp)$/i.test(path))
+      .filter((path) => !held.has(path) && !existsSync(join(uploadDir, path))).length;
+  } finally {
+    db.close();
+  }
+}
+
 /** Copies uploaded files beside a snapshot; with a key, each file is sealed as `<name>.kostenc`. */
 export function copyUploads(source: string, target: string, key?: Buffer): void {
   if (!existsSync(source)) return;

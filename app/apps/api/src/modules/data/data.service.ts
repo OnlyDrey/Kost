@@ -36,7 +36,11 @@ import {
   isKeyEncryptedBackup,
   requireActiveKey,
 } from "./backup-crypto";
-import { removeAbandonedBackupWork, writeSnapshot, type Seal } from "./backup-files";
+import {
+  countMissingUploads, readUploadSet, removeAbandonedBackupWork, restoreUploadSet, writeSnapshot,
+  type Seal, type UploadFile,
+} from "./backup-files";
+import { uploadsDirFor } from "./scheduled-backup";
 import type { BackupEncryptionDto, CreateBackupDto, RestoreBackupDto } from "./data.dto";
 import { prepareRestoreCandidate } from "./restore-candidate";
 import { BACKUP_SCHEMA_VERSION } from "./backup-format";
@@ -478,12 +482,14 @@ export class DataManagementService {
 
   private async restoreWhileQuiescent(auth: AuthContext, dto: RestoreBackupDto) {
     let rawArchive: Buffer;
+    let uploadSet: string | undefined;
     if (dto.backupId) {
       const rec = await this.prisma.backupRecord.findUnique({ where: { id: dto.backupId } });
       if (!rec || rec.householdId !== auth.householdId || !existsSync(rec.filePath)) {
         throw new DomainException(HttpStatus.NOT_FOUND, "BACKUP_NOT_FOUND", "Backup not found.");
       }
       rawArchive = readFileSync(rec.filePath);
+      uploadSet = uploadsDirFor(rec.filePath);
       if (createHash("sha256").update(rawArchive).digest("hex") !== rec.checksumSha256) {
         throw new DomainException(HttpStatus.BAD_REQUEST, "INVALID_BACKUP_ARCHIVE", "Backup checksum mismatch.");
       }
@@ -523,6 +529,19 @@ export class DataManagementService {
     const dbPath = resolveSqliteDbFilePath();
     await this.validateRestoreArchive(dbPath, sqliteBuffer);
 
+    // Images saved with this backup are verified before anything changes.
+    let uploads: UploadFile[] = [];
+    if (uploadSet && existsSync(uploadSet)) {
+      try {
+        uploads = readUploadSet(uploadSet, (sealed) =>
+          this.withBackupKey(() => decryptBackup(sealed, configuredBackupKeys().all)));
+      } catch (err) {
+        if (err instanceof DomainException) throw err;
+        throw new DomainException(HttpStatus.BAD_REQUEST, "INVALID_BACKUP_ARCHIVE", "The files saved with this backup could not be verified.");
+      }
+    }
+    const uploadDir = resolve(getEnv().UPLOAD_DIR);
+
     const current = await this.prisma.householdSettings.findUnique({
       where: { householdId: auth.householdId }, select: { backupEncryptionEnabled: true },
     });
@@ -539,6 +558,7 @@ export class DataManagementService {
     let recovered = true;
     try {
       writeFileSync(candidate, sqliteBuffer, { mode: 0o600, flush: true });
+      const missingUploads = countMissingUploads(candidate, uploads, uploadDir);
       await prepareRestoreCandidate(candidate, {
         keepSessionId: auth.sessionId,
         backupEncryptionEnabled: current?.backupEncryptionEnabled,
@@ -558,11 +578,15 @@ export class DataManagementService {
               metadataJson: JSON.stringify({
                 restoredFromBackupId: dto.backupId ?? "uploaded-archive",
                 preRestoreSafetyBackupId: preRestore.id,
+                missingUploads,
               }),
             },
           });
         },
       });
+
+      // Added first: an unused image is harmless if the database step then fails.
+      const restoredUploads = restoreUploadSet(uploads, uploadDir);
 
       // Fold the WAL into the live file so that it alone is the complete prior state.
       await this.prisma.$queryRawUnsafe("PRAGMA wal_checkpoint(TRUNCATE);");
@@ -587,6 +611,7 @@ export class DataManagementService {
         restored: true,
         preRestoreBackupId: preRestore.id,
         integrity: "ok",
+        uploads: { restored: restoredUploads, missing: missingUploads },
       };
     } catch (err: unknown) {
       this.logger.error("Restore failed", { error: err instanceof Error ? err.name : "UnknownError" });

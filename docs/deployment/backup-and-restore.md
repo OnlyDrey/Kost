@@ -15,7 +15,10 @@ Both the in-app restore and `cli:restore` prepare a staged copy first: sessions 
 - A failed restore returns `RESTORE_FAILED_ROLLED_BACK` and leaves current data in place. The pre-restore safety backup remains in the backup directory.
 - A killed process can leave `.kost-restore-swap-*` or `.kost-restore-check-*` directories beside the database. They contain database copies: confirm the application starts with the expected data, then remove them. They are never removed automatically.
 - `cli:restore` keeps the replaced database in `.kost-restore-<id>/previous-<name>`. Remove it only after verifying the restore. Older ones expire under [recovery copy retention](local-upgrade.md#automatic-cleanup); the newest stays.
-- Not covered: uploaded files are not part of in-app backup or restore, and a real process kill on deployment volumes has not been rehearsed.
+- Images saved beside a scheduled backup (`<file>.uploads/`) are restored with it, both in the app and by `cli:restore`. Every sealed file is opened before anything changes; one that does not open refuses the restore. Files that are missing or differ are put back, and nothing is removed.
+- The restore reports how many images the restored data names that exist neither in the backup nor on the server (`uploads.missing` from the API, a warning from the command line, and in the security event). It does not refuse for this: a missing picture should not block the recovery of financial data.
+- `cli:restore` restores files only when `UPLOAD_DIR` is set in the environment (it is in the container image). It never takes it from a local `.env`.
+- Not covered: manual and pre-restore backups hold the database only, and so does a downloaded archive.
 
 ## Scheduled backup (implemented behaviour)
 
@@ -23,7 +26,7 @@ Both the in-app restore and `cli:restore` prepare a staged copy first: sessions 
 - Each backup is a `VACUUM INTO` snapshot that is verified (header, integrity, migrations, checksum) before it is recorded, with a copy of the uploads in `<file>.uploads/` beside it. With encryption on, both are sealed (below).
 - Retention (`backupRetentionDays`, default 30) removes only backups the job wrote itself, only after a new one succeeded, and never the newest intact one. Manual, pre-restore and `cli:backup` files are not removed. Upgrade, rollback, pre-migration and restore copies have [their own retention](local-upgrade.md#automatic-cleanup).
 - A failure is recorded as a failed `backup` job, notifies administrators once per day and is retried at the next check. Administrators see the last successful backup in the system status.
-- **Not covered:** an off-host copy, and the deployment configuration and keys, which the operator must keep separately. Restoring through the application restores the database only; copy the matching `<file>.uploads/` folder into the upload directory yourself (decrypt it first if sealed).
+- **Not covered:** an off-host copy, and the deployment configuration and keys, which the operator must keep separately. A restore from a scheduled backup on the server brings its `.uploads/` folder back (see above). After restoring a downloaded archive or a database from elsewhere, copy the matching folder into the upload directory yourself (decrypt it first if sealed).
 
 ## Encryption and keys (implemented behaviour)
 

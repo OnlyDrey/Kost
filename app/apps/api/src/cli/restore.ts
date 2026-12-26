@@ -11,7 +11,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { loadLocalDotenvIfPresent } from "../config/env";
 import { decryptBufferWithPassword } from "../modules/auth/crypto.util";
 import { configuredBackupKeys, decryptBackup, isKeyEncryptedBackup } from "../modules/data/backup-crypto";
-import { storedEncryptionEnabled } from "../modules/data/backup-files";
+import { countMissingUploads, readUploadSet, restoreUploadSet, storedEncryptionEnabled } from "../modules/data/backup-files";
 import { prepareRestoreCandidate } from "../modules/data/restore-candidate";
 
 const SQLITE_HEADER = "SQLite format 3\0";
@@ -30,8 +30,9 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  // The database must be named by the operator; the local .env only supplies keys.
+  // The database and upload directory must be named by the operator; the local .env only supplies keys.
   const dbUrl = process.env["DATABASE_URL"] ?? "";
+  const uploadDir = process.env["UPLOAD_DIR"];
   loadLocalDotenvIfPresent();
   if (!dbUrl.startsWith("file:")) {
     throw new Error("DATABASE_URL must be a file: SQLite URL.");
@@ -69,11 +70,21 @@ async function main(): Promise<void> {
     if (stageDb.prepare("PRAGMA foreign_key_check").get()) throw new Error("Archive has invalid references.");
   } finally { stageDb.close(); }
 
+  // Images saved beside the backup are verified before anything changes.
+  const uploadSet = `${resolve(fileArg)}.uploads`;
+  const uploads = uploadDir && existsSync(uploadSet)
+    ? readUploadSet(uploadSet, (sealed) => decryptBackup(sealed, configuredBackupKeys().all))
+    : [];
+  const missing = uploadDir ? countMissingUploads(staged, uploads, resolve(uploadDir)) : 0;
+
   // Restoring old data does not change whether this installation encrypts its backups.
   await prepareRestoreCandidate(staged, {
     backupEncryptionEnabled: existsSync(dbPath) ? storedEncryptionEnabled(dbPath) : undefined,
   });
   if (!(await verifySqliteFile(staged)).ok) throw new Error("Staged database failed final verification.");
+
+  // Added first: an unused image is harmless if the database step then fails.
+  const restored = uploadDir ? restoreUploadSet(uploads, resolve(uploadDir)) : 0;
 
   // API and jobs must remain stopped. The live name always holds a complete
   // database: the prior one is copied aside, then replaced by a single rename.
@@ -91,6 +102,9 @@ async function main(): Promise<void> {
   }
   renameSync(staged, dbPath);
   process.stdout.write("Restore verified. Sessions and setup credentials revoked; prior files retained in the recovery directory.\n");
+  if (restored) process.stdout.write(`${restored} uploaded file(s) restored.\n`);
+  if (missing) process.stdout.write(`Warning: ${missing} image(s) named in the database are not on this server.\n`);
+  if (!uploadDir && existsSync(uploadSet)) process.stdout.write("Uploaded files were not restored: set UPLOAD_DIR to restore them.\n");
 }
 
 main().catch((err: unknown) => {
