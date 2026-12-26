@@ -1,4 +1,6 @@
-import { resolve } from "node:path";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { createRequire } from "node:module";
 import { expect, it } from "vitest";
 import request from "supertest";
@@ -145,6 +147,76 @@ it.skipIf(!playwrightPath)("keeps a draft through an expired session, and signs 
     }
   } finally {
     await ctx.cleanup();
+    delete process.env.STATIC_WEB_DIR;
+    delete process.env.CORS_ORIGINS;
+  }
+}, 90000);
+
+it.skipIf(!playwrightPath)("offers a new build to two tabs without taking a draft, and keeps the sign-in", async () => {
+  // A private copy of the built app, so a "deployment" can change it.
+  const served = mkdtempSync(join(tmpdir(), "kost-web-build-"));
+  cpSync(resolve("../web/dist"), served, { recursive: true });
+  process.env.STATIC_WEB_DIR = served;
+  process.env.CORS_ORIGINS = "http://127.0.0.1:3009";
+  const ctx = await createTestApp({ listenPort: 3009 });
+  try {
+    const password = "Synthetic-only-browser-password";
+    await request(ctx.app.getHttpServer()).post("/api/v1/setup/initialize")
+      .set(await issueTestSetupHeaders(ctx)).send({
+        householdName: "Chromium fixture", adminDisplayName: "Synthetic Browser Owner",
+        adminUsername: "browser_fixture", adminPassword: password, initialPeriodKey: "2026-12",
+      }).expect(201);
+    const { chromium } = createRequire(resolve("package.json"))(playwrightPath!);
+    const browser = await chromium.launch();
+    try {
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+      const dirty = await context.newPage();
+      const url = await ctx.app.getUrl();
+      const overview = (page: typeof dirty) => page.getByRole("heading", { name: /^(Oversikt|Overview), Synthetic/ }).waitFor();
+      const notice = (page: typeof dirty) => page.getByText(/En ny versjon av brukerflaten|A new frontend build/);
+      const build = (page: typeof dirty) => page.locator('meta[name="kost-build-id"]').getAttribute("content");
+      await dirty.goto(url);
+      await dirty.getByLabel(/Brukernavn eller e-post|Username or email/).fill("browser_fixture");
+      await dirty.getByLabel(/^(Passord|Password)$/).fill(password);
+      await dirty.getByRole("button", { name: /^(Logg inn|Sign in)$/ }).click();
+      await overview(dirty);
+      const installed = await build(dirty);
+      const clean = await context.newPage();
+      await clean.goto(url);
+      await overview(clean);
+      await dirty.goto(url + "/#/expenses/list");
+      await dirty.getByRole("button", { name: /^(Ny utgift|New expense)$/ }).click();
+      await dirty.getByRole("dialog").getByLabel(/^(Navn|Name)$/).fill("Draft during deployment");
+
+      // Offline, a deployment goes unnoticed; reconnecting finds it.
+      await context.setOffline(true);
+      for (const file of ["build.json", "index.html"]) {
+        writeFileSync(join(served, file), readFileSync(join(served, file), "utf8").split(installed!).join("synthetic-next-build"));
+      }
+      await dirty.evaluate(() => window.dispatchEvent(new Event("focus")));
+      expect(await notice(dirty).count()).toBe(0);
+      await context.setOffline(false);
+      await clean.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await notice(clean).waitFor();
+      await notice(dirty).waitFor();
+
+      await dirty.getByRole("button", { name: /^(Oppdater nå|Update now)$/ }).click();
+      await dirty.getByText(/Lukk åpne skjemaer|Close open forms/).waitFor();
+      expect(await dirty.getByRole("dialog").getByLabel(/^(Navn|Name)$/).inputValue()).toBe("Draft during deployment");
+      expect(await build(dirty)).toBe(installed);
+
+      await clean.getByRole("button", { name: /^(Oppdater nå|Update now)$/ }).click();
+      await expect.poll(() => build(clean), { timeout: 10000 }).toBe("synthetic-next-build");
+      // Still signed in, and nothing further to offer.
+      await overview(clean);
+      expect(await notice(clean).count()).toBe(0);
+      expect(await dirty.getByRole("dialog").getByLabel(/^(Navn|Name)$/).inputValue()).toBe("Draft during deployment");
+    } finally {
+      await browser.close();
+    }
+  } finally {
+    await ctx.cleanup();
+    rmSync(served, { recursive: true, force: true });
     delete process.env.STATIC_WEB_DIR;
     delete process.env.CORS_ORIGINS;
   }
