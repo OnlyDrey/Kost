@@ -105,7 +105,7 @@ export async function writeSnapshot(
  * their checksums, sealed alike. Manual, scheduled, pre-restore and command-line
  * backups are all written through here, so none of them leaves the images out.
  * A signed manifest beside them names every part. Upgrade recovery copies are
- * separate and lay out their own folder.
+ * database only (`uploadDir: null`) and lay out their own folder.
  */
 export async function writeBackupSet(
   db: Parameters<typeof writeSnapshot>[0],
@@ -128,7 +128,9 @@ export async function writeBackupSet(
       renameSync(partial, set);
       published = true;
     }
-    writeUploadManifest(set, { size: written.sizeBytes, sha256: written.sha256 }, options.password);
+    // A database-only copy stays one file: recovery sets describe it themselves, and
+    // retention leaves alone a folder holding anything Kost did not expect.
+    if (uploadDir) writeUploadManifest(set, { size: written.sizeBytes, sha256: written.sha256 }, options.password);
     return { ...written, uploads: existsSync(set) ? storedFiles(set).length : 0 };
   } catch (error) {
     // Only what this call wrote; an earlier file of the same name stays.

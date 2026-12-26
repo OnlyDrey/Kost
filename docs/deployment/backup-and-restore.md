@@ -11,7 +11,7 @@ See [Docker](docker.md) and [test strategy](../testing/test-strategy.md).
 
 Every ordinary backup holds the database and the uploaded images: manual (in the app and `cli:backup`), scheduled, and the safety copy taken before a restore.
 
-- On the server it is the database file, `<file>.uploads/` with the images, and `<file>.uploads.sha256.json`, a signed manifest of all of them. Database and images are sealed the same way: with the backup key, with the password of a password backup, or not at all.
+- On the server it is the database file, `<file>.uploads/` with the images, and `<file>.uploads.sha256.json`, a signed manifest of all of them. Database and images are sealed the same way: with the backup key, with the password of a password backup, or not at all. A database-only copy (`cli:backup --database-only`, and the upgrade recovery sets) is the database file alone.
 - A download is one file when the backup has images: `<file>.kostset`, holding the manifest, the database and the images as they are kept on the server, so an encrypted backup stays encrypted. A backup without images downloads as the database file alone.
 - Each backup carries its own copy of the images, so the backup volume grows with them. Manual and pre-restore backups are not removed automatically.
 - Backups made before this hold what they held then: scheduled ones their `.uploads/` folder, manual and pre-restore ones the database only. They restore as before.

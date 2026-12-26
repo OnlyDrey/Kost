@@ -178,7 +178,8 @@ describe("complete backups", () => {
 
     const databaseOnly = join(backups(), "from-cli-only.sqlite");
     expect(tool("backup.ts", ["--out", databaseOnly, "--database-only"])).toContain("database only");
-    expect(existsSync(uploadsDirFor(`${databaseOnly}.kostenc`))).toBe(false);
+    // One file and nothing beside it, or retention would never expire a recovery set (PD-20).
+    expect(readdirSync(backups()).filter((name) => name.startsWith("from-cli-only"))).toEqual(["from-cli-only.sqlite.kostenc"]);
 
     const bundleFile = join(ctx.tempDir, "moved.kostset");
     writeFileSync(bundleFile, pack(readFileSync(written), readdirSync(join(uploadsDirFor(written), "avatars"))
