@@ -96,7 +96,7 @@ Kost/
 Browse the full [Documentation Index](docs/README.md) or jump directly to:
 
 - [Development handover & current status](docs/development/HANDOVER.md)
-- [Docker & Portainer deployment](docs/deployment/docker.md) and [local workspace migration](docs/deployment/local-workspace-migration.md)
+- [Docker & Portainer deployment](docs/deployment/docker.md) and [local workspace migration](docs/deployment/local-workspace-migration.md), [upgrading a local installation](docs/deployment/local-upgrade.md)
 - [Backend integration, runtime & operations guide](docs/backend/integration-and-runtime-guide.md)
 - [Product specification](docs/product/product-specification.md), [functional requirements](docs/requirements/functional-requirements.md), and [business rules](docs/requirements/business-rules.md)
 - [Architecture overview](docs/architecture/overview.md) and [design system](docs/design/design-system.md)

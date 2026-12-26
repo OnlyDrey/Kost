@@ -291,17 +291,7 @@ Final local non-escalated checks after the keyed creation changes: from `app/`, 
 
 ### Eventual owner-only local application
 
-Do **not** apply this checkpoint. Once the release conditions pass, run these commands from the repository root in Windows PowerShell 5.1. Inspect the dry-run plan and stop if the source database or intended backup directory is wrong. The verified upgrade creates its own pre-migration backup and restarts the managed application.
-
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\kost-local.ps1 upgrade -DryRun
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\kost-local.ps1 upgrade
-if ($LASTEXITCODE -ne 0) { throw 'Upgrade failed; inspect recovery output before restarting.' }
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\kost-local.ps1 backup-list
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\kost-local.ps1 status
-```
-
-For an independent financial verification, run `pnpm.cmd --filter '@kost/api' cli:verify-db --file '<verified-snapshot-path>' --financial` from `app/`. Review anomaly counts, not matching names/amounts. Do not attempt automatic reconciliation. For a normal managed bounce after confirming installation health, use `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\kost-local.ps1 restart`. If recovery is required, select the verified pre-upgrade backup from `backup-list`, then use `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\kost-local.ps1 rollback -BackupId '<verified-backup-id>' -ConfirmRollback`; this replaces live files and is owner-only. Run status and compare the recovered identity, period and ledger with the acceptance record.
+Superseded by [the local upgrade procedure](../deployment/local-upgrade.md). Nothing has been applied.
 
 ## Debts across closed months (BAL-05-22), 2026-12-26
 

@@ -17,7 +17,7 @@ External HTTPS/TLS termination should be handled by your reverse proxy (setting 
 
 ## Quick start — Docker Compose (Interactive activation, default)
 
-1. Generate a 64-character hex encryption key (`APP_ENCRYPTION_KEY`) and configure your domain in your local Compose `.env` (never commit secrets): Also set `BACKUP_ENCRYPTION_KEY` (a different 64-hex key): new installations encrypt backups and write none without it. See [keys and recovery](backup-and-restore.md#encryption-and-keys-implemented-behaviour).
+1. Generate a 64-character hex encryption key (`APP_ENCRYPTION_KEY`) and configure your domain in your local Compose `.env` (never commit secrets). Also set `BACKUP_ENCRYPTION_KEY`, a different 64-hex key: new installations encrypt backups and write none without it ([keys and recovery](backup-and-restore.md#encryption-and-keys-implemented-behaviour)):
 
    ```bash
    openssl rand -hex 32
