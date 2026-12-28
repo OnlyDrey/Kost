@@ -38,6 +38,7 @@ model Household {
   expensePayments       ExpensePayment[]
   contributions         Contribution[]
   coverageAttributions  CoverageAttribution[]
+  coverProposals        CoverProposal[]
   settlements           Settlement[]
   balanceAdjustments    BalanceAdjustment[]
   repaymentPlans        RepaymentPlan[]
@@ -142,6 +143,9 @@ model Participant {
   contributions           Contribution[]
   coveredByAttributions   CoverageAttribution[]  @relation("CoveredBy")
   coveredForAttributions  CoverageAttribution[]  @relation("CoveredFor")
+  proposedCoversBy        CoverProposal[]        @relation("ProposalBy")
+  proposedCoversFor       CoverProposal[]        @relation("ProposalFor")
+  proposedCovers          CoverProposal[]        @relation("ProposalCreator")
   settlementsFrom         Settlement[]           @relation("SettlementFrom")
   settlementsTo           Settlement[]           @relation("SettlementTo")
   balanceAdjustments      BalanceAdjustment[]
@@ -499,6 +503,7 @@ model FinancialGroup {
   expenses              Expense[]
   contributions         Contribution[]
   coverageAttributions  CoverageAttribution[]
+  coverProposals        CoverProposal[]
   settlements           Settlement[]
   balanceAdjustments    BalanceAdjustment[]
   repaymentPlans        RepaymentPlan[]
@@ -784,6 +789,7 @@ model Period {
   expenses             Expense[]
   contributions        Contribution[]
   coverageAttributions CoverageAttribution[]
+  coverProposals       CoverProposal[]
   settlements          Settlement[]
   balanceAdjustments   BalanceAdjustment[]
 
@@ -1003,6 +1009,7 @@ model Expense {
   allocationRevisions   ExpenseAllocationRevision[]
   payments              ExpensePayment[]
   coverageAttributions  CoverageAttribution[]
+  coverProposals        CoverProposal[]
 
   @@unique([householdId, occurrenceKey])
   @@index([householdId, periodKey, dueDate])
@@ -1170,6 +1177,46 @@ model CoverageAttribution {
 
   @@index([groupId, periodKey])
   @@map("coverage_attributions")
+}
+
+/// A cover recorded by somebody else, waiting for both people in it (PD-IPA-09). Never part of a balance.
+model CoverProposal {
+  id                      String    @id @default(uuid()) @map("id") // Also the ID of the cover it becomes
+  householdId             String    @map("household_id")
+  groupId                 String    @map("group_id")
+  periodId                String    @map("period_id")
+  periodKey               String    @map("period_key")
+  originalPeriodKey       String    @map("original_period_key")
+  expenseId               String?   @map("expense_id")
+  expenseState            String?   @map("expense_state")
+  coveredByParticipantId  String    @map("covered_by_participant_id")
+  coveredForParticipantId String    @map("covered_for_participant_id")
+  amountMinor             BigInt    @map("amount_minor")
+  reason                  String    @default("") @map("reason")
+  status                  String    @default("PENDING") @map("status") // PENDING, CONFIRMED, REJECTED, CANCELLED
+  byConfirmedAt           DateTime? @map("by_confirmed_at")
+  forConfirmedAt          DateTime? @map("for_confirmed_at")
+  closedByUserId          String?   @map("closed_by_user_id")
+  closedReason            String?   @map("closed_reason")
+  closedAt                DateTime? @map("closed_at")
+  createdByUserId         String    @map("created_by_user_id")
+  createdByParticipantId  String    @map("created_by_participant_id")
+  // Counts changes of the terms. A confirmation is for one version.
+  version                 Int       @default(1) @map("version")
+  createdAt               DateTime  @default(now()) @map("created_at")
+  updatedAt               DateTime  @updatedAt @map("updated_at")
+
+  household  Household      @relation(fields: [householdId], references: [id], onDelete: Restrict)
+  group      FinancialGroup @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  period     Period         @relation(fields: [periodId], references: [id], onDelete: Restrict)
+  expense    Expense?       @relation(fields: [expenseId], references: [id], onDelete: SetNull)
+  coveredBy  Participant    @relation("ProposalBy", fields: [coveredByParticipantId], references: [id], onDelete: Restrict)
+  coveredFor Participant    @relation("ProposalFor", fields: [coveredForParticipantId], references: [id], onDelete: Restrict)
+  createdBy  Participant    @relation("ProposalCreator", fields: [createdByParticipantId], references: [id], onDelete: Restrict)
+
+  @@index([groupId, status])
+  @@index([householdId, periodKey, status])
+  @@map("cover_proposals")
 }
 
 model Settlement {

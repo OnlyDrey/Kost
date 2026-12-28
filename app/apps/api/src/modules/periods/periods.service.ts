@@ -255,13 +255,16 @@ export class PeriodsService {
     }
 
     const warnings: CloseWarning[] = [];
-    const [recorded, pendingSettlements, groups] = await Promise.all([
+    const [recorded, pendingSettlements, pendingCovers, groups] = await Promise.all([
       this.prisma.expense.findMany({
         where: { householdId: auth.householdId, periodKey, isCancelled: false },
         include: { payments: true, allocations: true },
       }),
       this.prisma.settlement.findMany({
         where: { householdId: auth.householdId, periodKey, status: "PENDING" },
+      }),
+      this.prisma.coverProposal.findMany({
+        where: { householdId: auth.householdId, periodKey, status: "PENDING" }, include: { coveredBy: { select: { displayName: true } }, coveredFor: { select: { displayName: true } } },
       }),
       this.prisma.financialGroup.findMany({
         where: { householdId: auth.householdId, isArchived: false },
@@ -304,6 +307,15 @@ export class PeriodsService {
         message: `Settlement from ${s.fromNameSnapshot} to ${s.toNameSnapshot} is still awaiting confirmation.`,
         entityId: s.id,
         groupId: s.groupId,
+      });
+    }
+
+    for (const cover of pendingCovers) {
+      warnings.push({
+        code: "PENDING_COVER",
+        message: `A cover by ${cover.coveredBy.displayName} for ${cover.coveredFor.displayName} is still awaiting confirmation. It will not be in this month's statement.`,
+        entityId: cover.id,
+        groupId: cover.groupId,
       });
     }
 

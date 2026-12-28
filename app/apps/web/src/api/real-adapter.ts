@@ -16,6 +16,7 @@ import type {
   Settlement,
   Template,
 } from "@kost/contracts";
+import type { CoverProposal } from "../components/financialActions";
 import { ApiError, HttpClient } from "./http-client";
 import { WEB_VERSION } from "./compatibility";
 
@@ -928,8 +929,8 @@ export class RealBackendClient {
     return result.operations;
   }
 
-  async postAction(path: string, body: Record<string, unknown>, intentKey: string): Promise<void> {
-    await this.http.request("POST", path, { body, headers: { "Idempotency-Key": intentKey } });
+  async postAction(path: string, body: Record<string, unknown>, intentKey: string, method: "POST" | "PATCH" = "POST"): Promise<void> {
+    await this.http.request(method, path, { body, headers: { "Idempotency-Key": intentKey } });
   }
 
   async getRepaymentPlans(groupId: string, signal?: AbortSignal) {
@@ -964,6 +965,17 @@ export class RealBackendClient {
       id: String(cover.id), by: String(cover.coveredByParticipantId), for: String(cover.coveredForParticipantId),
       amount: minorToNum(cover.amountMinor as string), reason: String(cover.reason ?? ""),
       isReversal: Boolean(cover.reversesId), isReversed: cover.isReversed === true,
+    }));
+  }
+
+  /** Every cover in the group that waits for somebody, whatever month it was proposed in. */
+  async getCoverProposals(groupId: string, signal?: AbortSignal): Promise<CoverProposal[]> {
+    const raw = await this.http.request<unknown>("GET", `/contributions/coverage/proposals?groupId=${encodeURIComponent(groupId)}`, { signal });
+    return safeArray<Record<string, unknown>>(raw).map((row) => ({
+      id: String(row.id), version: Number(row.version), period: String(row.periodKey), originalPeriod: String(row.originalPeriodKey), periodClosed: row.periodClosed === true,
+      by: String(row.coveredByParticipantId), for: String(row.coveredForParticipantId), amount: minorToNum(row.amountMinor as string), reason: String(row.reason ?? ""),
+      createdBy: String(row.createdByParticipantId), confirmedBy: safeArray<string>(row.confirmedBy),
+      canConfirm: row.canConfirm === true, canReject: row.canReject === true, canCancel: row.canCancel === true, canChange: row.canChange === true,
     }));
   }
 

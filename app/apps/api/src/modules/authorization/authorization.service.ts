@@ -210,6 +210,17 @@ export class AuthorizationService {
     return true;
   }
 
+  /** Somebody else as they would act now, or null without a usable account. For checking rights only. */
+  async contextOf(participantId: string): Promise<AuthContext | null> {
+    const user = await this.prisma.user.findUnique({ where: { participantId }, include: { participant: true, userRoles: { include: { role: true } } } });
+    if (!user?.isActive || user.participant.isArchived) return null;
+    const roleKeys = user.userRoles.map((entry) => entry.role.key);
+    return {
+      userId: user.id, participantId, householdId: user.participant.householdId, username: user.username, displayName: user.participant.displayName,
+      sessionId: "", isAdmin: roleKeys.includes("admin"), roleKeys, reauthenticatedAt: null, isActiveUser: true,
+    };
+  }
+
   /** The login account of a participant, whose own shares are the only ones that open their private records. */
   private async accountOf(participantId: string): Promise<string | null> {
     const user = await this.prisma.user.findUnique({ where: { participantId }, select: { id: true } });

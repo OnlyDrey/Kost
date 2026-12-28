@@ -6,10 +6,12 @@ import type { FormField } from "./formField";
  * one request; all figures that follow from it are worked out by the server.
  */
 export type FormValues = Record<string, string | boolean>;
-export interface ActionRequest { path: string; body: Record<string, unknown> }
+export interface ActionRequest { path: string; body: Record<string, unknown>; method?: "PATCH" }
 export interface FinancialAction {
   title: string;
   submit: string;
+  /** What the action means, above the fields. */
+  intro?: string;
   fields: FormField[];
   initial: Record<string, unknown>;
   /** A request, or the reason the form cannot be sent. */
@@ -199,6 +201,8 @@ export function settlementAction(kind: SettlementActionKind, scope: {
 
   if (kind === "coverage") return {
     title: t("Registrer dekning", "Record cover"), submit: t("Registrer dekning", "Record cover"),
+    intro: t("Gjelder dekningen to andre enn deg, får de et forslag. Saldoene endres først når begge har bekreftet.",
+      "If the cover is between two people other than you, they receive a proposal. The balances change only when both have confirmed."),
     fields: [
       person("by", t("Betalt av", "Paid by")), person("for", t("På vegne av", "On behalf of")),
       { key: "amount", label: t("Beløp", "Amount"), type: "amount" }, reason,
@@ -273,3 +277,56 @@ export const reverseCoverAction = (id: string, context: ActionContext) =>
   takeBack(context.t("Ta tilbake dekning", "Take back cover"), `/contributions/coverage/${encodeURIComponent(id)}/reverse`, context);
 export const reverseContributionAction = (id: string, context: ActionContext) =>
   takeBack(context.t("Ta tilbake innbetaling", "Take back contribution"), `/contributions/${encodeURIComponent(id)}/reverse`, context);
+
+/** A cover somebody else proposed. It moves nothing until both people have confirmed it (PD-IPA-09). */
+export interface CoverProposal {
+  id: string; version: number; period: string; originalPeriod: string; periodClosed: boolean;
+  by: string; for: string; amount: number; reason: string; createdBy: string; confirmedBy: string[];
+  canConfirm: boolean; canReject: boolean; canCancel: boolean; canChange: boolean;
+}
+export type CoverProposalActionKind = "confirm" | "reject" | "cancel" | "change" | "move";
+
+export function coverProposalAction(kind: CoverProposalActionKind, proposal: CoverProposal, scope: {
+  /** "Nora for Ola, 500 kr", as the list shows it. */
+  summary: string; openMonth: string | undefined; members: { value: string; label: string }[];
+}, context: ActionContext): FinancialAction {
+  const { t, asInput } = context;
+  const { amount, invalidAmount, reason } = helpers(context);
+  const path = `/contributions/coverage/proposals/${encodeURIComponent(proposal.id)}`;
+  const { version } = proposal;
+  if (kind === "confirm") return {
+    title: t("Bekreft dekning", "Confirm cover"), submit: t("Bekreft", "Confirm"), fields: [], initial: {},
+    intro: `${scope.summary}. ${t("Saldoene og gjelden mellom dere endres når begge har bekreftet.", "The balances and the debt between you change when both have confirmed.")}`,
+    build: () => ({ path: `${path}/confirm`, body: { version } }),
+  };
+  if (kind === "reject" || kind === "cancel") {
+    const label = kind === "reject" ? t("Avvis dekning", "Reject cover") : t("Trekk forslaget", "Withdraw the proposal");
+    return {
+      title: label, submit: label, intro: `${scope.summary}. ${t("Ingen saldoer endres.", "No balances change.")}`,
+      fields: [{ ...reason, label: t("Begrunnelse (valgfritt)", "Reason (optional)") }], initial: { reason: "" },
+      build: (form) => ({ path: `${path}/${kind}`, body: { reason: text(form, "reason") || undefined } }),
+    };
+  }
+  const again = t("Begge må bekrefte på nytt.", "Both must confirm again.");
+  if (kind === "move") return {
+    title: t("Flytt til åpen måned", "Move to the open month"), submit: t("Flytt", "Move"), fields: [], initial: {},
+    intro: `${scope.summary}. ${t(`Dekningen føres i ${scope.openMonth}, ikke i ${proposal.period}, som er avsluttet.`, `The cover is recorded in ${scope.openMonth}, not in ${proposal.period}, which is closed.`)} ${again}`,
+    build: () => ({ method: "PATCH", path, body: { version, periodKey: scope.openMonth } }),
+  };
+  return {
+    title: t("Endre forslaget", "Change the proposal"), submit: t("Lagre endringen", "Save the change"), intro: again,
+    fields: [
+      { key: "by", label: t("Betalt av", "Paid by"), type: "select", options: scope.members },
+      { key: "for", label: t("På vegne av", "On behalf of"), type: "select", options: scope.members },
+      { key: "amount", label: t("Beløp", "Amount"), type: "amount" }, reason,
+    ],
+    initial: { by: proposal.by, for: proposal.for, amount: asInput(proposal.amount), reason: proposal.reason },
+    build: (form) => {
+      const value = amount(form, "amount");
+      if (text(form, "by") === text(form, "for")) return t("Velg to forskjellige personer.", "Choose two different people.");
+      return value ? { method: "PATCH", path, body: {
+        version, coveredByParticipantId: text(form, "by"), coveredForParticipantId: text(form, "for"), amountMinor: value, reason: text(form, "reason"),
+      } } : invalidAmount;
+    },
+  };
+}

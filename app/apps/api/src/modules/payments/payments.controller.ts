@@ -6,6 +6,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  Patch,
   Post,
   Query,
 } from "@nestjs/common";
@@ -15,6 +16,9 @@ import {
   ApproveSettlementDto,
   CreateBalanceAdjustmentDto,
   CreateContributionDto,
+  ChangeCoverProposalDto,
+  CloseCoverProposalDto,
+  ConfirmCoverProposalDto,
   CreateCoverageAttributionDto,
   CreateExpensePaymentDto,
   CreateRepaymentPlanDto,
@@ -24,6 +28,7 @@ import {
   TransactionCorrectionPreviewDto,
 } from "./payments.dto";
 import { TransactionCorrectionsService } from "./transaction-corrections.service";
+import { CoverProposalsService } from "./cover-proposals.service";
 import { PaymentsService } from "./payments.service";
 
 @ApiTags("payments-contributions-settlements")
@@ -32,6 +37,7 @@ export class PaymentsController {
   constructor(
     private readonly service: PaymentsService,
     private readonly corrections: TransactionCorrectionsService,
+    private readonly proposals: CoverProposalsService,
   ) {}
 
   @Get("periods/:periodKey/transactions")
@@ -96,13 +102,46 @@ export class PaymentsController {
   }
 
   @Post("contributions/coverage")
-  @ApiOperation({ summary: "Record explicit funding coverage attribution when one participant covers another's share" })
+  @ApiOperation({ summary: "Record that one person covered another's share. Recorded by a third person, it waits (status PENDING) until both have confirmed" })
   createCoverage(
     @CurrentAuth() auth: AuthContext,
     @Body() dto: CreateCoverageAttributionDto,
     @Headers("idempotency-key") key?: string,
   ) {
-    return this.service.createCoverageAttribution(auth, dto, key);
+    return this.proposals.record(auth, dto, key);
+  }
+
+  @Get("contributions/coverage/proposals")
+  @ApiOperation({ summary: "List covers that wait for confirmation in one group" })
+  listCoverProposals(@CurrentAuth() auth: AuthContext, @Query("groupId") groupId: string) {
+    return this.proposals.list(auth, groupId ?? "");
+  }
+
+  @Patch("contributions/coverage/proposals/:id")
+  @ApiOperation({ summary: "Change your own proposed cover, which clears earlier confirmations" })
+  changeCoverProposal(@CurrentAuth() auth: AuthContext, @Param("id") id: string, @Body() dto: ChangeCoverProposalDto) {
+    return this.proposals.change(auth, id, dto);
+  }
+
+  @Post("contributions/coverage/proposals/:id/confirm")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "Confirm a proposed cover you are part of. The second confirmation posts it" })
+  confirmCoverProposal(@CurrentAuth() auth: AuthContext, @Param("id") id: string, @Body() dto: ConfirmCoverProposalDto) {
+    return this.proposals.confirm(auth, id, dto.version);
+  }
+
+  @Post("contributions/coverage/proposals/:id/reject")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "Reject a proposed cover you are part of" })
+  rejectCoverProposal(@CurrentAuth() auth: AuthContext, @Param("id") id: string, @Body() dto: CloseCoverProposalDto) {
+    return this.proposals.close(auth, id, "REJECTED", dto.reason);
+  }
+
+  @Post("contributions/coverage/proposals/:id/cancel")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "Withdraw your own proposed cover (or any, as administrator)" })
+  cancelCoverProposal(@CurrentAuth() auth: AuthContext, @Param("id") id: string, @Body() dto: CloseCoverProposalDto) {
+    return this.proposals.close(auth, id, "CANCELLED", dto.reason);
   }
 
   @Post("contributions/:id/reverse")

@@ -239,6 +239,8 @@ export function checkFinancialIntegrity(file: string) {
     const loansWith = (...codes: string[]) => new Set(billing.loanIssues.filter((i) => codes.includes(i.code)).map((i) => i.loanId)).size;
 
     const count = (query: string) => Number(db.prepare("SELECT count(*) AS n FROM (" + query + ")").get()?.n);
+    // A database from before an upgrade has no such table, and so nothing to check in it.
+    const has = (table: string) => count(`SELECT 1 FROM sqlite_master WHERE type='table' AND name='${table}'`) > 0;
     const violations = {
       foreignKeys: count("SELECT * FROM pragma_foreign_key_check"),
       orphanPayments: count("SELECT p.id FROM expense_payments p LEFT JOIN expenses e ON e.id=p.expense_id WHERE e.id IS NULL OR e.household_id<>p.household_id"),
@@ -255,6 +257,8 @@ export function checkFinancialIntegrity(file: string) {
       loansWithMonthsLeftOut: loansWith("MONTHS_NOT_SCHEDULED"),
       deferredInterestNotAdded: loansWith("INTEREST_NOT_ADDED"),
       principalAbovePayment: count("SELECT p.id FROM expense_payments p WHERE p.is_reversed=0 AND p.loan_principal_minor>p.amount_minor+max(0,coalesce((SELECT sum(c.delta_minor) FROM period_corrections c WHERE c.reference_type='PAYMENT_AMOUNT' AND c.reference_id=p.id),0))"),
+      // A cover others proposed must have been confirmed by both, and be posted as it was confirmed.
+      coversWithoutConfirmation: !has("cover_proposals") ? 0 : count("SELECT p.id FROM cover_proposals p LEFT JOIN coverage_attributions c ON c.id=p.id WHERE (p.status<>'CONFIRMED' AND c.id IS NOT NULL) OR (p.status='CONFIRMED' AND (c.id IS NULL OR p.by_confirmed_at IS NULL OR p.for_confirmed_at IS NULL OR c.amount_minor<>p.amount_minor OR c.covered_by_participant_id<>p.covered_by_participant_id OR c.covered_for_participant_id<>p.covered_for_participant_id))"),
       cancelledBillsWithPayments: count("SELECT DISTINCT e.id FROM expenses e JOIN expense_payments p ON p.expense_id=e.id AND p.is_reversed=0 WHERE e.is_cancelled=1"),
       cancelledExtraRepayments: count("SELECT v.id FROM loan_principal_events v JOIN expenses e ON e.id=v.linked_expense_id WHERE v.event_type='EXTRA_REPAYMENT' AND v.amount_minor>0 AND e.is_cancelled=1 AND NOT EXISTS (SELECT 1 FROM loan_principal_events r WHERE r.linked_expense_id=e.id AND r.amount_minor<0)"),
       billsAfterLoanEnded: count("SELECT e.id FROM expenses e JOIN loan_installments i ON i.id=e.loan_installment_id JOIN loan_schedule_versions s ON s.id=i.schedule_version_id JOIN loans l ON l.id=s.loan_id WHERE l.status<>'ACTIVE' AND e.is_cancelled=0 AND l.closed_at IS NOT NULL AND e.created_at>l.closed_at"),

@@ -1,10 +1,13 @@
-import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { ApiProperty, ApiPropertyOptional, OmitType, PartialType } from "@nestjs/swagger";
 import {
   IsBoolean,
   IsIn,
+  IsInt,
   IsOptional,
   IsString,
   Matches,
+  MaxLength,
+  Min,
   MinLength,
 } from "class-validator";
 
@@ -147,6 +150,28 @@ export class CreateCoverageAttributionDto {
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
+  reason?: string;
+}
+
+export class ChangeCoverProposalDto extends PartialType(OmitType(CreateCoverageAttributionDto, ["groupId"] as const)) {
+  @ApiProperty({ description: "The version being changed" })
+  @IsInt()
+  @Min(1)
+  version!: number;
+}
+
+export class ConfirmCoverProposalDto {
+  @ApiProperty({ description: "The version the person has seen. A later change needs a new confirmation" })
+  @IsInt()
+  @Min(1)
+  version!: number;
+}
+
+export class CloseCoverProposalDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
   reason?: string;
 }
 

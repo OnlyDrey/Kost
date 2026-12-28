@@ -3537,7 +3537,7 @@
             "description": ""
           }
         },
-        "summary": "Record explicit funding coverage attribution when one participant covers another's share",
+        "summary": "Record that one person covered another's share. Recorded by a third person, it waits (status PENDING) until both have confirmed",
         "tags": [
           "payments-contributions-settlements"
         ]
@@ -3568,6 +3568,166 @@
           }
         },
         "summary": "List covers, including those that took an earlier one back",
+        "tags": [
+          "payments-contributions-settlements"
+        ]
+      }
+    },
+    "/api/v1/contributions/coverage/proposals": {
+      "get": {
+        "operationId": "PaymentsController_listCoverProposals",
+        "parameters": [
+          {
+            "name": "groupId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List covers that wait for confirmation in one group",
+        "tags": [
+          "payments-contributions-settlements"
+        ]
+      }
+    },
+    "/api/v1/contributions/coverage/proposals/{id}": {
+      "patch": {
+        "operationId": "PaymentsController_changeCoverProposal",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeCoverProposalDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Change your own proposed cover, which clears earlier confirmations",
+        "tags": [
+          "payments-contributions-settlements"
+        ]
+      }
+    },
+    "/api/v1/contributions/coverage/proposals/{id}/confirm": {
+      "post": {
+        "operationId": "PaymentsController_confirmCoverProposal",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmCoverProposalDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Confirm a proposed cover you are part of. The second confirmation posts it",
+        "tags": [
+          "payments-contributions-settlements"
+        ]
+      }
+    },
+    "/api/v1/contributions/coverage/proposals/{id}/reject": {
+      "post": {
+        "operationId": "PaymentsController_rejectCoverProposal",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CloseCoverProposalDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Reject a proposed cover you are part of",
+        "tags": [
+          "payments-contributions-settlements"
+        ]
+      }
+    },
+    "/api/v1/contributions/coverage/proposals/{id}/cancel": {
+      "post": {
+        "operationId": "PaymentsController_cancelCoverProposal",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CloseCoverProposalDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Withdraw your own proposed cover (or any, as administrator)",
         "tags": [
           "payments-contributions-settlements"
         ]
@@ -7440,6 +7600,57 @@
           "coveredForParticipantId",
           "amountMinor"
         ]
+      },
+      "ChangeCoverProposalDto": {
+        "type": "object",
+        "properties": {
+          "periodKey": {
+            "type": "string",
+            "example": "2026-12"
+          },
+          "expenseId": {
+            "type": "string"
+          },
+          "coveredByParticipantId": {
+            "type": "string"
+          },
+          "coveredForParticipantId": {
+            "type": "string"
+          },
+          "amountMinor": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "version": {
+            "type": "number",
+            "description": "The version being changed"
+          }
+        },
+        "required": [
+          "version"
+        ]
+      },
+      "ConfirmCoverProposalDto": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "number",
+            "description": "The version the person has seen. A later change needs a new confirmation"
+          }
+        },
+        "required": [
+          "version"
+        ]
+      },
+      "CloseCoverProposalDto": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string"
+          }
+        }
       },
       "CreateSettlementDto": {
         "type": "object",

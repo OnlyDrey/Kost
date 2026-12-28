@@ -135,7 +135,7 @@ describe("the accounting rules in the web app", { timeout: 20_000 }, () => {
   it("takes a contribution or a cover back instead of recording it twice", async () => {
     const server = await start((path, init) => {
       if (init?.method === "POST") return undefined;
-      if (path.startsWith("/contributions/coverage")) return { items: [{ id: "c-1", coveredByParticipantId: "p-nora", coveredForParticipantId: "p-ola", amountMinor: "5000", reason: "Synthetic", reversesId: null, isReversed: false }] };
+      if (path.startsWith("/contributions/coverage?")) return { items: [{ id: "c-1", coveredByParticipantId: "p-nora", coveredForParticipantId: "p-ola", amountMinor: "5000", reason: "Synthetic", reversesId: null, isReversed: false }] };
       if (path.startsWith("/contributions")) return { items: [{ id: "k-1", participantId: "p-nora", groupId: "g-1", periodKey: "2026-12", amountMinor: "4000", contributionDate: "2026-12-02" }] };
       return undefined;
     });
@@ -151,6 +151,57 @@ describe("the accounting rules in the web app", { timeout: 20_000 }, () => {
       await waitFor(() => expect(server.changes().at(-1)).toMatchObject({ path, body: { reason: "Recorded twice" } }));
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     }
+  });
+
+  it("shows a proposed cover apart from the balances, and lets each answer for themselves", async () => {
+    const proposal = (id: string, extra: object) => ({
+      id, version: 3, periodKey: "2026-12", originalPeriodKey: "2026-12", periodClosed: false, coveredByParticipantId: "p-nora", coveredForParticipantId: "p-ola", amountMinor: "5000",
+      reason: "Synthetic", createdByParticipantId: "p-kim", confirmedBy: [], canConfirm: false, canReject: false, canCancel: false, canChange: false, ...extra,
+    });
+    let changed = true; let reads = 0;
+    const server = await start((path, init) => {
+      if (path.startsWith("/contributions/coverage/proposals?")) {
+        reads += 1;
+        return { items: [
+          proposal("mine", { canConfirm: true, canReject: true, confirmedBy: ["p-ola"] }),
+          proposal("old", { periodKey: "2026-11", periodClosed: true, canCancel: true, canChange: true, coveredByParticipantId: "p-ola", coveredForParticipantId: "p-nora" }),
+        ] };
+      }
+      if (path.endsWith("/mine/confirm") && init?.method === "POST" && changed) { changed = false; return json({ code: "COVER_CHANGED", message: "Changed." }, 409); }
+      return undefined;
+    });
+    go("#/settlements/settlement");
+    const waiting = await screen.findByRole("region", { name: "Dekninger som venter" });
+    expect(plain(waiting)).toContain("Disse er ikke med i saldoene ennå.");
+    const mine = within(waiting).getByRole("article", { name: "Nora Nord for Ola Nord" });
+    expect(plain(mine)).toMatch(/Foreslått av Kim Nord.*Venter på Nora Nord.*50,00 kr/);
+    expect(within(mine).getAllByRole("button").map((b) => b.textContent)).toEqual(["Bekreft", "Avvis"]);
+    const confirm = async () => {
+      fireEvent.click(within(await screen.findByRole("article", { name: "Nora Nord for Ola Nord" })).getByRole("button", { name: "Bekreft" }));
+      const dialog = await screen.findByRole("dialog", { name: "Bekreft dekning" });
+      expect(plain(dialog)).toMatch(/Nora Nord for Ola Nord, 50,00 kr/);
+      fireEvent.submit(dialog.querySelector("form")!);
+      return dialog;
+    };
+    const before = reads;
+    expect((await within(await confirm()).findByRole("alert")).textContent).toMatch(/Regningen er endret/);
+    // The list behind the form is read again, so the next answer is about what stands now.
+    await waitFor(() => expect(reads).toBeGreaterThan(before));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /Lukk/ }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await confirm();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(server.changes().at(-1)).toMatchObject({ method: "POST", path: "/contributions/coverage/proposals/mine/confirm", body: { version: 3 } });
+
+    // A month that closed meanwhile offers only a move to the open one, or withdrawal.
+    const old = await screen.findByRole("article", { name: "Ola Nord for Nora Nord" });
+    expect(plain(old)).toMatch(/Måneden er avsluttet/);
+    expect(within(old).getAllByRole("button").map((b) => b.textContent)).toEqual(["Flytt til åpen måned", "Trekk"]);
+    fireEvent.click(within(old).getByRole("button", { name: "Flytt til åpen måned" }));
+    const move = await screen.findByRole("dialog", { name: "Flytt til åpen måned" });
+    expect(plain(move)).toMatch(/føres i 2026-12, ikke i 2026-11.*Begge må bekrefte på nytt/);
+    fireEvent.submit(move.querySelector("form")!);
+    await waitFor(() => expect(server.changes().at(-1)).toMatchObject({ method: "PATCH", path: "/contributions/coverage/proposals/old", body: { version: 3, periodKey: "2026-12" } }));
   });
 
   it.each([

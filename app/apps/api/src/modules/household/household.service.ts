@@ -1023,6 +1023,11 @@ export class HouseholdService {
             contributions: true,
             settlementsFrom: true,
             settlementsTo: true,
+            coveredByAttributions: true,
+            coveredForAttributions: true,
+            proposedCoversBy: true,
+            proposedCoversFor: true,
+            proposedCovers: true,
             loanBorrowers: true,
           },
         },
@@ -1033,13 +1038,7 @@ export class HouseholdService {
     }
 
 
-    const hasHistory =
-      existing._count.expenseAllocations > 0 ||
-      existing._count.expensePayments > 0 ||
-      existing._count.contributions > 0 ||
-      existing._count.settlementsFrom > 0 ||
-      existing._count.settlementsTo > 0 ||
-      existing._count.loanBorrowers > 0;
+    const hasHistory = Object.values(existing._count).some((rows) => rows > 0);
 
     if (hasHistory) {
       throw new DomainException(

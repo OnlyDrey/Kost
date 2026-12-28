@@ -789,11 +789,20 @@ export class PaymentsService {
     return created;
   }
 
+  /** Records a cover by one of the two people in it. Anybody else's goes through CoverProposalsService. */
   @Atomic
   async createCoverageAttribution(auth: AuthContext, dto: CreateCoverageAttributionDto, key?: string) {
     await this.authz.assertGroupAccess(auth, dto.groupId, "contributions", "write");
+    if (dto.coveredByParticipantId !== auth.participantId && dto.coveredForParticipantId !== auth.participantId) {
+      throw new DomainException(HttpStatus.FORBIDDEN, "COVER_CONFIRMATION_REQUIRED", "A cover between two other people needs their confirmation.");
+    }
     const intent = await claimFinancialIntent(this.prisma, auth, "coverage-attribution", key, dto);
     if (intent.replay) return this.prisma.coverageAttribution.findUniqueOrThrow({ where: { id: intent.id } });
+    return this.postCover(auth, { ...dto, id: intent.id }, { createdByUserId: auth.userId });
+  }
+
+  /** What every cover must satisfy, whether it is recorded now or proposed. */
+  async checkCover(householdId: string, dto: CreateCoverageAttributionDto) {
     await this.assertGroupParticipants(dto.groupId, [dto.coveredByParticipantId, dto.coveredForParticipantId]);
     assertValidPeriodKey(dto.periodKey, "periodKey");
     if (dto.coveredByParticipantId === dto.coveredForParticipantId) {
@@ -803,28 +812,38 @@ export class PaymentsService {
         "Coverage attribution must specify two distinct participants.",
       );
     }
-
     const period = await this.prisma.period.findUnique({
-      where: { householdId_periodKey: { householdId: auth.householdId, periodKey: dto.periodKey } },
+      where: { householdId_periodKey: { householdId, periodKey: dto.periodKey } },
     });
     if (!period || period.status !== "OPEN") {
       throw new DomainException(HttpStatus.CONFLICT, "PERIOD_NOT_OPEN", "Period is not open.");
     }
+    if (dto.expenseId) {
+      const expense = await this.prisma.expense.findUnique({ where: { id: dto.expenseId }, select: { groupId: true, isCancelled: true } });
+      if (!expense || expense.groupId !== dto.groupId || expense.isCancelled) {
+        throw new DomainException(HttpStatus.BAD_REQUEST, "COVER_EXPENSE_INVALID", "The bill must belong to the group and not be cancelled.");
+      }
+    }
+    return { period, amountMinor: parseMinorUnits(dto.amountMinor, "amountMinor", { allowZero: false }) };
+  }
 
-    const amountMinor = parseMinorUnits(dto.amountMinor, "amountMinor", { allowZero: false });
+  /** Moves the balances. Its caller has checked who may do so; the ID makes it happen once. */
+  @Atomic
+  async postCover(auth: AuthContext, cover: CreateCoverageAttributionDto & { id: string }, posting: { createdByUserId: string; metadata?: Record<string, unknown> }) {
+    const { period, amountMinor } = await this.checkCover(auth.householdId, cover);
     const created = await this.prisma.coverageAttribution.create({
       data: {
-        id: intent.id,
+        id: cover.id,
         householdId: auth.householdId,
-        groupId: dto.groupId,
+        groupId: cover.groupId,
         periodId: period.id,
-        periodKey: dto.periodKey,
-        expenseId: dto.expenseId ?? null,
-        coveredByParticipantId: dto.coveredByParticipantId,
-        coveredForParticipantId: dto.coveredForParticipantId,
+        periodKey: period.periodKey,
+        expenseId: cover.expenseId ?? null,
+        coveredByParticipantId: cover.coveredByParticipantId,
+        coveredForParticipantId: cover.coveredForParticipantId,
         amountMinor,
-        reason: dto.reason?.trim() ?? "",
-        createdByUserId: auth.userId,
+        reason: cover.reason?.trim() ?? "",
+        createdByUserId: posting.createdByUserId,
       },
     });
 
@@ -836,10 +855,10 @@ export class PaymentsService {
       entityType: "coverage_attribution",
       entityId: created.id,
       action: "CREATE",
-      subject: `Funding coverage attribution (${dto.periodKey})`,
-      reason: dto.reason ?? null,
+      subject: `Funding coverage attribution (${cover.periodKey})`,
+      reason: cover.reason ?? null,
       after: created,
-      metadata: { groupId: dto.groupId },
+      metadata: { groupId: cover.groupId, ...posting.metadata },
     });
     return created;
   }

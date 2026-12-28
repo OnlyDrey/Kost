@@ -29,6 +29,16 @@ export function notificationTitle(
       return t(`${adminName} stoppet gjenopprettingen av kontoen din`, `${adminName} stopped the recovery of your account`);
     case "notifications.recoveryCompleted":
       return t("Kontoen din ble gjenopprettet, og alle enheter ble logget ut", "Your account was recovered, and every device was signed out");
+    case "notifications.coverProposed":
+      return t(`${actorName} foreslår en dekning som du må bekrefte`, `${actorName} proposes a cover that you must confirm`);
+    case "notifications.coverChanged":
+      return t("Et forslag om dekning er endret og må bekreftes på nytt", "A proposed cover has changed and must be confirmed again");
+    case "notifications.coverConfirmed":
+      return t("En dekning er bekreftet av begge og registrert", "A cover was confirmed by both and recorded");
+    case "notifications.coverRejected":
+      return t(`${actorName} avviste en dekning`, `${actorName} rejected a cover`);
+    case "notifications.coverCancelled":
+      return t(`${actorName} trakk et forslag om dekning`, `${actorName} withdrew a proposed cover`);
     default:
       return notice.type;
   }

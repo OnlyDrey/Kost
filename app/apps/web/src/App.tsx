@@ -145,7 +145,7 @@ import { recoveryName } from "./components/AccountRecovery";
 import { ReauthDialog } from "./components/ReauthDialog";
 import { FeatureBoundary, PageContent } from "./components/FeatureBoundary";
 import type { FormField } from "./components/formField";
-import { cardAction, loanAction as loanOperation, reverseContributionAction, reverseCoverAction, settlementAction, type ActionContext, type ActionRequest, type FinancialAction } from "./components/financialActions";
+import { cardAction, coverProposalAction, loanAction as loanOperation, reverseContributionAction, reverseCoverAction, settlementAction, type ActionContext, type ActionRequest, type FinancialAction } from "./components/financialActions";
 import { RepaymentPlans } from "./components/RepaymentPlans";
 import { GroupCovers } from "./components/GroupCovers";
 import { RecordReview } from "./components/RecordReview";
@@ -1605,14 +1605,19 @@ function AppWorkspace({
     decimal: (text) => parseDecimalInput(text, uiLocale),
     showDecimal: (value) => formatDecimalInputValue(value, uiLocale, { maximumFractionDigits: 2 }),
   };
+  const [refusedActions, setRefusedActions] = useState(0);
   function openAction(action: FinancialAction) {
     edit(action.title, action.fields, action.initial, (form) => {
       const request: ActionRequest | string = action.build(form);
       if (typeof request === "string") setSaveError(request);
       else if (realClient) {
-        submit(JSON.stringify(request), (key) => realClient.postAction(request.path, request.body, key), true, period);
+        submit(JSON.stringify(request), (key) => realClient.postAction(request.path, request.body, key, request.method).catch((err: unknown) => {
+          // A refusal can mean that the list behind the form is out of date.
+          if (err instanceof ApiError && err.status === 409) setRefusedActions((n) => n + 1);
+          throw err;
+        }), true, period);
       }
-    }, undefined, action.submit);
+    }, action.intro && <p className="muted">{action.intro}</p>, action.submit);
   }
   const commonFields = [
     field("name", t("Navn", "Name")),
@@ -3831,6 +3836,8 @@ function AppWorkspace({
               </div>
             )}
             <GroupCovers client={realClient} groupId={group.id} period={period} revision={data} person={person} money={money} t={t}
+              key={`${group.id}:${refusedActions}`} openMonth={openMonth}
+              onProposal={(kind, proposal, summary) => openAction(coverProposalAction(kind, proposal, { summary, openMonth, members }, actionContext))}
               onReverse={openMonth ? (cover) => openAction(reverseCoverAction(cover.id, actionContext)) : undefined} />
             <RepaymentPlans client={realClient} groupId={group.id} revision={data} person={person} money={money} t={t} />
           </>
@@ -7467,6 +7474,8 @@ function AppWorkspace({
                     }
                     if (n.deepLink.startsWith("/income")) {
                       navigate("income", "salary");
+                    } else if (n.deepLink === "/settlements") {
+                      navigate("settlements", "settlement");
                     }
                   }}
                 >

@@ -61,6 +61,24 @@ If A pays the 200 back instead, that is a settlement from A to B, and the credit
 - **A settlement** is corrected in amount, down to zero. If 1,200 is corrected to 900, B owes 100 again and has no credit.
 - **A contribution** is taken back while its month is open. A contribution that belongs to a payment follows that payment. After the month is closed, the balance is corrected with an adjustment.
 
+### A cover recorded by somebody else
+
+When neither of the two people records it, the cover is a proposal (`PD-IPA-09`). It is kept apart from the covers, so no balance, debt, credit, suggestion or statement counts it.
+
+| Step | A's balance | B's balance | B owes A |
+|---|---:|---:|---:|
+| Before | +500 | −500 | 0 |
+| C proposes that A covers 500 for B | +500 | −500 | 0 |
+| A confirms | +500 | −500 | 0 |
+| B confirms too, and the cover is recorded | 0 | 0 | 500 |
+
+- Each person answers for themselves, in any order. Neither the proposer nor an administrator can answer for them. Somebody who cannot sign in, or may only read, cannot be part of a proposal; the other person then records the cover.
+- Either of the two can reject it. The proposer or an administrator can withdraw it.
+- A change of person, amount, month, bill or reason needs both answers again. So does a change of the bill it is about: its amount, the share that is covered, or that it was cancelled.
+- The second answer checks everything once more: both people's access, the proposer's access, the month and the bill. The cover is recorded once, however many times or at the same time the answers arrive.
+- If the month closes first, nothing is recorded in it. The proposer moves the proposal to the open month, both answer again, and the original month stays visible. Closing a month warns about proposals that wait.
+- Once recorded it is a cover like any other: it can be repaid and taken back in the usual way.
+
 ### Both have paid too little
 
 A and B each owe the group 500. Both have a shortfall of 500, and neither owes the other.
