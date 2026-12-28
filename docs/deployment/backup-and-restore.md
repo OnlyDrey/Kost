@@ -96,7 +96,7 @@ An older backup does not know what has ended since. Who may see and do what is t
 - On another installation, such as a new server, every private share ends, since nothing there shows that it is still wanted. The owners share again.
 - The household's figures are those of the backup. A record that has been moved to a private group since is back where it was, and is then seen by the members of that group.
 - Going back to a recovery set with `kost-local.ps1 rollback` is not a restore: it puts the old database back whole, with the access of that time, under the older version. See [after a rollback](local-upgrade.md#rollback).
-- What the installation has now is only as right as it was before this version. Look through the access once after the upgrade.
+- What the installation has now is only as right as it was before this version. Look through it once after the upgrade, with the [access report](windows-production.md#see-who-has-signed-in).
 
 Temporary access to private finances always ends at a restore, in the app and with `cli:restore`. A file cannot make somebody a person who [never had an account](../backend/access-rules.md#temporary-access): the installation being replaced must know it too. After a restore to a new server that is therefore true of nobody, and people without an account need one before their private finances can be opened.
 

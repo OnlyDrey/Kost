@@ -89,7 +89,7 @@ If the installation could be reached from outside while it ran an earlier versio
   - a cover you record between the two others changes no balance until both have confirmed, and neither does taking it back; the effect shown beforehand is what happens when both have (R3);
   - an administrator who asks for access to your private finances sees nothing until **you** approve; the other administrator has no button for it, and what you approved ends when you say so, when the time is up and when your account is deactivated. For a person who never had an account, the administrator gives a reason and an end, and it ends when that person gets an account (IVR-5);
   - an unencrypted backup is marked "on the server only", and you cannot get it out of Kost (B1 to B3). An export holds your own private entries and nobody else's (B4);
-  - after a member who shares their salary is deactivated and activated again, nobody sees the salary until they share it anew (B6), also when you restore a backup from before (B5);
+  - after a member who shares their salary is deactivated and activated again, nobody sees the salary until they share it anew (B6), also when you restore a backup from before (B5). Sharing goes through the API, since the app has no page for it yet;
   - after five wrong passwords and a restart, a new browser still has to wait (R6).
 
 ## G. Accessibility

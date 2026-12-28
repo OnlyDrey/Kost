@@ -91,7 +91,7 @@ No migration was added, and no stored backup or setting is changed by the upgrad
 - Plain and password-protected files can no longer be sent to the app for a restore; the server command takes them.
 - After a restore, waiting requests, activation links and invitations must be made again, and on a new server private shares too.
 - The figures in a restored backup are those of its day, so a record made private since is back in its earlier group.
-- The app still has no button for downloading a backup or sending one in; both go through the API, as before.
+- The app still has no page for private shares, and no button for downloading a backup or sending one in. They go through the API, as before.
 
 ## Found while fixing
 
