@@ -205,15 +205,17 @@ describe("access rules under misuse", () => {
     await ctx.prisma.session.updateMany({ data: { reauthenticatedAt: new Date(Date.now() - 3600_000) } });
     for (const [method, path, body] of [["post", "/access/grants", { userId: user.member, module: "periods", action: "read", effect: "ALLOW" }],
       ["post", "/roles", { key: "helper", name: "Helper", grants: [] }], ["put", `/users/${user.member}/roles`, { roleIdsOrKeys: ["admin"] }],
-      ["post", "/access/temporary-admin", { targetParticipantId: person.other, reason: "Synthetic support" }]] as const) {
+      ["post", "/access/temporary-admin", { targetParticipantId: person.other, reason: "Synthetic support", durationMinutes: 30 }]] as const) {
       expect((await call("admin", method, path, body)).body.code, path).toBe("REAUTH_REQUIRED");
     }
     await ctx.prisma.session.updateMany({ data: { reauthenticatedAt: new Date() } });
-    const temporary = await call("admin", "post", "/access/temporary-admin", { targetParticipantId: person.other, reason: "Synthetic support" }).expect(201);
+    const temporary = await call("admin", "post", "/access/temporary-admin", { targetParticipantId: person.other, reason: "Synthetic support", durationMinutes: 30 }).expect(201);
+    await expectNoAccess("admin", "before the owner approves");
+    await call("other", "post", `/access/temporary-admin/${temporary.body.id}/review`, { decision: "APPROVED" }).expect(200);
     await call("admin", "get", `/salaries/${person.other}`).expect(200);
     await call("admin", "post", `/salaries/${person.other}/versions`, { validFrom: "2026-12-01", inputBasis: "ANNUAL", inputAmountMinor: "100", taxPercentBps: 3000, adminConfirmed: true }).expect(403);
     const seen = JSON.stringify((await call("other", "get", "/security-events").expect(200)).body);
-    expect(seen).toContain("TEMPORARY_ADMIN_ACCESS_GRANTED");
+    expect(seen).toContain("TEMPORARY_ADMIN_ACCESS_REQUESTED");
     await call("member", "delete", `/access/temporary-admin/${temporary.body.id}`).expect(403);
     await call("other", "delete", `/access/temporary-admin/${temporary.body.id}`).expect(200);
     await expectNoAccess("admin", "after the owner ended it");
@@ -224,7 +226,7 @@ describe("access rules under misuse", () => {
       for (const [method, path, body] of [
         ["post", "/roles", { key: "helper", name: "Helper", grants: [{ module: "*", action: "*" }] }],
         ["put", `/users/${user[who]}/roles`, { roleIdsOrKeys: ["admin"] }],
-        ["post", "/access/temporary-admin", { targetParticipantId: person.other, reason: "Synthetic support" }],
+        ["post", "/access/temporary-admin", { targetParticipantId: person.other, reason: "Synthetic support", durationMinutes: 30 }],
         ["patch", `/users/${user.admin}/status`, { isActive: false }],
         ["patch", "/household/settings", { currencySymbol: "$", version: 1 }],
         ["post", "/auth/password-reset/issue", { userId: user.other }],

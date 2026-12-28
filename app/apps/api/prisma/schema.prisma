@@ -123,6 +123,8 @@ model Participant {
   designatedRoleKey String    @default("participant") @map("designated_role_key")
   isArchived        Boolean   @default(false) @map("is_archived")
   archivedAt        DateTime? @map("archived_at")
+  /// True only while it is known that the person never has had an account. Goes to false once, and never back.
+  neverHadAccount   Boolean   @default(false) @map("never_had_account")
   version           Int       @default(1) @map("version")
   createdAt         DateTime  @default(now()) @map("created_at")
   updatedAt         DateTime  @updatedAt @map("updated_at")
@@ -450,22 +452,27 @@ model AccessRequest {
   @@map("access_requests")
 }
 
+/// An administrator's access to one person's private finances. The rules are in temporary-access.ts.
 model TemporaryAdminAccess {
-  id                    String    @id @default(uuid()) @map("id")
-  householdId           String    @map("household_id")
-  adminUserId           String    @map("admin_user_id")
-  targetParticipantId   String    @map("target_participant_id")
-  accessLevel           String    @default("READ") @map("access_level") // READ, WRITE (PD-07)
-  scopeModulesJson      String    @default("[\"salaries\",\"expenses\",\"loans\",\"credit_cards\",\"private_loans\",\"audit\",\"groups\"]") @map("scope_modules_json")
-  writeApprovalStatus   String    @default("NONE") @map("write_approval_status") // NONE, PENDING, APPROVED, REJECTED
-  writeApprovedByUserId String?   @map("write_approved_by_user_id")
-  writeApprovedAt       DateTime? @map("write_approved_at")
-  writeApprovalReason   String?   @map("write_approval_reason")
-  reason                String    @map("reason")
-  expiresAt             DateTime  @map("expires_at")
-  revokedAt             DateTime? @map("revoked_at")
-  revokedByUserId       String?   @map("revoked_by_user_id")
-  createdAt             DateTime  @default(now()) @map("created_at")
+  id                  String    @id @default(uuid()) @map("id")
+  householdId         String    @map("household_id")
+  adminUserId         String    @map("admin_user_id")
+  targetParticipantId String    @map("target_participant_id")
+  accessLevel         String    @default("READ") @map("access_level") // READ, WRITE (PD-07)
+  scopeModulesJson    String    @default("[\"salaries\",\"expenses\",\"loans\",\"credit_cards\",\"private_loans\",\"audit\",\"groups\"]") @map("scope_modules_json")
+  approvalStatus      String    @default("NONE") @map("write_approval_status") // PENDING, APPROVED, REJECTED, EXCEPTION. NONE is from before approval was needed and opens nothing
+  approvedByUserId    String?   @map("write_approved_by_user_id")
+  approvedAt          DateTime? @map("write_approved_at")
+  approvalReason      String?   @map("write_approval_reason")
+  reason              String    @map("reason")
+  /// How long it lasts once it is approved. Until then expiresAt is when the request lapses.
+  durationMinutes     Int       @default(30) @map("duration_minutes")
+  expiresAt           DateTime  @map("expires_at")
+  revokedAt           DateTime? @map("revoked_at")
+  revokedByUserId     String?   @map("revoked_by_user_id")
+  /// Why it is over: REVOKED, CANCELLED, REPLACED, EXPIRED, OWNER_DEACTIVATED, ACCOUNT_CREATED, REQUESTER_CHANGED, RESTORED, POLICY_CHANGED
+  endedReason         String?   @map("ended_reason")
+  createdAt           DateTime  @default(now()) @map("created_at")
 
   household         Household   @relation(fields: [householdId], references: [id], onDelete: Restrict)
   adminUser         User        @relation("TempAdminActor", fields: [adminUserId], references: [id], onDelete: Restrict)

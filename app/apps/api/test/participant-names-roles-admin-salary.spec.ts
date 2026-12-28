@@ -4,7 +4,7 @@ import {
   createTestApp,
   createTestAppOnExistingDb,
   issueTestSetupHeaders,
-  type TestContext, activateAccount
+  openFinances, type TestContext, activateAccount
 } from "./test-app";
 
 describe("Participant structured names, designated member role, admin salary permission matrix, notifications & financial regression", () => {
@@ -201,7 +201,7 @@ describe("Participant structured names, designated member role, admin salary per
       .send({ firstName: "BadEsc", designatedRoleKey: "admin" })
       .expect(403);
 
-    // 1. Participant without account -> Admin OK directly; Member & Custom-role user get 403
+    // 1. Participant without account -> Admin OK with a temporary access; Member & Custom-role user get 403
     const nonLoginPart = await request(ctx.app.getHttpServer())
       .post("/api/v1/participants")
       .set("Authorization", `Bearer ${adminToken}`)
@@ -218,6 +218,11 @@ describe("Participant structured names, designated member role, admin salary per
       .send({ validFrom: "2026-11-01", inputBasis: "ANNUAL", inputAmountMinor: "10000000", taxPercentBps: 2000 })
       .expect(403);
 
+    await request(ctx.app.getHttpServer())
+      .get(`/api/v1/salaries/${nonLoginPart.body.id}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .expect(403);
+    await openFinances(ctx, adminToken, nonLoginPart.body.id);
     const partSal = await request(ctx.app.getHttpServer())
       .post(`/api/v1/salaries/${nonLoginPart.body.id}/versions`)
       .set("Authorization", `Bearer ${adminToken}`)
@@ -247,6 +252,7 @@ describe("Participant structured names, designated member role, admin salary per
       .set("Authorization", `Bearer ${oskarToken}`)
       .send({ validFrom: "2026-11-01", inputBasis: "ANNUAL", inputAmountMinor: "45000000", taxPercentBps: 2500, adminConfirmed: true })
       .expect(403);
+    await openFinances(ctx, adminToken, invitedMember.body.id);
 
     await request(ctx.app.getHttpServer())
       .post(`/api/v1/salaries/${invitedMember.body.id}/versions`)
@@ -331,11 +337,12 @@ describe("Participant structured names, designated member role, admin salary per
         reason: "Assist Oskar with salary update",
         accessLevel: "WRITE",
         scopeModules: ["salaries"],
+        durationMinutes: 30,
       })
       .expect(201);
 
     await request(ctx.app.getHttpServer())
-      .post(`/api/v1/access/temporary-admin/${tempGrant.body.id}/review-write`)
+      .post(`/api/v1/access/temporary-admin/${tempGrant.body.id}/review`)
       .set("Authorization", `Bearer ${oskarToken}`)
       .send({ decision: "APPROVED", reason: "Approved for salary update" })
       .expect(200);
@@ -379,6 +386,8 @@ describe("Participant structured names, designated member role, admin salary per
         adminUserId: (await ctx.prisma.user.findUniqueOrThrow({ where: { username: "emma" } })).id,
         targetParticipantId: oskar.body.participantId,
         reason: "Expired test grant",
+        approvalStatus: "APPROVED",
+        approvedByUserId: oskar.body.id,
         accessLevel: "READ",
         scopeModulesJson: '["salaries"]',
         expiresAt: new Date(Date.now() - 60_000),
@@ -403,6 +412,7 @@ describe("Participant structured names, designated member role, admin salary per
       .set("Authorization", `Bearer ${adminToken}`)
       .send({ participantId: kari.body.id, role: "MEMBER" })
       .expect(201);
+    await openFinances(ctx, adminToken, kari.body.id);
 
     await request(ctx.app.getHttpServer())
       .post(`/api/v1/salaries/${kari.body.id}/versions`)
@@ -536,6 +546,7 @@ describe("Participant structured names, designated member role, admin salary per
       .send({ firstName: "Silje", lastName: "Hansen", designatedRoleKey: "member" })
       .expect(201);
 
+    await openFinances(ctx, adminToken, targetMember.body.id);
     await request(ctx.app.getHttpServer())
       .post(`/api/v1/salaries/${targetMember.body.id}/versions`)
       .set("Authorization", `Bearer ${adminToken}`)

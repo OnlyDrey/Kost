@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import request from "supertest";
 import { AllocationRulesService } from "../src/modules/allocation/allocation.service";
-import { createTestApp, issueTestSetupHeaders, type TestContext } from "./test-app";
+import { createTestApp, issueTestSetupHeaders, openFinances, type TestContext } from "./test-app";
 
 describe("partial failure recovery", () => {
   let ctx: TestContext;
@@ -61,6 +61,7 @@ describe("partial failure recovery", () => {
       (r: { versions: Array<{ method: string }> }) => r.versions[0]?.method === "INCOME",
     ).id;
     await salary(owner, "2026-01-01", "60000000").expect(201);
+    await openFinances(ctx, init.body.accessToken, other);
     await salary(other, "2026-01-01", "40000000").expect(201);
     for (const name of ["Recurring alpha", "Recurring beta"]) {
       templates.push((await api().post("/api/v1/recurring-templates").set(auth).send({

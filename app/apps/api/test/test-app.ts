@@ -203,6 +203,14 @@ export async function giveRecoveryCode(ctx: TestContext, userId: string, code = 
   return code;
 }
 
+/** An administrator opens the finances of somebody who never had an account: with a reason and an end. */
+export async function openFinances(ctx: TestContext, token: string, targetParticipantId: string, scopeModules = ["salaries"]): Promise<string> {
+  await ctx.prisma.session.updateMany({ data: { reauthenticatedAt: new Date() } });
+  const opened = await request(ctx.app.getHttpServer()).post("/api/v1/access/temporary-admin").set("Authorization", `Bearer ${token}`)
+    .send({ targetParticipantId, reason: "Synthetic household administration", accessLevel: "WRITE", scopeModules, durationMinutes: 60 }).expect(201);
+  return opened.body.id;
+}
+
 /** Empties the separate limit on requests per minute, with its timers, for tests of something else. */
 export function clearRequestLimit(ctx: TestContext): void {
   const limit = ctx.app.get(ThrottlerStorage) as unknown as { storage: Map<string, unknown>; onApplicationShutdown(): void };

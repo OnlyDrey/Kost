@@ -63,7 +63,7 @@ describe("WP-03 Authorization, Private Isolation, Households, Groups & Settings"
     await ctx.cleanup();
   });
 
-  it("denies admin access to member private group by default, allows during time-limited reasoned access, and revokes cleanly", async () => {
+  it("denies admin access to member private group by default, allows during time-limited access the member approved, and revokes cleanly", async () => {
     // Admin CANNOT view Jon's private group by default
     await request(ctx.app.getHttpServer())
       .get(`/api/v1/groups/${memberPrivateGroupId}`)
@@ -80,6 +80,17 @@ describe("WP-03 Authorization, Private Isolation, Households, Groups & Settings"
         durationMinutes: 15,
       })
       .expect(201);
+
+    // It opens nothing until Jon approves it.
+    await request(ctx.app.getHttpServer())
+      .get(`/api/v1/groups/${memberPrivateGroupId}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .expect(403);
+    await request(ctx.app.getHttpServer())
+      .post(`/api/v1/access/temporary-admin/${grantRes.body.id}/review`)
+      .set("Authorization", `Bearer ${memberToken}`)
+      .send({ decision: "APPROVED" })
+      .expect(200);
 
     // Admin now CAN access Jon's private group
     const allowedRes = await request(ctx.app.getHttpServer())

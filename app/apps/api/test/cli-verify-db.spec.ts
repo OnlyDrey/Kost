@@ -17,7 +17,7 @@ describe("Reusable SQLite backup & DB verification CLI (cli:backup / cli:verify-
       expect(report.sqliteHeaderValid).toBe(true);
       expect(report.appliedMigrations.length).toBeGreaterThanOrEqual(4);
       expect(report.latestMigration).toBe(
-        "20261228160000_cover_reversals",
+        "20261228170000_owner_approved_access",
       );
       expect(report.failedMigrations).toEqual([]);
 
@@ -53,7 +53,7 @@ describe("Reusable SQLite backup & DB verification CLI (cli:backup / cli:verify-
       expect(parsed.sizeBytes).toBeGreaterThan(4096);
       expect(parsed.sha256).toMatch(/^[a-f0-9]{64}$/);
       expect(parsed.latestMigration).toBe(
-        "20261228160000_cover_reversals",
+        "20261228170000_owner_approved_access",
       );
 
       // Corrupt file -> verifySqliteFile rejects cleanly

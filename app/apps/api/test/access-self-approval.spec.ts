@@ -1,6 +1,7 @@
 /**
  * Whoever asks for access never approves it, whichever account they use (IVR-5, PD-07). A person is
- * the participant behind the account. Synthetic household.
+ * the participant behind the account. Synthetic household. Who may approve temporary access:
+ * temporary-access-policy.spec.ts.
  */
 import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -20,7 +21,7 @@ describe("approving access", () => {
   const ask = async (as: Who = "admin", target: Who = "owner") => (await call(as, "post", "/access/temporary-admin", {
     targetParticipantId: person[target], reason: "Synthetic support", accessLevel: "WRITE", scopeModules: ["salaries"], durationMinutes: 30,
   }).expect(201)).body.id as string;
-  const review = (as: Who, id: string, decision = "APPROVED") => call(as, "post", `/access/temporary-admin/${id}/review-write`, { decision, reason: "Synthetic review" });
+  const review = (as: Who, id: string, decision = "APPROVED") => call(as, "post", `/access/temporary-admin/${id}/review`, { decision, reason: "Synthetic review" });
   const writes = (as: Who = "admin") => call(as, "patch", `/salaries/${person.owner}/profile`, { employerName: "Synthetic Employer" });
   const link = (name: Who, participantId: string) => ctx.prisma.user.update({ where: { id: user[name] }, data: { participantId } });
   const refused = async (as: Who, id: string, code = "SELF_APPROVAL_FORBIDDEN") => {
@@ -28,8 +29,8 @@ describe("approving access", () => {
       const answer = await review(as, id, decision);
       expect([answer.status, answer.body.code]).toEqual([403, code]);
     }
-    expect(await ctx.prisma.temporaryAdminAccess.findUniqueOrThrow({ where: { id } })).toMatchObject({ writeApprovalStatus: "PENDING", writeApprovedByUserId: null, writeApprovedAt: null });
-    expect(await ctx.prisma.auditEvent.count({ where: { entityId: id, action: "APPROVE_WRITE" } })).toBe(0);
+    expect(await ctx.prisma.temporaryAdminAccess.findUniqueOrThrow({ where: { id } })).toMatchObject({ approvalStatus: "PENDING", approvedByUserId: null, approvedAt: null });
+    expect(await ctx.prisma.auditEvent.count({ where: { entityId: id, action: "APPROVE" } })).toBe(0);
     await writes().expect(403);
   };
 
@@ -62,48 +63,51 @@ describe("approving access", () => {
     expect(await ctx.prisma.user.count({ where: { participantId: person.admin } })).toBe(1);
   });
 
-  it("refuses the same account, and lets another person or the owner decide", async () => {
+  it("refuses the same account, and lets only the owner decide", async () => {
     const id = await ask();
     await refused("admin", id);
-    await review("member", id).expect(403);
-    await review("admin2", id).expect(200);
+    await refused("member", id, "ACCESS_OWNER_ONLY");
+    await refused("admin2", id, "ACCESS_OWNER_ONLY");
+    await review("owner", id).expect(200);
     await writes().expect(200);
-    const event = await ctx.prisma.auditEvent.findFirstOrThrow({ where: { entityId: id, action: "APPROVE_WRITE" } });
-    expect([event.actorUserId, event.reason]).toEqual([user.admin2, "Synthetic review"]);
-    await review("owner", await ask("admin2")).expect(200);
+    const event = await ctx.prisma.auditEvent.findFirstOrThrow({ where: { entityId: id, action: "APPROVE" } });
+    expect([event.actorUserId, event.reason]).toEqual([user.owner, "Synthetic review"]);
     await review("owner", await ask("admin3"), "REJECTED").expect(200);
     await writes("admin3").expect(403);
   });
 
   it("refuses an administrator who asks for access to their own records", async () => {
-    // The person whose records it is may decide, but not when they are the one who asks.
-    await refused("admin", await ask("admin", "admin"));
+    // The person whose records it is decides, but not when they are the one who asks.
+    const answer = await call("admin", "post", "/access/temporary-admin", { targetParticipantId: person.admin, reason: "Synthetic support", durationMinutes: 30 });
+    expect([answer.status, answer.body.code]).toEqual([400, "ACCESS_TO_OWN_RECORDS"]);
+    // Nor when their account became the owner's after they asked.
+    const asked = await ask();
+    await ctx.prisma.temporaryAdminAccess.update({ where: { id: asked }, data: { targetParticipantId: person.admin } });
+    await refused("admin", asked);
   });
 
-  it("decides once, keeps the expiry and asks for a renewed sign-in", async () => {
+  it("decides once, and asks for a renewed sign-in", async () => {
     const id = await ask();
-    const { expiresAt } = await ctx.prisma.temporaryAdminAccess.findUniqueOrThrow({ where: { id } });
     await ctx.prisma.session.updateMany({ data: { reauthenticatedAt: new Date(Date.now() - 3600_000) } });
-    expect((await review("admin2", id)).body.code).toBe("REAUTH_REQUIRED");
+    expect((await review("owner", id)).body.code).toBe("REAUTH_REQUIRED");
     await ctx.prisma.session.updateMany({ data: { reauthenticatedAt: new Date() } });
-    const answers = await Promise.all([review("admin2", id), review("admin3", id), review("admin", id)]);
-    expect(answers.map((a) => a.status).sort()).toEqual([200, 409, answers[2]!.status].sort());
-    expect([403, 409]).toContain(answers[2]!.status);
-    const stored = await ctx.prisma.temporaryAdminAccess.findUniqueOrThrow({ where: { id } });
-    expect(stored).toMatchObject({ writeApprovalStatus: "APPROVED", expiresAt });
-    expect([user.admin2, user.admin3]).toContain(stored.writeApprovedByUserId);
+    const answers = await Promise.all([review("owner", id), review("owner", id), review("admin", id)]);
+    expect([answers[0]!.status, answers[1]!.status].sort()).toEqual([200, 409]);
+    expect(answers[2]!.status).toBe(403);
+    expect(await ctx.prisma.temporaryAdminAccess.findUniqueOrThrow({ where: { id } })).toMatchObject({ approvalStatus: "APPROVED", approvedByUserId: user.owner });
     await writes().expect(200);
     await ctx.prisma.temporaryAdminAccess.update({ where: { id }, data: { expiresAt: new Date(Date.now() - 1000) } });
     await writes().expect(403);
   });
 
-  it("does not accept an approver whose rights have ended", async () => {
-    const id = await ask();
+  it("does not open anything for somebody who is no longer an administrator", async () => {
+    const id = await ask("admin3");
     await call("admin", "put", `/users/${user.admin3}/roles`, { roleIdsOrKeys: ["member"] }).expect(200);
-    await review("admin3", id).expect((r) => expect([401, 403]).toContain(r.status));
-    expect((await ctx.prisma.temporaryAdminAccess.findUniqueOrThrow({ where: { id } })).writeApprovalStatus).toBe("PENDING");
-    await writes().expect(403);
+    expect((await review("owner", id).expect(409)).body.code).toBe("ACCESS_NOT_PENDING");
     await call("admin", "put", `/users/${user.admin3}/roles`, { roleIdsOrKeys: ["admin"] }).expect(200);
+    // Also when the role went without the application knowing.
+    const again = await ctx.prisma.temporaryAdminAccess.create({ data: { householdId: household, adminUserId: user.member, targetParticipantId: person.owner, reason: "Synthetic", expiresAt: new Date(Date.now() + 60_000), approvalStatus: "PENDING" } });
+    expect((await review("owner", again.id).expect(409)).body.code).toBe("ACCESS_REQUESTER_CHANGED");
     token.admin3 = (await request(ctx.app.getHttpServer()).post("/api/v1/auth/login").send({ identifier: "admin3_fixture", password: PASSWORD }).expect(200)).body.accessToken;
   });
 
@@ -118,26 +122,32 @@ describe("approving access", () => {
       const id = await ask();
       await link("admin2", person.admin);
       await refused("admin2", id);
-      await refused("admin2", await ask());
+      const latest = await ask();
+      await refused("admin2", latest);
       // The other way round: the account that asked now belongs to somebody else's person.
       await link("admin2", person.admin2);
       const theirs = await ask("admin2");
-      await link("admin2", person.admin3);
-      await refused("admin3", theirs);
-      // Still open for somebody who is another person.
-      await review("owner", id).expect(200);
+      await link("admin2", person.owner);
+      await refused("owner", theirs);
+      await link("admin2", person.admin2);
+      // Still open for the person themselves.
+      await review("owner", latest).expect(200);
     });
 
     it("refuses when it cannot tell who somebody is", async () => {
       const id = await ask();
+      const ordinary = (await call("member", "post", "/access/requests", { module: "expenses", action: "read", groupId: group, reason: "Synthetic need" }).expect(201)).body.id;
       await ctx.prisma.$executeRawUnsafe("PRAGMA foreign_keys = OFF");
       try {
         await ctx.prisma.$executeRawUnsafe("UPDATE temporary_admin_access SET admin_user_id = 'nobody' WHERE id = ?", id);
-        const answer = await review("admin2", id);
+        await ctx.prisma.$executeRawUnsafe("UPDATE access_requests SET requester_user_id = 'nobody' WHERE id = ?", ordinary);
+        expect((await review("owner", id)).status).toBeGreaterThanOrEqual(400);
+        const answer = await call("admin2", "post", `/access/requests/${ordinary}/review`, { decision: "APPROVED" });
         expect([answer.status, answer.body.code]).toEqual([403, "APPROVER_IDENTITY_UNKNOWN"]);
-        expect((await ctx.prisma.temporaryAdminAccess.findUniqueOrThrow({ where: { id } })).writeApprovalStatus).toBe("PENDING");
+        expect((await ctx.prisma.temporaryAdminAccess.findUniqueOrThrow({ where: { id } })).approvalStatus).toBe("PENDING");
+        expect((await ctx.prisma.accessRequest.findUniqueOrThrow({ where: { id: ordinary } })).status).toBe("PENDING");
       } finally {
-        await ctx.prisma.temporaryAdminAccess.deleteMany();
+        await ctx.prisma.temporaryAdminAccess.deleteMany(); await ctx.prisma.accessRequest.deleteMany();
         await ctx.prisma.$executeRawUnsafe("PRAGMA foreign_keys = ON");
       }
     });

@@ -615,6 +615,7 @@ export class DataManagementService implements OnModuleInit {
         },
         backupEncryptionEnabled: current?.backupEncryptionEnabled,
         throttles: await this.prisma.authThrottle.findMany({ where: { expiresAt: { gt: new Date() } } }),
+        neverHadAccount: (await this.prisma.participant.findMany({ where: { neverHadAccount: true, user: null }, select: { id: true } })).map((row) => row.id),
         record: async (db) => {
           const householdId = (await db.household.findUnique({
             where: { id: auth.householdId }, select: { id: true },

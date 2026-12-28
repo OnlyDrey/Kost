@@ -53,6 +53,11 @@ export async function prepareRestoreCandidate(
     backupEncryptionEnabled?: boolean;
     /** Waits after failed sign-ins that are in force now. Restoring old data must not lift them. */
     throttles?: AuthThrottle[];
+    /**
+     * The people the running installation knows never to have had an account. A backup cannot say what
+     * has happened since it was made, so for everybody else that knowledge is dropped (PD-IPA-21).
+     */
+    neverHadAccount?: string[];
     record?: (db: Prisma.TransactionClient) => Promise<void>;
   } = {},
 ): Promise<void> {
@@ -73,6 +78,9 @@ export async function prepareRestoreCandidate(
         data: { usedAt: now, outcome: "SUPERSEDED" },
       });
       if (options.accounts) await keepLiveAccounts(db, options.accounts);
+      // What somebody approved before the backup may have been withdrawn since.
+      await db.temporaryAdminAccess.updateMany({ where: { revokedAt: null, endedReason: null }, data: { revokedAt: now, endedReason: "RESTORED" } });
+      await db.participant.updateMany({ where: { id: { notIn: options.neverHadAccount ?? [] } }, data: { neverHadAccount: false } });
       await db.setupActivationCode.updateMany({
         where: { consumedAt: null, invalidatedAt: null },
         data: { invalidatedAt: now },

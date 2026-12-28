@@ -120,6 +120,7 @@ INSERT INTO participants (id, household_id, display_name, updated_at) VALUES ('q
 INSERT INTO financial_groups (id, household_id, name, description, type, updated_at) VALUES ('f', 'h', 'Synthetic', '', 'SHARED', $now);
 INSERT INTO periods (id, household_id, period_key, status, updated_at) VALUES ('m', 'h', '2026-12', 'OPEN', $now);
 INSERT INTO coverage_attributions (id, household_id, group_id, period_id, period_key, covered_by_participant_id, covered_for_participant_id, amount_minor, created_by_user_id, created_at) VALUES ('c', 'h', 'f', 'm', '2026-12', 'p', 'q', 5000, 'u', $now);
+INSERT INTO temporary_admin_access (id, household_id, admin_user_id, target_participant_id, reason, expires_at, created_at) VALUES ('a', 'h', 'u', 'q', 'Synthetic', $($now + 86400000), $now);
 "@
   $savedDb = $env:DATABASE_URL
   $env:DATABASE_URL = "file:" + ($TargetDb -replace '\\', '/')
@@ -205,6 +206,8 @@ VITE_KOST_API_BASE_URL=/api/v1
   Assert-True ((Get-SynthCount "SELECT id FROM cover_proposals") -eq 0 -and (Get-SynthCount "SELECT name FROM pragma_table_info('expenses') WHERE name IN ('original_period_key','allocation_basis')") -eq 2) "The tables for proposed covers and recovered bills are in place"
 
   Assert-True ((Get-SynthCount "SELECT id FROM coverage_attributions WHERE id='c' AND amount_minor=5000") -eq 1 -and (Get-SynthCount "SELECT name FROM pragma_table_info('cover_proposals') WHERE name='reverses_cover_id'") -eq 1) "A cover from before stands, and taking one back has its place for both confirmations"
+  Assert-True ((Get-SynthCount "SELECT id FROM temporary_admin_access WHERE revoked_at IS NULL") -eq 0 -and (Get-SynthCount "SELECT id FROM temporary_admin_access WHERE id='a' AND ended_reason='POLICY_CHANGED' AND reason='Synthetic'") -eq 1) "Temporary access from before the upgrade has ended, and its record stands"
+  Assert-True ((Get-SynthCount "SELECT id FROM participants") -eq 2 -and (Get-SynthCount "SELECT id FROM participants WHERE never_had_account=1") -eq 0) "Nobody without a known history counts as never having had an account"
   Assert-True ((Get-SynthCount "SELECT name FROM pragma_table_info('password_reset_tokens') WHERE name IN ('opens_at','code_expires_at')") -eq 0 -and (Get-SynthCount "SELECT name FROM pragma_table_info('password_reset_tokens') WHERE name='from_server'") -eq 1) "The waiting period of account recovery is gone"
 
   # The running services write their logs through the log runner.
@@ -365,6 +368,7 @@ VITE_KOST_API_BASE_URL=/api/v1
   Test-ProductionServer "The rolled-back older version" -OlderVersion
   Assert-True ((Get-SynthCount "SELECT id FROM users WHERE failed_login_count=5 AND locked_until IS NOT NULL") -eq 1 -and (Get-SynthCount "SELECT name FROM sqlite_master WHERE name='auth_throttles'") -eq 0) "The rolled-back database has its own columns and records again"
   Assert-True ((Get-SynthCount "SELECT id FROM coverage_attributions WHERE id='c' AND amount_minor=5000") -eq 1 -and (Get-SynthCount "SELECT name FROM sqlite_master WHERE name='cover_proposals'") -eq 0) "The cover is as it was before the upgrade"
+  Assert-True ((Get-SynthCount "SELECT id FROM temporary_admin_access WHERE id='a' AND revoked_at IS NULL") -eq 1 -and (Get-SynthCount "SELECT name FROM pragma_table_info('participants') WHERE name='never_had_account'") -eq 0) "The older version has its temporary access back as it was"
   $failedCopies = @(Get-ChildItem $SynthBackups -Directory -Filter "failed-upgrade-*")
   Assert-True ($failedCopies.Count -ge 1) "Failed upgraded database was preserved in failed-upgrade-* before restore"
   Assert-True (-not (Test-Path -LiteralPath $hold)) "A completed rollback removes the retention hold"

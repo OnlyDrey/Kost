@@ -21,6 +21,8 @@ import {
   type AuthContext,
 } from "../../common/decorators";
 import { AuthorizationService } from "../authorization/authorization.service";
+import { RequestTemporaryAccessDto, ReviewTemporaryAccessDto } from "../authorization/temporary-access.dto";
+import { TemporaryAccessService } from "../authorization/temporary-access.service";
 import {
   AdminCreateUserDto,
   AdminUpdateUserDto,
@@ -32,10 +34,8 @@ import {
   CreateParticipantDto,
   CreatePrivateShareDto,
   CreateRoleDto,
-  GrantTemporaryAdminAccessDto,
   ReissueActivationDto,
   ReviewAccessRequestDto,
-  ReviewTempAdminWriteDto,
   UpdateGroupDto,
   UpdateHouseholdDto,
   UpdateHouseholdSettingsDto,
@@ -54,6 +54,7 @@ export class HouseholdController {
   constructor(
     private readonly service: HouseholdService,
     private readonly authz: AuthorizationService,
+    private readonly temporaryAccess: TemporaryAccessService,
   ) {}
 
   @Get("household")
@@ -381,37 +382,30 @@ export class HouseholdController {
   }
 
   @Get("access/temporary-admin")
-  @ApiOperation({ summary: "List temporary administrative private-access history" })
-  listTempAdmin(@CurrentAuth() auth: AuthContext) {
-    return this.service.listTemporaryAdminAccess(auth);
+  @ApiOperation({ summary: "Temporary access to private finances: an administrator sees the household's, others what concerns them" })
+  listTemporaryAccess(@CurrentAuth() auth: AuthContext) {
+    return this.temporaryAccess.list(auth);
   }
 
   @RequireReauth()
   @Post("access/temporary-admin")
-  @ApiOperation({ summary: "Grant time-limited reasoned private access to an administrator (requires re-auth)" })
-  grantTempAdmin(
-    @CurrentAuth() auth: AuthContext,
-    @Body() dto: GrantTemporaryAdminAccessDto,
-  ) {
-    return this.service.grantTemporaryAdminAccess(auth, dto);
+  @ApiOperation({ summary: "Ask to open one person's private finances for a while. Waits for that person; open at once only for somebody who has never had an account (requires re-auth)" })
+  requestTemporaryAccess(@CurrentAuth() auth: AuthContext, @Body() dto: RequestTemporaryAccessDto) {
+    return this.temporaryAccess.request(auth, dto);
   }
 
   @Delete("access/temporary-admin/:id")
-  @ApiOperation({ summary: "Revoke an active temporary admin access grant immediately" })
-  revokeTempAdmin(@CurrentAuth() auth: AuthContext, @Param("id") id: string) {
-    return this.service.revokeTemporaryAdminAccess(auth, id);
+  @ApiOperation({ summary: "End temporary access, or withdraw the request, at once: the person concerned or an administrator" })
+  revokeTemporaryAccess(@CurrentAuth() auth: AuthContext, @Param("id") id: string) {
+    return this.temporaryAccess.revoke(auth, id);
   }
 
   @RequireReauth()
-  @Post("access/temporary-admin/:id/review-write")
+  @Post("access/temporary-admin/:id/review")
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: "Approve or reject a pending temporary admin WRITE access request (non-self approval required, PD-07)" })
-  reviewTempAdminWrite(
-    @CurrentAuth() auth: AuthContext,
-    @Param("id") id: string,
-    @Body() dto: ReviewTempAdminWriteDto,
-  ) {
-    return this.service.reviewTemporaryAdminWriteAccess(auth, id, dto);
+  @ApiOperation({ summary: "Approve or reject temporary access to one's own private finances. Nobody else can (requires re-auth)" })
+  reviewTemporaryAccess(@CurrentAuth() auth: AuthContext, @Param("id") id: string, @Body() dto: ReviewTemporaryAccessDto) {
+    return this.temporaryAccess.review(auth, id, dto);
   }
 
   @Get("access/private-shares")

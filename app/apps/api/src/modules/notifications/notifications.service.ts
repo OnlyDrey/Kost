@@ -7,6 +7,7 @@ import { describeError, StructuredLogger } from "../../common/logger";
 import { getEnv } from "../../config/env";
 import { addDaysIso, nextRenewal, todayInTimeZone } from "../../domain/dates";
 import { PrismaService } from "../../prisma/prisma.service";
+import { TemporaryAccessService } from "../authorization/temporary-access.service";
 import { PaymentsService } from "../payments/payments.service";
 import { expensesWithCorrections, paidTotal, withCorrections } from "../payments/paid-totals";
 import { sqliteFilePath } from "../data/backup-files";
@@ -44,6 +45,7 @@ export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestro
     readonly store: PrismaService,
     private readonly payments: PaymentsService,
     private readonly recovery: AccountRecoveryService,
+    private readonly temporaryAccess: TemporaryAccessService,
   ) {}
 
   private get prisma() {
@@ -710,6 +712,7 @@ export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestro
 
     try {
       await this.recovery.expireAll();
+      await this.temporaryAccess.expireAll();
       const [expiredSessions, expiredIdempotency, oldSecEvents, oldNotifications, spentTokens] = await Promise.all([
         this.prisma.session.deleteMany({
           where: {

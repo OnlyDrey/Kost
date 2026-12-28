@@ -42,7 +42,7 @@ export function accessReport(file: string, since = 0) {
           ${shown("g.created_at")} givenUtc, CASE WHEN g.revoked_at IS NOT NULL THEN 'revoked' WHEN g.expires_at IS NOT NULL AND ${millis("g.expires_at")}<=? THEN 'expired' ELSE 'active' END state
         FROM access_grants g JOIN users u ON u.id=g.user_id LEFT JOIN users b ON b.id=g.granted_by_user_id LEFT JOIN financial_groups f ON f.id=g.group_id
         ORDER BY ${millis("g.created_at")} DESC`, Date.now()),
-      temporaryAccess: all(`SELECT u.username administrator, p.display_name person, t.reason, ${shown("t.created_at")} fromUtc, ${shown("coalesce(t.revoked_at, t.expires_at)")} toUtc
+      temporaryAccess: all(`SELECT u.username administrator, p.display_name person, t.access_level level, t.write_approval_status approval, t.reason, ${shown("t.created_at")} fromUtc, ${shown("coalesce(t.revoked_at, t.expires_at)")} toUtc
         FROM temporary_admin_access t JOIN users u ON u.id=t.admin_user_id JOIN participants p ON p.id=t.target_participant_id ORDER BY ${millis("t.created_at")} DESC`),
     };
   } finally {

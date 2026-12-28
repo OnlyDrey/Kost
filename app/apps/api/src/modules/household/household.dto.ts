@@ -625,53 +625,6 @@ export class ReviewAccessRequestDto {
   reviewNote?: string;
 }
 
-export class GrantTemporaryAdminAccessDto {
-  @ApiProperty()
-  @IsString()
-  targetParticipantId!: string;
-
-  @ApiProperty({ minLength: 5 })
-  @IsString()
-  @MinLength(5)
-  reason!: string;
-
-  @ApiPropertyOptional({ description: "Duration in minutes (defaults to household setting, 30 min)" })
-  @IsOptional()
-  @IsInt()
-  @Min(5)
-  @Max(240)
-  durationMinutes?: number;
-
-  @ApiPropertyOptional({
-    enum: ["READ", "WRITE"],
-    default: "READ",
-    description: "PD-07: Defaults to READ-only. WRITE starts PENDING and requires separate non-self approval.",
-  })
-  @IsOptional()
-  @IsIn(["READ", "WRITE"])
-  accessLevel?: "READ" | "WRITE";
-
-  @ApiPropertyOptional({
-    type: [String],
-    description: "Scoped modules permitted under this grant (e.g. ['salaries', 'audit'])",
-  })
-  @IsOptional()
-  @IsArray()
-  @IsString({ each: true })
-  scopeModules?: string[];
-}
-
-export class ReviewTempAdminWriteDto {
-  @ApiProperty({ enum: ["APPROVED", "REJECTED"] })
-  @IsIn(["APPROVED", "REJECTED"])
-  decision!: "APPROVED" | "REJECTED";
-
-  @ApiProperty({ minLength: 3 })
-  @IsString()
-  @MinLength(3)
-  reason!: string;
-}
-
 export class CreatePrivateShareDto {
   @ApiProperty({ description: "Target household user ID receiving read-only access" })
   @IsString()

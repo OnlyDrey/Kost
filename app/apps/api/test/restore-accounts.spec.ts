@@ -110,6 +110,31 @@ describe("accounts through a restore", () => {
     await http().get("/api/v1/auth/me").set(as(token)).expect(200);
   });
 
+  it("opens nobody's finances: access in the file has ended, and only somebody known here never to have had an account is one", async () => {
+    const child = async (name: string) => (await http().post("/api/v1/participants").set(as(token)).send({ firstName: name }).expect(201)).body.id as string;
+    const [still, since, doubtful] = [await child("Fixture still"), await child("Fixture since"), await child("Fixture doubtful")];
+    const member = (await ctx.prisma.user.findUniqueOrThrow({ where: { id: memberId } })).participantId;
+    const file = await altered((db) => {
+      const add = db.prepare("INSERT INTO temporary_admin_access (id, household_id, admin_user_id, target_participant_id, access_level, reason, expires_at, write_approval_status, write_approved_by_user_id) SELECT ?, id, ?, ?, 'WRITE', 'Planted', ?, ?, ? FROM households");
+      add.run("planted-approval", adminId, member, Date.now() + 3600_000, "APPROVED", memberId);
+      add.run("planted-exception", adminId, still, Date.now() + 3600_000, "EXCEPTION", null);
+      // The file claims it of everybody, and of somebody it does not know.
+      db.prepare("UPDATE participants SET never_had_account = 1").run();
+      db.prepare("INSERT INTO participants (id, household_id, display_name, never_had_account, updated_at) SELECT 'only-in-file', id, 'Fixture', 1, 0 FROM households").run();
+    });
+    await http().post(`/api/v1/participants/${since}/account`).set(as(token)).send({ username: "since_fixture", roleKeyOrId: "member" }).expect(201);
+    await ctx.prisma.participant.update({ where: { id: doubtful }, data: { neverHadAccount: false } });
+    await upload(file).expect(200);
+
+    const rows = await ctx.prisma.temporaryAdminAccess.findMany({ where: { id: { startsWith: "planted" } } });
+    expect(rows.map((row) => row.endedReason)).toEqual(["RESTORED", "RESTORED"]);
+    for (const id of [member, still, since]) expect((await http().get(`/api/v1/salaries/${id}`).set(as(token))).status).toBe(403);
+    expect((await ctx.prisma.participant.findMany({ where: { neverHadAccount: true } })).map((row) => row.id)).toEqual([still]);
+    // Somebody whose account the older file does not have is not taken for somebody who never had one.
+    const refused = await http().post("/api/v1/access/temporary-admin").set(as(token)).send({ targetParticipantId: since, reason: "Synthetic support", durationMinutes: 30 });
+    expect([refused.status, refused.body.code]).toEqual([409, "ACCESS_OWNER_HISTORY_UNKNOWN"]);
+  });
+
   it("takes the accounts from the file on a new installation, and from the server command", async () => {
     // Somebody else's accounts: here only the person who set the installation up has one.
     const file = await altered(() => undefined);

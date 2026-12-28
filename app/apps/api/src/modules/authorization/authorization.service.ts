@@ -3,6 +3,7 @@ import type { AuthContext } from "../../common/decorators";
 import { DomainException } from "../../common/errors";
 import { PrismaService } from "../../prisma/prisma.service";
 import { SecurityEventsService } from "../security/security-events.service";
+import { accessScope, isInForce, OWNER } from "./temporary-access";
 
 export interface PermissionCheckContext {
   module: string;
@@ -247,78 +248,21 @@ export class AuthorizationService {
     return ids.filter((id, index) => ownerOf.get(id) === shares[index]!.grantedByUserId);
   }
 
-  async hasActiveTempAdminAccess(
-    adminUserId: string,
-    targetParticipantId: string,
-    module?: string,
-    action: string = "read",
-  ): Promise<boolean> {
-    const now = new Date();
-    const records = await this.prisma.temporaryAdminAccess.findMany({
-      where: {
-        adminUserId,
-        targetParticipantId,
-        revokedAt: null,
-        expiresAt: { gt: now },
-      },
+  /** An administrator's temporary access that counts now, for reading or, only when it says so, for writing. */
+  private async temporaryAccess(adminUserId: string, module: string | undefined, action: string, targetParticipantId?: string) {
+    const rows = await this.prisma.temporaryAdminAccess.findMany({
+      where: { adminUserId, ...(targetParticipantId ? { targetParticipantId } : {}), revokedAt: null, expiresAt: { gt: new Date() } },
+      include: { targetParticipant: OWNER },
     });
-    for (const rec of records) {
-      if (action !== "read") {
-        // PD-07: Temporary admin access defaults to READ-only; WRITE requires explicit non-self approval.
-        if (rec.accessLevel !== "WRITE" || rec.writeApprovalStatus !== "APPROVED") {
-          continue;
-        }
-      }
-      if (module) {
-        let scopes: string[] = [];
-        try {
-          scopes = JSON.parse(rec.scopeModulesJson) as string[];
-        } catch {
-          scopes = [];
-        }
-        if (scopes.length > 0 && !scopes.includes("*") && !scopes.includes(module)) {
-          continue;
-        }
-      }
-      return true;
-    }
-    return false;
+    return rows.filter((row) => isInForce(row) && (action === "read" || row.accessLevel === "WRITE") && (!module || accessScope(row).includes(module)));
   }
 
-  async getActiveTempAdminTargetIds(
-    adminUserId: string,
-    module?: string,
-    action: string = "read",
-  ): Promise<string[]> {
-    const now = new Date();
-    const rows = await this.prisma.temporaryAdminAccess.findMany({
-      where: {
-        adminUserId,
-        revokedAt: null,
-        expiresAt: { gt: now },
-      },
-    });
-    const matched: string[] = [];
-    for (const rec of rows) {
-      if (action !== "read") {
-        if (rec.accessLevel !== "WRITE" || rec.writeApprovalStatus !== "APPROVED") {
-          continue;
-        }
-      }
-      if (module) {
-        let scopes: string[] = [];
-        try {
-          scopes = JSON.parse(rec.scopeModulesJson) as string[];
-        } catch {
-          scopes = [];
-        }
-        if (scopes.length > 0 && !scopes.includes("*") && !scopes.includes(module)) {
-          continue;
-        }
-      }
-      matched.push(rec.targetParticipantId);
-    }
-    return [...new Set(matched)];
+  async hasActiveTempAdminAccess(adminUserId: string, targetParticipantId: string, module?: string, action = "read"): Promise<boolean> {
+    return (await this.temporaryAccess(adminUserId, module, action, targetParticipantId)).length > 0;
+  }
+
+  async getActiveTempAdminTargetIds(adminUserId: string, module?: string, action = "read"): Promise<string[]> {
+    return [...new Set((await this.temporaryAccess(adminUserId, module, action)).map((row) => row.targetParticipantId))];
   }
 
   /**
@@ -613,7 +557,6 @@ export class AuthorizationService {
       select: {
         id: true,
         householdId: true,
-        user: { select: { id: true } },
       },
     });
     if (!participant || participant.householdId !== auth.householdId) {
@@ -624,13 +567,8 @@ export class AuthorizationService {
       );
     }
 
-    // Administrators may manage salary records for non-login participants and pre-account members
-    // so income-based allocation rules work accurately before an account exists.
-    // Once a participant holds an active login account, strict PD-07 private-data rules apply.
-    if (module === "salaries" && auth.isAdmin && !participant.user) {
-      return;
-    }
-
+    // Nobody's finances are open by default, also not those of somebody without an account. An
+    // administrator who records their salary opens temporary access first, with a reason (PD-IPA-19).
     await this.assertPermission(auth, {
       module,
       action,
@@ -666,7 +604,7 @@ export class AuthorizationService {
         ),
       this.prisma.temporaryAdminAccess.findMany({
         where: { adminUserId: userId, revokedAt: null, expiresAt: { gt: now } },
-        include: { targetParticipant: { select: { id: true, displayName: true } } },
+        include: { targetParticipant: OWNER },
       }),
     ]);
 
@@ -679,7 +617,9 @@ export class AuthorizationService {
       })),
       directGrants: grants,
       groupMemberships: memberships,
-      activeTemporaryAdminAccess: tempAdmin,
+      activeTemporaryAdminAccess: tempAdmin.filter((row) => isInForce(row)).map(({ targetParticipant, ...row }) => ({
+        ...row, targetParticipant: { id: targetParticipant.id, displayName: targetParticipant.displayName },
+      })),
     };
   }
 }

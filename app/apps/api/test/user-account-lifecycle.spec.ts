@@ -4,6 +4,7 @@ import * as OTPAuth from "otpauth";
 import {
   createTestApp,
   issueTestSetupHeaders,
+  openFinances,
   type TestContext } from "./test-app";
 
 describe("User & Account Lifecycle Management (real backend)", () => {
@@ -105,6 +106,7 @@ describe("User & Account Lifecycle Management (real backend)", () => {
     minaInitialAllocationMinor = alloc.shareMinor.toString();
     expect(minaInitialAllocationMinor).toBe("100000");
 
+    await openFinances(ctx, adminToken, minaParticipantId);
     // Define pre-account salary for Mina (which also queues a pending participant notification)
     await request(server)
       .post(`/api/v1/salaries/${minaParticipantId}/versions`)

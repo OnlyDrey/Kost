@@ -256,7 +256,7 @@ describe("QA-06, PD-07, PD-12 & PD-14 Security, Privacy, Authorization & Auth Po
       .expect(403);
   });
 
-  it("PD-07: scoped temporary admin access defaults to READ, rejects self-approval for WRITE, activates after target owner approval, and revokes cleanly", async () => {
+  it("PD-07: scoped temporary admin access opens nothing before the owner approves, rejects self-approval, stays within its scope and revokes cleanly", async () => {
     // Re-auth admin first
     await request(ctx.app.getHttpServer())
       .post("/api/v1/auth/reauthenticate")
@@ -273,20 +273,16 @@ describe("QA-06, PD-07, PD-12 & PD-14 Security, Privacy, Authorization & Auth Po
         reason: "Support ticket: help Jon adjust salary record",
         accessLevel: "WRITE",
         scopeModules: ["salaries"],
+        durationMinutes: 30,
       })
       .expect(201);
-    expect(grant.body.writeApprovalStatus).toBe("PENDING");
+    expect(grant.body.state).toBe("PENDING");
 
-    // Admin can READ Jon's salary immediately, but CANNOT read Jon's unscoped private_loans, and CANNOT write salary yet!
+    // Nothing is open yet, for reading or writing.
     await request(ctx.app.getHttpServer())
       .get(`/api/v1/salaries/${jonPid}`)
       .set("Authorization", `Bearer ${adminToken}`)
-      .expect(200);
-    const adminPL = await request(ctx.app.getHttpServer())
-      .get("/api/v1/private-loans")
-      .set("Authorization", `Bearer ${adminToken}`)
-      .expect(200);
-    expect(adminPL.body.items.some((l: { id: string }) => l.id === jonPrivateLoanId)).toBe(false);
+      .expect(403);
     await request(ctx.app.getHttpServer())
       .patch(`/api/v1/salaries/${jonPid}/profile`)
       .set("Authorization", `Bearer ${adminToken}`)
@@ -295,7 +291,7 @@ describe("QA-06, PD-07, PD-12 & PD-14 Security, Privacy, Authorization & Auth Po
 
     // Self-approval by Emma is strictly rejected!
     await request(ctx.app.getHttpServer())
-      .post(`/api/v1/access/temporary-admin/${grant.body.id}/review-write`)
+      .post(`/api/v1/access/temporary-admin/${grant.body.id}/review`)
       .set("Authorization", `Bearer ${adminToken}`)
       .send({ decision: "APPROVED", reason: "Trying self approval" })
       .expect(403)
@@ -303,12 +299,17 @@ describe("QA-06, PD-07, PD-12 & PD-14 Security, Privacy, Authorization & Auth Po
 
     // Target owner (Jon) explicitly approves temporary write access
     await request(ctx.app.getHttpServer())
-      .post(`/api/v1/access/temporary-admin/${grant.body.id}/review-write`)
+      .post(`/api/v1/access/temporary-admin/${grant.body.id}/review`)
       .set("Authorization", `Bearer ${jonToken}`)
       .send({ decision: "APPROVED", reason: "Approved for support update" })
       .expect(200);
 
-    // Admin can now write Jon's salary profile within scope!
+    // Admin can now write Jon's salary profile, but not read his private loans, which are outside the scope.
+    const adminPL = await request(ctx.app.getHttpServer())
+      .get("/api/v1/private-loans")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .expect(200);
+    expect(adminPL.body.items.some((l: { id: string }) => l.id === jonPrivateLoanId)).toBe(false);
     await request(ctx.app.getHttpServer())
       .patch(`/api/v1/salaries/${jonPid}/profile`)
       .set("Authorization", `Bearer ${adminToken}`)
@@ -491,7 +492,7 @@ describe("QA-06, PD-07, PD-12 & PD-14 Security, Privacy, Authorization & Auth Po
     await request(ctx.app.getHttpServer())
       .post("/api/v1/access/temporary-admin")
       .set("Authorization", `Bearer ${adminToken}`)
-      .send({ targetParticipantId: jonPid, reason: "Expired reauth check" })
+      .send({ targetParticipantId: jonPid, reason: "Expired reauth check", durationMinutes: 30 })
       .expect(403)
       .expect((res) => expect(res.body.code).toBe("REAUTH_REQUIRED"));
 

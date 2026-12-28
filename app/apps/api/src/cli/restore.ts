@@ -58,10 +58,14 @@ async function main(): Promise<void> {
   }
 }
 
-async function storedThrottles(dbPath: string): Promise<AuthThrottle[]> {
+/** What the present database knows that an older copy cannot. */
+async function storedKnowledge(dbPath: string): Promise<{ throttles: AuthThrottle[]; neverHadAccount: string[] }> {
   const prisma = new PrismaClient({ datasources: { db: { url: `file:${dbPath.replace(/\\/g, "/")}?connection_limit=1` } } });
   try {
-    return await prisma.authThrottle.findMany({ where: { expiresAt: { gt: new Date() } } });
+    return {
+      throttles: await prisma.authThrottle.findMany({ where: { expiresAt: { gt: new Date() } } }),
+      neverHadAccount: (await prisma.participant.findMany({ where: { neverHadAccount: true, user: null }, select: { id: true } })).map((row) => row.id),
+    };
   } finally {
     await prisma.$disconnect();
   }
@@ -91,8 +95,8 @@ async function restore(
   // Restoring old data does not change whether this installation encrypts its backups.
   await prepareRestoreCandidate(staged, {
     backupEncryptionEnabled: existsSync(dbPath) ? storedEncryptionEnabled(dbPath) : undefined,
-    // Without a database to read them from, waits after failed sign-ins start afresh.
-    throttles: existsSync(dbPath) ? await storedThrottles(dbPath) : [],
+    // Without a database to read from, waits after failed sign-ins start afresh, and nobody is known never to have had an account.
+    ...(existsSync(dbPath) ? await storedKnowledge(dbPath) : { throttles: [] }),
   });
   if (!(await verifySqliteFile(staged)).ok) throw new Error("Staged database failed final verification.");
 

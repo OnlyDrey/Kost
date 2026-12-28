@@ -14,6 +14,7 @@ import { todayInTimeZone } from "../../domain/dates";
 import { PrismaService } from "../../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { BUILT_IN_ROLES } from "../authorization/authorization.service";
+import { TemporaryAccessService } from "../authorization/temporary-access.service";
 import { SecurityEventsService } from "../security/security-events.service";
 import {
   invalidateAllSetupArtifacts,
@@ -79,6 +80,7 @@ export class AuthService {
     private readonly securityEvents: SecurityEventsService,
     private readonly audit: AuditService,
     private readonly throttle: SignInThrottle,
+    private readonly temporaryAccess: TemporaryAccessService,
   ) {}
 
   private validateIanaTimeZone(tz: string): string {
@@ -1538,7 +1540,7 @@ export class AuthService {
     const todayIso = await this.prisma.householdToday(invitation.householdId);
     const language = invitation.household.settings?.defaultLanguage ?? "nb";
 
-    const created = await this.prisma.$transaction(async (tx) => {
+    const created = await this.prisma.atomic(async (tx) => {
       const claimed = await tx.invitation.updateMany({
         where: { id: invitation.id, acceptedAt: null, revokedAt: null, expiresAt: { gt: new Date() } },
         data: { acceptedAt: new Date() },
@@ -1594,6 +1596,7 @@ export class AuthService {
       });
 
       await deliverPendingParticipantNotifications(tx, participant.id, user.id);
+      await this.temporaryAccess.accountCreated(participant.id, { householdId: invitation.householdId, userId: user.id, displayName: participant.displayName });
 
       // Provision the user's private financial group only if one does not already exist
       const existingPrivateGroup = await tx.financialGroup.findFirst({

@@ -32,6 +32,8 @@ import {
 } from "../auth/crypto.util";
 import { endRecoveries } from "../auth/recovery-requests";
 import { AuthorizationService, GROUP_MODULES, HOUSEHOLD_MODULES, PRIVATE_MODULES } from "../authorization/authorization.service";
+import { accessPolicy } from "../authorization/temporary-access";
+import { TemporaryAccessService } from "../authorization/temporary-access.service";
 import { SecurityEventsService } from "../security/security-events.service";
 import type {
   AdminCreateUserDto,
@@ -44,10 +46,8 @@ import type {
   CreateParticipantDto,
   CreatePrivateShareDto,
   CreateRoleDto,
-  GrantTemporaryAdminAccessDto,
   ReissueActivationDto,
   ReviewAccessRequestDto,
-  ReviewTempAdminWriteDto,
   UpdateGroupDto,
   UpdateHouseholdDto,
   UpdateHouseholdSettingsDto,
@@ -70,6 +70,7 @@ export class HouseholdService {
     private readonly authz: AuthorizationService,
     private readonly audit: AuditService,
     private readonly securityEvents: SecurityEventsService,
+    private readonly temporaryAccess: TemporaryAccessService,
   ) {}
 
   async getHousehold(auth: AuthContext) {
@@ -756,7 +757,7 @@ export class HouseholdService {
     const items = rawItems.map((p) => {
       const hasOpenInvitation = p.invitations.length > 0;
       const accountStatus = deriveAccountStatus(p.user, hasOpenInvitation);
-      const { invitations, user, ...participantFields } = p;
+      const { invitations, user, neverHadAccount, ...participantFields } = p;
       const adminUser = user as
         | (typeof user & {
             lastLoginAt?: Date | null;
@@ -773,6 +774,7 @@ export class HouseholdService {
       return {
         ...participantFields,
         accountStatus,
+        ...(auth.isAdmin ? { accessPolicy: accessPolicy({ ...p, neverHadAccount }) } : {}),
         user: adminUser
           ? {
               id: adminUser.id,
@@ -826,6 +828,7 @@ export class HouseholdService {
         middleName: normalized.middleName,
         lastName: normalized.lastName,
         designatedRoleKey: requestedRole,
+        neverHadAccount: true,
       },
     });
     await this.audit.record({
@@ -927,6 +930,7 @@ export class HouseholdService {
             assignedByUserId: auth.userId,
           },
         });
+        if (nextRoleKey !== "admin") await this.temporaryAccess.requesterChanged(existing.user.id, auth);
       }
       return p;
     });
@@ -989,6 +993,7 @@ export class HouseholdService {
           data: { revokedAt: new Date() },
         });
       }
+      await this.temporaryAccess.accountClosed({ participantId: id, userId: existing.user?.id ?? null }, auth);
       return tx.participant.update({
         where: { id },
         data: { isArchived: true, archivedAt: new Date(), version: { increment: 1 } },
@@ -1029,6 +1034,7 @@ export class HouseholdService {
             proposedCoversFor: true,
             proposedCovers: true,
             loanBorrowers: true,
+            temporaryAdminTargets: true,
           },
         },
       },
@@ -1277,6 +1283,8 @@ export class HouseholdService {
             version: true,
           },
         });
+
+        await this.temporaryAccess.accountCreated(participantId, auth);
 
         await tx.userPreferences.create({
           data: {
@@ -1851,6 +1859,7 @@ export class HouseholdService {
           data: { revokedAt: now },
         });
         await endRecoveries(tx, userId, "CANCELLED", { activation: true });
+        await this.temporaryAccess.accountClosed({ participantId: target.participantId, userId }, auth);
       }
       return u;
     });
@@ -1939,6 +1948,7 @@ export class HouseholdService {
           designatedRoleKey: primaryRoleKeyFromKeys(roles.map((r) => r.key)),
         },
       });
+      if (!willStillBeAdmin) await this.temporaryAccess.requesterChanged(userId, auth);
     });
 
     await this.securityEvents.record({
@@ -2503,161 +2513,6 @@ export class HouseholdService {
     return updated;
   }
 
-  @Atomic
-  async grantTemporaryAdminAccess(
-    auth: AuthContext,
-    dto: GrantTemporaryAdminAccessDto,
-  ) {
-    if (!auth.isAdmin) {
-      throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Administrator role required.");
-    }
-    const target = await this.prisma.participant.findUnique({
-      where: { id: dto.targetParticipantId },
-      include: { user: true },
-    });
-    if (!target || target.householdId !== auth.householdId) {
-      throw new DomainException(HttpStatus.NOT_FOUND, "PARTICIPANT_NOT_FOUND", "Target participant not found.");
-    }
-
-    const settings = await this.prisma.householdSettings.findUnique({
-      where: { householdId: auth.householdId },
-    });
-    const minutes = dto.durationMinutes ?? settings?.tempAdminDefaultMinutes ?? 30;
-    const expiresAt = new Date(Date.now() + minutes * 60 * 1000);
-    const accessLevel = dto.accessLevel ?? "READ";
-    const scopeModules = dto.scopeModules?.length
-      ? dto.scopeModules
-      : ["salaries", "expenses", "loans", "credit_cards", "private_loans", "audit", "groups"];
-    // PD-07: READ is active immediately; WRITE requires separate non-self approval before authorizing mutations.
-    const writeApprovalStatus = accessLevel === "WRITE" ? "PENDING" : "NONE";
-
-    const record = await this.prisma.temporaryAdminAccess.create({
-      data: {
-        householdId: auth.householdId,
-        adminUserId: auth.userId,
-        targetParticipantId: target.id,
-        accessLevel,
-        scopeModulesJson: JSON.stringify(scopeModules),
-        writeApprovalStatus,
-        reason: dto.reason.trim(),
-        expiresAt,
-      },
-    });
-
-    // FR-006: Only access history informs the affected user (no separate push notification)
-    await this.securityEvents.record({
-      householdId: auth.householdId,
-      actorUserId: auth.userId,
-      actorName: auth.displayName,
-      targetUserId: target.user?.id ?? null,
-      eventType: "TEMPORARY_ADMIN_ACCESS_GRANTED",
-      severity: "HIGH",
-      metadata: {
-        accessId: record.id,
-        targetParticipantId: target.id,
-        targetDisplayName: target.displayName,
-        accessLevel,
-        writeApprovalStatus,
-        scopeModules,
-        reason: record.reason,
-        expiresAt: expiresAt.toISOString(),
-      },
-    });
-
-    await this.audit.record({
-      householdId: auth.householdId,
-      actorUserId: auth.userId,
-      actorName: auth.displayName,
-      module: "access",
-      entityType: "temporary_admin_access",
-      entityId: record.id,
-      action: "GRANT",
-      subject: `Temporary private ${accessLevel} access to ${target.displayName}`,
-      reason: record.reason,
-      metadata: {
-        expiresAt: expiresAt.toISOString(),
-        targetParticipantId: target.id,
-        accessLevel,
-        writeApprovalStatus,
-        scopeModules,
-      },
-    });
-
-    return {
-      ...record,
-      scopeModules,
-    };
-  }
-
-  @Atomic
-  async reviewTemporaryAdminWriteAccess(
-    auth: AuthContext,
-    id: string,
-    dto: ReviewTempAdminWriteDto,
-  ) {
-    const existing = await this.prisma.temporaryAdminAccess.findUnique({
-      where: { id },
-      include: { targetParticipant: { include: { user: true } } },
-    });
-    if (!existing || existing.householdId !== auth.householdId) {
-      throw new DomainException(HttpStatus.NOT_FOUND, "NOT_FOUND", "Temporary access record not found.");
-    }
-    if (existing.accessLevel !== "WRITE" || existing.writeApprovalStatus !== "PENDING") {
-      throw new DomainException(
-        HttpStatus.CONFLICT,
-        "WRITE_APPROVAL_NOT_PENDING",
-        "This temporary admin access record does not have a pending write-access request.",
-      );
-    }
-    const { isAdmin: isDistinctAdmin } = await this.assertReviewedByAnother(auth, existing.adminUserId);
-    const isTargetOwner = existing.targetParticipantId === auth.participantId;
-    if (!isTargetOwner && !isDistinctAdmin) {
-      throw new DomainException(
-        HttpStatus.FORBIDDEN,
-        "FORBIDDEN",
-        "Only the target resource owner or a second administrator may review temporary write access.",
-      );
-    }
-
-    const updated = await this.prisma.temporaryAdminAccess.update({
-      where: { id },
-      data: {
-        writeApprovalStatus: dto.decision,
-        writeApprovedByUserId: auth.userId,
-        writeApprovedAt: new Date(),
-        writeApprovalReason: dto.reason.trim(),
-      },
-    });
-
-    await this.securityEvents.record({
-      householdId: auth.householdId,
-      actorUserId: auth.userId,
-      actorName: auth.displayName,
-      targetUserId: existing.adminUserId,
-      eventType:
-        dto.decision === "APPROVED"
-          ? "TEMPORARY_ADMIN_WRITE_APPROVED"
-          : "TEMPORARY_ADMIN_WRITE_REJECTED",
-      severity: "HIGH",
-      metadata: { accessId: id, reason: dto.reason.trim() },
-    });
-
-    await this.audit.record({
-      householdId: auth.householdId,
-      actorUserId: auth.userId,
-      actorName: auth.displayName,
-      module: "access",
-      entityType: "temporary_admin_access",
-      entityId: id,
-      action: dto.decision === "APPROVED" ? "APPROVE_WRITE" : "REJECT_WRITE",
-      subject: `Temporary admin write access review`,
-      reason: dto.reason.trim(),
-      metadata: { targetParticipantId: existing.targetParticipantId },
-    });
-
-    return updated;
-  }
-
   // ---- OWNER-CONTROLLED PRIVATE RESOURCE SHARING (PD-07) ----
 
   @Atomic
@@ -2822,46 +2677,5 @@ export class HouseholdService {
       metadata: { ownerParticipantId: auth.participantId, targetUserId: grant.userId },
     });
     return { revoked: true };
-  }
-
-  async listTemporaryAdminAccess(auth: AuthContext) {
-    const items = await this.prisma.temporaryAdminAccess.findMany({
-      where: auth.isAdmin
-        ? { householdId: auth.householdId }
-        : { householdId: auth.householdId, targetParticipantId: auth.participantId },
-      orderBy: { createdAt: "desc" },
-      include: {
-        adminUser: {
-          select: { id: true, username: true, participant: { select: { displayName: true } } },
-        },
-        targetParticipant: { select: { id: true, displayName: true } },
-      },
-    });
-    return { items };
-  }
-
-  async revokeTemporaryAdminAccess(auth: AuthContext, id: string) {
-    const existing = await this.prisma.temporaryAdminAccess.findUnique({ where: { id } });
-    // The person whose data it opens may end it too.
-    if (!auth.isAdmin && existing?.targetParticipantId !== auth.participantId) {
-      throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Administrator role required.");
-    }
-    if (!existing || existing.householdId !== auth.householdId) {
-      throw new DomainException(HttpStatus.NOT_FOUND, "NOT_FOUND", "Temporary access record not found.");
-    }
-    const updated = await this.prisma.temporaryAdminAccess.update({
-      where: { id },
-      data: { revokedAt: new Date(), revokedByUserId: auth.userId },
-    });
-
-    await this.securityEvents.record({
-      householdId: auth.householdId,
-      actorUserId: auth.userId,
-      actorName: auth.displayName,
-      eventType: "TEMPORARY_ADMIN_ACCESS_REVOKED",
-      severity: "INFO",
-      metadata: { accessId: id },
-    });
-    return updated;
   }
 }

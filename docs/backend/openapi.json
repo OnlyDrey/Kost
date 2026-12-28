@@ -1565,27 +1565,27 @@
     },
     "/api/v1/access/temporary-admin": {
       "get": {
-        "operationId": "HouseholdController_listTempAdmin",
+        "operationId": "HouseholdController_listTemporaryAccess",
         "parameters": [],
         "responses": {
           "200": {
             "description": ""
           }
         },
-        "summary": "List temporary administrative private-access history",
+        "summary": "Temporary access to private finances: an administrator sees the household's, others what concerns them",
         "tags": [
           "household-and-access"
         ]
       },
       "post": {
-        "operationId": "HouseholdController_grantTempAdmin",
+        "operationId": "HouseholdController_requestTemporaryAccess",
         "parameters": [],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/GrantTemporaryAdminAccessDto"
+                "$ref": "#/components/schemas/RequestTemporaryAccessDto"
               }
             }
           }
@@ -1595,7 +1595,7 @@
             "description": ""
           }
         },
-        "summary": "Grant time-limited reasoned private access to an administrator (requires re-auth)",
+        "summary": "Ask to open one person's private finances for a while. Waits for that person; open at once only for somebody who has never had an account (requires re-auth)",
         "tags": [
           "household-and-access"
         ]
@@ -1603,7 +1603,7 @@
     },
     "/api/v1/access/temporary-admin/{id}": {
       "delete": {
-        "operationId": "HouseholdController_revokeTempAdmin",
+        "operationId": "HouseholdController_revokeTemporaryAccess",
         "parameters": [
           {
             "name": "id",
@@ -1619,15 +1619,15 @@
             "description": ""
           }
         },
-        "summary": "Revoke an active temporary admin access grant immediately",
+        "summary": "End temporary access, or withdraw the request, at once: the person concerned or an administrator",
         "tags": [
           "household-and-access"
         ]
       }
     },
-    "/api/v1/access/temporary-admin/{id}/review-write": {
+    "/api/v1/access/temporary-admin/{id}/review": {
       "post": {
-        "operationId": "HouseholdController_reviewTempAdminWrite",
+        "operationId": "HouseholdController_reviewTemporaryAccess",
         "parameters": [
           {
             "name": "id",
@@ -1643,7 +1643,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ReviewTempAdminWriteDto"
+                "$ref": "#/components/schemas/ReviewTemporaryAccessDto"
               }
             }
           }
@@ -1653,7 +1653,7 @@
             "description": ""
           }
         },
-        "summary": "Approve or reject a pending temporary admin WRITE access request (non-self approval required, PD-07)",
+        "summary": "Approve or reject temporary access to one's own private finances. Nobody else can (requires re-auth)",
         "tags": [
           "household-and-access"
         ]
@@ -5820,7 +5820,7 @@
           "decision"
         ]
       },
-      "GrantTemporaryAdminAccessDto": {
+      "RequestTemporaryAccessDto": {
         "type": "object",
         "properties": {
           "targetParticipantId": {
@@ -5828,11 +5828,12 @@
           },
           "reason": {
             "type": "string",
-            "minLength": 5
+            "minLength": 5,
+            "maxLength": 500
           },
           "durationMinutes": {
             "type": "number",
-            "description": "Duration in minutes (defaults to household setting, 30 min)"
+            "description": "How many minutes the access lasts, from when it is approved"
           },
           "accessLevel": {
             "type": "string",
@@ -5841,10 +5842,10 @@
               "WRITE"
             ],
             "default": "READ",
-            "description": "PD-07: Defaults to READ-only. WRITE starts PENDING and requires separate non-self approval."
+            "description": "WRITE covers reading too"
           },
           "scopeModules": {
-            "description": "Scoped modules permitted under this grant (e.g. ['salaries', 'audit'])",
+            "description": "Areas the access is for, such as salaries, credit_cards, private_loans, groups, expenses or audit",
             "type": "array",
             "items": {
               "type": "string"
@@ -5853,10 +5854,11 @@
         },
         "required": [
           "targetParticipantId",
-          "reason"
+          "reason",
+          "durationMinutes"
         ]
       },
-      "ReviewTempAdminWriteDto": {
+      "ReviewTemporaryAccessDto": {
         "type": "object",
         "properties": {
           "decision": {
@@ -5868,12 +5870,11 @@
           },
           "reason": {
             "type": "string",
-            "minLength": 3
+            "maxLength": 500
           }
         },
         "required": [
-          "decision",
-          "reason"
+          "decision"
         ]
       },
       "CreatePrivateShareDto": {

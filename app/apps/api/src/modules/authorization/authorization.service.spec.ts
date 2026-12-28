@@ -88,23 +88,27 @@ describe("QA-06 AuthorizationService Branch & Guard Unit Verification", () => {
       }),
     ).toBe(false);
 
-    // Malformed scopeModulesJson on TemporaryAdminAccess does not crash and allows read when scopes empty; write denied unless approved
+    // A temporary access whose areas cannot be read covers nothing; writing needs the owner's own approval.
+    const owned = {
+      targetParticipantId: "p2", approvalStatus: "APPROVED", approvedByUserId: "u2", revokedAt: null, endedReason: null, expiresAt: new Date(Date.now() + 60_000),
+      targetParticipant: { neverHadAccount: false, isArchived: false, user: { id: "u2", isActive: true, deactivatedAt: null } },
+    };
     (prisma["temporaryAdminAccess"] as { findMany: ReturnType<typeof vi.fn> }).findMany.mockResolvedValue([
       {
-        targetParticipantId: "p2",
+        ...owned,
         accessLevel: "READ",
-        writeApprovalStatus: "NONE",
         scopeModulesJson: "not-valid-json",
       },
       {
-        targetParticipantId: "p2",
+        ...owned,
         accessLevel: "WRITE",
-        writeApprovalStatus: "APPROVED",
         scopeModulesJson: '["salaries"]',
       },
+      { ...owned, approvedByUserId: "another-admin", accessLevel: "WRITE", scopeModulesJson: '["loans"]' },
     ]);
     expect(await service.hasActiveTempAdminAccess("admin1", "p2", "salaries", "read")).toBe(true);
     expect(await service.hasActiveTempAdminAccess("admin1", "p2", "loans", "write")).toBe(false);
+    expect(await service.hasActiveTempAdminAccess("admin1", "p2", "expenses", "read")).toBe(false);
     expect(await service.hasActiveTempAdminAccess("admin1", "p2", "salaries", "write")).toBe(true);
 
     const targetsWrite = await service.getActiveTempAdminTargetIds("admin1", "salaries", "write");
