@@ -107,6 +107,38 @@ export const sealedKind = (magic: Buffer): "key" | "password" | null => {
 };
 
 /**
+ * Reads a whole file through one of these keys and keeps nothing of the content but its first bytes.
+ * Only then is it certain that the file is sealed, whatever its name or first bytes say.
+ */
+export function proveSealedFile(source: string, keys: Buffer[]): { size: number; sha256: string; start: Buffer } {
+  const input = openSync(source, "r");
+  try {
+    const header = Buffer.alloc(TAG_END);
+    const read = readSync(input, header, 0, header.length, 0);
+    const decipher = keyDecipher(header.subarray(0, read), keys);
+    const hash = createHash("sha256").update(header);
+    const buffer = Buffer.alloc(1024 * 1024);
+    let start = Buffer.alloc(0);
+    let size = TAG_END;
+    for (let length: number; (length = readSync(input, buffer, 0, buffer.length, size)) > 0; size += length) {
+      const part = buffer.subarray(0, length);
+      hash.update(part);
+      const plain = decipher.update(part);
+      if (start.length < 16) start = Buffer.concat([start, plain.subarray(0, 16 - start.length)]);
+      plain.fill(0);
+    }
+    try {
+      decipher.final();
+    } catch {
+      throw damaged();
+    }
+    return { size, sha256: hash.digest("hex"), start };
+  } finally {
+    closeSync(input);
+  }
+}
+
+/**
  * Writes the readable content of a sealed file, a part at a time. The content is
  * authentic only once the whole file has been read, so a failure removes the output.
  */

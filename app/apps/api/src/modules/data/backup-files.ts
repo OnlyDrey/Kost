@@ -11,9 +11,10 @@ import {
 import { dirname, join, resolve, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
-  BackupSetError, filePart, isSafeBackupPath, parseManifest, signManifest, trustedManifest,
+  BackupSetError, fileMagic, filePart, isSafeBackupPath, signManifest, trustedManifest,
   type Part, type SignedManifest,
 } from "./backup-bundle";
+import { proveSealedFile, sealedKind } from "./backup-crypto";
 
 const STAGING_PREFIX = ".kost-backup-staging-";
 const STALE_MS = 60 * 60 * 1000;
@@ -176,13 +177,12 @@ export function writeUploadManifest(set: string, database: Part, password?: stri
 
 /**
  * The files kept beside a snapshot, as stored and verified against its manifest:
- * nothing missing, changed or added. Without a password, the MAC of a password
- * backup is left unproven (`forDownload`), and it is proven when restored.
+ * nothing missing, changed or added.
  * Sets written before manifests were signed hold checksums only, or nothing.
  */
 export function readStoredSet(
   source: string,
-  options: { database?: Part; password?: string; acceptUnauthenticated?: boolean; forDownload?: boolean } = {},
+  options: { database?: Part; password?: string; acceptUnauthenticated?: boolean } = {},
 ): { files: UploadFile[]; signed?: SignedManifest } {
   const damaged = () => new BackupSetError("A saved file is missing, changed or unexpected.");
   const manifestFile = uploadManifestFor(source);
@@ -193,8 +193,7 @@ export function readStoredSet(
   const files = (paths: string[]) => paths.map((path) => ({ path, source: join(source, path) }));
   if (typeof listed["manifest"] === "string" && typeof listed["mac"] === "string") {
     const signed = { manifest: listed["manifest"], mac: listed["mac"] };
-    const unproven = options.forDownload && parseManifest(signed.manifest).key.kind === "password";
-    const manifest = unproven ? parseManifest(signed.manifest) : trustedManifest(signed, options);
+    const manifest = trustedManifest(signed, options);
     if (options.database && !sameContent(options.database, manifest.database)) throw damaged();
     if (manifest.files.length !== stored.length || !manifest.files.every((file) =>
       stored.includes(file.path) && sameContent(filePart(join(source, file.path)), file))) throw damaged();
@@ -204,6 +203,36 @@ export function readStoredSet(
     if (!isSafeBackupPath(path) || !stored.includes(path) || filePart(join(source, path)).sha256 !== sum) throw damaged();
   }
   return { files: files(stored) };
+}
+
+const SQLITE_HEADER = "SQLite format 3\0";
+
+/**
+ * DOWNLOAD     sealed with a key only the server holds, so it may leave through the application (B1)
+ * SERVER_ONLY  readable, or sealed with a password: only the server operator can fetch it
+ * MISSING      the file is gone
+ */
+export type BackupAvailability = "DOWNLOAD" | "SERVER_ONLY" | "MISSING";
+
+/** For showing a list, from how the file begins. A download proves the whole backup. */
+export function backupAvailability(path: string): BackupAvailability {
+  if (!existsSync(path)) return "MISSING";
+  return sealedKind(fileMagic(path)) === "key" ? "DOWNLOAD" : "SERVER_ONLY";
+}
+
+/**
+ * The parts of a backup that may leave through the application: a database and files that one of
+ * the server's own keys opens, every one of them. Judged from the bytes. Null when any part is
+ * readable or sealed in another way; a key that is not here, and damage, are thrown.
+ */
+export function sealedBackup(path: string, keys: Buffer[]): { database: Part; files: UploadFile[]; signed?: SignedManifest } | null {
+  const proven = (file: string) => sealedKind(fileMagic(file)) === "key" ? proveSealedFile(file, keys) : null;
+  const database = proven(path);
+  if (database?.start.toString("latin1") !== SQLITE_HEADER) return null;
+  const part = { size: database.size, sha256: database.sha256 };
+  const set = uploadsDirFor(path);
+  const { files, signed } = readStoredSet(set, { database: part });
+  return files.every((file) => file.path.endsWith(".kostenc") && proven(file.source)) ? { database: part, files, signed } : null;
 }
 
 /**

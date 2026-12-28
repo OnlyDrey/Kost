@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
-import { IsBoolean, IsIn, IsObject, IsOptional, IsString, MinLength } from "class-validator";
+import { IsBoolean, IsIn, IsObject, IsOptional, IsString } from "class-validator";
 
 export class ImportDataDto {
   @ApiProperty({ description: "Kost v3.0.0 versioned export JSON payload" })
@@ -8,12 +8,6 @@ export class ImportDataDto {
 }
 
 export class CreateBackupDto {
-  @ApiPropertyOptional({ description: "Optional password to encrypt the backup archive with AES-256-GCM" })
-  @IsOptional()
-  @IsString()
-  @MinLength(8)
-  password?: string;
-
   @ApiPropertyOptional({ enum: ["MANUAL", "SCHEDULED", "PRE_MIGRATION", "PRE_RESTORE"], default: "MANUAL" })
   @IsOptional()
   @IsIn(["MANUAL", "SCHEDULED", "PRE_MIGRATION", "PRE_RESTORE"])

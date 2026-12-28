@@ -1,9 +1,10 @@
 import { execFileSync } from "child_process";
 import { createHash } from "crypto";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
-import { join, resolve } from "path";
+import { basename, join, resolve } from "path";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { decryptBufferWithPassword, encryptBufferWithPassword } from "../src/modules/auth/crypto.util";
 import { bundleHeader, isBackupBundle, signManifest, unpackBackupBundle } from "../src/modules/data/backup-bundle";
 import { decryptBackup, configuredBackupKeys } from "../src/modules/data/backup-crypto";
 import { restoreUploadSet, uploadManifestFor, uploadsDirFor, writeBackupSet } from "../src/modules/data/backup-files";
@@ -40,6 +41,18 @@ describe("complete backups", () => {
   async function create(body: object = {}) {
     const { body: record } = await api().post("/api/v1/backups").set(auth).send(body).expect(201);
     return ctx.prisma.backupRecord.findUniqueOrThrow({ where: { id: record.id as string } });
+  }
+  /** As the application made it until a password could no longer be chosen there, and as the server command still can. */
+  async function keptWithPassword() {
+    const filePath = join(ctx.tempDir, "backups", `password-${Math.random().toString(36).slice(2)}.sqlite.kostenc`);
+    const written = await writeBackupSet(ctx.prisma, filePath, {
+      uploadDir: join(ctx.tempDir, "uploads"), stagingParent: ctx.tempDir, password: archivePassword,
+      seal: { seal: (plain) => encryptBufferWithPassword(plain, archivePassword), open: (sealed) => decryptBufferWithPassword(sealed, archivePassword) },
+    });
+    const { id: householdId } = await ctx.prisma.household.findFirstOrThrow();
+    return ctx.prisma.backupRecord.create({ data: {
+      householdId, fileName: basename(filePath), filePath, sizeBytes: BigInt(written.sizeBytes), checksumSha256: written.sha256, isEncrypted: true, schemaVersion: "3.0.0",
+    } });
   }
   async function download(id: string) {
     const response = await api().get(`/api/v1/backups/${id}/download`).set(auth).buffer(true)
@@ -134,15 +147,16 @@ describe("complete backups", () => {
     await avatar().expect(200);
   });
 
-  it("seals the images with the password of a password backup", async () => {
-    const record = await create({ password: archivePassword });
+  it("restores a password backup kept on the server, images included, with its password only", async () => {
+    const record = await keptWithPassword();
     const set = join(uploadsDirFor(record.filePath), "avatars");
     expect(readFileSync(join(set, readdirSync(set)[0]!)).subarray(0, 8).toString("ascii")).toBe("KOSTENC1");
-    const file = (await download(record.id)).body;
+    await api().get(`/api/v1/backups/${record.id}/download`).set(auth).expect(409);
     loseImages();
-    await restore({ archiveBase64: file.toString("base64") }).expect(400);
+    expect((await restore({ backupId: record.id }).expect(400)).body.code).toBe("BACKUP_PASSWORD_REQUIRED");
+    expect((await restore({ backupId: record.id, password: "not-the-password" }).expect(400)).body.code).toBe("BACKUP_DECRYPT_FAILED");
     expect(readdirSync(avatars())).toEqual([]);
-    const response = await restore({ archiveBase64: file.toString("base64"), password: archivePassword }).expect(200);
+    const response = await restore({ backupId: record.id, password: archivePassword }).expect(200);
     expect(response.body.uploads).toEqual({ restored: 1, missing: 0 });
   });
 
@@ -197,13 +211,16 @@ describe("complete backups", () => {
     expect(readFileSync(join(readable, "uploads", "avatars", image!))).toEqual(IMAGE);
   }, 120_000);
 
-  it("keeps the plain file for a backup without images, and images readable when encryption is off", async () => {
+  it("restores a readable backup from the server only, and downloads one file for a backup without images", async () => {
     await api().put("/api/v1/backups/encryption").set(auth).send({ enabled: false, acknowledgeUnencrypted: true }).expect(200);
     const plain = await create();
     const set = join(uploadsDirFor(plain.filePath), "avatars");
     expect(readFileSync(join(set, readdirSync(set)[0]!))).toEqual(IMAGE);
-    expect(isBundle((await download(plain.id)).body)).toBe(true);
+    await api().get(`/api/v1/backups/${plain.id}/download`).set(auth).expect(409);
+    loseImages();
+    expect((await restore({ backupId: plain.id }).expect(200)).body.uploads).toEqual({ restored: 1, missing: 0 });
 
+    await api().put("/api/v1/backups/encryption").set(auth).send({ enabled: true }).expect(200);
     await api().delete("/api/v1/me/avatar").set(auth).expect(200);
     for (const name of readdirSync(avatars())) rmSync(join(avatars(), name));
     const without = await create();

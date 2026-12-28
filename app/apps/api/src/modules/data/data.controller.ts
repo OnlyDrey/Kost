@@ -50,13 +50,13 @@ export class DataController {
   }
 
   @Get("backups")
-  @ApiOperation({ summary: "List recorded SQLite database backups (admin)" })
+  @ApiOperation({ summary: "List recorded SQLite database backups, and which can be downloaded (admin)" })
   listBackups(@CurrentAuth() auth: AuthContext) {
     return this.service.listBackups(auth);
   }
 
   @Post("backups")
-  @ApiOperation({ summary: "Create a consistent WAL-safe SQLite backup with optional AES-256-GCM encryption (admin)" })
+  @ApiOperation({ summary: "Create a consistent WAL-safe SQLite backup, sealed with the server key when encryption is on (admin)" })
   createBackup(@CurrentAuth() auth: AuthContext, @Body() dto: CreateBackupDto) {
     return this.service.createBackup(auth, dto);
   }
@@ -70,7 +70,7 @@ export class DataController {
 
   @RequireReauth()
   @Get("backups/:id/download")
-  @ApiOperation({ summary: "Download a verified database backup (admin + re-authentication required)" })
+  @ApiOperation({ summary: "Download a backup that is sealed with the server key; any other stays on the server (admin + re-authentication required)" })
   async downloadBackup(
     @CurrentAuth() auth: AuthContext,
     @Param("id") id: string,

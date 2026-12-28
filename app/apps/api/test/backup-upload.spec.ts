@@ -159,7 +159,8 @@ describe("backup upload and restore", () => {
   });
 
   it("asks for the password of a password backup and uses it for the whole set", async () => {
-    const file = await download((await create({ password: "Synthetic-archive-password" })).id);
+    const { manifest, database, files } = split(await download((await create()).id));
+    const file = join_(signManifest(manifest, "Synthetic-archive-password"), database, ...files);
     await mark();
     loseImages();
     expect((await upload(file).expect(400)).body.code).toBe("BACKUP_PASSWORD_REQUIRED");

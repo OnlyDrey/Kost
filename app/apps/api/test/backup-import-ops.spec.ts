@@ -78,12 +78,12 @@ describe("WP-12 Data Import/Export, Consistent Encrypted Backup/Restore & Restar
     expect(applied.body.vendorsCreated).toBe(1);
   });
 
-  it("creates consistent encrypted SQLite backup, rejects wrong password, and restores exact pre-mutation state", async () => {
+  it("creates consistent encrypted SQLite backup and restores exact pre-mutation state", async () => {
     // Create encrypted backup BEFORE adding a sentinel category
     const backupRes = await request(ctx.app.getHttpServer())
       .post("/api/v1/backups")
       .set("Authorization", `Bearer ${adminToken}`)
-      .send({ password: "BackupSecretPassword!2026" })
+      .send({})
       .expect(201);
     expect(backupRes.body.isEncrypted).toBe(true);
     expect(backupRes.body.checksumSha256).toHaveLength(64);
@@ -103,24 +103,12 @@ describe("WP-12 Data Import/Export, Consistent Encrypted Backup/Restore & Restar
       .send({ name: "PostBackupCategory" })
       .expect(201);
 
-    // Wrong password rejected cleanly
-    await request(ctx.app.getHttpServer())
-      .post("/api/v1/backups/restore")
-      .set("Authorization", `Bearer ${adminToken}`)
-      .send({
-        backupId,
-        password: "WrongBackupPassword",
-        confirmRestore: true,
-      })
-      .expect(400);
-
-    // Valid password restores exact pre-mutation snapshot
+    // Restores the exact pre-mutation snapshot
     const restored = await request(ctx.app.getHttpServer())
       .post("/api/v1/backups/restore")
       .set("Authorization", `Bearer ${adminToken}`)
       .send({
         backupId,
-        password: "BackupSecretPassword!2026",
         confirmRestore: true,
       })
       .expect(200);

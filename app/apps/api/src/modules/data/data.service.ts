@@ -14,6 +14,7 @@ import {
 import { basename, dirname, join, resolve } from "path";
 import { Readable } from "node:stream";
 import { HttpStatus, Injectable, type OnModuleInit } from "@nestjs/common";
+import type { BackupRecord } from "@prisma/client";
 import { z } from "zod";
 import type { AuthContext } from "../../common/decorators";
 import { DomainException } from "../../common/errors";
@@ -22,10 +23,6 @@ import { databaseAdmission } from "../../common/maintenance-admission";
 import { getEnv } from "../../config/env";
 import { PrismaService } from "../../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
-import {
-  decryptBufferWithPassword,
-  encryptBufferWithPassword,
-} from "../auth/crypto.util";
 import { AuthorizationService } from "../authorization/authorization.service";
 import { SecurityEventsService } from "../security/security-events.service";
 import {
@@ -38,8 +35,8 @@ import {
 } from "./backup-crypto";
 import { BackupSetError, bundleChunks, bundleHeader, filePart, signManifest, type FilePart } from "./backup-bundle";
 import {
-  countMissingUploads, readStoredSet, removeAbandonedBackupWork, restoreUploadSet,
-  sqliteFilePath, uploadsDirFor, writeBackupSet, type Seal,
+  backupAvailability, countMissingUploads, removeAbandonedBackupWork, restoreUploadSet,
+  sealedBackup, sqliteFilePath, uploadsDirFor, writeBackupSet, type Seal,
 } from "./backup-files";
 import { openBackupForRestore, removeAbandonedRestoreWork, restoreWorkDirectory } from "./restore-input";
 import { jobStatuses } from "../notifications/job-status";
@@ -291,6 +288,15 @@ export class DataManagementService implements OnModuleInit {
   // ---- CONSISTENT SQLITE BACKUP & RESTORE (FR-074, NFR-04) ----
 
   async createBackup(auth: AuthContext, dto: CreateBackupDto) {
+    return this.backupView(await this.writeBackup(auth, dto));
+  }
+
+  /** What the application says about a backup: not where it lies on the server, but whether it can be fetched. */
+  private backupView({ filePath, ...record }: BackupRecord) {
+    return { ...record, availability: backupAvailability(filePath) };
+  }
+
+  private async writeBackup(auth: AuthContext, dto: CreateBackupDto): Promise<BackupRecord> {
     if (!auth.isAdmin) {
       throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Administrator role required.");
     }
@@ -299,13 +305,7 @@ export class DataManagementService implements OnModuleInit {
       where: { householdId: auth.householdId }, select: { backupEncryptionEnabled: true },
     });
     let seal: Seal | undefined;
-    if (dto.password) {
-      const password = dto.password;
-      seal = {
-        seal: (plain) => encryptBufferWithPassword(plain, password),
-        open: (sealed) => decryptBufferWithPassword(sealed, password),
-      };
-    } else if (settings?.backupEncryptionEnabled) {
+    if (settings?.backupEncryptionEnabled) {
       const keys = this.withBackupKey(() => configuredBackupKeys());
       const key = this.withBackupKey(() => requireActiveKey(keys));
       seal = { seal: (plain) => encryptBackup(plain, key), open: (sealed) => decryptBackup(sealed, keys.all) };
@@ -319,7 +319,7 @@ export class DataManagementService implements OnModuleInit {
     // Consistent WAL-safe SQLite snapshot via VACUUM INTO (never copies a live .db file directly),
     // with the uploaded images beside it.
     const written = await writeBackupSet(this.prisma, finalPath, {
-      stagingParent, seal, uploadDir: resolve(getEnv().UPLOAD_DIR), password: dto.password,
+      stagingParent, seal, uploadDir: resolve(getEnv().UPLOAD_DIR),
     });
     const isEncrypted = Boolean(seal);
     const checksumSha256 = written.sha256;
@@ -366,9 +366,14 @@ export class DataManagementService implements OnModuleInit {
       orderBy: { createdAt: "desc" },
       take: 50,
     });
-    return { items };
+    return { items: items.map((item) => this.backupView(item)) };
   }
 
+  /**
+   * Only what the server's own key has sealed leaves through the application, so an administrator
+   * gets a safe copy and not everybody's private finances (B1). The setting for new backups has no
+   * say here, and a readable backup stays for the server operator.
+   */
   async getBackupFileForDownload(auth: AuthContext, backupId: string) {
     if (!auth.isAdmin) {
       throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Administrator role required.");
@@ -378,27 +383,30 @@ export class DataManagementService implements OnModuleInit {
       throw new DomainException(HttpStatus.NOT_FOUND, "BACKUP_NOT_FOUND", "Backup file not found.");
     }
 
-    const database = filePart(rec.filePath);
-    if (database.sha256 !== rec.checksumSha256) {
-      throw new DomainException(
-        HttpStatus.INTERNAL_SERVER_ERROR,
-        "BACKUP_CHECKSUM_MISMATCH",
-        "Backup archive failed integrity checksum verification.",
-      );
-    }
-
+    const mismatch = () => new DomainException(
+      HttpStatus.INTERNAL_SERVER_ERROR,
+      "BACKUP_CHECKSUM_MISMATCH",
+      "Backup archive failed integrity checksum verification.",
+    );
     // A download carries the images saved with the backup, so it is complete away from the server.
-    let saved: ReturnType<typeof readStoredSet>;
+    let saved: ReturnType<typeof sealedBackup>;
     try {
-      saved = readStoredSet(uploadsDirFor(rec.filePath), { database, forDownload: true });
-    } catch {
-      throw new DomainException(
-        HttpStatus.INTERNAL_SERVER_ERROR,
-        "BACKUP_CHECKSUM_MISMATCH",
-        "Backup archive failed integrity checksum verification.",
-      );
+      saved = this.withBackupKey(() => sealedBackup(rec.filePath, configuredBackupKeys().all));
+    } catch (error) {
+      if (error instanceof BackupSetError && error.code === "BACKUP_PASSWORD_REQUIRED") saved = null;
+      else if (error instanceof DomainException) throw error;
+      else throw mismatch();
     }
-    const download = await this.downloadOf(rec.filePath, rec.fileName, database, saved);
+    if (!saved) {
+      await this.securityEvents.record({
+        householdId: auth.householdId, actorUserId: auth.userId, actorName: auth.displayName,
+        eventType: "BACKUP_DOWNLOAD_DENIED", severity: "WARN", metadata: { backupId: rec.id, because: "BACKUP_SERVER_ONLY" },
+      });
+      throw new DomainException(HttpStatus.CONFLICT, "BACKUP_SERVER_ONLY",
+        "This backup is not sealed with the server's key, so it can only be fetched on the server.");
+    }
+    if (saved.database.sha256 !== rec.checksumSha256) throw mismatch();
+    const download = await this.downloadOf(rec.filePath, rec.fileName, saved);
 
     await this.securityEvents.record({
       householdId: auth.householdId,
@@ -414,8 +422,9 @@ export class DataManagementService implements OnModuleInit {
 
   /** The database file alone, or one authenticated file holding it and its images. */
   private async downloadOf(
-    path: string, fileName: string, database: { size: number; sha256: string }, saved: ReturnType<typeof readStoredSet>,
+    path: string, fileName: string, saved: NonNullable<ReturnType<typeof sealedBackup>>,
   ) {
+    const { database } = saved;
     if (!saved.files.length) {
       return {
         fileName, sizeBytes: database.size, checksumSha256: database.sha256,
@@ -595,7 +604,7 @@ export class DataManagementService implements OnModuleInit {
     });
 
     // 1. Pre-restore safety backup after validation and before any mutation
-    const preRestore = await this.createBackup(auth, { trigger: "PRE_RESTORE" });
+    const preRestore = await this.writeBackup(auth, { trigger: "PRE_RESTORE" });
 
     // 2. Build a ready-to-serve copy beside the live file. One rename is the commit point.
     const staging = mkdtempSync(join(dirname(dbPath), ".kost-restore-swap-"));
@@ -726,7 +735,7 @@ export class DataManagementService implements OnModuleInit {
       database: dbHealth,
       maintenanceMode: Boolean(settings?.maintenanceMode),
       backupEncryption: this.encryptionState(Boolean(settings?.backupEncryptionEnabled)),
-      lastSuccessfulBackup: lastBackup,
+      lastSuccessfulBackup: lastBackup && this.backupView(lastBackup),
       recentJobs,
       jobs: await jobStatuses(this.prisma, {
         householdId: auth.householdId,
