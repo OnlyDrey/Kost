@@ -7885,6 +7885,24 @@
           "reason"
         ]
       },
+      "ReviewShareDto": {
+        "type": "object",
+        "properties": {
+          "participantId": {
+            "type": "string"
+          },
+          "parts": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000000,
+            "description": "Parts of the whole: 1 and 1 for equal shares, 60 and 40 for percent"
+          }
+        },
+        "required": [
+          "participantId",
+          "parts"
+        ]
+      },
       "RecordReviewPreviewDto": {
         "type": "object",
         "properties": {
@@ -7901,6 +7919,13 @@
               "ADJUST",
               "DISMISS"
             ]
+          },
+          "shares": {
+            "description": "How to share a missed bill, only when the records of its own month cannot tell",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReviewShareDto"
+            }
           }
         },
         "required": [
@@ -7924,6 +7949,13 @@
               "ADJUST",
               "DISMISS"
             ]
+          },
+          "shares": {
+            "description": "How to share a missed bill, only when the records of its own month cannot tell",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReviewShareDto"
+            }
           },
           "fingerprint": {
             "type": "string",

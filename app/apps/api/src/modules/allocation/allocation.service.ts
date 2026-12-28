@@ -33,6 +33,8 @@ export interface ResolvedAllocationOutput {
   }>;
 }
 
+export type AllocationMembers = Array<{ participantId: string; displayName: string }>;
+
 @Injectable()
 export class AllocationRulesService {
   private get prisma() {
@@ -303,10 +305,22 @@ export class AllocationRulesService {
       );
     }
 
+    const members = group.memberships.map((m) => ({ participantId: m.participantId, displayName: m.participant.displayName }));
+    return { ...(await this.sharesUnder({ householdId: input.householdId, ruleId: resolvedRuleId, totalMinor: input.totalMinor, asOfDate: input.asOfDate, members })), precedenceSource };
+  }
+
+  /**
+   * Shares an amount between these people by the version of a rule in force on a date. The two times
+   * leave out rule versions and salaries recorded later, for a month that has been closed since.
+   */
+  async sharesUnder(input: {
+    householdId: string; ruleId: string; totalMinor: bigint; asOfDate: string; members: AllocationMembers; recordedBy?: Date; salariesRecordedBy?: Date;
+  }): Promise<Omit<ResolvedAllocationOutput, "precedenceSource">> {
     const rule = await this.prisma.allocationRule.findUnique({
-      where: { id: resolvedRuleId },
+      where: { id: input.ruleId },
       include: {
         versions: {
+          ...(input.recordedBy ? { where: { createdAt: { lte: input.recordedBy } } } : {}),
           // The last one made wins when two start on the same date.
           orderBy: [{ effectiveFrom: "asc" }, { versionNumber: "asc" }],
           include: { members: true },
@@ -330,10 +344,8 @@ export class AllocationRulesService {
       }
     }
 
-    const participantIds = group.memberships.map((m) => m.participantId);
-    const nameMap = new Map(
-      group.memberships.map((m) => [m.participantId, m.participant.displayName]),
-    );
+    const participantIds = input.members.map((m) => m.participantId);
+    const nameMap = new Map(input.members.map((m) => [m.participantId, m.displayName]));
 
     const needsIncome =
       version.method === "INCOME" ||
@@ -346,6 +358,7 @@ export class AllocationRulesService {
         input.householdId,
         participantIds,
         input.asOfDate,
+        input.salariesRecordedBy,
       );
       if (lookup.expiredParticipants.length > 0) {
         throw new DomainException(
@@ -380,7 +393,6 @@ export class AllocationRulesService {
       ruleName: rule.name,
       ruleVersionId: version.id,
       method: version.method,
-      precedenceSource,
       indirectSalaryInferenceNotice: needsIncome,
       shares: computed.map((c) => ({
         participantId: c.participantId,

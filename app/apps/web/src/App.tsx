@@ -1919,6 +1919,14 @@ function AppWorkspace({
             }
           />
           <h3>{t("Fordeling", "Allocation")}</h3>
+          {e.recovered && (
+            <p className="muted">
+              {t("Gjelder", "Belongs to")} {formatPeriodLabel(e.recovered.period, en, "long")}.{" "}
+              {e.recovered.basis === "HISTORICAL"
+                ? t("Fordelt etter regelen som gjaldt da.", "Shared by the rule in force then.")
+                : t("Fordelingen er valgt manuelt.", "The shares were chosen by hand.")}
+            </p>
+          )}
           {Object.entries(shares).map(([id, a]) => (
             <Line key={id} label={person(id)} value={money(a)} />
           ))}

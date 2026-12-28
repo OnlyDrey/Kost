@@ -33,6 +33,7 @@ First version of the independent v3 rewrite: household expenses and income, allo
 - A recorded contribution can be taken back while its month is open. "Edit" on a contribution used to record a second one.
 - New recurring expenses and loans ask for their first month. A template edit saves only what was changed, and a loan bill is changed by principal, interest and fee.
 - Only the latest closed month can be reopened. Payers, contributors and settling parties must belong to the group.
+- A missed bill is shared as its own month would have shared it, also when the rule, salaries or members have changed since. If the records cannot tell, a person states the shares, and the bill says so. See [the shares of a missed bill](docs/requirements/business-rules.md#the-shares-of-a-missed-bill).
 - Missed bills, wrong loan plans and old covers are listed for review. Nothing is corrected until a person has seen the result and approved it. See [earlier records](docs/requirements/business-rules.md#earlier-records-to-review).
 - Repeated wrong sign-ins from one address wait longer each time, and a locked account gets the same answer as a wrong password. Wrong passwords when confirming a change count too.
 - Passwords and recovery codes are stored with a costlier hash. Existing passwords move over at the next sign-in; nobody needs to change anything.

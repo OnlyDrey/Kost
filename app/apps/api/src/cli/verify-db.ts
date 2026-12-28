@@ -241,6 +241,7 @@ export function checkFinancialIntegrity(file: string) {
     const count = (query: string) => Number(db.prepare("SELECT count(*) AS n FROM (" + query + ")").get()?.n);
     // A database from before an upgrade has no such table, and so nothing to check in it.
     const has = (table: string) => count(`SELECT 1 FROM sqlite_master WHERE type='table' AND name='${table}'`) > 0;
+    const hasColumn = (table: string, column: string) => count(`SELECT 1 FROM pragma_table_info('${table}') WHERE name='${column}'`) > 0;
     const violations = {
       foreignKeys: count("SELECT * FROM pragma_foreign_key_check"),
       orphanPayments: count("SELECT p.id FROM expense_payments p LEFT JOIN expenses e ON e.id=p.expense_id WHERE e.id IS NULL OR e.household_id<>p.household_id"),
@@ -259,6 +260,8 @@ export function checkFinancialIntegrity(file: string) {
       principalAbovePayment: count("SELECT p.id FROM expense_payments p WHERE p.is_reversed=0 AND p.loan_principal_minor>p.amount_minor+max(0,coalesce((SELECT sum(c.delta_minor) FROM period_corrections c WHERE c.reference_type='PAYMENT_AMOUNT' AND c.reference_id=p.id),0))"),
       // A cover others proposed must have been confirmed by both, and be posted as it was confirmed.
       coversWithoutConfirmation: !has("cover_proposals") ? 0 : count("SELECT p.id FROM cover_proposals p LEFT JOIN coverage_attributions c ON c.id=p.id WHERE (p.status<>'CONFIRMED' AND c.id IS NOT NULL) OR (p.status='CONFIRMED' AND (c.id IS NULL OR p.by_confirmed_at IS NULL OR p.for_confirmed_at IS NULL OR c.amount_minor<>p.amount_minor OR c.covered_by_participant_id<>p.covered_by_participant_id OR c.covered_for_participant_id<>p.covered_for_participant_id))"),
+      // A bill recorded for an earlier month must say which one, and have the shares decided for it.
+      recoveredBillsIncomplete: !hasColumn("expenses", "allocation_basis") ? 0 : count("SELECT e.id FROM expenses e WHERE e.is_cancelled=0 AND e.allocation_basis IS NOT NULL AND (e.original_period_key IS NULL OR NOT EXISTS (SELECT 1 FROM expense_allocations a WHERE a.expense_id=e.id))"),
       cancelledBillsWithPayments: count("SELECT DISTINCT e.id FROM expenses e JOIN expense_payments p ON p.expense_id=e.id AND p.is_reversed=0 WHERE e.is_cancelled=1"),
       cancelledExtraRepayments: count("SELECT v.id FROM loan_principal_events v JOIN expenses e ON e.id=v.linked_expense_id WHERE v.event_type='EXTRA_REPAYMENT' AND v.amount_minor>0 AND e.is_cancelled=1 AND NOT EXISTS (SELECT 1 FROM loan_principal_events r WHERE r.linked_expense_id=e.id AND r.amount_minor<0)"),
       billsAfterLoanEnded: count("SELECT e.id FROM expenses e JOIN loan_installments i ON i.id=e.loan_installment_id JOIN loan_schedule_versions s ON s.id=i.schedule_version_id JOIN loans l ON l.id=s.loan_id WHERE l.status<>'ACTIVE' AND e.is_cancelled=0 AND l.closed_at IS NOT NULL AND e.created_at>l.closed_at"),
@@ -284,6 +287,9 @@ export function checkFinancialIntegrity(file: string) {
       // A nonzero opening adjustment or imported balance needs manual interpretation.
       privateOpeningDifferences: count("SELECT l.id FROM private_loans l LEFT JOIN private_loan_payments p ON p.private_loan_id=l.id GROUP BY l.id HAVING l.remaining_principal_minor+coalesce(sum(p.amount_minor),0)<>l.initial_principal_minor"),
       loanEventDifferences: count("SELECT l.id FROM loans l JOIN loan_principal_events e ON e.loan_id=l.id GROUP BY l.id HAVING l.current_actual_balance_minor+sum(e.amount_minor)<>l.original_principal_minor"),
+      // Bills from an earlier month without a record of whose rule they were shared by: recorded by an earlier version, or moved by hand.
+      lateBillsWithoutBasis: count(`SELECT e.id FROM expenses e WHERE e.is_cancelled=0 AND e.occurrence_key IS NOT NULL ${hasColumn("expenses", "allocation_basis") ? "AND e.allocation_basis IS NULL" : ""}
+        AND CASE WHEN e.occurrence_key LIKE 'loan:%' THEN substr(e.occurrence_key,-7) ELSE substr(e.occurrence_key,-10,7) END < e.period_key`),
       missingAllocations: count("SELECT e.id FROM expenses e WHERE is_cancelled=0 AND final_amount_minor>0 AND NOT EXISTS (SELECT 1 FROM expense_allocations a WHERE a.expense_id=e.id)"),
       possiblyMissingLoanInstallments: missing("LOAN", "AMBIGUOUS"),
       possiblyMissingRecurringBills: missing("RECURRING", "AMBIGUOUS"),

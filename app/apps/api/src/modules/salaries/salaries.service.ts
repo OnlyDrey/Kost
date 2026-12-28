@@ -61,10 +61,12 @@ export class SalariesService {
     householdId: string,
     participantIds: string[],
     asOfDate: string,
+    /** Leaves out salaries entered later. */
+    recordedBy?: Date,
   ): Promise<SalaryLookupWithValidationResult> {
     const profiles = await this.prisma.salaryProfile.findMany({
       where: { householdId, participantId: { in: participantIds } },
-      include: { versions: { orderBy: { validFrom: "asc" } } },
+      include: { versions: { ...(recordedBy ? { where: { createdAt: { lte: recordedBy } } } : {}), orderBy: { validFrom: "asc" } } },
     });
 
     const salaries: Record<string, bigint | undefined> = {};
@@ -493,6 +495,8 @@ export class SalariesService {
         isCancelled: false,
         dueDate: { gte: validFrom },
         period: { status: "OPEN" },
+        // A bill from an earlier month keeps the shares decided for it.
+        allocationBasis: null,
       },
       include: {
         category: { select: { defaultAllocationRuleId: true } },

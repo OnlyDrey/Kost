@@ -123,6 +123,9 @@ export interface ReviewItem {
   actions: ReviewAction[];
 }
 
+/** One person's part of a missed bill, when the records cannot tell how it was to be shared. */
+export interface ReviewShare { participantId: string; parts: number }
+
 export interface ReviewLoanFigures {
   status: string;
   balanceMinor: number;
@@ -138,7 +141,11 @@ export interface ReviewPreview {
   fingerprint: string;
   outcome: {
     bookedInPeriodKey?: string;
-    bill?: { name: string; dueDate: string; amountMinor: number; isEstimate: boolean; shares: Array<{ participantId: string; shareMinor: number }> };
+    bill?: {
+      name: string; dueDate: string; amountMinor: number; isEstimate: boolean; shares: Array<{ participantId: string; name?: string; shareMinor: number }>;
+      /** Set for a bill from an earlier month: which one, and how its shares were decided. */
+      originalPeriodKey?: string | null; allocationBasis?: "HISTORICAL" | "MANUAL" | null; allocationRuleName?: string | null;
+    };
     loan?: { before: ReviewLoanFigures; after: ReviewLoanFigures };
     adjustments?: Array<{ participantId: string; previousBalanceMinor: number; newBalanceMinor: number }>;
   };
@@ -988,8 +995,8 @@ export class RealBackendClient {
     }));
   }
 
-  async previewRecordReview(itemId: string, action: ReviewAction): Promise<ReviewPreview> {
-    const raw = await this.http.request<ReviewPreview>("POST", "/record-review/preview", { body: { itemId, action } });
+  async previewRecordReview(itemId: string, action: ReviewAction, shares?: ReviewShare[]): Promise<ReviewPreview> {
+    const raw = await this.http.request<ReviewPreview>("POST", "/record-review/preview", { body: { itemId, action, ...(shares ? { shares } : {}) } });
     const { bill, loan, adjustments } = raw.outcome;
     const figures = (row: ReviewLoanFigures) => ({
       ...row, balanceMinor: minorToNum(row.balanceMinor), plannedTotalMinor: minorToNum(row.plannedTotalMinor),
@@ -1008,7 +1015,7 @@ export class RealBackendClient {
     };
   }
 
-  async decideRecordReview(decision: { itemId: string; action: ReviewAction; fingerprint: string; reason: string }): Promise<void> {
+  async decideRecordReview(decision: { itemId: string; action: ReviewAction; fingerprint: string; reason: string; shares?: ReviewShare[] }): Promise<void> {
     await this.http.request("POST", "/record-review/decisions", { body: decision });
   }
 
@@ -1475,6 +1482,7 @@ export class RealBackendClient {
         id,
         name: String(e.name ?? ""),
         loanLinked: Boolean(e.loanInstallmentId),
+        ...(e.originalPeriodKey && e.allocationBasis ? { recovered: { period: String(e.originalPeriodKey), basis: e.allocationBasis as "HISTORICAL" | "MANUAL" } } : {}),
         ...(e.loanInstallment ? { loanParts: loanParts(e.loanInstallment as Record<string, unknown>) } : {}),
         group: String(e.groupId ?? ""),
         category: e.categoryId ? String(e.categoryId) : null,

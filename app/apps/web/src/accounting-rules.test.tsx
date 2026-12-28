@@ -230,7 +230,7 @@ describe("the accounting rules in the web app", { timeout: 20_000 }, () => {
     const server = await start((path) => {
       if (path === "/record-review") return { items };
       if (path === "/record-review/preview") return { itemId: "bill:x", action: "RECORD", fingerprint: "f".repeat(64), outcome: { bookedInPeriodKey: "2026-12",
-        bill: { name: "Synthetic loan – term 2", dueDate: "2026-12-15", amountMinor: "100000", isEstimate: false, shares: [{ participantId: "p-ola", shareMinor: "50000" }] },
+        bill: { name: "Synthetic loan – term 2", dueDate: "2026-12-15", amountMinor: "100000", isEstimate: false, originalPeriodKey: "2026-11", allocationBasis: "HISTORICAL", allocationRuleName: "Likt", shares: [{ participantId: "p-ola", shareMinor: "50000" }] },
         loan: { before: figures, after: { ...figures, nextInstallmentMinor: "80000", plannedTotalMinor: "400000" } } } };
       if (path === "/record-review/decisions") {
         if (refuse) { refuse = false; return json({ code: "REVIEW_ITEM_CHANGED", message: "Changed." }, 409); }
@@ -249,7 +249,7 @@ describe("the accounting rules in the web app", { timeout: 20_000 }, () => {
       expect(within(dialog).queryByRole("button", { name: "Godkjenn" })).toBeNull();
       fireEvent.click(within(dialog).getByRole("button", { name: "Kontroller" }));
       const review = plain(await within(dialog).findByRole("region", { name: "Kontroll før lagring" }));
-      expect(review).toMatch(/desember 2026.*Synthetic loan – term 2.*1 000,00 kr.*Ola Nord500,00 kr/i);
+      expect(review).toMatch(/desember 2026.*Synthetic loan – term 2.*1 000,00 kr.*Gjeldernovember 2026.*Regelen som gjaldt da: Likt.*Ola Nord500,00 kr/i);
       expect(review).toMatch(/Neste termin1 000,00 kr → 800,00 kr/);
       type(dialog, /Begrunnelse/, "");
       fireEvent.click(within(dialog).getByRole("button", { name: "Godkjenn" }));
@@ -260,6 +260,46 @@ describe("the accounting rules in the web app", { timeout: 20_000 }, () => {
     }
     await within(dialog).findByText("Alt er gjennomgått.");
     expect(server.changes().map((call) => call.body)).toEqual([1, 2].map(() => ({ itemId: "bill:x", action: "RECORD", fingerprint: "f".repeat(64), reason: "Checked with the lender" })));
+  });
+
+  it("asks how to share a missed bill when its month cannot tell, and says whose shares they are", async () => {
+    const bill = { name: "Synthetic rent (2026-10)", dueDate: "2026-12-20", amountMinor: "100000", isEstimate: false, originalPeriodKey: "2026-10", allocationRuleName: null };
+    let items: unknown[] = [{ id: "bill:y", kind: "MISSING_BILL", groupId: "g-1", name: "Synthetic rent", periodKey: "2026-10", expectedMinor: "100000", certainty: "CONFIRMED", doubts: [], issues: [],
+      count: null, formerLastPeriodKey: null, coveredByParticipantId: null, coveredForParticipantId: null, actions: ["RECORD", "DISMISS"] }];
+    const asked: unknown[] = [];
+    const server = await start((path, init) => {
+      if (path === "/record-review") return { items };
+      if (path === "/record-review/preview") {
+        const body = JSON.parse(String(init!.body)) as { shares?: unknown }; asked.push(body.shares);
+        if (!body.shares) return json({ code: "SHARES_DECISION_REQUIRED", message: "State the shares.", details: { reason: "MEMBERS_UNKNOWN", originalPeriodKey: "2026-10",
+          participants: [{ participantId: "p-nora", displayName: "Nora Nord", isMember: true }, { participantId: "p-old", displayName: "Eli Nord", isMember: false }] } }, 409);
+        return { itemId: "bill:y", action: "RECORD", fingerprint: "e".repeat(64), outcome: { bookedInPeriodKey: "2026-12",
+          bill: { ...bill, allocationBasis: "MANUAL", shares: [{ participantId: "p-nora", name: "Nora Nord", shareMinor: "75000" }, { participantId: "p-old", name: "Eli Nord", shareMinor: "25000" }] } } };
+      }
+      if (path === "/record-review/decisions") { items = []; return {}; }
+      return undefined;
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Se gjennom" }));
+    const dialog = screen.getByRole("dialog", { name: "Tidligere registreringer" });
+    pick(dialog, "Registrering", /Synthetic rent/);
+    pick(dialog, "Hva skal gjøres?", /Registrer regningen/);
+    const check = () => fireEvent.click(within(dialog).getByRole("button", { name: "Kontroller" }));
+    check();
+    const shares = await within(dialog).findByRole("group", { name: "Hvordan skal regningen deles?" });
+    expect(plain(shares)).toContain("Hvem som var medlemmer da, går ikke fram av historikken.");
+    check();
+    expect(within(dialog).getByRole("alert").textContent).toMatch(/Oppgi andelene/);
+    type(shares, /Nora Nord/, "3");
+    type(shares, /Eli Nord \(tidligere medlem\)/, "1");
+    check();
+    const review = plain(await within(dialog).findByRole("region", { name: "Kontroll før lagring" }));
+    expect(review).toMatch(/Føres i.*desember 2026.*Gjelder.*oktober 2026.*FordelingValgt manuelt.*Nora Nord750,00 kr.*Eli Nord250,00 kr/i);
+    type(dialog, /Begrunnelse/, "Agreed between us");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Godkjenn" }));
+    await within(dialog).findByText("Alt er gjennomgått.");
+    const given = [{ participantId: "p-nora", parts: 3 }, { participantId: "p-old", parts: 1 }];
+    expect(asked).toEqual([undefined, given]);
+    expect(server.changes().map((change) => change.body)).toEqual([{ itemId: "bill:y", action: "RECORD", fingerprint: "e".repeat(64), reason: "Agreed between us", shares: given }]);
   });
 
   it("warns of a recovery nobody asked for, makes personal codes, and turns two-factor sign-in off", async () => {

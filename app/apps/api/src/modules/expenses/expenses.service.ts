@@ -14,6 +14,7 @@ import {
 import { deriveExpenseStatus } from "../../domain/expenses-and-settlements";
 import { Atomic, PrismaService } from "../../prisma/prisma.service";
 import { AllocationRulesService } from "../allocation/allocation.service";
+import { HistoricalAllocationService } from "../allocation/historical-allocation.service";
 import { AuditService } from "../audit/audit.service";
 import { AuthorizationService } from "../authorization/authorization.service";
 import { BillingService } from "../billing/billing.service";
@@ -42,6 +43,7 @@ export class ExpensesService {
     readonly store: PrismaService,
     private readonly authz: AuthorizationService,
     private readonly allocation: AllocationRulesService,
+    private readonly history: HistoricalAllocationService,
     private readonly billing: BillingService,
     private readonly schedules: LoanScheduleService,
     private readonly audit: AuditService,
@@ -585,7 +587,9 @@ export class ExpensesService {
     if (nextRuleId !== existing.allocationRuleId) await this.allocation.assertRuleSelectable(auth.householdId, existing.groupId, nextRuleId);
 
     const allocTotal = nextFinalMinor ?? nextExpectedMinor ?? 0n;
-    const resolvedAlloc = await this.allocation.computeForResource({
+    // A bill from an earlier month keeps the shares decided for it, until somebody chooses another rule.
+    const kept = existing.allocationBasis && nextRuleId === existing.allocationRuleId ? await this.history.forChangedAmount(expenseId, allocTotal) : null;
+    const resolvedAlloc = kept ?? await this.allocation.computeForResource({
       householdId: auth.householdId,
       groupId: existing.groupId,
       explicitRuleId: nextRuleId,
@@ -608,6 +612,7 @@ export class ExpensesService {
           allocationRuleId:
             resolvedAlloc.ruleId === "private-owner" ? null : resolvedAlloc.ruleId,
           allocationRuleVersionId: resolvedAlloc.ruleVersionId || null,
+          ...(existing.allocationBasis && !kept ? { allocationBasis: "MANUAL" } : {}),
           ...(dto.responsiblePayerId !== undefined
             ? { responsiblePayerId: dto.responsiblePayerId }
             : {}),

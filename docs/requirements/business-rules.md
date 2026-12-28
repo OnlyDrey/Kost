@@ -64,11 +64,31 @@ Earlier versions could leave out a bill, plan a loan wrongly or count a cover tw
 
 - An item is *confirmed* when the records alone show the mistake. It is *possible* when there may be a good reason, for example a similar bill entered by hand, an edited template or a loan that has ended.
 - Every choice is shown first with the figures it leads to. If the records change before the approval, the approval is refused.
-- **A missed bill** is recorded in the open month under the key of the month it belongs to, so it cannot be made twice. It is due on the same day of the open month, shared by the rules then in force, and never marked as paid by itself. If a later loan schedule already includes its principal, the rest of the loan is planned again.
+- **A missed bill** is recorded in the open month under the key of the month it belongs to, so it cannot be made twice. It is due on the same day of the open month, shared [as its own month would have shared it](#the-shares-of-a-missed-bill), and never marked as paid by itself. If a later loan schedule already includes its principal, the rest of the loan is planned again.
 - **A wrong loan plan** is planned again from the first month without a bill. The loan keeps its last month, or returns to the last month it had before it was lengthened by mistake.
 - **A cover from before covers moved the balances** becomes two balance adjustments in the open month.
 - **Leaving an item as it is** needs a reason, and the item is not listed again. It does not change the balance of a loan; an installment paid outside Kost is registered by reconciling the loan.
 - Closed months keep their reports. Every decision is made once, in one transaction, and is kept in the history with who, when and why.
+
+### The shares of a missed bill
+
+A bill left out of a closed month gets the shares it would have had then, not today's (`PD-IPA-10`). Only what was recorded before the month was closed counts:
+
+- the rule chosen on the bill, its category or its group at that time, read back from the history,
+- the version of that rule in force on the due date, and the salaries entered by then,
+- the people who were members of the group then. A former member gets their share; somebody who joined later does not.
+
+If another bill in the closed month under the same rule was shared differently, the month's own report is trusted and the rule is not.
+
+When the records are silent or disagree, nothing is guessed. The reason is shown, and a person who may change how the group shares its costs states the shares as parts, for example 1 and 1, or 60 and 40. Anybody who is or has been a member can have a part. That happens when:
+
+- no rule applied, or the history does not say which one,
+- the members at that time cannot be read back,
+- the rule shares by income and a salary was not entered by then,
+- the rule or the members changed while the month was open,
+- the closed report disagrees.
+
+Before the approval the original month, the open month it is recorded in, the basis (*the rule in force then* or *chosen by hand*) and every person's share are shown. The bill keeps its original month and its basis. A later change of its amount is shared the same way, and salary changes do not reach it. Choosing another rule for it is a new choice by a person.
 
 ## Loans and private debt
 

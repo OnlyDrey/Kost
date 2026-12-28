@@ -106,6 +106,8 @@ export interface Expense {
   /** What a loan bill consists of. A changed amount needs all three parts. */
   loanParts?: { principal: Money; interest: Money; fee: Money };
   frozenShares?: Record<string, Money>;
+  /** A bill recorded later than its month: which month, and how its shares were decided. */
+  recovered?: { period: string; basis: "HISTORICAL" | "MANUAL" };
 }
 export interface Template {
   id: Id;

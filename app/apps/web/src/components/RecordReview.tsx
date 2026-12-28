@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Button, Dialog, Field, Input, Select, formatLocalizedDate, type UiLocale } from "@kost/ui";
 import { ApiError } from "../api/http-client";
 import { errorMessage } from "../api/error-messages";
-import type { RealBackendClient, ReviewAction, ReviewItem, ReviewLoanFigures, ReviewPreview } from "../api/real-adapter";
+import type { RealBackendClient, ReviewAction, ReviewItem, ReviewLoanFigures, ReviewPreview, ReviewShare } from "../api/real-adapter";
 
 type Translate = (nb: string, en: string) => string;
 
@@ -62,9 +62,12 @@ function ReviewDialog({ client, t, locale, money, personName, groupName, periodL
   const [reason, setReason] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  /** Who can have a share, once the server has said that the records of that month cannot tell. */
+  const [ask, setAsk] = useState<{ reason: string; people: Array<{ participantId: string; displayName: string; isMember: boolean }> }>();
+  const [parts, setParts] = useState<Record<string, string>>({});
   const item = items.find((entry) => entry.id === itemId);
 
-  const choose = (id: string) => { setItemId(id); setAction(""); setPreview(undefined); setReason(""); setError(""); };
+  const choose = (id: string) => { setItemId(id); setAction(""); setAsk(undefined); setParts({}); setPreview(undefined); setReason(""); setError(""); };
   const line = (label: ReactNode, value: string) => <div className="line"><span>{label}</span><strong>{value}</strong></div>;
 
   const title = (entry: ReviewItem) => {
@@ -101,12 +104,27 @@ function ReviewDialog({ client, t, locale, money, personName, groupName, periodL
     DISMISS: t("La det være som det er", "Leave it as it is"),
   })[value];
 
+  const unknownShares = (code: string) => ({
+    RULE_UNKNOWN: t("Regelen som gjaldt, er ikke registrert.", "The rule in force is not recorded."),
+    MEMBERS_UNKNOWN: t("Hvem som var medlemmer da, går ikke fram av historikken.", "The history does not show who the members were."),
+    SALARY_UNKNOWN: t("Regelen deler etter lønn, og lønnen var ikke registrert da.", "The rule shares by income, and the income was not recorded then."),
+    CHANGED_THAT_MONTH: t("Regelen eller medlemmene ble endret den måneden.", "The rule or the members changed that month."),
+    DIFFERS_FROM_STATEMENT: t("En annen regning i den avsluttede måneden ble delt på en annen måte.", "Another bill in the closed month was shared differently."),
+  } as Record<string, string>)[code] ?? "";
+  const entered = (ask?.people ?? []).map(({ participantId }) => ({ participantId, parts: (parts[participantId] ?? "").trim() || "0" }));
+  const shares: ReviewShare[] | undefined = ask && entered.every((entry) => /^\d{1,6}$/.test(entry.parts)) && entered.some((entry) => Number(entry.parts) > 0)
+    ? entered.map((entry) => ({ ...entry, parts: Number(entry.parts) })).filter((entry) => entry.parts > 0) : undefined;
+
   const review = async () => {
     if (!item || !action || busy) return;
+    if (ask && !shares) return setError(t("Oppgi andelene som hele tall. Minst én må være større enn 0.", "Enter the shares as whole numbers. At least one must be above 0."));
     setBusy(true); setError("");
     try {
-      setPreview(await client.previewRecordReview(item.id, action));
+      setPreview(await client.previewRecordReview(item.id, action, shares));
     } catch (err) {
+      if (err instanceof ApiError && err.code === "SHARES_DECISION_REQUIRED") {
+        setAsk({ reason: String(err.details?.reason ?? ""), people: (err.details?.participants ?? []) as NonNullable<typeof ask>["people"] });
+      }
       setError(errorMessage(err, t));
     } finally {
       setBusy(false);
@@ -117,7 +135,7 @@ function ReviewDialog({ client, t, locale, money, personName, groupName, periodL
     if (reason.trim().length < 5) return setError(t("Oppgi en begrunnelse på minst 5 tegn.", "Give a reason of at least 5 characters."));
     setBusy(true); setError("");
     try {
-      await client.decideRecordReview({ itemId: preview.itemId, action: preview.action, fingerprint: preview.fingerprint, reason: reason.trim() });
+      await client.decideRecordReview({ itemId: preview.itemId, action: preview.action, fingerprint: preview.fingerprint, reason: reason.trim(), ...(shares ? { shares } : {}) });
       choose("");
       onDecided();
     } catch (err) {
@@ -171,10 +189,29 @@ function ReviewDialog({ client, t, locale, money, personName, groupName, periodL
               </section>
               <div className="form-wide"><Field label={t("Hva skal gjøres?", "What should be done?")}>
                 <Select label={t("Hva skal gjøres?", "What should be done?")} value={action}
-                  onChange={(value) => { setAction(value as ReviewAction | ""); setPreview(undefined); setError(""); }}
+                  onChange={(value) => { setAction(value as ReviewAction | ""); setAsk(undefined); setParts({}); setPreview(undefined); setError(""); }}
                   options={[{ value: "", label: t("Velg…", "Choose…") }, ...item.actions.map((value) => ({ value, label: actionLabel(item, value) }))]} />
               </Field></div>
             </>
+          )}
+          {item && ask && (
+            <fieldset className="form-wide stack">
+              <legend>{t("Hvordan skal regningen deles?", "How should the bill be shared?")}</legend>
+              <p className="muted">
+                {unknownShares(ask.reason)}{" "}
+                {t("Skriv deler, for eksempel 1 og 1 for likt eller 60 og 40 for prosent. Valget merkes som manuelt.",
+                  "Enter parts, for example 1 and 1 for equal shares or 60 and 40 for percent. The choice is marked as manual.")}
+              </p>
+              {ask.people.map((entry) => {
+                const label = entry.displayName + (entry.isMember ? "" : ` (${t("tidligere medlem", "former member")})`);
+                return (
+                  <Field key={entry.participantId} label={label}>
+                    <Input aria-label={label} inputMode="numeric" maxLength={6} value={parts[entry.participantId] ?? ""}
+                      onChange={(event) => { setParts({ ...parts, [entry.participantId]: event.target.value }); setPreview(undefined); setError(""); }} />
+                  </Field>
+                );
+              })}
+            </fieldset>
           )}
           {item && preview && (
             <>
@@ -186,7 +223,11 @@ function ReviewDialog({ client, t, locale, money, personName, groupName, periodL
                   <>
                     {line(preview.outcome.bill.name, money(preview.outcome.bill.amountMinor) + (preview.outcome.bill.isEstimate ? ` (${t("anslått", "estimated")})` : ""))}
                     {line(t("Forfall", "Due date"), formatLocalizedDate(preview.outcome.bill.dueDate, locale))}
-                    {preview.outcome.bill.shares.map((share) => <div key={share.participantId}>{line(`${t("Andel", "Share")}: ${personName(share.participantId)}`, money(share.shareMinor))}</div>)}
+                    {preview.outcome.bill.originalPeriodKey && line(t("Gjelder", "Belongs to"), periodLabel(preview.outcome.bill.originalPeriodKey))}
+                    {preview.outcome.bill.allocationBasis && line(t("Fordeling", "Allocation"), preview.outcome.bill.allocationBasis === "MANUAL"
+                      ? t("Valgt manuelt", "Chosen by hand")
+                      : `${t("Regelen som gjaldt da", "The rule in force then")}${preview.outcome.bill.allocationRuleName ? `: ${preview.outcome.bill.allocationRuleName}` : ""}`)}
+                    {preview.outcome.bill.shares.map((share) => <div key={share.participantId}>{line(`${t("Andel", "Share")}: ${share.name ?? personName(share.participantId)}`, money(share.shareMinor))}</div>)}
                   </>
                 )}
                 {preview.outcome.loan && loanLines(preview.outcome.loan.before, preview.outcome.loan.after)}

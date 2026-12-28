@@ -4,6 +4,7 @@ import { DomainException } from "../../common/errors";
 import { anchoredDateForPeriod, generateOccurrencesForPeriod, periodKeyFromDate, type RecurrenceUnit } from "../../domain/dates";
 import { PrismaService } from "../../prisma/prisma.service";
 import { AllocationRulesService } from "../allocation/allocation.service";
+import type { DecidedShares } from "../allocation/historical-allocation.service";
 
 export type GeneratedBills = {
   createdFromTemplates: number;
@@ -22,6 +23,13 @@ const TEMPLATE_PARTS = {
   subscription: { include: { priceVersions: { orderBy: [{ effectiveFrom: "asc" }, { createdAt: "asc" }] } } },
 } satisfies Prisma.ExpenseTemplateInclude;
 type BilledTemplate = Prisma.ExpenseTemplateGetPayload<{ include: typeof TEMPLATE_PARTS }>;
+
+/** A bill for a missed month: when it falls due now, and how its own month's shares were decided. */
+export interface LateBill {
+  dueDate: string;
+  /** Absent when it is recorded in its own month, which is still open. */
+  decide?: (totalMinor: bigint) => Promise<DecidedShares>;
+}
 
 /** What an installment bill is called, and what it consists of. */
 export const installmentText = (
@@ -125,12 +133,12 @@ export class BillingService {
 
   /** Makes the bill for one occurrence; a missed one is booked in the month and on the day given. */
   private async billOccurrence(
-    householdId: string, period: { id: string; periodKey: string }, tpl: BilledTemplate, occ: { occurrenceKey: string; dueDate: string }, late?: { dueDate: string },
+    householdId: string, period: { id: string; periodKey: string }, tpl: BilledTemplate, occ: { occurrenceKey: string; dueDate: string }, late?: LateBill,
   ) {
     const { amountMinor, expectedMinor } = this.costOn(tpl, occ.dueDate);
     const finalMinor = tpl.amountState === "CONFIRMED" ? amountMinor : null;
     return this.createBill(householdId, period, {
-      ruleId: tpl.allocationRuleId, totalMinor: finalMinor ?? expectedMinor ?? 0n,
+      ruleId: tpl.allocationRuleId, totalMinor: finalMinor ?? expectedMinor ?? 0n, decide: late?.decide,
       data: {
         templateId: tpl.id, occurrenceKey: occ.occurrenceKey, description: tpl.description,
         name: late ? `${tpl.name} (${periodKeyFromDate(occ.dueDate)})` : tpl.name,
@@ -146,9 +154,9 @@ export class BillingService {
   }
 
   /** Makes the bill for an occurrence that was missed. The caller has checked that it is missing. */
-  async billMissedOccurrence(householdId: string, period: { id: string; periodKey: string }, templateId: string, occ: { occurrenceKey: string; dueDate: string }) {
+  async billMissedOccurrence(householdId: string, period: { id: string; periodKey: string }, templateId: string, occ: { occurrenceKey: string; dueDate: string }, decide: LateBill["decide"]) {
     const tpl = await this.prisma.expenseTemplate.findUniqueOrThrow({ where: { id: templateId }, include: TEMPLATE_PARTS });
-    const bill = await this.billOccurrence(householdId, period, tpl, occ, { dueDate: this.dayIn(period.periodKey, occ.dueDate) });
+    const bill = await this.billOccurrence(householdId, period, tpl, occ, { dueDate: this.dayIn(period.periodKey, occ.dueDate), decide });
     await this.prisma.expenseTemplate.update({ where: { id: templateId }, data: { generatedCount: { increment: 1 } } });
     return bill;
   }
@@ -199,14 +207,14 @@ export class BillingService {
     period: { id: string; periodKey: string },
     loan: { id: string; name: string; groupId: string; ownerParticipantId: string | null; lenderVendorId: string | null; termAllocationRuleId: string | null },
     inst: { id: string; installmentNumber: number; periodKey: string; dueDate: string; principalMinor: bigint; interestMinor: bigint; feeMinor: bigint; totalMinor: bigint },
-    dueDate = inst.dueDate,
+    late: LateBill = { dueDate: inst.dueDate },
   ) {
     return this.createBill(householdId, period, {
-      ruleId: loan.termAllocationRuleId, totalMinor: inst.totalMinor,
+      ruleId: loan.termAllocationRuleId, totalMinor: inst.totalMinor, decide: late.decide,
       data: {
         loanInstallmentId: inst.id, occurrenceKey: `loan:${loan.id}:${inst.periodKey}`,
         ...installmentText(loan, inst),
-        groupId: loan.groupId, ownerParticipantId: loan.ownerParticipantId, vendorId: loan.lenderVendorId, dueDate,
+        groupId: loan.groupId, ownerParticipantId: loan.ownerParticipantId, vendorId: loan.lenderVendorId, dueDate: late.dueDate,
         amountState: "CONFIRMED", finalAmountMinor: inst.totalMinor, expectedAmountMinor: inst.totalMinor,
       },
     });
@@ -257,8 +265,18 @@ export class BillingService {
   async createBill(
     householdId: string,
     period: { id: string; periodKey: string },
-    bill: { ruleId: string | null; totalMinor: bigint; data: Omit<Prisma.ExpenseUncheckedCreateInput, "householdId" | "periodId" | "periodKey" | "allocationRuleId" | "allocations"> },
+    bill: { ruleId: string | null; totalMinor: bigint; decide?: LateBill["decide"]; data: Omit<Prisma.ExpenseUncheckedCreateInput, "householdId" | "periodId" | "periodKey" | "allocationRuleId" | "allocations"> },
   ) {
+    if (bill.decide) {
+      const { basis, originalPeriodKey, ruleId, ruleVersionId, shares } = await bill.decide(bill.totalMinor);
+      return this.prisma.expense.create({
+        data: {
+          ...bill.data, householdId, periodId: period.id, periodKey: period.periodKey, originalPeriodKey, allocationBasis: basis,
+          allocationRuleId: ruleId, allocationRuleVersionId: ruleVersionId,
+          allocations: { create: shares.map((share) => ({ ...share, allocationRuleVersionId: ruleVersionId, isFrozen: false })) },
+        },
+      });
+    }
     const { shares, ruleVersionId } = await this.shares({
       householdId, groupId: bill.data.groupId, explicitRuleId: bill.ruleId,
       categoryId: bill.data.categoryId ?? null, totalMinor: bill.totalMinor, asOfDate: bill.data.dueDate,

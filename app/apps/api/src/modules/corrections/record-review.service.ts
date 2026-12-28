@@ -11,11 +11,12 @@ import { loanStateForBalance } from "../../domain/loans";
 import { Atomic, PrismaService } from "../../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { AuthorizationService } from "../authorization/authorization.service";
-import { BillingService } from "../billing/billing.service";
+import { HistoricalAllocationService, type MissedSource } from "../allocation/historical-allocation.service";
+import { BillingService, type LateBill } from "../billing/billing.service";
 import { LoanScheduleService } from "../billing/loan-schedule.service";
 import { expensesWithCorrections, postedPrincipal } from "../payments/paid-totals";
 import { PaymentsService } from "../payments/payments.service";
-import type { RecordReviewDecisionDto, RecordReviewPreviewDto, ReviewAction } from "./record-review.dto";
+import type { RecordReviewDecisionDto, RecordReviewPreviewDto, ReviewAction, ReviewShareDto } from "./record-review.dto";
 
 export interface ReviewItem {
   id: string;
@@ -71,6 +72,7 @@ export class RecordReviewService {
     private readonly authz: AuthorizationService,
     private readonly audit: AuditService,
     private readonly billing: BillingService,
+    private readonly history: HistoricalAllocationService,
     private readonly schedules: LoanScheduleService,
     private readonly payments: PaymentsService,
   ) {}
@@ -85,7 +87,7 @@ export class RecordReviewService {
     try {
       return await this.store.atomic(async () => {
         const item = await this.itemFor(auth, dto);
-        const outcome = await this.carryOut(auth, item, dto.action, "Preview");
+        const outcome = await this.carryOut(auth, item, dto, "Preview");
         throw new PreviewDone({ itemId: item.id, action: dto.action, fingerprint: fingerprint(item, dto.action, outcome), outcome });
       });
     } catch (error) {
@@ -99,7 +101,7 @@ export class RecordReviewService {
     const scopeKey = reviewScope(auth.householdId) + dto.itemId;
     const item = await this.itemFor(auth, dto);
     const reason = dto.reason.trim();
-    const outcome = await this.carryOut(auth, item, dto.action, reason);
+    const outcome = await this.carryOut(auth, item, dto, reason);
     if (fingerprint(item, dto.action, outcome) !== dto.fingerprint) {
       throw new DomainException(HttpStatus.CONFLICT, "REVIEW_ITEM_CHANGED", "The records have changed since the preview. Look at it again.");
     }
@@ -132,11 +134,11 @@ export class RecordReviewService {
     return item;
   }
 
-  private async carryOut(auth: AuthContext, item: ReviewItem, action: ReviewAction, reason: string) {
+  private async carryOut(auth: AuthContext, item: ReviewItem, { action, shares }: RecordReviewPreviewDto, reason: string) {
     if (action === "DISMISS") return {};
     const open = await this.prisma.period.findFirst({ where: { householdId: auth.householdId, status: "OPEN" } });
     if (!open) throw new DomainException(HttpStatus.CONFLICT, "NO_OPEN_PERIOD", "Open a month before correcting earlier records.");
-    if (item.kind === "MISSING_BILL") return this.recordBill(auth, item, open);
+    if (item.kind === "MISSING_BILL") return this.recordBill(auth, item, open, shares);
     if (item.kind === "LOAN_SCHEDULE") return this.replan(item, action);
     const rows = await this.payments.adjustForCover(auth, item.sourceId, open, reason);
     return {
@@ -146,15 +148,16 @@ export class RecordReviewService {
   }
 
   /** Records the bill under the key it should have had, so that it can never be made twice. */
-  private async recordBill(auth: AuthContext, item: ReviewItem, open: { id: string; periodKey: string }) {
+  private async recordBill(auth: AuthContext, item: ReviewItem, open: { id: string; periodKey: string }, shares: ReviewShareDto[] | undefined) {
     // A bill missing in a month that is still open belongs in that month.
     const own = item.periodKey === open.periodKey ? open : await this.prisma.period.findFirst({
       where: { householdId: auth.householdId, periodKey: item.periodKey!, status: { not: "CLOSED" } },
     });
     const period = own ?? open;
     const occurrenceKey = item.id.slice("bill:".length);
+    const decide = own ? undefined : this.sharesOfItsMonth(auth, item, shares);
     if (item.module === "expenses") {
-      const bill = await this.billing.billMissedOccurrence(auth.householdId, period, item.sourceId, { occurrenceKey, dueDate: item.dueDate! });
+      const bill = await this.billing.billMissedOccurrence(auth.householdId, period, item.sourceId, { occurrenceKey, dueDate: item.dueDate! }, decide);
       return this.billOutcome(bill.id, null);
     }
     const before = await this.loanFigures(item.sourceId);
@@ -163,19 +166,42 @@ export class RecordReviewService {
     if (inst.principalMinor > loan.currentActualBalanceMinor - await this.schedules.billedPrincipal(loan.id)) {
       throw new DomainException(HttpStatus.CONFLICT, "PRINCIPAL_EXCEEDS_LOAN_BALANCE", "The bill's principal is more than is left to bill on the loan.");
     }
-    const bill = await this.billing.billInstallment(auth.householdId, period, loan, inst, this.billing.dayIn(period.periodKey, inst.dueDate));
+    const bill = await this.billing.billInstallment(auth.householdId, period, loan, inst, { dueDate: this.billing.dayIn(period.periodKey, inst.dueDate), decide });
     // A later schedule was made from the unpaid balance: without a new one the principal is billed twice.
     if (item.doubts.includes("IN_LATER_SCHEDULE")) await this.schedules.rebuild(loan.id, { reason: `Missed bill for ${inst.periodKey} recorded` });
     return this.billOutcome(bill.id, { before, after: await this.loanFigures(loan.id) });
   }
 
+  /** The shares of the month the bill belongs to. Only when the records cannot tell them does a person decide. */
+  private sharesOfItsMonth(auth: AuthContext, item: ReviewItem, shares: ReviewShareDto[] | undefined): LateBill["decide"] {
+    const source: MissedSource = {
+      householdId: auth.householdId, groupId: item.groupId, periodKey: item.periodKey!, dueDate: item.dueDate!,
+      ...(item.module === "loans" ? { loanId: item.sourceId } : { templateId: item.sourceId }),
+    };
+    return async (totalMinor) => {
+      const known = await this.history.resolve(source, totalMinor);
+      if (known.basis) {
+        if (shares) throw new DomainException(HttpStatus.BAD_REQUEST, "SHARES_ALREADY_KNOWN", "The records show how the bill was to be shared in its own month. That is used.");
+        return known;
+      }
+      if (!shares) {
+        throw new DomainException(HttpStatus.CONFLICT, "SHARES_DECISION_REQUIRED", "The records do not show how the bill was to be shared in its own month. State the shares.",
+          { details: { reason: known.reason, originalPeriodKey: source.periodKey, participants: await this.history.everMembers(item.groupId) } });
+      }
+      // Deciding what others pay is the same as changing how the group shares its costs.
+      await this.authz.assertMayChangeAllocation(auth, item.groupId);
+      return this.history.manual(source, shares, totalMinor);
+    };
+  }
+
   private async billOutcome(expenseId: string, loan: { before: unknown; after: unknown } | null) {
-    const bill = await this.prisma.expense.findUniqueOrThrow({ where: { id: expenseId }, include: { allocations: { orderBy: { participantId: "asc" } } } });
+    const bill = await this.prisma.expense.findUniqueOrThrow({ where: { id: expenseId }, include: { allocationRule: { select: { name: true } }, allocations: { orderBy: { participantId: "asc" } } } });
     return {
       bookedInPeriodKey: bill.periodKey,
       bill: {
         name: bill.name, dueDate: bill.dueDate, amountMinor: bill.finalAmountMinor ?? bill.expectedAmountMinor, isEstimate: bill.finalAmountMinor === null,
-        shares: bill.allocations.map(({ participantId, shareMinor }) => ({ participantId, shareMinor })),
+        originalPeriodKey: bill.originalPeriodKey, allocationBasis: bill.allocationBasis, allocationRuleName: bill.allocationRule?.name ?? null,
+        shares: bill.allocations.map(({ participantId, participantNameSnapshot, shareMinor, sharePercentBps }) => ({ participantId, name: participantNameSnapshot, shareMinor, sharePercentBps })),
       },
       ...(loan ? { loan } : {}),
     };

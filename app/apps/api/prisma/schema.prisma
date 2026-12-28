@@ -977,6 +977,8 @@ model Expense {
   paymentMethodId         String?   @map("payment_method_id")
   allocationRuleId        String?   @map("allocation_rule_id")
   allocationRuleVersionId String?   @map("allocation_rule_version_id")
+  originalPeriodKey       String?   @map("original_period_key") // the month a bill recorded late belongs to
+  allocationBasis         String?   @map("allocation_basis") // how its shares were decided: HISTORICAL, MANUAL
   responsiblePayerId      String?   @map("responsible_payer_id")
   dueDate                 String    @map("due_date") // YYYY-MM-DD
   amountState             String    @default("CONFIRMED") @map("amount_state") // CONFIRMED, ESTIMATED, UNKNOWN
