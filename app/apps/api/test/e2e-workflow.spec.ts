@@ -525,7 +525,7 @@ describe("WP-05..WP-11 End-to-End Household Finance Lifecycle & Security Isolati
       .get("/api/v1/dashboard?periodKey=2026-12")
       .set("Authorization", `Bearer ${emmaToken}`)
       .expect(200);
-    expect(dash.body.metrics.totalExpensesMinor).toBe("1650000"); // 1,400,000 + 250,000 est
+    expect(dash.body.metrics.totalExpensesMinor).toBe("1867900"); // 1,400,000 + 250,000 est + the recurring bills for December (200,000 + 17,900)
     expect(dash.body.categoryBreakdown.some((c: { categoryId: string | null }) => c.categoryId === null)).toBe(true);
 
     const csv = await request(ctx.app.getHttpServer())

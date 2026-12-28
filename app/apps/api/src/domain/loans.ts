@@ -5,12 +5,17 @@ import { addMonthsToPeriod, anchoredDateForPeriod, periodKeyFromDate } from "./d
 
 Decimal.set({ precision: 28, rounding: Decimal.ROUND_HALF_UP });
 
+/** A hundred years; a payment that has not cleared the loan by then never will. */
+const MAX_SCHEDULE_MONTHS = 1200;
+
 export type RepaymentModel =
   | "ANNUITY"
   | "SERIAL"
   | "INTEREST_FREE"
   | "INTEREST_ONLY"
   | "STANDALONE";
+
+export type DeferralMode = "INTEREST_ONLY" | "CAPITALIZED_INTEREST";
 
 export interface ScheduleInput {
   principalMinor: bigint;
@@ -24,8 +29,21 @@ export interface ScheduleInput {
   deferrals?: Array<{
     startMonthIndex: number; // 1-based installment number
     months: number;
-    mode: "INTEREST_ONLY" | "CAPITALIZED_INTEREST";
+    mode: DeferralMode;
   }>;
+  /** Deferred months by period, for a schedule that continues an earlier one. */
+  deferredPeriods?: ReadonlyMap<string, DeferralMode>;
+  /** Number of the first row; a continued schedule does not start over at 1. */
+  firstInstallmentNumber?: number;
+  /**
+   * What each month already pays: principal and interest for an annuity, principal for a serial
+   * loan. Kept until the rate changes or interest is added to the balance.
+   */
+  keptPaymentMinor?: bigint | null;
+  /** Keep the payment until nothing is owed, instead of ending after `remainingMonths`. */
+  untilPaid?: boolean;
+  /** Terms that begin in a later month. */
+  laterTerms?: ReadonlyArray<{ periodKey: string; nominalRateBps: number; termFeeMinor: bigint; keepPayment: boolean }>;
 }
 
 export interface ScheduleRow {
@@ -91,116 +109,91 @@ export function generateLoanSchedule(input: ScheduleInput): ScheduleRow[] {
     return [];
   }
 
-  const deferralByMonth = new Map<number, "INTEREST_ONLY" | "CAPITALIZED_INTEREST">();
+  const deferralByMonth = new Map<number, DeferralMode>();
   for (const def of input.deferrals ?? []) {
     for (let m = def.startMonthIndex; m < def.startMonthIndex + def.months; m++) {
       deferralByMonth.set(m, def.mode);
     }
   }
+  let totalMonths = input.remainingMonths;
+  const periodOf = (month: number) => addMonthsToPeriod(input.firstPeriodKey, month - 1);
+  const deferralOf = (month: number) => deferralByMonth.get(month) ?? input.deferredPeriods?.get(periodOf(month));
+  const roundMinor = (value: Decimal) => BigInt(value.toDecimalPlaces(0, Decimal.ROUND_HALF_UP).toFixed(0));
 
-  const monthlyRate =
-    input.repaymentModel === "INTEREST_FREE"
-      ? new Decimal(0)
-      : new Decimal(input.nominalRateBps).div(10000).div(12);
+  const annuity = input.repaymentModel === "ANNUITY";
+  const byPrincipal = input.repaymentModel === "SERIAL" || input.repaymentModel === "INTEREST_FREE";
+  let untilPaid = Boolean(input.untilPaid) && (annuity || byPrincipal);
+  let rateBps = input.nominalRateBps;
+  let feeMinor = input.termFeeMinor;
+  const interestOn = (balance: bigint) => input.repaymentModel === "INTEREST_FREE" ? 0n
+    : roundMinor(new Decimal(balance.toString()).times(new Decimal(rateBps).div(10000).div(12)));
+  const belowInterest = () => new DomainException(
+    HttpStatus.BAD_REQUEST,
+    "TERM_PAYMENT_BELOW_INTEREST",
+    "Scheduled annuity term payment must exceed monthly interest plus fee to amortize principal.",
+  );
 
   let balance = input.principalMinor;
+  let payment: bigint | null = input.keptPaymentMinor ?? null;
+  if (annuity && input.explicitTermMinor !== undefined && input.explicitTermMinor !== null) {
+    payment = input.explicitTermMinor - feeMinor;
+    if (payment <= interestOn(balance) && rateBps > 0) throw belowInterest();
+  }
+
+  /** How long the payment in force would have lasted. */
+  const monthsLeft = (month: number, principalMinor: bigint, nominalRateBps: number, keptPaymentMinor: bigint | null) =>
+    generateLoanSchedule({
+      ...input, principalMinor, nominalRateBps, keptPaymentMinor, untilPaid: true, laterTerms: [], deferrals: [],
+      explicitTermMinor: null, remainingMonths: 1, firstPeriodKey: periodOf(month),
+    }).length;
+
   const rows: ScheduleRow[] = [];
-  const totalMonths = input.remainingMonths;
-
-  // Count non-deferred amortizing months to compute base payment
-  const deferredCount = Array.from(deferralByMonth.keys()).filter(
-    (m) => m >= 1 && m <= totalMonths,
-  ).length;
-  const amortizingMonths = Math.max(1, totalMonths - deferredCount);
-
-  const computedAnnuityPI =
-    input.repaymentModel === "ANNUITY"
-      ? input.explicitTermMinor !== undefined && input.explicitTermMinor !== null
-        ? (() => {
-            const firstMonthInterest = BigInt(
-              new Decimal(balance.toString())
-                .times(monthlyRate)
-                .toDecimalPlaces(0, Decimal.ROUND_HALF_UP)
-                .toFixed(0),
-            );
-            const pi = input.explicitTermMinor - input.termFeeMinor;
-            if (pi <= firstMonthInterest && balance > 0n && input.nominalRateBps > 0) {
-              throw new DomainException(
-                HttpStatus.BAD_REQUEST,
-                "TERM_PAYMENT_BELOW_INTEREST",
-                "Scheduled annuity term payment must exceed monthly interest plus fee to amortize principal.",
-              );
-            }
-            return pi;
-          })()
-        : calculateAnnuityPaymentMinor(balance, input.nominalRateBps, amortizingMonths)
-      : 0n;
-
-  const serialBasePrincipal =
-    input.repaymentModel === "SERIAL" || input.repaymentModel === "INTEREST_FREE"
-      ? BigInt(
-          new Decimal(balance.toString())
-            .div(amortizingMonths)
-            .toDecimalPlaces(0, Decimal.ROUND_HALF_UP)
-            .toFixed(0),
-        )
-      : 0n;
-
-  for (let i = 1; i <= totalMonths && balance > 0n; i++) {
-    const periodKey = addMonthsToPeriod(input.firstPeriodKey, i - 1);
-    const dueDate = anchoredDateForPeriod(periodKey, input.dueDay);
-    const openingBalanceMinor = balance;
-    const isLastMonth = i === totalMonths;
-
-    const interestMinor =
-      input.repaymentModel === "INTEREST_FREE"
-        ? 0n
-        : BigInt(
-            new Decimal(balance.toString())
-              .times(monthlyRate)
-              .toDecimalPlaces(0, Decimal.ROUND_HALF_UP)
-              .toFixed(0),
-          );
-
-    const deferralMode = deferralByMonth.get(i);
-    let principalMinor = 0n;
-    let chargedInterestMinor = interestMinor;
-    const feeMinor = input.termFeeMinor;
-
-    if (deferralMode === "INTEREST_ONLY") {
-      principalMinor = 0n;
-    } else if (deferralMode === "CAPITALIZED_INTEREST") {
-      principalMinor = 0n;
-      chargedInterestMinor = 0n;
-      balance += interestMinor;
-    } else if (
-      input.repaymentModel === "INTEREST_ONLY" ||
-      input.repaymentModel === "STANDALONE"
-    ) {
-      principalMinor = 0n;
-    } else if (isLastMonth) {
-      // Exact final installment principal reconciliation so balance reaches exactly 0
-      principalMinor = balance;
-    } else if (
-      input.repaymentModel === "SERIAL" ||
-      input.repaymentModel === "INTEREST_FREE"
-    ) {
-      principalMinor = serialBasePrincipal > balance ? balance : serialBasePrincipal;
-    } else {
-      // ANNUITY
-      const rawPrincipal =
-        computedAnnuityPI > interestMinor ? computedAnnuityPI - interestMinor : 0n;
-      principalMinor = rawPrincipal > balance ? balance : rawPrincipal;
+  for (let i = 1; balance > 0n && (untilPaid ? i <= MAX_SCHEDULE_MONTHS : i <= totalMonths); i++) {
+    const periodKey = periodOf(i);
+    const change = input.laterTerms?.find((terms) => terms.periodKey === periodKey);
+    if (change) {
+      const rateBefore = rateBps;
+      const rateChanged = change.nominalRateBps !== rateBps;
+      rateBps = change.nominalRateBps;
+      feeMinor = change.termFeeMinor;
+      if (change.keepPayment && payment !== null && annuity) untilPaid = true;
+      else if (rateChanged && annuity) {
+        // Adjusting the payment keeps the last month, also when the payment decided it so far.
+        if (untilPaid) totalMonths = i - 1 + monthsLeft(i, balance, rateBefore, payment);
+        untilPaid = false;
+        payment = null;
+      }
+    }
+    const deferralMode = deferralOf(i);
+    // The payment follows what is owed when paying begins, so interest added during a deferral
+    // is spread over the remaining months instead of ending up in the last one.
+    if (payment === null && !deferralMode && (annuity || byPrincipal)) {
+      let paying = 0;
+      for (let m = i; m <= totalMonths; m++) if (!deferralOf(m)) paying++;
+      paying = Math.max(1, paying);
+      payment = annuity ? calculateAnnuityPaymentMinor(balance, rateBps, paying) : roundMinor(new Decimal(balance.toString()).div(paying));
     }
 
-    if (deferralMode !== "CAPITALIZED_INTEREST") {
+    const openingBalanceMinor = balance;
+    const interestMinor = interestOn(balance);
+    let principalMinor = 0n;
+    let chargedInterestMinor = interestMinor;
+    if (deferralMode === "CAPITALIZED_INTEREST") {
+      chargedInterestMinor = 0n;
+      balance += interestMinor;
+      if (!untilPaid && interestMinor > 0n) payment = null;
+    } else if (deferralMode !== "INTEREST_ONLY" && (annuity || byPrincipal)) {
+      const planned = byPrincipal ? payment! : payment! - interestMinor;
+      if (untilPaid && planned <= 0n) throw belowInterest();
+      // The last month pays exactly what is left.
+      principalMinor = (!untilPaid && i === totalMonths) || planned > balance ? balance : planned > 0n ? planned : 0n;
       balance -= principalMinor;
     }
 
     rows.push({
-      installmentNumber: i,
+      installmentNumber: (input.firstInstallmentNumber ?? 1) + i - 1,
       periodKey,
-      dueDate,
+      dueDate: anchoredDateForPeriod(periodKey, input.dueDay),
       openingBalanceMinor,
       principalMinor,
       interestMinor: chargedInterestMinor,
@@ -211,6 +204,7 @@ export function generateLoanSchedule(input: ScheduleInput): ScheduleRow[] {
     });
   }
 
+  if (untilPaid && balance > 0n) throw belowInterest();
   return rows;
 }
 
@@ -399,4 +393,14 @@ export function calculateRefinancingSplit(input: {
 
 export function firstSchedulePeriodForLoan(startDate: string): string {
   return periodKeyFromDate(startDate);
+}
+
+/** Reason on a loan that ended because nothing was owed any more. */
+export const PAID_OFF = "PAID_OFF";
+
+/** A loan ends when nothing is owed, and only such an ending is undone when a balance returns. */
+export function loanStateForBalance(loan: { status: string; closeReason: string | null }, balanceMinor: bigint, now = new Date()) {
+  if (loan.status === "ACTIVE" && balanceMinor === 0n) return { status: "CLOSED", closedAt: now, closeReason: PAID_OFF };
+  if (loan.status === "CLOSED" && balanceMinor > 0n && loan.closeReason === PAID_OFF) return { status: "ACTIVE", closedAt: null, closeReason: null };
+  return {};
 }

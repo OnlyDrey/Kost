@@ -7,6 +7,7 @@ import { buildPaginatedResult, normalizePagination } from "../../common/paginati
 import {
   anchoredDateForPeriod,
   assertValidIsoDate,
+  nextPeriodKey,
   periodKeyFromDate,
   todayInTimeZone,
 } from "../../domain/dates";
@@ -15,6 +16,8 @@ import { Atomic, PrismaService } from "../../prisma/prisma.service";
 import { AllocationRulesService } from "../allocation/allocation.service";
 import { AuditService } from "../audit/audit.service";
 import { AuthorizationService } from "../authorization/authorization.service";
+import { BillingService } from "../billing/billing.service";
+import { LoanScheduleService } from "../billing/loan-schedule.service";
 import type {
   AddSubscriptionPriceVersionDto,
   BulkExpenseActionDto,
@@ -39,6 +42,8 @@ export class ExpensesService {
     readonly store: PrismaService,
     private readonly authz: AuthorizationService,
     private readonly allocation: AllocationRulesService,
+    private readonly billing: BillingService,
+    private readonly schedules: LoanScheduleService,
     private readonly audit: AuditService,
   ) {}
 
@@ -548,6 +553,7 @@ export class ExpensesService {
     } else if (nextFinalMinor !== null && dto.amountState === undefined) {
       nextAmountState = "CONFIRMED";
     }
+    const loanParts = await this.loanBillChange(existing, dto, nextFinalMinor);
 
     // FR-024: If final amount was unknown and confirmed AFTER due date while autoMarkPaid is on,
     // require explicit manual payment confirmation rather than silently auto-paying late.
@@ -642,6 +648,8 @@ export class ExpensesService {
         })),
       });
 
+      if (loanParts) await this.schedules.setInvoiced(existing.loanInstallmentId!, loanParts);
+
       return tx.expense.findUniqueOrThrow({
         where: { id: expenseId },
         include: {
@@ -679,6 +687,34 @@ export class ExpensesService {
     return this.decorateExpense(effective!, todayDate, true);
   }
 
+  /**
+   * The amount of a loan bill consists of principal, interest and fee, and the principal is what
+   * reduces the debt. A new amount therefore needs all three (IPA-11).
+   */
+  private async loanBillChange(existing: { id: string; loanInstallmentId: string | null; finalAmountMinor: bigint | null; payments: EffectivePayment[] }, dto: UpdateExpenseDto, nextFinalMinor: bigint | null) {
+    const given = [dto.loanPrincipalMinor, dto.loanInterestMinor, dto.loanFeeMinor];
+    if (nextFinalMinor !== existing.finalAmountMinor && await this.prisma.loanPrincipalEvent.findFirst({
+      where: { linkedExpenseId: existing.id, eventType: "EXTRA_REPAYMENT" }, select: { id: true },
+    })) {
+      throw new DomainException(HttpStatus.CONFLICT, "LOAN_REPAYMENT_AMOUNT_FIXED",
+        "The loan balance already includes this repayment. Cancel the bill and register the repayment again.");
+    }
+    if (!existing.loanInstallmentId) return null;
+    if (nextFinalMinor === existing.finalAmountMinor && given.every((part) => part === undefined)) return null;
+    if (nextFinalMinor === null || given.some((part) => part === undefined)) {
+      throw new DomainException(HttpStatus.BAD_REQUEST, "LOAN_BILL_SPLIT_REQUIRED",
+        "State the principal, interest and fee of the changed loan bill.");
+    }
+    const [principalMinor, interestMinor, feeMinor] = given.map((part) => parseMinorUnits(part!, "loanPart")) as [bigint, bigint, bigint];
+    if (principalMinor + interestMinor + feeMinor !== nextFinalMinor) {
+      throw new DomainException(HttpStatus.BAD_REQUEST, "LOAN_BREAKDOWN_SUM_MISMATCH", "Principal, interest and fee must add up to the amount.");
+    }
+    if (existing.payments.some((payment) => !payment.isReversed)) {
+      throw new DomainException(HttpStatus.CONFLICT, "EXPENSE_HAS_PAYMENTS", "Reverse the payments before changing the amount of a loan bill.");
+    }
+    return { principalMinor, interestMinor, feeMinor };
+  }
+
   @Atomic
   async cancelExpense(auth: AuthContext, expenseId: string, dto: CancelExpenseDto) {
     const existing = await this.prisma.expense.findUnique({
@@ -693,6 +729,14 @@ export class ExpensesService {
     if (existing.period.status !== "OPEN") {
       throw new DomainException(HttpStatus.CONFLICT, "PERIOD_CLOSED", "Cannot cancel a closed-period expense.");
     }
+    if (existing.isCancelled) {
+      throw new DomainException(HttpStatus.CONFLICT, "EXPENSE_CANCELLED", "The bill is already cancelled.");
+    }
+    // A cancelled bill counts for nobody; money already paid on it would have no counterpart.
+    const [current] = await expensesWithCorrections(this.prisma, [existing]);
+    if (paidTotal(current!.payments) > 0n) {
+      throw new DomainException(HttpStatus.CONFLICT, "EXPENSE_HAS_PAYMENTS", "Reverse the payments on this bill before cancelling it.");
+    }
 
     const updated = await this.prisma.expense.update({
       where: { id: expenseId, version: dto.version, period: { status: "OPEN" } },
@@ -704,6 +748,8 @@ export class ExpensesService {
       },
       include: { period: { select: { status: true } }, payments: true },
     });
+    if (existing.loanInstallmentId) await this.schedules.releaseBill(existing.loanInstallmentId, existing.periodKey);
+    else await this.schedules.undoExtraRepayment(expenseId, auth, dto.reason?.trim() || "Bill for the extra repayment cancelled");
 
     await this.audit.record({
       householdId: auth.householdId,
@@ -776,6 +822,7 @@ export class ExpensesService {
     await this.authz.assertGroupAccess(auth, source.groupId, "templates", "write");
     const intent = await claimFinancialIntent(this.prisma, auth, "template-from-expense", key, { expenseId });
     if (intent.replay) return this.prisma.expenseTemplate.findUniqueOrThrow({ where: { id: intent.id }, include: { lines: true } });
+    const anchorDay = Number(source.dueDate.slice(8, 10));
     return this.insertTemplate(auth, {
       name: source.name,
       description: source.description,
@@ -791,8 +838,9 @@ export class ExpensesService {
       autoMarkPaid: source.autoMarkPaid,
       recurrenceUnit: "MONTH",
       recurrenceInterval: 1,
-      anchorDay: Number(source.dueDate.slice(8, 10)),
-      startDate: source.dueDate,
+      anchorDay,
+      // The expense itself is the bill for its own month.
+      startDate: anchoredDateForPeriod(nextPeriodKey(source.periodKey), anchorDay),
       lines: source.lines.map((l) => ({ name: l.name, amountMinor: l.amountMinor.toString() })),
     }, intent.id);
   }
@@ -918,6 +966,7 @@ export class ExpensesService {
       },
       include: { lines: true },
     });
+    const billed = await this.billing.billOpenMonths(auth.householdId, { templateId: template.id });
 
     await this.audit.record({
       householdId: auth.householdId,
@@ -928,14 +977,16 @@ export class ExpensesService {
       entityId: template.id,
       action: "CREATE",
       subject: template.name,
-      metadata: { groupId: template.groupId },
+      metadata: { groupId: template.groupId, billedInOpenMonths: billed.createdFromTemplates },
     });
     return template;
   }
 
   @Atomic
   async updateTemplate(auth: AuthContext, id: string, dto: UpdateTemplateDto) {
-    const existing = await this.prisma.expenseTemplate.findUnique({ where: { id } });
+    const existing = await this.prisma.expenseTemplate.findUnique({
+      where: { id }, include: { subscription: { select: { id: true } }, lines: { select: { id: true } } },
+    });
     if (!existing || existing.householdId !== auth.householdId) {
       throw new DomainException(HttpStatus.NOT_FOUND, "TEMPLATE_NOT_FOUND", "Template not found.");
     }
@@ -986,32 +1037,23 @@ export class ExpensesService {
       },
     });
 
-    // FR-022: Propagate template amount changes to OPEN UNPAID generated instances only;
-    // leave paid instances untouched!
-    if (dto.amountMinor !== undefined || dto.expectedMinor !== undefined) {
-      const openInstances = await this.prisma.expense.findMany({
-        where: {
-          templateId: id,
-          isCancelled: false,
-          period: { status: "OPEN" },
-        },
-        include: { payments: true },
-      });
-
-      for (const inst of openInstances) {
-        const hasValidPayment = inst.payments.some((p) => !p.isReversed && p.amountMinor > 0n);
-        if (hasValidPayment) continue; // Paid/partially paid instances remain unchanged!
-        await this.updateExpense(auth, inst.id, {
-          amountState: updated.amountState as "CONFIRMED" | "ESTIMATED" | "UNKNOWN",
-          finalAmountMinor:
-            updated.amountState === "CONFIRMED"
-              ? (updated.amountMinor?.toString() ?? null)
-              : null,
-          expectedAmountMinor: updated.expectedMinor?.toString() ?? null,
-          version: inst.version,
+    // FR-022: a changed amount reaches the open month's unpaid bills that still have the former one.
+    // Paid bills, and bills somebody has given an amount of their own, stay as they are.
+    if (nextAmountMinor !== existing.amountMinor || nextExpectedMinor !== existing.expectedMinor || updated.amountState !== existing.amountState) {
+      if (existing.lines.length) await this.prisma.templateLine.deleteMany({ where: { templateId: id } });
+      if (existing.subscription && nextAmountMinor !== null && nextAmountMinor !== existing.amountMinor) {
+        const open = await this.prisma.period.findFirst({ where: { householdId: auth.householdId, status: "OPEN" } });
+        await this.prisma.subscriptionPriceVersion.create({
+          data: {
+            subscriptionId: existing.subscription.id, amountMinor: nextAmountMinor, reason: "",
+            effectiveFrom: open ? `${open.periodKey}-01` : await this.getHouseholdToday(auth.householdId),
+            createdByUserId: auth.userId, createdByName: auth.displayName,
+          },
         });
       }
+      await this.repriceOpenBills(auth, existing, () => updated);
     }
+    await this.billing.billOpenMonths(auth.householdId, { templateId: id });
 
     await this.audit.record({
       householdId: auth.householdId,
@@ -1027,6 +1069,34 @@ export class ExpensesService {
       metadata: { groupId: existing.groupId },
     });
     return updated;
+  }
+
+  /** Gives unpaid bills in the open month a new amount, if they still have the one they were made with. */
+  private async repriceOpenBills(
+    auth: AuthContext,
+    former: { id: string; amountState: string; amountMinor: bigint | null; expectedMinor: bigint | null },
+    amountsFor: (dueDate: string) => { amountState: string; amountMinor: bigint | null; expectedMinor: bigint | null },
+  ) {
+    const bills = await this.prisma.expense.findMany({
+      where: { templateId: former.id, isCancelled: false, period: { status: "OPEN" } },
+      include: { payments: true, lines: { select: { id: true } } },
+    });
+    const formerFinal = former.amountState === "CONFIRMED" ? former.amountMinor : null;
+    for (const bill of bills) {
+      if (bill.payments.some((p) => !p.isReversed && p.amountMinor > 0n)) continue;
+      if (bill.finalAmountMinor !== formerFinal || bill.expectedAmountMinor !== (former.expectedMinor ?? former.amountMinor)) continue;
+      const next = amountsFor(bill.dueDate);
+      const nextFinal = next.amountState === "CONFIRMED" ? next.amountMinor : null;
+      const nextExpected = next.expectedMinor ?? next.amountMinor;
+      if (nextFinal === bill.finalAmountMinor && nextExpected === bill.expectedAmountMinor) continue;
+      await this.updateExpense(auth, bill.id, {
+        amountState: next.amountState as "CONFIRMED" | "ESTIMATED" | "UNKNOWN",
+        finalAmountMinor: nextFinal?.toString() ?? null,
+        expectedAmountMinor: nextExpected?.toString() ?? null,
+        ...(bill.lines.length ? { lines: [] } : {}),
+        version: bill.version,
+      });
+    }
   }
 
   @Atomic
@@ -1045,6 +1115,7 @@ export class ExpensesService {
       where: { id },
       data: { status, version: { increment: 1 } },
     });
+    if (status === "ACTIVE") await this.billing.billOpenMonths(auth.householdId, { templateId: id });
     await this.audit.record({
       householdId: auth.householdId,
       actorUserId: auth.userId,
@@ -1194,6 +1265,7 @@ export class ExpensesService {
         include: { expenseTemplate: true, priceVersions: true },
       });
     });
+    await this.billing.billOpenMonths(auth.householdId, { templateId: sub.expenseTemplateId });
 
     await this.audit.record({
       householdId: auth.householdId,
@@ -1343,7 +1415,8 @@ export class ExpensesService {
       data: {
         id: intent.id,
         subscriptionId,
-        effectiveFrom: dto.effectiveFrom,
+        // A date before the first price would never apply; it means from the beginning.
+        effectiveFrom: dto.effectiveFrom < sub.startDate ? sub.startDate : dto.effectiveFrom,
         amountMinor,
         reason: dto.reason?.trim() ?? "",
         createdByUserId: auth.userId,
@@ -1351,11 +1424,23 @@ export class ExpensesService {
       },
     });
 
-    // Update linked template (which also propagates to open unpaid generated instances!)
-    await this.updateTemplate(auth, sub.expenseTemplateId, {
-      amountMinor: amountMinor.toString(),
-      expectedMinor: amountMinor.toString(),
-      version: sub.expenseTemplate.version,
+    // Each bill costs what applied on its due date; a price for later is used when its time comes.
+    const prices = await this.prisma.subscriptionPriceVersion.findMany({
+      where: { subscriptionId }, orderBy: [{ effectiveFrom: "asc" }, { createdAt: "asc" }],
+    });
+    const template = sub.expenseTemplate;
+    const priceOn = (date: string) => prices.filter((price) => price.effectiveFrom <= date).pop()?.amountMinor ?? template.amountMinor;
+    await this.repriceOpenBills(auth, template, (dueDate) => ({ amountState: template.amountState, amountMinor: priceOn(dueDate), expectedMinor: priceOn(dueDate) }));
+    const open = await this.prisma.period.findFirst({ where: { householdId: auth.householdId, status: "OPEN" } });
+    const current = priceOn(open ? anchoredDateForPeriod(open.periodKey, 31) : await this.getHouseholdToday(auth.householdId));
+    await this.prisma.expenseTemplate.update({
+      where: { id: template.id, version: template.version },
+      data: { amountMinor: current, expectedMinor: current, version: { increment: 1 } },
+    });
+    await this.audit.record({
+      householdId: auth.householdId, actorUserId: auth.userId, actorName: auth.displayName,
+      module: "subscriptions", entityType: "subscription", entityId: subscriptionId, action: "PRICE_CHANGE", subject: sub.name,
+      reason: dto.reason?.trim() || null, after: { effectiveFrom: dto.effectiveFrom, amountMinor }, metadata: { groupId: template.groupId },
     });
 
     return priceVersion;

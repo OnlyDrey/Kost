@@ -282,7 +282,10 @@ describe("3-Month Financial Acceptance, Bootstrap Security & Restart Persistence
     expect(mortgageAfterExtra.body.currentActualBalanceMinor).toBe("235000000");
 
     // 7. Month 1 (2026-10): Variable electricity (2,000 kr, income 60/40 -> 1,200 / 800) + Fixed expense (5,000 kr -> 3,000 / 2,000)
-    // Total Oct group obligations: 7,000 kr => Nora share = 4,200 kr (420000), Henrik share = 2,800 kr (280000)
+    // Entered by hand: 7,000 kr => Nora 4,200 kr, Henrik 2,800 kr. October is open when the recurring
+    // expense, the subscription and the loans are created, so their October bills count too:
+    // 10,000 + 500 + mortgage 15,888.94 + car 4,891.54, split 60/40.
+    // Total 38,280.48 kr => Nora 22,968.28 kr, Henrik 15,312.20 kr
     const octElec = await request(server)
       .post("/api/v1/expenses")
       .set(noraAuth)
@@ -322,7 +325,7 @@ describe("3-Month Financial Acceptance, Bootstrap Security & Restart Persistence
       })
       .expect(201);
 
-    // Nora adds extra contribution of 5,200 kr -> total Nora Oct contributions = 6,200 kr (share 4,200 kr => +2,000 kr surplus!)
+    // Nora adds extra contribution of 5,200 kr -> total Nora Oct contributions = 6,200 kr
     await request(server)
       .post("/api/v1/contributions")
       .set(noraAuth)
@@ -335,7 +338,7 @@ describe("3-Month Financial Acceptance, Bootstrap Security & Restart Persistence
       })
       .expect(201);
 
-    // Henrik contributes 1,800 kr (share 2,800 kr => -1,000 kr deficit!)
+    // Henrik contributes 1,800 kr
     await request(server)
       .post("/api/v1/contributions")
       .set(henrikAuth)
@@ -359,12 +362,12 @@ describe("3-Month Financial Acceptance, Bootstrap Security & Restart Persistence
     const henrikOct = octRec.body.participantBalances.find(
       (p: { participantId: string }) => p.participantId === henrikParticipantId,
     );
-    expect(noraOct.periodShareMinor).toBe("420000");
+    expect(noraOct.periodShareMinor).toBe("2296828");
     expect(noraOct.contributionsMinor).toBe("620000");
-    expect(noraOct.closingBalanceMinor).toBe("200000"); // +2,000 kr credit
-    expect(henrikOct.periodShareMinor).toBe("280000");
+    expect(noraOct.closingBalanceMinor).toBe("-1676828");
+    expect(henrikOct.periodShareMinor).toBe("1531220");
     expect(henrikOct.contributionsMinor).toBe("180000");
-    expect(henrikOct.closingBalanceMinor).toBe("-100000"); // -1,000 kr shortfall
+    expect(henrikOct.closingBalanceMinor).toBe("-1351220");
 
     // Close Month 1 (2026-10)
     await request(server)
@@ -390,8 +393,8 @@ describe("3-Month Financial Acceptance, Bootstrap Security & Restart Persistence
     const henrikNov = novRec.body.participantBalances.find(
       (p: { participantId: string }) => p.participantId === henrikParticipantId,
     );
-    expect(noraNov.openingBalanceMinor).toBe("200000");
-    expect(henrikNov.openingBalanceMinor).toBe("-100000");
+    expect(noraNov.openingBalanceMinor).toBe("-1676828");
+    expect(henrikNov.openingBalanceMinor).toBe("-1351220");
 
     // Close Month 2 (2026-11)
     await request(server)

@@ -1,10 +1,12 @@
 import { HttpStatus, Injectable } from "@nestjs/common";
+import type { Loan } from "@prisma/client";
 import type { AuthContext } from "../../common/decorators";
 import { claimFinancialIntent } from "../../common/financial-intent";
 import { DomainException } from "../../common/errors";
 import { parseMinorUnits } from "../../common/money";
 import { assertValidIsoDate, assertValidPeriodKey } from "../../domain/dates";
 import { computeGroupPeriodReconciliation } from "../../domain/expenses-and-settlements";
+import { loanStateForBalance, PAID_OFF } from "../../domain/loans";
 import { Atomic, PrismaService } from "../../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { AuthorizationService } from "../authorization/authorization.service";
@@ -457,7 +459,19 @@ export class PaymentsService {
     });
     await this.prisma.loan.update({
       where: { id: loan.id },
-      data: { currentActualBalanceMinor: nextBalance, version: { increment: 1 } },
+      data: { currentActualBalanceMinor: nextBalance, ...loanStateForBalance(loan, nextBalance), version: { increment: 1 } },
+    });
+    await this.recordLoanEnd(loan, nextBalance, input.actor);
+  }
+
+  /** A payment that ends a loan, or brings it back, shows in the loan's own history. */
+  private async recordLoanEnd(loan: Loan, balanceMinor: bigint, actor: ExpensePaymentPosting["actor"]) {
+    const { status } = loanStateForBalance(loan, balanceMinor);
+    if (!status) return;
+    await this.audit.record({
+      householdId: loan.householdId, actorUserId: actor.userId, actorName: actor.name,
+      module: "loans", entityType: "loan", entityId: loan.id, action: status === "ACTIVE" ? "REOPEN" : "CLOSE", subject: loan.name,
+      reason: status === "ACTIVE" ? null : PAID_OFF, metadata: { groupId: loan.groupId },
     });
   }
 
@@ -573,8 +587,9 @@ export class PaymentsService {
             });
             await tx.loan.update({
               where: { id: loanId },
-              data: { currentActualBalanceMinor: restoredBalance, version: { increment: 1 } },
+              data: { currentActualBalanceMinor: restoredBalance, ...loanStateForBalance(loan, restoredBalance), version: { increment: 1 } },
             });
+            await this.recordLoanEnd(loan, restoredBalance, { userId: auth.userId, name: auth.displayName });
           }
 
           // Re-derive installment status based on remaining non-reversed payments

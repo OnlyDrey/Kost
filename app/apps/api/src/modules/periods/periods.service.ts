@@ -7,13 +7,12 @@ import { parseMinorUnits } from "../../common/money";
 import { computeAllocation } from "../../domain/allocation";
 import {
   assertValidPeriodKey,
-  generateOccurrencesForPeriod,
-  type RecurrenceUnit,
+  nextPeriodKey,
 } from "../../domain/dates";
 import { Atomic, PrismaService } from "../../prisma/prisma.service";
-import { AllocationRulesService } from "../allocation/allocation.service";
 import { AuditService } from "../audit/audit.service";
 import { AuthorizationService } from "../authorization/authorization.service";
+import { BillingService } from "../billing/billing.service";
 import { PaymentsService } from "../payments/payments.service";
 import { expensesWithCorrections, paidTotal } from "../payments/paid-totals";
 import { isTransactionCorrection } from "../payments/transaction-corrections";
@@ -65,7 +64,7 @@ export class PeriodsService {
   constructor(
     readonly store: PrismaService,
     private readonly authz: AuthorizationService,
-    private readonly allocation: AllocationRulesService,
+    private readonly billing: BillingService,
     private readonly payments: PaymentsService,
     private readonly audit: AuditService,
     private readonly securityEvents: SecurityEventsService,
@@ -190,6 +189,17 @@ export class PeriodsService {
         return { period: existingTarget, createdNew: false };
       }
 
+      // Months follow each other: a month left out would never be billed.
+      const latest = await tx.period.findFirst({ where: { householdId: auth.householdId }, orderBy: { periodKey: "desc" }, select: { periodKey: true } });
+      if (latest && dto.periodKey !== nextPeriodKey(latest.periodKey)) {
+        throw new DomainException(
+          HttpStatus.CONFLICT,
+          "PERIOD_OUT_OF_ORDER",
+          `The next month to open is ${nextPeriodKey(latest.periodKey)}.`,
+          { details: { nextPeriodKey: nextPeriodKey(latest.periodKey) } },
+        );
+      }
+
       const created = await tx.period.create({
         data: {
           householdId: auth.householdId,
@@ -202,11 +212,7 @@ export class PeriodsService {
     });
 
     // Idempotent generation of recurring template occurrences
-    const generated = await this.generateRecurringRecordsForPeriod(
-      auth.householdId,
-      period.id,
-      period.periodKey,
-    );
+    const generated = await this.billing.generateForPeriod(auth.householdId, period);
 
     if (createdNew) {
       await this.audit.record({
@@ -223,206 +229,6 @@ export class PeriodsService {
     }
 
     return { period, generated };
-  }
-
-  async generateRecurringRecordsForPeriod(
-    householdId: string,
-    periodId: string,
-    periodKey: string,
-  ): Promise<{ createdFromTemplates: number; createdFromLoans: number; skippedDuplicates: number }> {
-    let createdFromTemplates = 0;
-    let createdFromLoans = 0;
-    let skippedDuplicates = 0;
-
-    // 1. Recurring Expense Templates
-    const templates = await this.prisma.expenseTemplate.findMany({
-      where: { householdId, status: "ACTIVE" },
-      include: { lines: { orderBy: { sortOrder: "asc" } } },
-    });
-
-    for (const tpl of templates) {
-      const occurrences = generateOccurrencesForPeriod(
-        {
-          templateId: tpl.id,
-          unit: tpl.recurrenceUnit as RecurrenceUnit,
-          interval: tpl.recurrenceInterval,
-          anchorDay: tpl.anchorDay,
-          startDate: tpl.startDate,
-          endDate: tpl.endDate,
-          maxOccurrences: tpl.maxOccurrences,
-        },
-        periodKey,
-      );
-
-      for (const occ of occurrences) {
-        const exists = await this.prisma.expense.findUnique({
-          where: { householdId_occurrenceKey: { householdId, occurrenceKey: occ.occurrenceKey } },
-        });
-        if (exists) {
-          skippedDuplicates++;
-          continue;
-        }
-
-        const finalAmt = tpl.amountState === "CONFIRMED" ? tpl.amountMinor : null;
-        const expectedAmt = tpl.expectedMinor ?? tpl.amountMinor;
-        const allocTotal = finalAmt ?? expectedAmt ?? 0n;
-
-        let resolvedShares: Array<{
-          participantId: string;
-          participantNameSnapshot: string;
-          shareMinor: bigint;
-          sharePercentBps: number;
-        }> = [];
-        let ruleVersionId: string | null = null;
-        try {
-          const resolved = await this.allocation.computeForResource({
-            householdId,
-            groupId: tpl.groupId,
-            explicitRuleId: tpl.allocationRuleId,
-            categoryId: tpl.categoryId,
-            totalMinor: allocTotal,
-            asOfDate: occ.dueDate,
-          });
-          resolvedShares = resolved.shares;
-          ruleVersionId = resolved.ruleVersionId || null;
-        } catch (err: unknown) {
-          // Only a rejected basis leaves allocations empty, for the close checklist to surface.
-          if (!(err instanceof DomainException)) throw err;
-        }
-
-        await this.prisma.expense.create({
-          data: {
-            householdId,
-            periodId,
-            periodKey,
-            templateId: tpl.id,
-            occurrenceKey: occ.occurrenceKey,
-            name: tpl.name,
-            description: tpl.description,
-            groupId: tpl.groupId,
-            ownerParticipantId: tpl.ownerParticipantId,
-            categoryId: tpl.categoryId,
-            vendorId: tpl.vendorId,
-            paymentMethodId: tpl.paymentMethodId,
-            allocationRuleId: tpl.allocationRuleId,
-            allocationRuleVersionId: ruleVersionId,
-            responsiblePayerId: tpl.responsiblePayerId,
-            dueDate: occ.dueDate,
-            amountState: tpl.amountState,
-            finalAmountMinor: finalAmt,
-            expectedAmountMinor: expectedAmt,
-            autoMarkPaid: tpl.autoMarkPaid,
-            lines: {
-              create: tpl.lines.map((l) => ({
-                name: l.name,
-                amountMinor: l.amountMinor,
-                sortOrder: l.sortOrder,
-              })),
-            },
-            allocations: {
-              create: resolvedShares.map((s) => ({
-                participantId: s.participantId,
-                participantNameSnapshot: s.participantNameSnapshot,
-                shareMinor: s.shareMinor,
-                sharePercentBps: s.sharePercentBps,
-                allocationRuleVersionId: ruleVersionId,
-                isFrozen: false,
-              })),
-            },
-          },
-        });
-
-        await this.prisma.expenseTemplate.update({
-          where: { id: tpl.id },
-          data: { generatedCount: { increment: 1 } },
-        });
-        createdFromTemplates++;
-      }
-    }
-
-    // 2. Scheduled Loan Installments for active loans in this period
-    const activeLoans = await this.prisma.loan.findMany({
-      where: { householdId, status: "ACTIVE" },
-      include: {
-        scheduleVersions: {
-          orderBy: { versionNumber: "desc" },
-          take: 1,
-          include: {
-            installments: {
-              where: { periodKey, status: "SCHEDULED" },
-            },
-          },
-        },
-      },
-    });
-
-    for (const loan of activeLoans) {
-      const dueInstallments = loan.scheduleVersions[0]?.installments ?? [];
-      for (const inst of dueInstallments) {
-        const exists = await this.prisma.expense.findUnique({
-          where: { loanInstallmentId: inst.id },
-        });
-        if (exists) {
-          skippedDuplicates++;
-          continue;
-        }
-
-        let resolvedShares: Array<{
-          participantId: string;
-          participantNameSnapshot: string;
-          shareMinor: bigint;
-          sharePercentBps: number;
-        }> = [];
-        let ruleVersionId: string | null = null;
-        try {
-          const resolved = await this.allocation.computeForResource({
-            householdId,
-            groupId: loan.groupId,
-            explicitRuleId: loan.termAllocationRuleId,
-            totalMinor: inst.totalMinor,
-            asOfDate: inst.dueDate,
-          });
-          resolvedShares = resolved.shares;
-          ruleVersionId = resolved.ruleVersionId || null;
-        } catch (err: unknown) {
-          if (!(err instanceof DomainException)) throw err;
-        }
-
-        await this.prisma.expense.create({
-          data: {
-            householdId,
-            periodId,
-            periodKey,
-            loanInstallmentId: inst.id,
-            occurrenceKey: `loan:${loan.id}:${inst.periodKey}`,
-            name: `${loan.name} – term ${inst.installmentNumber}`,
-            description: `Principal ${inst.principalMinor}, interest ${inst.interestMinor}, fee ${inst.feeMinor}`,
-            groupId: loan.groupId,
-            ownerParticipantId: loan.ownerParticipantId,
-            vendorId: loan.lenderVendorId,
-            allocationRuleId: loan.termAllocationRuleId,
-            allocationRuleVersionId: ruleVersionId,
-            dueDate: inst.dueDate,
-            amountState: "CONFIRMED",
-            finalAmountMinor: inst.totalMinor,
-            expectedAmountMinor: inst.totalMinor,
-            allocations: {
-              create: resolvedShares.map((s) => ({
-                participantId: s.participantId,
-                participantNameSnapshot: s.participantNameSnapshot,
-                shareMinor: s.shareMinor,
-                sharePercentBps: s.sharePercentBps,
-                allocationRuleVersionId: ruleVersionId,
-                isFrozen: false,
-              })),
-            },
-          },
-        });
-        createdFromLoans++;
-      }
-    }
-
-    return { createdFromTemplates, createdFromLoans, skippedDuplicates };
   }
 
   /** The reader's view. Items in other people's private groups are reported without details. */

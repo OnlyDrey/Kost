@@ -6073,6 +6073,18 @@
             "type": "object",
             "nullable": true
           },
+          "loanPrincipalMinor": {
+            "type": "string",
+            "description": "Loan bills: principal part of the new amount (minor units)"
+          },
+          "loanInterestMinor": {
+            "type": "string",
+            "description": "Loan bills: interest part of the new amount (minor units)"
+          },
+          "loanFeeMinor": {
+            "type": "string",
+            "description": "Loan bills: fee part of the new amount (minor units)"
+          },
           "autoMarkPaid": {
             "type": "boolean"
           },

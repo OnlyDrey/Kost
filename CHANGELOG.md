@@ -23,6 +23,10 @@ First version of the independent v3 rewrite: household expenses and income, allo
 - History shows an event only to those who may read what it is about. Unknown kinds of event are hidden.
 - A correction of a closed month always belongs to the group and month of the corrected record, and follows its stored shares.
 
+- New recurring expenses, subscriptions and loans are billed in the open month. Loan changes no longer leave out months or restart the term, and announced rates and prices wait for their date. See [the billing rules](docs/requirements/business-rules.md#billing-recurring-expenses-and-loans).
+- Months open in order. A bill with payments cannot be cancelled, and a new amount on a loan bill needs its principal, interest and fee.
+- The integrity check finds missing and double bills, loan plans that do not match the debt, and more. It changes nothing.
+
 ### Upgrade notes
 
 - Port 3001 is no longer used on Windows. A reverse proxy on another machine needs `KOST_WEB_HOST` and `TRUST_PROXY`; see [running Kost safely on Windows](docs/deployment/windows-production.md).

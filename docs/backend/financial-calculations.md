@@ -14,7 +14,7 @@
 - **Calendar dates** (due dates, payment dates, effective dates): Date-only ISO strings (`YYYY-MM-DD`).
 - **Financial periods**: 7-character `YYYY-MM` keys derived strictly from expense due date (`dueDate.slice(0, 7)`).
 - **Household time zone**: Validated IANA time zone (default `Europe/Oslo`) governs "today" for overdue/job evaluation.
-- **Recurrence**: Supports `DAY`, `WEEK`, `MONTH`, `YEAR` with arbitrary integer intervals (`1..365`), start date, optional end date, optional max occurrence count, and preserved calendar anchor day (`Jan 31 → Feb 28/29 → Mar 31`). Unique `occurrence_key = "<templateId>:<dueDate>"` enforces idempotent generation.
+- **Recurrence**: Supports `DAY`, `WEEK`, `MONTH`, `YEAR` with arbitrary integer intervals (`1..365`), start date, optional end date, optional max occurrence count, and preserved calendar anchor day (`Jan 31 → Feb 28/29 → Mar 31`). Unique `occurrence_key = "<templateId>:<dueDate>"` enforces idempotent generation; monthly and yearly templates count as billed when any key for that month exists.
 
 ## 3. Allocation Engine & Invariants (`src/domain/allocation.ts`)
 
@@ -33,6 +33,9 @@
   - Full payment on a loan-linked installment posts scheduled principal **once** (enforced by unique `loan_principal_events.source_payment_id`).
   - Partial payment on a loan-linked installment requires explicit `loanPrincipalMinor` (`BR-OPEN-03`).
   - Extra repayments create a `LoanPrincipalEvent` (and optional linked expense) and regenerate the schedule (`SHORTEN_TERM` or `ADJUST_PAYMENT`).
+  - One service bills (`modules/billing/billing.service.ts`) and one changes schedules (`loan-schedule.service.ts`). Occurrence keys are `loan:<loanId>:<YYYY-MM>` and `<templateId>:<dueDate>`.
+  - After every change: `balance = unpaid principal on bills + planned principal − deferred interest still to be added`. `test/loan-lifecycle.spec.ts` checks this after each step of whole loan lives.
+  - The payment is kept while the balance is the planned one and the rate is unchanged. It is worked out again over the remaining months after a rate change, added interest or an unplanned balance; with `SHORTEN_TERM` it is kept and the end moves.
   - Refinancing computes weighted ownership percentages across shared + individual old debts + fees (`RESULTING_SPLIT` or `OVERRIDE`) without automatically deleting old loans (`FR-053`).
 
 ## 5. Contributions, Settlements & Period Lifecycle

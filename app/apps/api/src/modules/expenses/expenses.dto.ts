@@ -156,6 +156,21 @@ export class UpdateExpenseDto {
   @Matches(/^\d+$/)
   expectedAmountMinor?: string | null;
 
+  @ApiPropertyOptional({ description: "Loan bills: principal part of the new amount (minor units)" })
+  @IsOptional()
+  @Matches(/^\d+$/)
+  loanPrincipalMinor?: string;
+
+  @ApiPropertyOptional({ description: "Loan bills: interest part of the new amount (minor units)" })
+  @IsOptional()
+  @Matches(/^\d+$/)
+  loanInterestMinor?: string;
+
+  @ApiPropertyOptional({ description: "Loan bills: fee part of the new amount (minor units)" })
+  @IsOptional()
+  @Matches(/^\d+$/)
+  loanFeeMinor?: string;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsBoolean()

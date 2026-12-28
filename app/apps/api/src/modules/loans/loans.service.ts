@@ -4,17 +4,19 @@ import type { AuthContext } from "../../common/decorators";
 import { claimFinancialIntent } from "../../common/financial-intent";
 import { DomainException, throwVersionConflict } from "../../common/errors";
 import { parseMinorUnits, parseOptionalMinorUnits } from "../../common/money";
-import { assertValidIsoDate, periodKeyFromDate } from "../../domain/dates";
+import { anchoredDateForPeriod, assertValidIsoDate, periodKeyFromDate } from "../../domain/dates";
 import {
   calculateAnnuityPaymentMinor,
   calculateRefinancingSplit,
   generateLoanSchedule,
-  type RepaymentModel,
+  loanStateForBalance,
 } from "../../domain/loans";
 import { Atomic, PrismaService } from "../../prisma/prisma.service";
 import { AllocationRulesService } from "../allocation/allocation.service";
 import { AuditService } from "../audit/audit.service";
 import { AuthorizationService } from "../authorization/authorization.service";
+import { BillingService } from "../billing/billing.service";
+import { EXTRA_REPAYMENT, installmentData, LoanScheduleService } from "../billing/loan-schedule.service";
 import type {
   UpdateLoanDto,
   UpdateCreditCardDto,
@@ -42,6 +44,8 @@ export class LoansService {
     readonly store: PrismaService,
     private readonly authz: AuthorizationService,
     private readonly allocation: AllocationRulesService,
+    private readonly billing: BillingService,
+    private readonly schedules: LoanScheduleService,
     private readonly audit: AuditService,
   ) {}
 
@@ -62,8 +66,9 @@ export class LoansService {
       },
     });
     const overlap = await this.detectRefinancingOverlaps(auth.householdId, items);
+    const progress = await this.schedules.progress(items);
     return {
-      items,
+      items: items.map((loan) => ({ ...loan, remainingMonths: progress.get(loan.id)!.remainingMonths })),
       totalActiveDebtMinor: items
         .filter((l) => l.status === "ACTIVE")
         .reduce((s, l) => s + l.currentActualBalanceMinor, 0n),
@@ -179,9 +184,7 @@ export class LoansService {
     }
     await this.authz.assertGroupAccess(auth, loan.groupId, "loans", "read");
 
-    const latestSchedule = loan.scheduleVersions[0]?.installments ?? [];
-    const expectedBalanceMinor =
-      latestSchedule[0]?.openingBalanceMinor ?? loan.currentActualBalanceMinor;
+    const { remainingMonths, expectedBalanceMinor } = (await this.schedules.progress([loan])).get(loan.id)!;
 
     // Separate debt vs term allocation preview (FR-013, FR-050)
     const todayIso = new Date().toISOString().slice(0, 10);
@@ -212,6 +215,7 @@ export class LoansService {
 
     return {
       ...loan,
+      remainingMonths,
       expectedBalanceMinor,
       debtAllocation,
       termAllocation,
@@ -280,6 +284,7 @@ export class LoansService {
     const intent = await claimFinancialIntent(this.prisma, auth, "create-loan", key, dto);
     if (intent.replay) return this.getLoan(auth, intent.id);
     const created = await this.createLoanInClient(this.prisma, auth, dto, intent.id);
+    const billed = await this.billing.billOpenMonths(auth.householdId, { loanId: created.id });
 
     await this.audit.record({
       householdId: auth.householdId,
@@ -295,6 +300,7 @@ export class LoansService {
         originalPrincipalMinor: created.originalPrincipalMinor,
         nominalRateBps: created.nominalRateBps,
         remainingMonths: created.remainingMonths,
+        billedInOpenMonths: billed.createdFromLoans,
       },
       metadata: { groupId: created.groupId },
     });
@@ -318,7 +324,10 @@ export class LoansService {
     const termFeeMinor = parseMinorUnits(dto.termFeeMinor ?? "0", "termFeeMinor");
     const dueDay = dto.dueDay ?? 15;
 
-    const firstPeriodKey = periodKeyFromDate(dto.startDate);
+    // Installments of closed months belong to the past; what is left is planned from the open month.
+    const startPeriodKey = periodKeyFromDate(dto.startDate);
+    const firstOpen = await this.schedules.firstOpenPeriod(auth.householdId);
+    const firstPeriodKey = firstOpen && firstOpen > startPeriodKey ? firstOpen : startPeriodKey;
     const explicitTermMinor = dto.scheduledTermMinor
       ? parseMinorUnits(dto.scheduledTermMinor, "scheduledTermMinor")
       : null;
@@ -396,18 +405,7 @@ export class LoansService {
             versionNumber: 1,
             reason: "Initial schedule",
             installments: {
-              create: scheduleRows.map((r) => ({
-                installmentNumber: r.installmentNumber,
-                periodKey: r.periodKey,
-                dueDate: r.dueDate,
-                openingBalanceMinor: r.openingBalanceMinor,
-                principalMinor: r.principalMinor,
-                interestMinor: r.interestMinor,
-                feeMinor: r.feeMinor,
-                totalMinor: r.totalMinor,
-                closingBalanceMinor: r.closingBalanceMinor,
-                status: r.isDeferred ? "DEFERRED" : "SCHEDULED",
-              })),
+              create: scheduleRows.map(installmentData),
             },
           },
         },
@@ -419,86 +417,11 @@ export class LoansService {
     });
   }
 
-  private async regenerateScheduleTx(
-    tx: Prisma.TransactionClient,
-    loanId: string,
-    firstPeriodKey: string,
-    reason: string,
-    opts?: {
-      nominalRateBps?: number;
-      termFeeMinor?: bigint;
-      remainingMonths?: number;
-      explicitTermMinor?: bigint | null;
-      deferrals?: Array<{
-        startMonthIndex: number;
-        months: number;
-        mode: "INTEREST_ONLY" | "CAPITALIZED_INTEREST";
-      }>;
-    },
-  ) {
-    const loan = await tx.loan.findUniqueOrThrow({
-      where: { id: loanId },
-      include: {
-        scheduleVersions: { orderBy: { versionNumber: "desc" }, take: 1 },
-      },
-    });
-
-    const nextVer = (loan.scheduleVersions[0]?.versionNumber ?? 0) + 1;
-    const rateBps = opts?.nominalRateBps ?? loan.nominalRateBps;
-    const feeMinor = opts?.termFeeMinor ?? loan.termFeeMinor;
-    const months = opts?.remainingMonths ?? loan.remainingMonths;
-
-    const rows = generateLoanSchedule({
-      principalMinor: loan.currentActualBalanceMinor,
-      nominalRateBps: rateBps,
-      termFeeMinor: feeMinor,
-      remainingMonths: months,
-      repaymentModel: loan.repaymentModel as RepaymentModel,
-      dueDay: loan.dueDay,
-      firstPeriodKey,
-      explicitTermMinor: opts?.explicitTermMinor ?? null,
-      deferrals: opts?.deferrals,
-    });
-
-    const newTermMinor = rows[0]?.totalMinor ?? loan.scheduledTermMinor;
-    const endDate = rows[rows.length - 1]?.dueDate ?? loan.endDate;
-
-    const scheduleVer = await tx.loanScheduleVersion.create({
-      data: {
-        loanId,
-        versionNumber: nextVer,
-        reason,
-        installments: {
-          create: rows.map((r) => ({
-            installmentNumber: r.installmentNumber,
-            periodKey: r.periodKey,
-            dueDate: r.dueDate,
-            openingBalanceMinor: r.openingBalanceMinor,
-            principalMinor: r.principalMinor,
-            interestMinor: r.interestMinor,
-            feeMinor: r.feeMinor,
-            totalMinor: r.totalMinor,
-            closingBalanceMinor: r.closingBalanceMinor,
-            status: r.isDeferred ? "DEFERRED" : "SCHEDULED",
-          })),
-        },
-      },
-      include: { installments: { orderBy: { installmentNumber: "asc" } } },
-    });
-
-    await tx.loan.update({
-      where: { id: loanId },
-      data: {
-        nominalRateBps: rateBps,
-        termFeeMinor: feeMinor,
-        scheduledTermMinor: newTermMinor,
-        remainingMonths: rows.length,
-        endDate,
-        version: { increment: 1 },
-      },
-    });
-
-    return scheduleVer;
+  /** A loan that has ended has no installments left to change. */
+  private assertActive(loan: { status: string }) {
+    if (loan.status !== "ACTIVE") {
+      throw new DomainException(HttpStatus.CONFLICT, "LOAN_NOT_ACTIVE", "This loan has ended and can no longer be changed.");
+    }
   }
 
   @Atomic
@@ -518,34 +441,28 @@ export class LoansService {
       : loan.termFeeMinor;
     const mode = dto.adjustmentMode ?? "ADJUST_PAYMENT";
 
-    await this.store.atomic(async (tx) => {
-      const scheduleVer = await this.regenerateScheduleTx(
-        tx,
+    this.assertActive(loan);
+    const terms = await this.prisma.loanTermHistory.create({
+      data: {
         loanId,
-        periodKeyFromDate(dto.effectiveFrom),
-        dto.reason?.trim() || "Interest rate / terms update",
-        {
-          nominalRateBps: dto.nominalRateBps,
-          termFeeMinor: feeMinor,
-          explicitTermMinor: mode === "SHORTEN_TERM" ? loan.scheduledTermMinor : null,
-        },
-      );
-
-      await tx.loanTermHistory.create({
-        data: {
-          loanId,
-          effectiveFrom: dto.effectiveFrom,
-          nominalRateBps: dto.nominalRateBps,
-          effectiveRateBps: dto.effectiveRateBps ?? null,
-          termFeeMinor: feeMinor,
-          scheduledTermMinor: scheduleVer.installments[0]?.totalMinor ?? loan.scheduledTermMinor,
-          adjustmentMode: mode,
-          reason: dto.reason?.trim() ?? "",
-          createdByUserId: auth.userId,
-          createdByName: auth.displayName,
-        },
-      });
+        effectiveFrom: dto.effectiveFrom,
+        nominalRateBps: dto.nominalRateBps,
+        effectiveRateBps: dto.effectiveRateBps ?? null,
+        termFeeMinor: feeMinor,
+        scheduledTermMinor: loan.scheduledTermMinor,
+        adjustmentMode: mode,
+        reason: dto.reason?.trim() ?? "",
+        createdByUserId: auth.userId,
+        createdByName: auth.displayName,
+      },
     });
+    await this.schedules.rebuild(loanId, { reason: dto.reason?.trim() || "Interest rate / terms update", termsId: terms.id });
+    // The first full installment under the new terms.
+    const firstUnder = await this.prisma.loanInstallment.findFirst({
+      where: { scheduleVersion: { loanId }, status: "SCHEDULED", periodKey: { gte: periodKeyFromDate(dto.effectiveFrom) } },
+      orderBy: [{ scheduleVersion: { versionNumber: "desc" } }, { periodKey: "asc" }], select: { totalMinor: true },
+    });
+    if (firstUnder) await this.prisma.loanTermHistory.update({ where: { id: terms.id }, data: { scheduledTermMinor: firstUnder.totalMinor } });
 
     await this.audit.record({
       householdId: auth.householdId,
@@ -577,28 +494,20 @@ export class LoansService {
     const intent = await claimFinancialIntent(this.prisma, auth, "loan-deferral", key, { loanId, dto });
     if (intent.replay) return this.getLoan(auth, loanId);
 
-    await this.store.atomic(async (tx) => {
-      await tx.loanDeferral.create({
-        data: {
-          loanId,
-          startDate: dto.startDate,
-          months: dto.months,
-          mode: dto.mode,
-          reason: dto.reason?.trim() ?? "",
-          createdByUserId: auth.userId,
-        },
-      });
-
-      await this.regenerateScheduleTx(
-        tx,
+    this.assertActive(loan);
+    await this.prisma.loanDeferral.create({
+      data: {
         loanId,
-        periodKeyFromDate(dto.startDate),
-        `Deferral (${dto.mode}, ${dto.months}m)`,
-        {
-          remainingMonths: loan.remainingMonths + dto.months,
-          deferrals: [{ startMonthIndex: 1, months: dto.months, mode: dto.mode }],
-        },
-      );
+        startDate: dto.startDate,
+        months: dto.months,
+        mode: dto.mode,
+        reason: dto.reason?.trim() ?? "",
+        createdByUserId: auth.userId,
+      },
+    });
+    await this.schedules.rebuild(loanId, {
+      reason: `Deferral (${dto.mode}, ${dto.months}m)`,
+      deferral: { startPeriod: periodKeyFromDate(dto.startDate), months: dto.months, mode: dto.mode },
     });
 
     await this.audit.record({
@@ -634,83 +543,59 @@ export class LoansService {
     const intent = await claimFinancialIntent(this.prisma, auth, "recordExtraRepayment", key, { loanId, dto });
     if (intent.replay) return this.getLoan(auth, loanId);
     const amountMinor = parseMinorUnits(dto.amountMinor, "amountMinor", { allowZero: false });
-    if (amountMinor > loan.currentActualBalanceMinor) {
+    this.assertActive(loan);
+    // Principal on an unpaid bill is about to be paid already and cannot be paid off twice.
+    const billedMinor = await this.schedules.billedPrincipal(loanId);
+    if (amountMinor > loan.currentActualBalanceMinor - billedMinor) {
       throw new DomainException(
         HttpStatus.BAD_REQUEST,
         "EXTRA_REPAYMENT_EXCEEDS_BALANCE",
-        "Extra principal repayment cannot exceed current actual loan balance.",
+        billedMinor > 0n
+          ? "Extra principal repayment cannot exceed the balance that is not already on an unpaid bill. Pay or cancel that bill first."
+          : "Extra principal repayment cannot exceed current actual loan balance.",
+        { details: { billedPrincipalMinor: billedMinor.toString() } },
       );
     }
 
     const newBalance = loan.currentActualBalanceMinor - amountMinor;
-    const periodKey = periodKeyFromDate(dto.effectiveDate);
-
-    const linkedExpenseId = await this.store.atomic(async (tx) => {
-      let expId: string | null = null;
-      if (dto.createLinkedExpense !== false) {
-        const openPeriod = await tx.period.findUnique({
-          where: { householdId_periodKey: { householdId: auth.householdId, periodKey } },
-        });
-        if (openPeriod && openPeriod.status === "OPEN") {
-          const exp = await tx.expense.create({
-            data: {
-              householdId: auth.householdId,
-              periodId: openPeriod.id,
-              periodKey,
-              name: `${loan.name} – extra repayment`,
-              description: dto.reason?.trim() ?? "",
-              groupId: loan.groupId,
-              ownerParticipantId: auth.participantId,
-              vendorId: loan.lenderVendorId,
-              allocationRuleId: loan.debtAllocationRuleId ?? loan.termAllocationRuleId,
-              dueDate: dto.effectiveDate,
-              amountState: "CONFIRMED",
-              finalAmountMinor: amountMinor,
-              expectedAmountMinor: amountMinor,
-            },
-          });
-          expId = exp.id;
-        }
-      }
-
-      await tx.loanPrincipalEvent.create({
+    let linkedExpenseId: string | null = null;
+    if (dto.createLinkedExpense !== false) {
+      const open = await this.prisma.period.findFirst({ where: { householdId: auth.householdId, status: "OPEN" } });
+      if (!open) throw new DomainException(HttpStatus.CONFLICT, "NO_OPEN_PERIOD", "Open a month before recording the repayment as a bill.");
+      const ruleId = loan.debtAllocationRuleId ?? loan.termAllocationRuleId;
+      linkedExpenseId = (await this.billing.createBill(auth.householdId, open, {
+        ruleId, totalMinor: amountMinor,
         data: {
-          loanId,
-          eventType: "EXTRA_REPAYMENT",
-          amountMinor,
-          balanceAfterMinor: newBalance,
-          effectiveDate: dto.effectiveDate,
-          linkedExpenseId: expId,
-          reason: dto.reason?.trim() ?? "Extra principal repayment",
-          createdByUserId: auth.userId,
-          createdByName: auth.displayName,
+          name: `${loan.name} – extra repayment`, description: dto.reason?.trim() ?? "",
+          groupId: loan.groupId, ownerParticipantId: loan.ownerParticipantId ?? auth.participantId, vendorId: loan.lenderVendorId,
+          // Booked in the open month, whatever month the money left the account.
+          dueDate: periodKeyFromDate(dto.effectiveDate) === open.periodKey ? dto.effectiveDate
+            : anchoredDateForPeriod(open.periodKey, Number(dto.effectiveDate.slice(8, 10))),
+          amountState: "CONFIRMED", finalAmountMinor: amountMinor, expectedAmountMinor: amountMinor,
         },
-      });
-      await tx.loan.update({
-        where: { id: loanId, version: loan.version },
-        data: {
-          currentActualBalanceMinor: newBalance,
-          status: newBalance === 0n ? "CLOSED" : loan.status,
-          closedAt: newBalance === 0n ? new Date() : loan.closedAt,
-          version: { increment: 1 },
-        },
-      });
+      })).id;
+    }
 
-      if (newBalance > 0n) {
-        const mode = dto.adjustmentMode ?? "SHORTEN_TERM";
-        await this.regenerateScheduleTx(
-          tx,
-          loanId,
-          periodKey,
-          "Extra principal repayment schedule update",
-          {
-            explicitTermMinor: mode === "SHORTEN_TERM" ? loan.scheduledTermMinor : null,
-          },
-        );
-      }
-
-      return expId;
+    await this.prisma.loanPrincipalEvent.create({
+      data: {
+        loanId,
+        eventType: "EXTRA_REPAYMENT",
+        amountMinor,
+        balanceAfterMinor: newBalance,
+        effectiveDate: dto.effectiveDate,
+        linkedExpenseId,
+        reason: dto.reason?.trim() ?? "Extra principal repayment",
+        createdByUserId: auth.userId,
+        createdByName: auth.displayName,
+      },
     });
+    await this.prisma.loan.update({
+      where: { id: loanId, version: loan.version },
+      data: { currentActualBalanceMinor: newBalance, ...loanStateForBalance(loan, newBalance), version: { increment: 1 } },
+    });
+    if (newBalance > 0n) {
+      await this.schedules.rebuild(loanId, { reason: EXTRA_REPAYMENT, keepPayment: (dto.adjustmentMode ?? "SHORTEN_TERM") === "SHORTEN_TERM" });
+    }
 
     await this.audit.record({
       householdId: auth.householdId,
@@ -743,37 +628,31 @@ export class LoansService {
 
     const actualBalanceMinor = parseMinorUnits(dto.actualBalanceMinor, "actualBalanceMinor");
     const deltaReduction = loan.currentActualBalanceMinor - actualBalanceMinor;
+    // The lender's balance shows that a closed loan was not paid off after all.
+    const reopens = loan.status === "CLOSED" && actualBalanceMinor > 0n;
+    if (!reopens) this.assertActive(loan);
 
-    await this.store.atomic(async (tx) => {
-      await tx.loanPrincipalEvent.create({
-        data: {
-          loanId,
-          eventType: "RECONCILIATION",
-          amountMinor: deltaReduction,
-          balanceAfterMinor: actualBalanceMinor,
-          effectiveDate: dto.effectiveDate,
-          reason: dto.reason.trim(),
-          createdByUserId: auth.userId,
-          createdByName: auth.displayName,
-        },
-      });
-      await tx.loan.update({
-        where: { id: loanId, version: loan.version },
-        data: {
-          currentActualBalanceMinor: actualBalanceMinor,
-          version: { increment: 1 },
-        },
-      });
-
-      if (actualBalanceMinor > 0n) {
-        await this.regenerateScheduleTx(
-          tx,
-          loanId,
-          periodKeyFromDate(dto.effectiveDate),
-          `Manual reconciliation: ${dto.reason.trim()}`,
-        );
-      }
+    await this.prisma.loanPrincipalEvent.create({
+      data: {
+        loanId,
+        eventType: "RECONCILIATION",
+        amountMinor: deltaReduction,
+        balanceAfterMinor: actualBalanceMinor,
+        effectiveDate: dto.effectiveDate,
+        reason: dto.reason.trim(),
+        createdByUserId: auth.userId,
+        createdByName: auth.displayName,
+      },
     });
+    await this.prisma.loan.update({
+      where: { id: loanId, version: loan.version },
+      data: {
+        currentActualBalanceMinor: actualBalanceMinor,
+        ...(reopens ? { status: "ACTIVE", closedAt: null, closeReason: null } : loanStateForBalance(loan, actualBalanceMinor)),
+        version: { increment: 1 },
+      },
+    });
+    if (actualBalanceMinor > 0n) await this.schedules.rebuild(loanId, { reason: `Manual reconciliation: ${dto.reason.trim()}` });
 
     await this.audit.record({
       householdId: auth.householdId,
@@ -785,8 +664,8 @@ export class LoansService {
       action: "RECONCILE",
       subject: loan.name,
       reason: dto.reason,
-      before: { currentActualBalanceMinor: loan.currentActualBalanceMinor },
-      after: { currentActualBalanceMinor: actualBalanceMinor },
+      before: { currentActualBalanceMinor: loan.currentActualBalanceMinor, status: loan.status },
+      after: { currentActualBalanceMinor: actualBalanceMinor, status: actualBalanceMinor > 0n ? "ACTIVE" : "CLOSED" },
       metadata: { groupId: loan.groupId },
     });
 
@@ -927,6 +806,13 @@ export class LoansService {
             "The refinanced amount must match the current balance before closing an old loan. Review again.",
           );
         }
+        if (await this.schedules.billedPrincipal(oldLoan.id) > 0n) {
+          throw new DomainException(
+            HttpStatus.CONFLICT,
+            "LOAN_BILL_UNPAID",
+            `Pay or cancel the unpaid bill of '${oldLoan.name}' first, so that the same principal is not owed twice.`,
+          );
+        }
       }
     }
 
@@ -1036,6 +922,8 @@ export class LoansService {
         };
       },
     );
+
+    await this.billing.billOpenMonths(auth.householdId, { loanId: newLoan.id });
 
     await this.audit.record({
       householdId: auth.householdId,

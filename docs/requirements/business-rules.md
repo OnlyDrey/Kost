@@ -30,6 +30,28 @@ Direct settlement: amount/date/from/to/group/description, optional partial settl
 
 One active open month per household. On open, generate recurring occurrences by due date and relevant anchors; one unique occurrence. Manual close checklist: missing actual amounts, unpaid/partially paid expense, missing contribution, reconciliation discrepancy, pending approvals. Allow closure after warnings and confirmation; preserve unknowns and all bills in original period. Late actual payment/amount correction referencing closed period is recorded as a separate authorized correction preserving original and intermediate closed-period snapshots, attributing the delta via historical allocation context (or explicit authorized shares) and applying it once to active-period financial reconciliation (`PD-06`), with auditable compensating reversals supported. Only admin can re-open after new authentication and reason, current open month temporarily read-only; restore single-active invariant after closing. Reports include revision/time and estimate warnings.
 
+Months are opened in order: the next month to open is always the one after the latest, so that no month is left unbilled.
+
+## Billing recurring expenses and loans
+
+- A new template, subscription or loan is billed from the open month, or from a later month the user chooses. A start in the past never bills a closed month; for a loan, the remaining number of installments is counted from the open month (`PD-IPA-04`).
+- Every occurrence is billed once. Monthly and yearly templates have one occurrence a month, so a changed due day applies from the next bill. A cancelled bill is not made again.
+- Bills are made when a month opens, and at once in the open month when something new could be billed there: a new template, subscription or loan, a resumed template, or a changed loan.
+- A changed template amount reaches the open month's unpaid bills that still have the former amount. An amount that somebody has set on the bill stays.
+- A subscription price applies to bills due on or after its date, never earlier.
+- A bill with money paid on it cannot be cancelled; reverse the payments first.
+- A template made from an expense starts in the following month, because the expense is the bill for its own month.
+
+### Changes to a loan
+
+- What is owed always equals the principal on unpaid bills plus the principal that is still planned. A new schedule continues after the last billed month; it never leaves out a month or starts the term over.
+- A rate change or deferral that begins in the open month changes that month's bill while it is unpaid. If the bill is paid, a rate change applies from the next month and the deferral must start later. A bill with the lender's own figures is never changed.
+- A rate change takes effect on its date, also when it is recorded in advance. The last month stays unless the user chooses to keep the payment.
+- A deferral adds its months at the end. The interest is either billed each month or added to the debt that month.
+- An extra repayment is a bill in the open month, shared by the loan's rule. It cannot include principal that is already on an unpaid bill. Cancelling that bill restores the principal and the plan.
+- Changing the amount of a loan bill requires the principal, interest and fee. Cancelling an unpaid loan bill spreads its principal over the remaining months.
+- A loan ends when nothing is owed, and is active again if a payment is reversed. The lender's balance may also reopen a closed loan. A refinanced loan stays ended.
+
 ## Loans and private debt
 
 Loan type/model: mortgage, vehicle, consumer, refinancing, student, credit-card debt, private/rent-free; annuity, serial, interest-free, interest-only/deferral, standalone debt. Separate legal borrower from economic participants. Full schedule principal/interest/fee/remaining amount. Track expected balance from schedule, actual balance from registered actual principal and documented reconciliation. When fully paid generated installment, post actual scheduled principal **once** (never auto-applying overpayment excess to principal; require explicit extra repayment, `PD-03`); for partial payment require explicit actual principal breakdown (`loanPrincipalMinor`) and validate component totals without exceeding payment or scheduled principal. Extra principal is separate expense linked to loan, reduces actual balance and updates plan; allow choose effect on term/payment. Rate change effective date, choose resulting term/payment; deferrals with interest-only or accrued interest. Keep history of terms. Refinancing: new independent loan with manual old-loan closure by default plus explicit opt-in atomic old-loan closure (`closeOldLoans: true`, `PD-10`) preserving full history; when old loans remain active alongside the refinancing loan, surface explicit potential double-counting overlap warnings; record shared/prior personal principal and calculate weighted distribution based on shared allocation and personal principal; fees default to resulting split with explicit override. Do not double count old debt/new debt. Credit card monthly bill one variable expense; carried credit card principal separately managed, avoid recognizing the same balance both as expense and payoff. Private money lent or borrowed (user or external contact), initial and remaining principal, optional planned and irregular actual repayments. Outbound cash may appear as expense; incoming principal reduces receivable, not income/salary. No speculative simulation. Loan forecast full remaining term, expense forecast 12 months default up to 60; label estimates and end commitments.

@@ -586,23 +586,37 @@ describe("Approved Product Decisions Financial Regression (PD-01..PD-04, PD-06, 
     expect(await ctx.prisma.loan.count()).toBe(countBeforeStale);
     expect((await ctx.prisma.loan.findUniqueOrThrow({ where: { id: loanB.body.id } })).status).toBe("ACTIVE");
 
+    // January's bill includes principal that the new loan would take over as well.
+    const refinanceB = {
+      newLoanName: "Consolidated Refi (Atomic Close)",
+      groupId: sharedGroupId,
+      repaymentModel: "ANNUITY",
+      nominalRateBps: 460,
+      remainingMonths: 240,
+      startDate: "2027-02-01",
+      closeOldLoans: true,
+      oldDebts: [
+        { label: "Loan B", oldLoanId: loanB.body.id, amountMinor: "20000000", ownershipBps: { [emmaPid]: 5000, [jonPid]: 5000 } },
+      ],
+    };
+    await request(ctx.app.getHttpServer())
+      .post("/api/v1/loans/refinance")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send(refinanceB)
+      .expect(409)
+      .expect((res) => expect(res.body.code).toBe("LOAN_BILL_UNPAID"));
+    const billB = await ctx.prisma.expense.findFirstOrThrow({ where: { occurrenceKey: `loan:${loanB.body.id}:2027-01` } });
+    await request(ctx.app.getHttpServer())
+      .post(`/api/v1/expenses/${billB.id}/cancel`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ version: billB.version, reason: "Covered by the refinancing" })
+      .expect(200);
+
     // PD-10 (opt-in closeOldLoans=true): atomically closes old loan & preserves history
     const refiAtomic = await request(ctx.app.getHttpServer())
       .post("/api/v1/loans/refinance")
       .set("Authorization", `Bearer ${adminToken}`)
-      .send({
-        newLoanName: "Consolidated Refi (Atomic Close)",
-        groupId: sharedGroupId,
-        repaymentModel: "ANNUITY",
-        nominalRateBps: 460,
-        remainingMonths: 240,
-        startDate: "2027-02-01",
-        closeOldLoans: true,
-        idempotencyKey: "pd10-atomic-refi-1",
-        oldDebts: [
-          { label: "Loan B", oldLoanId: loanB.body.id, amountMinor: "20000000", ownershipBps: { [emmaPid]: 5000, [jonPid]: 5000 } },
-        ],
-      })
+      .send({ ...refinanceB, idempotencyKey: "pd10-atomic-refi-1" })
       .expect(201);
     expect(refiAtomic.body.closedOldLoanIds).toEqual([loanB.body.id]);
 

@@ -170,11 +170,12 @@ describe("financial wire contracts", () => {
     await save(w, "expenses", { ...found, cancelled: true });
     expect((await reload()).data.expenses!.find(row => row.id === id)?.cancelled).toBe(true);
     const stored = await ctx.prisma.expense.findUniqueOrThrow({ where: { id } });
+    const before = await ctx.prisma.expense.count();
     await ctx.prisma.expense.createMany({ data: Array.from({ length: 201 }, (_, index) => ({
       householdId: stored.householdId, groupId: group, periodId: stored.periodId, periodKey: period,
       dueDate: "2026-12-20", name: "Pagination fixture " + index, finalAmountMinor: 0n,
     })) });
-    expect((await reload()).data.expenses).toHaveLength(202);
+    expect((await reload()).data.expenses).toHaveLength(before + 201);
   });
 
   it("appends an effective-dated allocation revision without changing existing expense allocations", async () => {

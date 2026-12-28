@@ -4,6 +4,7 @@ import { DomainException } from "../../common/errors";
 import { claimFinancialIntent } from "../../common/financial-intent";
 import { parseMinorUnits } from "../../common/money";
 import { assertValidIsoDate, assertValidPeriodKey } from "../../domain/dates";
+import { loanStateForBalance } from "../../domain/loans";
 import { Atomic, PrismaService } from "../../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { AuthorizationService } from "../authorization/authorization.service";
@@ -187,7 +188,7 @@ export class TransactionCorrectionsService {
       });
       await this.prisma.loan.update({
         where: { id: loanId },
-        data: { currentActualBalanceMinor: balance, version: { increment: 1 } },
+        data: { currentActualBalanceMinor: balance, ...loanStateForBalance(loan, balance), version: { increment: 1 } },
       });
     }
     await this.prisma.loanInstallment.update({ where: { id: installmentId }, data: { status: installmentStatus } });
