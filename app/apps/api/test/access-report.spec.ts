@@ -51,6 +51,11 @@ describe("access report", () => {
 
   it("tells who has a new password since a date", async () => {
     const start = Date.now();
+    const { householdId } = await ctx.prisma.participant.findFirstOrThrow();
+    await ctx.prisma.securityEvent.create({ data: { householdId, targetUserId: userId, actorName: "operator-cli", eventType: "ADMIN_CLI_RECOVERY", severity: "HIGH", metadataJson: "{}" } });
+    const started = await report(start);
+    expect(started.changes.map((row) => row.event)).toContain("ADMIN_CLI_RECOVERY");
+    expect(started.accounts[0], "a recovery that was only started").toMatchObject({ newPassword: 0 });
     await http().post("/api/v1/auth/password").set("Authorization", `Bearer ${token}`)
       .send({ currentPassword: PASSWORD, newPassword: "Another-synthetic-passphrase-2026" }).expect((res) => expect(res.status).toBeLessThan(300));
     expect((await report(start)).accounts[0]).toMatchObject({ newPassword: 1 });

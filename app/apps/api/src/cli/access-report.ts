@@ -14,7 +14,8 @@ type Row = Record<string, string | number | null>;
 /** Stored as milliseconds; older rows may hold text. */
 const millis = (column: string) => `(CASE typeof(${column}) WHEN 'text' THEN CAST(strftime('%s', ${column}) AS INTEGER) * 1000 ELSE ${column} END)`;
 const shown = (column: string) => `strftime('%Y-%m-%d %H:%M', ${millis(column)} / 1000, 'unixepoch')`;
-const NEW_PASSWORD = "('PASSWORD_CHANGED','PASSWORD_RESET_COMPLETED','ADMIN_CLI_RECOVERY')";
+// ADMIN_CLI_RECOVERY is not here: it starts a recovery, and the old password works until that is completed.
+const NEW_PASSWORD = "('PASSWORD_CHANGED','PASSWORD_RESET_COMPLETED')";
 
 export function accessReport(file: string, since = 0) {
   const db = new DatabaseSync(resolve(file), { readOnly: true });
