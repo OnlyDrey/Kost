@@ -10,7 +10,7 @@ For the operator of an installation run with `scripts\kost-local.ps1`. Run every
 
 | | Before | After |
 |---|---|---|
-| Database migrations | ends at `20261223070000_participant_names_role_pending_notifications` | [eight more](#the-new-migrations) |
+| Database migrations | ends at `20261223070000_participant_names_role_pending_notifications` | [nine more](#the-new-migrations) |
 | Forgotten password | an administrator chose a new one | the person chooses it with a one-time code; see [account recovery](../backend/security-and-threat-model.md#account-recovery) |
 | Shared allocation rules | every member of a group could change them | needs a permission given for it |
 | Covers between two other people | counted at once | count when both have confirmed |
@@ -37,6 +37,7 @@ All run in order in step 4, after the recovery set is written. None changes an a
 | `20261228120000_account_recovery` | **Ends** password-reset links that are still open. Activation links stay |
 | `20261228130000_cover_proposals` | Adds an empty table. Covers already recorded stay as they are |
 | `20261228140000_recovered_bills` | Adds two empty fields for bills recorded later than their month |
+| `20261228150000_independent_recovery` | **Ends** account recoveries that are still open, drops the two fields of the earlier waiting period and adds a mark for recoveries made on the server. Passwords, two-factor secrets and recovery codes stay |
 
 The migrations cannot be undone one by one. Going back means [rollback](#rollback) to the recovery set, which has the old database. An older version cannot read the upgraded database, because it expects the dropped columns.
 
@@ -158,7 +159,9 @@ Reload open browser tabs with Ctrl+F5 and sign in. The app refuses to load if th
 ## After the upgrade
 
 - Members can no longer change shared allocation rules. Give the right to those who should have it under Settings, Household and access ([who may](../backend/access-rules.md#changing-how-costs-are-shared)).
-- Password-reset links made before the upgrade no longer work. Start a recovery instead. For an account without two-factor sign-in or recovery codes the code comes after 24 hours, so ask everyone to make recovery codes on their profile page.
+- Password-reset links made before the upgrade no longer work. Start a recovery instead.
+- **Everyone must make new recovery codes** on the profile page, with or without two-factor sign-in. Codes from before the upgrade no longer recover an account, and an account without codes or two-factor sign-in cannot be recovered in the app ([why](../backend/security-and-threat-model.md#account-recovery)). The overview reminds each person until it is done.
+- A restore in the app keeps the present passwords and codes, and refuses a backup that lacks an account in use ([accounts and restores](backup-and-restore.md#accounts-and-restores)).
 - Waits after failed sign-ins now last through a restart. Restarting Kost no longer lets somebody in sooner; a completed recovery does.
 - A cover that a third person records waits under Settlements until both people have confirmed it. Closing a month warns about those still waiting.
 - A missed bill is shared as its own month would have shared it. When the records cannot tell, you are asked for the shares ([rules](../requirements/business-rules.md#the-shares-of-a-missed-bill)).

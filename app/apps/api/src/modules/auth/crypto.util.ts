@@ -134,15 +134,21 @@ export async function verifyPassword(password: string, storedHash: string): Prom
 export const needsRehash = (storedHash: string) => !storedHash.startsWith(`scrypt$${SCRYPT_N}$${SCRYPT_R}$${SCRYPT_P}$`);
 
 /**
+ * How the hash of a recovery code starts when it cannot be guessed from a copy of the database. An
+ * administrator can take such a copy, so only these codes prove anything in a recovery (PD-IPA-15).
+ */
+export const STRONG_RECOVERY_CODE = "scrypt$";
+
+/**
  * A recovery code is short, so a leaked database must not allow it to be guessed quickly. The salt
  * follows from the account, because the code is looked up by its hash.
  */
 export async function recoveryCodeHash(userId: string, code: string): Promise<string> {
   const derived = await scryptAsync(normalizeRecoveryCode(code), Buffer.from(`kost-recovery-code:${userId}`), 32, SCRYPT_COST);
-  return `scrypt$${derived.toString("hex")}`;
+  return `${STRONG_RECOVERY_CODE}${derived.toString("hex")}`;
 }
 
-/** How codes were kept before; they are still accepted until they are used or replaced. */
+/** How codes were kept before. They still work together with the password at sign-in, but not in a recovery. */
 export const legacyRecoveryCodeHash = (userId: string, code: string) => sha256Hex(`${userId}:${normalizeRecoveryCode(code)}`);
 
 // Checked when no account matches, so that the answer takes as long as for one that does.
@@ -207,17 +213,10 @@ export function openSecret(payload: string, hexKeys: string[]): { plaintext: str
   throw new Error("No configured key opens this secret");
 }
 
+/** 80 random bits each, in four groups: a code can stand alone against whoever holds the database. */
 export function generateRecoveryCodes(count = 10): string[] {
-  const codes: string[] = [];
-  for (let i = 0; i < count; i++) {
-    const bytes = randomBytes(8);
-    let raw = "";
-    for (let j = 0; j < 8; j++) {
-      raw += RECOVERY_ALPHABET[bytes[j]! % RECOVERY_ALPHABET.length]!;
-    }
-    codes.push(`${raw.slice(0, 4)}-${raw.slice(4, 8)}`);
-  }
-  return codes;
+  return Array.from({ length: count }, () =>
+    Array.from(randomBytes(16), (byte) => RECOVERY_ALPHABET[byte % RECOVERY_ALPHABET.length]!).join("").match(/.{4}/g)!.join("-"));
 }
 
 export function normalizeRecoveryCode(code: string): string {

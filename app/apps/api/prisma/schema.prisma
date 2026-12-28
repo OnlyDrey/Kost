@@ -285,11 +285,10 @@ model PasswordResetToken {
   usedAt          DateTime? @map("used_at")
   createdByUserId String?   @map("created_by_user_id")
   createdAt       DateTime  @default(now()) @map("created_at")
-  // ACTIVATION, or what a recovery replaces: PASSWORD, TWO_FACTOR or ALL.
+  // ACTIVATION, or what a recovery replaces: PASSWORD or ALL.
   purpose         String    @default("PASSWORD") @map("purpose")
-  // End of the waiting period of a recovery that nothing but the code would protect.
-  opensAt         DateTime? @map("opens_at")
-  codeExpiresAt   DateTime? @map("code_expires_at")
+  // Made by the server command. Only then can a recovery be completed without another factor.
+  fromServer      Boolean   @default(false) @map("from_server")
   // COMPLETED, CANCELLED, SUPERSEDED or EXPIRED. Written together with used_at.
   outcome         String?   @map("outcome")
 

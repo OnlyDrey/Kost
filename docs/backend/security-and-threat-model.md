@@ -10,23 +10,31 @@ Disabling revokes sessions and outstanding codes without archiving the participa
 
 ## Account recovery
 
-An administrator can start recovery of another member's account, but never chooses, sees or sets a password. The administrator confirms their own identity, gets a one-time code and hands it over. What the code needs besides itself depends on what the account has:
+An administrator can start and cancel recovery of another member's account. That alone never opens it (PD-IPA-08, PD-IPA-15). The administrator confirms their own identity, gets a one-time code and hands it over. The member opens the link, proves who they are with something only they have, and chooses the new password themselves.
 
-| Lost | Needed with the code | When the code can be made |
+| Lost | What the member uses | Who is needed |
 |---|---|---|
-| Password; the account has two-factor sign-in or recovery codes | a two-factor code or a recovery code | at once |
-| Two-factor device; the password is known | the current password | at once |
-| Password; the account has no two-factor sign-in and no recovery codes | nothing | after 24 hours |
-| Password, two-factor device and recovery codes | nothing | after 24 hours |
+| Password | the one-time code, and a two-factor code or a recovery code | an administrator and the member |
+| Password and authenticator app | the one-time code and a recovery code; the same page can turn two-factor sign-in off | an administrator and the member |
+| Authenticator app | sign in with the password and a recovery code, then turn two-factor sign-in off on the profile page with another | the member alone |
+| Password, and there is no authenticator app and no unused recovery code | nothing: the account cannot be recovered in Kost | nobody |
+| Authenticator app and every recovery code | nothing, even if the password is known | nobody |
 
-- **The waiting period** exists because nothing else can tell the member from the administrator. The member gets a notification and a warning on the overview, and can stop the recovery there. Signing in, changing the password, turning on two-factor sign-in or making recovery codes also stops it. After the wait the code can be made for 72 hours.
-- **The code** has 256 random bits, lasts 30 minutes and works once. Only its SHA-256 hash is stored. A newer code, a cancellation or disabling the account ends it. Codes used in parallel complete once.
-- **Wrong proofs** are limited to 5, with waits that double to 24 hours. A new code does not give new attempts.
-- **On completion** every session ends, waits after failed sign-ins on the account end, and the member is notified. Two-factor sign-in stays on unless its removal was what was recovered.
-- **Logged** without codes or passwords: start, code made, cancellation, expiry, wrong proof and completion, with who did it.
-- **Recovery codes** can be made on the profile page with or without two-factor sign-in. They are what lets a member skip the wait, and what keeps an administrator with a code from completing the recovery.
+**Independent factors.** Two-factor sign-in stays optional. Without it, ten recovery codes are enough. Each has 80 random bits, is shown once, works once and is stored only as a salted `scrypt` hash. Only the signed-in person can make them, after confirming their password, and new ones end the earlier ones. No administrator can make, see, replace or remove them for somebody else. Turning two-factor sign-in off keeps the codes. Codes from before this version were stored with a fast hash that an administrator could break from a downloaded backup. They still work at sign-in together with the password, but not in a recovery.
 
-**What this does not prevent.** An administrator who starts a recovery of an account without a second factor, and whose member does not use Kost during the 24 hours, can redeem the code and sign in as that member, private data included. It cannot be hidden: the log shows it, and the member's own password stops working. Members close this gap by turning on two-factor sign-in or making recovery codes. An administrator who also controls the server, its keys or its backups can read the data without any of this, because the database is not encrypted per member.
+**Getting the codes.** Anybody signed in without unused codes sees a notice on the overview until they have made some. That goes for new accounts, existing accounts, and those who have only codes from before. The page says that losing the password, the app and all codes means that nobody can open the account in Kost.
+
+- **The one-time code** has 256 random bits, lasts 30 minutes and works once. Only its SHA-256 hash is stored. A newer code, a cancellation, signing in or disabling the account ends it. Codes used in parallel complete once.
+- **Wrong proofs** are limited to 5, with waits that double to 24 hours. A new one-time code does not give new attempts.
+- **On completion** every session ends, waits after failed sign-ins on the account end, and the member is notified.
+- **Logged** without codes or passwords: refused for lack of a factor, code made, cancellation, expiry, wrong proof and completion, with who did it.
+- **Other ways in are closed.** Changing the name, address, role or status of an account does not touch its password or factors. An account in use cannot be activated, invited or made again. A restore in the app keeps everybody's present password, status, two-factor secret and recovery codes, and refuses a file that lacks an account in use ([accounts and restores](../deployment/backup-and-restore.md#accounts-and-restores)).
+
+### What cannot be promised
+
+- **No factor left means no recovery.** There is no override, no waiting period and no approval in its place. A member in that position needs a new account under a new person. The records stay, but the old account's private groups stay closed.
+- **The first activation trusts the administrator.** Whoever opens an activation link chooses the first password. Members should open it themselves and then make their codes. An administrator who does it for them holds the account from the start.
+- **Privacy inside the application is not privacy from whoever runs the server.** Kost keeps an administrator out of other members' accounts and private groups. Somebody who controls the computer, the database file and the encryption keys can read everything and change anything, passwords included, because data is not encrypted per member. The same goes for reading a backup: an administrator may download one, and it holds the whole household. Give the administrator role, the server account and the keys only to people trusted with that.
 
 ## 1. Control Ownership Matrix
 
@@ -35,7 +43,7 @@ An administrator can start recovery of another member's account, but never choos
 | Password hashing | Native Node `crypto.scrypt` (`N=32768, r=8, p=3`, 16-byte salt, 64-byte key, `timingSafeEqual`). The cost is stored with each hash; an older, cheaper hash is replaced at the next successful sign-in | N/A |
 | Session management | Server-side opaque sessions (`sessions` table, SHA-256 hashed tokens, configurable expiry & remember-me, remote revocation, logout-all) | TLS termination (`HTTPS`) required for `COOKIE_SECURE=true` |
 | CSRF protection | Double-submit token (`kost_csrf` + `X-CSRF-Token` timing-safe check on all cookie-authenticated mutations) | Same-origin reverse proxy routing |
-| Two-factor authentication | RFC 6238 TOTP (SHA-1, 6 digits, 30s), AES-256-GCM encrypted at rest via `APP_ENCRYPTION_KEY`, which can be replaced with `rotate-keys` or `kost reseal-secrets`; 10 single-use recovery codes, hashed with `scrypt` (codes from before this change stay valid with their old hash until they are replaced) | Secure secret injection for `APP_ENCRYPTION_KEY` |
+| Two-factor authentication | RFC 6238 TOTP (SHA-1, 6 digits, 30s), AES-256-GCM encrypted at rest via `APP_ENCRYPTION_KEY`, which can be replaced with `rotate-keys` or `kost reseal-secrets`; 10 single-use recovery codes, hashed with `scrypt` (codes from before this change still work at sign-in, but not in a [recovery](#account-recovery)) | Secure secret injection for `APP_ENCRYPTION_KEY` |
 | Backups (PD-16) | AES-256-GCM with a separate `BACKUP_ENCRYPTION_KEY`, on for new installations, fail-closed without a key, previous keys for rotation | Keep a copy of the key apart from the backups; the live database and local upgrade recovery sets are not encrypted |
 | Brute-force & abuse mitigation | Per-route `@nestjs/throttler` rate limiting + [stored waits after failed sign-ins](#failed-sign-ins) per account, address and known device + one identical answer for an unknown account, a wrong password, a waiting account and an account that cannot sign in. Failed password confirmations inside a session count too, and end the session when the attempts are used up | Optional edge WAF / IP rate limiting |
 | Re-authentication | Fresh password (+ TOTP) verification within configurable window (default 10 min) required for sensitive actions (`REAUTH_REQUIRED`) | N/A |
@@ -53,7 +61,7 @@ An administrator can start recovery of another member's account, but never choos
 | Session hijacking / fixation | Stealing or fixing session IDs | Fresh 256-bit random session token on login, SHA-256 hash stored in DB, `HttpOnly` + `SameSite=Lax` + `Secure` cookies, remote revoke & logout-all | Requires HTTPS in production (`COOKIE_SECURE=true`) |
 | Cross-Site Request Forgery (CSRF) | Malicious site triggering state-changing cookies | `SameSite=Lax` + mandatory `X-CSRF-Token` verified against `session.csrfTokenHash` on every non-safe cookie request | Keep `CORS_ORIGINS` strictly scoped to trusted origin(s) |
 | Horizontal / vertical privilege escalation | Member reading another user's salary, private group, or private loan | `AuthorizationService` enforces group membership and private ownership on every query, aggregate, report, export, and search | Final policy sign-off tracked in `BR-OPEN-07` |
-| Curious / compromised administrator | Admin silently browsing private household members' finances | Admin role grants ZERO default access to private groups, salaries, credit cards, or private loans; requires re-authenticated reasoned `TemporaryAdminAccess` (default 30m) logged in affected user's history | Host operator with direct SQLite filesystem access remains outside app-layer boundary (`NFR-05`) |
+| Curious / compromised administrator | Admin silently browsing private household members' finances | Admin role grants ZERO default access to private groups, salaries, credit cards, or private loans; requires re-authenticated reasoned `TemporaryAdminAccess` (default 30m) logged in affected user's history. Recovery of an account needs a factor that only its owner has | Host operator with direct SQLite filesystem access remains outside app-layer boundary (`NFR-05`) |
 | Duplicate financial mutations | Retried HTTP requests double-posting payments/contributions/settlements | `Idempotency-Key` unique DB constraints on payments, contributions, settlements; unique `occurrence_key` & `loan_installment_id` on generated expenses; unique `source_payment_id` on loan principal events | Clients should supply `Idempotency-Key` on financial POST commands. The web app keeps unanswered identities (no payload) across restarts and asks the server, scoped to the account, instead of resending (PD-21) |
 | CSV formula injection | Malicious expense/vendor name (`=CMD(...)`) executed in Excel | `escapeCsvCell` prefixes dangerous leading characters (`=`, `+`, `-`, `@`) | None |
 | Malicious artwork upload | Uploading SVG with XSS or oversized file | Magic-byte check restricting uploads to PNG, JPEG, WebP (<=1MB), stored with UUID filename outside executable paths | Serve uploads with `Content-Disposition` / `X-Content-Type-Options: nosniff` |
@@ -117,4 +125,6 @@ pnpm --filter @kost/api cli:recover-admin --username <adminUsername>
 
 In a container: `node /app/apps/api/dist/cli/recover-admin.js --username <adminUsername>`.
 
-It prints the recovery page's path with a one-time code. Open it on your Kost address within 30 minutes and choose a new password. Two-factor sign-in still applies: the page asks for a two-factor or recovery code. If both are lost, add `--disable-totp`, which removes two-factor sign-in when the recovery is completed. There is no waiting period, because whoever can run the command can already read the database. Signing in as usual ends the recovery. The command records `ADMIN_CLI_RECOVERY`.
+It prints the recovery page's path with a one-time code. Open it on your Kost address within 30 minutes and choose a new password. If the administrator has two-factor sign-in or recovery codes, the page asks for one of them. If all are lost, add `--disable-totp`, which removes them when the recovery is completed. Make new recovery codes afterwards. Signing in as usual ends the recovery. The command records `ADMIN_CLI_RECOVERY`.
+
+This is the only recovery without an independent factor. It exists so that a household is not locked out of its own installation, and it adds no power: whoever can run it can already read and change the database. It refuses accounts without the administrator role, so it is not a way into a member's account.

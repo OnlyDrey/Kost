@@ -5,7 +5,8 @@ import type { Person } from "@kost/contracts";
 import { validateUsername } from "@kost/domain";
 import { ApiError } from "./api/http-client";
 import type { RealBackendClient } from "./api/real-adapter";
-import { AccountRecovery } from "./components/AccountRecovery";
+import { AccountRecovery, RecoveryEnrolment } from "./components/AccountRecovery";
+import { proofOf } from "./api/real-adapter";
 import { ActivateAccountScreen, ResetPasswordScreen } from "./auth/AuthScreens";
 import { EditProfileModal } from "./components/EditProfileModal";
 import { UserAccountModal } from "./components/UserAccountModal";
@@ -232,9 +233,9 @@ describe("User & Account Lifecycle Frontend (18.6)", () => {
         accountStatus: "ACTIVE",
         version: 3,
       })),
-      recoveryStatus: vi.fn(async () => ({ userId: "u-mina", totpEnabled: true, hasFactor: true, recovery: null })),
+      recoveryStatus: vi.fn(async () => ({ userId: "u-mina", hasFactor: true, recovery: null })),
       startRecovery: vi.fn(async () => ({
-        state: "READY", userId: "u-mina", kind: "TWO_FACTOR", needs: "PASSWORD", resetToken: "synthetic-code",
+        userId: "u-mina", resetToken: "synthetic-code",
         expiresAt: "2026-12-24T06:30:00.000Z", resetPath: "/#/reset-password?token=synthetic-code",
       })),
       updateUserStatus: vi.fn(async (_id: string, isActive: boolean) => ({
@@ -271,12 +272,15 @@ describe("User & Account Lifecycle Frontend (18.6)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Lagre kontoinformasjon" }));
     await waitFor(() => expect(mockClient.adminUpdateUser).toHaveBeenCalledTimes(1));
 
-    // Removing two-factor sign-in requires confirmation, and gives a link the member completes
-    fireEvent.click(await screen.findByRole("button", { name: "Fjern tofaktorinnlogging" }));
-    expect(screen.getByText("Start gjenoppretting av tofaktorinnlogging?")).toBeTruthy();
+    // Recovery requires confirmation, and gives a link the member completes with a factor of their own
+    const recover = await screen.findByRole("button", { name: "Gjenopprett kontoen" });
+    await waitFor(() => expect((recover as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(recover);
+    expect(screen.queryByRole("button", { name: /Fjern tofaktor|mistet både/ })).toBeNull();
+    expect(screen.getByText("Start gjenoppretting av kontoen?")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Bekreft" }));
-    await waitFor(() => expect(mockClient.startRecovery).toHaveBeenCalledWith("u-mina", "TWO_FACTOR"));
-    expect(await screen.findByText(/Medlemmet må oppgi sitt nåværende passord/)).toBeTruthy();
+    await waitFor(() => expect(mockClient.startRecovery).toHaveBeenCalledWith("u-mina"));
+    expect(await screen.findByText(/Ikke be om å få se dem/)).toBeTruthy();
     expect(screen.getByText("synthetic-code")).toBeTruthy();
 
     // Disable login requires confirmation explaining financial data preservation
@@ -411,8 +415,8 @@ describe("User & Account Lifecycle Frontend (18.6)", () => {
         username: "mina_n",
       })),
       confirmRecovery: vi.fn(async (_token: string, given: { newPassword?: string }) => {
-        if (!given.newPassword) throw needs({ kind: "PASSWORD", needs: "CODE", newPassword: true });
-        return { reset: true, kind: "PASSWORD", passwordChanged: true, totpRemoved: false };
+        if (!given.newPassword) throw needs({ needsProof: true, totpEnabled: false });
+        return { reset: true, totpRemoved: false, codesLeft: 9 };
       }),
     } as unknown as RealBackendClient;
 
@@ -457,61 +461,63 @@ describe("User & Account Lifecycle Frontend (18.6)", () => {
     fireEvent.change(await screen.findByLabelText("Nytt passord"), {
       target: { value: "MinaNewResetPassword123!" },
     });
-    fireEvent.change(screen.getByLabelText("Tofaktorkode eller gjenopprettingskode"), { target: { value: "abcd-efgh" } });
+    fireEvent.change(screen.getByLabelText(/^Gjenopprettingskode/), { target: { value: "abcd-efgh" } });
     fireEvent.change(screen.getByLabelText("Bekreft passord"), {
       target: { value: "MinaNewResetPassword123!" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Oppdater passord" }));
     await waitFor(() => expect(screen.getByText("Passordet er oppdatert")).toBeTruthy());
-    expect(mockClient.confirmRecovery).toHaveBeenLastCalledWith("reset-token-xyz", { newPassword: "MinaNewResetPassword123!", recoveryCode: "abcd-efgh" });
+    expect(mockClient.confirmRecovery).toHaveBeenLastCalledWith("reset-token-xyz", { newPassword: "MinaNewResetPassword123!", code: "abcd-efgh" });
+    expect(screen.getByText(/Du har 9 ubrukte gjenopprettingskoder/)).toBeTruthy();
 
-    // Removing two-factor sign-in asks for the present password, and for nothing that is not needed.
+    // Somebody who has lost the authenticator app as well can turn it off with one of their codes.
     cleanup();
-    const removal = {
-      confirmRecovery: vi.fn(async (_token: string, given: { currentPassword?: string }) => {
-        if (!given.currentPassword) throw needs({ kind: "TWO_FACTOR", needs: "PASSWORD", newPassword: false });
-        return { reset: true, kind: "TWO_FACTOR", passwordChanged: false, totpRemoved: true };
+    const lostPhone = {
+      confirmRecovery: vi.fn(async (_token: string, given: { newPassword?: string }) => {
+        if (!given.newPassword) throw needs({ needsProof: true, totpEnabled: true });
+        return { reset: true, totpRemoved: true, codesLeft: 8 };
       }),
     } as unknown as RealBackendClient;
-    render(<ResetPasswordScreen {...chrome} client={removal} initialToken="removal-token" onDone={onDone} />);
-    fireEvent.change(await screen.findByLabelText("Nåværende passord"), { target: { value: "Synthetic-present-password" } });
-    expect(screen.queryByLabelText("Nytt passord")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Fjern tofaktorinnlogging" }));
-    expect(await screen.findByText("Tofaktorinnlogging er fjernet")).toBeTruthy();
+    render(<ResetPasswordScreen {...chrome} client={lostPhone} initialToken="lost-phone" onDone={onDone} />);
+    fireEvent.change(await screen.findByLabelText(/^Tofaktorkode eller gjenopprettingskode/), { target: { value: "ABCD-EFGH-JKLM-NPQR" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: /Jeg har mistet autentiseringsappen/ }));
+    for (const label of ["Nytt passord", "Bekreft passord"]) fireEvent.change(screen.getByLabelText(label), { target: { value: "MinaNewResetPassword123!" } });
+    fireEvent.click(screen.getByRole("button", { name: "Oppdater passord" }));
+    expect(await screen.findByText(/Tofaktorinnlogging er slått av/)).toBeTruthy();
+    expect(lostPhone.confirmRecovery).toHaveBeenLastCalledWith("lost-phone", { newPassword: "MinaNewResetPassword123!", code: "ABCD-EFGH-JKLM-NPQR", removeTotp: true });
   });
 
-  it("shows the waiting period of a recovery, and makes the link only when it is over", async () => {
-    let recovery: object | null = null;
+  it("offers no recovery of an account without a factor of its own, and lets an administrator stop one", async () => {
+    let status = { userId: "u-mina", hasFactor: false, recovery: null as object | null };
     const client = {
-      recoveryStatus: vi.fn(async () => ({ userId: "u-mina", totpEnabled: false, hasFactor: false, recovery })),
-      startRecovery: vi.fn(async () => {
-        if (!recovery) {
-          recovery = { state: "WAITING", userId: "u-mina", kind: "PASSWORD", requestedAt: "2026-12-24T06:00:00.000Z", opensAt: "2026-12-25T06:00:00.000Z", closesAt: "2026-12-28T06:00:00.000Z" };
-          return recovery;
-        }
-        return { state: "READY", userId: "u-mina", kind: "PASSWORD", needs: null, resetToken: "late-code", expiresAt: "2026-12-25T07:00:00.000Z", resetPath: "/#/reset-password?token=late-code" };
-      }),
-      cancelRecovery: vi.fn(async () => { recovery = null; return { cancelled: true }; }),
+      recoveryStatus: vi.fn(async () => status),
+      startRecovery: vi.fn(),
+      cancelRecovery: vi.fn(async () => { status = { ...status, recovery: null }; return { cancelled: true }; }),
     } as unknown as RealBackendClient;
     const onReady = vi.fn();
     const props = { userId: "u-mina", client, busy: false, onRun: (action: () => Promise<void>) => action(), onReady, onToast: vi.fn(), t };
     const view = render(<AccountRecovery {...props} />);
-    const start = screen.getByRole("button", { name: "Nytt passord for medlemmet" });
-    await waitFor(() => expect((start as HTMLButtonElement).disabled).toBe(false));
-    expect(screen.queryByRole("button", { name: /mistet både/ })).toBeNull();
-    fireEvent.click(start);
-    expect(screen.getByText(/engangslenken kan lages etter 24 timer/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Bekreft" }));
-    expect(await screen.findByText(/Medlemmet er varslet og kan stoppe det/)).toBeTruthy();
-    expect(onReady).toHaveBeenLastCalledWith(null);
-    expect(screen.queryByRole("button", { name: "Lag engangslenke" })).toBeNull();
-
-    recovery = { ...recovery!, state: "OPEN" };
+    expect(await screen.findByText("Kontoen kan ikke gjenopprettes")).toBeTruthy();
+    expect(screen.queryByRole("button")).toBeNull();
     view.unmount();
+
+    status = { userId: "u-mina", hasFactor: true, recovery: { requestedAt: "2026-12-24T06:00:00.000Z", expiresAt: "2026-12-24T06:30:00.000Z" } };
     render(<AccountRecovery {...props} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Lag engangslenke" }));
-    await waitFor(() => expect(onReady).toHaveBeenLastCalledWith(expect.objectContaining({ resetToken: "late-code" })));
-    fireEvent.click(screen.getByRole("button", { name: "Stopp gjenoppretting" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Stopp gjenoppretting" }));
     await waitFor(() => expect(screen.queryByText(/pågår/)).toBeNull());
+    expect(client.startRecovery).not.toHaveBeenCalled();
+  });
+
+  it("asks for recovery codes until there are some, and sends each code as what it is", () => {
+    const onMake = vi.fn();
+    const view = render(<RecoveryEnrolment me={{ totpEnabled: false, unusedRecoveryCodes: 0 }} onMake={onMake} t={t} />);
+    expect(screen.getByRole("status").textContent).toContain("kan ingen hjelpe deg inn igjen");
+    fireEvent.click(screen.getByRole("button", { name: "Lag gjenopprettingskoder" }));
+    expect(onMake).toHaveBeenCalledTimes(1);
+    view.rerender(<RecoveryEnrolment me={{ totpEnabled: true, unusedRecoveryCodes: 0 }} onMake={onMake} t={t} />);
+    expect(screen.getByRole("status").textContent).toContain("Mister du telefonen");
+    view.rerender(<RecoveryEnrolment me={{ totpEnabled: false, unusedRecoveryCodes: 1 }} onMake={onMake} t={t} />);
+    expect(screen.queryByRole("status")).toBeNull();
+    expect([proofOf("123 456"), proofOf(" abcd-efgh "), proofOf("")]).toEqual([{ totpCode: "123456" }, { recoveryCode: "abcd-efgh" }, {}]);
   });
 });

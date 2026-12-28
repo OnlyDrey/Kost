@@ -1,7 +1,7 @@
 import * as OTPAuth from "otpauth";
 import request from "supertest";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { createTestApp, issueTestSetupHeaders, type TestContext, passRecoveryWait } from "./test-app";
+import { createTestApp, issueTestSetupHeaders, type TestContext, giveRecoveryCode } from "./test-app";
 
 describe("WP-02 Identity, Auth, Sessions, TOTP & Invitations", () => {
   let ctx: TestContext;
@@ -155,14 +155,8 @@ describe("WP-02 Identity, Auth, Sessions, TOTP & Invitations", () => {
   });
 
   it("supports admin one-time password reset unlocking the account and revoking old sessions", async () => {
-    // Jon has no other factor, so the code comes after the waiting period.
-    const waiting = await request(ctx.app.getHttpServer())
-      .post("/api/v1/auth/password-reset/issue")
-      .set("Authorization", `Bearer ${adminToken}`)
-      .send({ userId: jonUserId })
-      .expect(201);
-    expect(waiting.body).toMatchObject({ state: "WAITING" });
-    await passRecoveryWait(ctx, jonUserId);
+    // Jon proves with a code of his own that it is him.
+    const recoveryCode = await giveRecoveryCode(ctx, jonUserId);
     const resetIssue = await request(ctx.app.getHttpServer())
       .post("/api/v1/auth/password-reset/issue")
       .set("Authorization", `Bearer ${adminToken}`)
@@ -174,6 +168,7 @@ describe("WP-02 Identity, Auth, Sessions, TOTP & Invitations", () => {
       .send({
         token: resetIssue.body.resetToken,
         newPassword: "JonNewPassword!2026",
+        recoveryCode,
       })
       .expect(200);
 

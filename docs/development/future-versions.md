@@ -13,6 +13,6 @@ Work that the product owner has approved leaving out of 3.0.0. Nothing here is s
 ## Push messages (D2, PD-IPA-14, part of IPA-29)
 
 - **Now.** Reminders are made by a daily job and shown inside Kost. A push subscription can be stored through the API, but nothing sends to it and the app does not offer it.
-- **Effect.** Nobody is told about anything while Kost is closed. That includes the notice about an [account recovery](../backend/security-and-threat-model.md#account-recovery) during its 24-hour wait.
+- **Effect.** Nobody is told about anything while Kost is closed. That includes the notice that an administrator has started an [account recovery](../backend/security-and-threat-model.md#account-recovery). No protection depends on it.
 - **To do.** Keys for sending, a sender with retries, consent per device, and removal of dead subscriptions. Messages must not contain amounts or names, because they pass through the browser maker's servers. A home server must be allowed to make outgoing connections.
 - **Before starting,** decide whether this is wanted at all for one household.

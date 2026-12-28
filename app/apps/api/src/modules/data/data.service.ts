@@ -608,7 +608,11 @@ export class DataManagementService implements OnModuleInit {
       copyFileSync(incoming.database, candidate);
       const missingUploads = countMissingUploads(candidate, incoming.files, uploadDir);
       await prepareRestoreCandidate(candidate, {
-        keepSessionId: auth.sessionId,
+        accounts: {
+          users: await this.prisma.user.findMany({ include: { totpSecret: true, recoveryCodes: true } }),
+          restoredByUserId: auth.userId,
+          session: await this.prisma.session.findUnique({ where: { id: auth.sessionId } }),
+        },
         backupEncryptionEnabled: current?.backupEncryptionEnabled,
         throttles: await this.prisma.authThrottle.findMany({ where: { expiresAt: { gt: new Date() } } }),
         record: async (db) => {
@@ -675,6 +679,8 @@ export class DataManagementService implements OnModuleInit {
         await this.prisma.configureSqlitePragmas();
         recovered = true;
       }
+      // Refused before anything changed, and the person can act on the reason.
+      if (err instanceof DomainException && !disconnected) throw err;
       throw new DomainException(
         HttpStatus.BAD_REQUEST,
         "RESTORE_FAILED_ROLLED_BACK",

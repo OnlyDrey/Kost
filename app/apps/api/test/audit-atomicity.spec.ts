@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
-import { createTestApp, issueTestSetupHeaders, type TestContext, activateAccount } from "./test-app";
+import { createTestApp, issueTestSetupHeaders, type TestContext, activateAccount, giveRecoveryCode } from "./test-app";
 
 /** AUDIT-09-03: a change that cannot be audited must not happen at all. */
 describe("audited mutations are atomic", () => {
@@ -123,6 +123,7 @@ describe("audited mutations are atomic", () => {
     );
     await activateAccount(ctx, created, "Synthetic-only-test-password");
     const userId = (created.body.id ?? created.body.userId) as string;
+    await giveRecoveryCode(ctx, userId);
     await expectAllOrNothing(
       () => api().post("/api/v1/auth/password-reset/issue").set(auth).send({ userId }),
       () => ctx.prisma.passwordResetToken.count({ where: { userId } }),

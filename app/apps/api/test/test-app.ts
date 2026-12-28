@@ -11,6 +11,7 @@ import { AppModule } from "../src/app.module";
 import { configureApp } from "../src/app.factory";
 import { loadEnv, resetEnvCache } from "../src/config/env";
 import { ActivationService } from "../src/modules/auth/activation.service";
+import { recoveryCodeHash } from "../src/modules/auth/crypto.util";
 import { PrismaService } from "../src/prisma/prisma.service";
 
 export interface TestContext {
@@ -196,9 +197,10 @@ export async function activateAccount(ctx: TestContext, created: { body: { activ
   await request(ctx.app.getHttpServer()).post("/api/v1/auth/activate-account").send({ token: created.body.activationToken, newPassword: password }).expect(200);
 }
 
-/** Lets the waiting period of an account recovery pass. */
-export async function passRecoveryWait(ctx: TestContext, userId: string): Promise<void> {
-  await ctx.prisma.passwordResetToken.updateMany({ where: { userId, usedAt: null }, data: { opensAt: new Date(Date.now() - 1000) } });
+/** Gives somebody a personal recovery code, as they would make it themselves on the profile. */
+export async function giveRecoveryCode(ctx: TestContext, userId: string, code = "TEST-CODE-ONLY-2345"): Promise<string> {
+  await ctx.prisma.recoveryCode.create({ data: { userId, codeHash: await recoveryCodeHash(userId, code) } });
+  return code;
 }
 
 /** Empties the separate limit on requests per minute, with its timers, for tests of something else. */

@@ -21,8 +21,6 @@ export function notificationTitle(
       return t(`Automatisk betaling mangler gyldig betaler: ${expenseName}`, `Automatic payment has no valid payer: ${expenseName}`);
     case "notifications.backupFailed":
       return t("Automatisk sikkerhetskopi mislyktes", "The automatic backup failed");
-    case "notifications.recoveryRequested":
-      return t(`${adminName} har bedt om gjenoppretting av kontoen din`, `${adminName} has asked to recover your account`);
     case "notifications.recoveryCodeMade":
       return t(`${adminName} har laget en lenke for gjenoppretting av kontoen din`, `${adminName} has made a recovery link for your account`);
     case "notifications.recoveryCancelled":

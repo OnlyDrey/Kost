@@ -265,7 +265,7 @@
             "description": ""
           }
         },
-        "summary": "Start recovery of a household member's account, or make its one-time code (admin + re-auth). Without another factor the code comes after a waiting period",
+        "summary": "Start recovery of a household member's account (admin + re-auth). Refused when the person has no factor of their own to complete it with",
         "tags": [
           "auth"
         ]
@@ -351,7 +351,7 @@
             "description": ""
           }
         },
-        "summary": "Complete a recovery with the one-time code, and a two-factor code, recovery code or the current password where asked for",
+        "summary": "Complete a recovery with the one-time code and the person's own two-factor or recovery code",
         "tags": [
           "auth"
         ]
@@ -5036,6 +5036,10 @@
           },
           "totpCode": {
             "type": "string"
+          },
+          "recoveryCode": {
+            "type": "string",
+            "description": "An unused personal recovery code, in place of the two-factor code"
           }
         },
         "required": [
@@ -5064,16 +5068,6 @@
         "properties": {
           "userId": {
             "type": "string"
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "PASSWORD",
-              "TWO_FACTOR",
-              "ALL"
-            ],
-            "default": "PASSWORD",
-            "description": "PASSWORD, TWO_FACTOR (needs the current password) or ALL (needs a waiting period)"
           }
         },
         "required": [
@@ -5091,10 +5085,6 @@
             "minLength": 8,
             "description": "Minimum 15 chars without TOTP, or 8 chars when TOTP is enabled (PD-14)"
           },
-          "currentPassword": {
-            "type": "string",
-            "description": "The present password, to remove two-factor sign-in"
-          },
           "totpCode": {
             "type": "string",
             "example": "123456"
@@ -5102,6 +5092,10 @@
           "recoveryCode": {
             "type": "string",
             "description": "An unused personal recovery code"
+          },
+          "removeTotp": {
+            "type": "boolean",
+            "description": "Also turn off two-factor sign-in, for somebody who has lost the authenticator app. Needs a recovery code"
           }
         },
         "required": [

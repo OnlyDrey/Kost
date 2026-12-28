@@ -141,7 +141,7 @@ import {
   type ProcessedImageResult,
 } from "./lib/image-processor";
 import { incompatibleWith, WEB_VERSION } from "./api/compatibility";
-import { recoveryName } from "./components/AccountRecovery";
+import { MakeRecoveryCodes, RecoveryEnrolment } from "./components/AccountRecovery";
 import { ReauthDialog } from "./components/ReauthDialog";
 import { FeatureBoundary, PageContent } from "./components/FeatureBoundary";
 import type { FormField } from "./components/formField";
@@ -979,6 +979,7 @@ function AppWorkspace({
   const askForReauth = (err: unknown) => {
     if (isRealMode && err instanceof ApiError && err.code === "REAUTH_REQUIRED") setReauthNeeded(true);
   };
+  const [makingCodes, setMakingCodes] = useState(false);
   const [recoveryCodesModal, setRecoveryCodesModal] = useState<{
     codes: string[];
     generatedAt: string;
@@ -4474,8 +4475,8 @@ function AppWorkspace({
       {realMeta?.me.pendingRecovery && realClient && (
         <div className="job-alert" role="alert">
           <span>
-            {t(`Noen har bedt om å gjenopprette kontoen din (${recoveryName(realMeta.me.pendingRecovery.kind, t)}). Stopp det hvis det ikke er deg.`,
-              `Somebody has asked to recover your account (${recoveryName(realMeta.me.pendingRecovery.kind, t)}). Stop it if it is not you.`)}
+            {t("Noen har bedt om å gjenopprette kontoen din. Stopp det hvis det ikke er deg.",
+              "Somebody has asked to recover your account. Stop it if it is not you.")}
           </span>
           <Button onClick={() => void realClient.cancelOwnRecovery().then(async () => {
             await onReloadWorkspace?.(period);
@@ -4483,6 +4484,7 @@ function AppWorkspace({
           }).catch(fail)}>{t("Stopp gjenoppretting", "Stop recovery")}</Button>
         </div>
       )}
+      {realMeta && realClient && <RecoveryEnrolment me={realMeta.me} t={t} onMake={() => setMakingCodes(true)} />}
       {troubledJobs.length > 0 && (
         <div className="job-alert" role="status">
           <span>
@@ -5280,7 +5282,7 @@ function AppWorkspace({
                             t("Deaktiver 2FA", "Disable 2FA"),
                             [
                               field("password", t("Passord", "Password")),
-                              field("code", t("Tofaktorkode", "2FA code")),
+                              field("code", t("Tofaktorkode eller gjenopprettingskode", "2FA code or recovery code")),
                               field(
                                 "newPassword",
                                 t(
@@ -5397,21 +5399,7 @@ function AppWorkspace({
                     <Button
                       tone="ghost"
                       className="profile-link profile-security-row"
-                      onClick={() => setModal({
-                        title: t("Lage nye gjenopprettingskoder?", "Make new recovery codes?"),
-                        layout: "center",
-                        body: <p>{t("Tidligere koder slutter å virke. Med en kode kan du få nytt passord uten å vente, og ingen andre kan ta over kontoen med en lenke alene.",
-                          "Earlier codes stop working. With a code you can get a new password without waiting, and nobody else can take over the account with a link alone.")}</p>,
-                        footer: (
-                          <Button tone="primary" onClick={() => {
-                            void realClient.regenerateRecoveryCodes().then(async ({ recoveryCodes }) => {
-                              setModal(null);
-                              setRecoveryCodesModal({ codes: recoveryCodes, generatedAt: new Date().toISOString() });
-                              await onReloadWorkspace?.(period);
-                            }).catch(fail);
-                          }}>{t("Lag nye koder", "Make new codes")}</Button>
-                        ),
-                      })}
+                      onClick={() => setMakingCodes(true)}
                     >
                       <span className="profile-security-row-inner">
                         <Icons.LifeBuoy size={17} className="profile-security-leading-icon" aria-hidden="true" />
@@ -7577,6 +7565,13 @@ function AppWorkspace({
             setToast(t("Bekreftet. Prøv handlingen på nytt.", "Confirmed. Try the action again."));
           }}
         />
+      )}
+      {makingCodes && !suspended && realClient && (
+        <MakeRecoveryCodes t={t} onClose={() => setMakingCodes(false)} onMake={() => realClient.regenerateRecoveryCodes().then(async ({ recoveryCodes }) => {
+          setMakingCodes(false);
+          setRecoveryCodesModal({ codes: recoveryCodes, generatedAt: new Date().toISOString() });
+          await onReloadWorkspace?.(period);
+        }).catch(fail)} />
       )}
       {recoveryCodesModal && !suspended && (
         <RecoveryCodesModal

@@ -46,7 +46,7 @@ import {
   dummyPasswordHash,
   verifyPassword,
 } from "./crypto.util";
-import { endRecoveries, openRecovery } from "./recovery-requests";
+import { endRecoveries, openRecovery, usableRecoveryCodes } from "./recovery-requests";
 import { knownDevice, rememberDevice, SignInThrottle, type Attempt } from "./sign-in-throttle";
 import { APP_VERSION, API_CONTRACT, MIN_WEB_CONTRACT } from "../../common/version";
 
@@ -727,10 +727,12 @@ export class AuthService {
     });
   }
 
-  /** Uses up a recovery code. One conditional write, so that no code works twice. */
-  async consumeRecoveryCode(person: { userId: string; householdId: string; displayName: string }, code: string, meta: RequestMeta): Promise<boolean> {
+  /** Uses up a recovery code. One conditional write, so that no code works twice. `alone`: no password was given. */
+  async consumeRecoveryCode(
+    person: { userId: string; householdId: string; displayName: string }, code: string, meta: RequestMeta, options: { alone?: boolean } = {},
+  ): Promise<boolean> {
     const consumed = await this.prisma.recoveryCode.updateMany({
-      where: { userId: person.userId, usedAt: null, codeHash: { in: [await recoveryCodeHash(person.userId, code), legacyRecoveryCodeHash(person.userId, code)] } },
+      where: { userId: person.userId, usedAt: null, codeHash: { in: [await recoveryCodeHash(person.userId, code), ...(options.alone ? [] : [legacyRecoveryCodeHash(person.userId, code)])] } },
       data: { usedAt: new Date() },
     });
     if (consumed.count !== 1) return false;
@@ -790,12 +792,12 @@ export class AuthService {
       throw new DomainException(HttpStatus.NOT_FOUND, "USER_NOT_FOUND", "User not found.");
     }
     const [recovery, unusedRecoveryCodes] = await Promise.all([
-      this.prisma.passwordResetToken.findFirst({ where: openRecovery(user.id), orderBy: { createdAt: "desc" }, select: { purpose: true, opensAt: true, createdAt: true } }),
-      this.prisma.recoveryCode.count({ where: { userId: user.id, usedAt: null } }),
+      this.prisma.passwordResetToken.findFirst({ where: openRecovery(user.id), orderBy: { createdAt: "desc" }, select: { createdAt: true } }),
+      this.prisma.recoveryCode.count({ where: usableRecoveryCodes(user.id) }),
     ]);
     return {
       // Shown until the person has answered: somebody has asked to recover this account.
-      pendingRecovery: recovery ? { kind: recovery.purpose, requestedAt: recovery.createdAt, opensAt: recovery.opensAt } : null,
+      pendingRecovery: recovery ? { requestedAt: recovery.createdAt } : null,
       unusedRecoveryCodes,
       id: user.id,
       participantId: user.participantId,
@@ -827,22 +829,25 @@ export class AuthService {
   private async confirmIdentity(
     auth: AuthContext,
     user: { passwordHash: string; totpSecret?: { isEnabled: boolean; encryptedSecret: string } | null },
-    given: { password: string; totpCode?: string; needsTotp: boolean },
+    given: { password: string; totpCode?: string; recoveryCode?: string; needsTotp: boolean },
     meta: RequestMeta,
   ): Promise<"OK" | "WRONG_PASSWORD" | "WRONG_CODE"> {
     const attempt = await this.throttle.confirmation(await this.getAuthSecurityPolicy(), auth.userId);
     const passwordOk = await verifyPassword(given.password, attempt.blocked ? await dummyPasswordHash() : user.passwordHash);
     if (attempt.blocked) return "WRONG_PASSWORD";
     const needsCode = passwordOk && given.needsTotp && Boolean(user.totpSecret?.isEnabled);
-    if (needsCode && !given.totpCode) {
+    if (needsCode && !given.totpCode && !given.recoveryCode) {
       await this.throttle.giveBack(attempt);
       return "WRONG_CODE";
     }
-    if (passwordOk && (!needsCode || await this.consumeTotpCode(auth.userId, user.totpSecret!.encryptedSecret, given.totpCode!))) {
+    const person = { userId: auth.userId, householdId: auth.householdId, displayName: auth.displayName };
+    if (passwordOk && (!needsCode || (given.totpCode
+      ? await this.consumeTotpCode(auth.userId, user.totpSecret!.encryptedSecret, given.totpCode)
+      : await this.consumeRecoveryCode(person, given.recoveryCode!, meta)))) {
       await this.throttle.succeeded(attempt);
       return "OK";
     }
-    await this.recordFailure({ userId: auth.userId, householdId: auth.householdId, displayName: auth.displayName }, "REAUTH_FAILED", attempt, meta);
+    await this.recordFailure(person, "REAUTH_FAILED", attempt, meta);
     if (attempt.tripped) await this.prisma.session.updateMany({ where: { id: auth.sessionId, revokedAt: null }, data: { revokedAt: new Date() } });
     return passwordOk ? "WRONG_CODE" : "WRONG_PASSWORD";
   }
@@ -860,7 +865,7 @@ export class AuthService {
       throw new DomainException(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED", "User not found.");
     }
 
-    const answer = await this.confirmIdentity(auth, user, { password: dto.password, totpCode: dto.totpCode, needsTotp: true }, meta);
+    const answer = await this.confirmIdentity(auth, user, { password: dto.password, totpCode: dto.totpCode, recoveryCode: dto.recoveryCode, needsTotp: true }, meta);
     if (answer === "WRONG_PASSWORD") {
       throw new DomainException(HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS", "Password verification failed.");
     }
@@ -1233,7 +1238,7 @@ export class AuthService {
         data: { version: { increment: 1 } },
       });
       await tx.totpSecret.deleteMany({ where: { userId: auth.userId } });
-      await tx.recoveryCode.deleteMany({ where: { userId: auth.userId } });
+      // The codes stay: they are what the person can still recover the account with.
       if (upgradedHash) {
         await tx.user.update({
           where: { id: auth.userId },

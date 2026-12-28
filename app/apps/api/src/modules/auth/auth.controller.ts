@@ -168,7 +168,7 @@ export class AuthController {
 
   @RequireReauth()
   @Post("auth/password-reset/issue")
-  @ApiOperation({ summary: "Start recovery of a household member's account, or make its one-time code (admin + re-auth). Without another factor the code comes after a waiting period" })
+  @ApiOperation({ summary: "Start recovery of a household member's account (admin + re-auth). Refused when the person has no factor of their own to complete it with" })
   async issuePasswordReset(
     @CurrentAuth() auth: AuthContext,
     @Body() dto: IssuePasswordResetDto,
@@ -200,7 +200,7 @@ export class AuthController {
   @Throttle({ default: { ttl: 60000, limit: 10 } })
   @Post("auth/password-reset/confirm")
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: "Complete a recovery with the one-time code, and a two-factor code, recovery code or the current password where asked for" })
+  @ApiOperation({ summary: "Complete a recovery with the one-time code and the person's own two-factor or recovery code" })
   async confirmPasswordReset(
     @Body() dto: ConfirmPasswordResetDto,
     @Req() req: Request,

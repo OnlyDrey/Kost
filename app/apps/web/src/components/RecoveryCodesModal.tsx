@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AlertTriangle, Check, Copy, Download, ShieldCheck, X } from "lucide-react";
 import { Button } from "@kost/ui";
+import { recoveryLimits } from "./AccountRecovery";
 
 export interface RecoveryCodesModalProps {
   codes: string[];
@@ -24,8 +25,8 @@ export function buildRecoveryCodesFileContent(
       "Kost — Recovery codes",
       `Generated: ${dateLabel}`,
       "",
-      "Each recovery code can only be used once to sign in if you lose access",
-      "to your authenticator app.",
+      "Each recovery code works once: to recover your account if you forget your",
+      "password, or to sign in if you lose your authenticator app.",
       "Store this file in a secure password manager or offline safe location.",
       "",
       ...codes,
@@ -37,8 +38,8 @@ export function buildRecoveryCodesFileContent(
     "Kost — Gjenopprettingskoder",
     `Generert: ${dateLabel}`,
     "",
-    "Hver gjenopprettingskode kan kun brukes én gang for innlogging dersom du",
-    "mister tilgangen til autentiseringsappen din.",
+    "Hver gjenopprettingskode virker én gang: for å gjenopprette kontoen hvis du",
+    "glemmer passordet, eller for å logge inn hvis du mister autentiseringsappen.",
     "Oppbevar denne filen i en sikker passordbehandler eller på et trygt sted.",
     "",
     ...codes,
@@ -171,7 +172,8 @@ export function RecoveryCodesModal({
             {t(
               "Bruk disse engangskodene hvis du mister passordet eller autentiseringsappen. Del dem ikke med noen, heller ikke administratoren. Kodene vises kun én gang og kan ikke hentes frem senere.",
               "Use these single-use codes if you lose your password or authenticator app. Do not share them with anyone, not even the administrator. They are shown only once and cannot be retrieved later.",
-            )}
+            )}{" "}
+            {recoveryLimits(t)}
           </p>
 
           <div

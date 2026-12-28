@@ -107,7 +107,6 @@ describe("UI-008: Real backend username availability & visibility boundaries", (
       adminAgent.post(userPath + "/activation/revoke").send({}),
       adminAgent.get(userPath + "/recovery"),
       adminAgent.delete(userPath + "/recovery"),
-      adminAgent.post("/api/v1/auth/password-reset/issue").send({ userId: target.id, kind: "ALL" }),
       adminAgent.get(userPath + "/sessions"),
       adminAgent.post("/api/v1/auth/password-reset/issue").send({ userId: target.id }),
       adminAgent.post(`/api/v1/participants/${target.participantId}/account`).send({ username: "another" }),

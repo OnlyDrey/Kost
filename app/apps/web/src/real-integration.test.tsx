@@ -2241,8 +2241,12 @@ it("warns administrators about a failed background job and shows when each last 
   }));
   render(<App mode="real" baseUrl="/api/v1" />);
   await waitFor(() => expect(screen.getByRole("heading", { name: /Oversikt/ })).toBeTruthy());
-  expect(screen.getByRole("status").textContent).toContain("Sikkerhetskopiering (feilet)");
-  expect(screen.getByRole("status").textContent).not.toContain("Varsler");
+  // The other notice asks for recovery codes, which this account does not have.
+  const [codes, jobs, ...more] = screen.getAllByRole("status");
+  expect(more).toEqual([]);
+  expect(codes!.textContent).toContain("Lag gjenopprettingskoder");
+  expect(jobs!.textContent).toContain("Sikkerhetskopiering (feilet)");
+  expect(jobs!.textContent).not.toContain("Varsler");
   fireEvent.click(screen.getByRole("button", { name: "Vis status" }));
   expect(await screen.findByText("Siste sikkerhetskopi")).toBeTruthy();
   expect(screen.getByText("Sikkerhetskopiering")).toBeTruthy();

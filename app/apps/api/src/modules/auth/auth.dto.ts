@@ -12,7 +12,6 @@ import {
   Min,
   MinLength,
 } from "class-validator";
-import { RECOVERY_KINDS, type RecoveryKind } from "./recovery-requests";
 
 export class ActivateSetupDto {
   @ApiProperty({ example: "482 916", description: "Six-digit one-time activation code" })
@@ -127,6 +126,12 @@ export class ReauthenticateDto {
   @IsOptional()
   @IsString()
   totpCode?: string;
+
+  @ApiPropertyOptional({ description: "An unused personal recovery code, in place of the two-factor code" })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  recoveryCode?: string;
 }
 
 export class ChangePasswordDto {
@@ -145,11 +150,6 @@ export class IssuePasswordResetDto {
   @ApiProperty()
   @IsString()
   userId!: string;
-
-  @ApiPropertyOptional({ enum: RECOVERY_KINDS, default: "PASSWORD", description: "PASSWORD, TWO_FACTOR (needs the current password) or ALL (needs a waiting period)" })
-  @IsOptional()
-  @IsIn(RECOVERY_KINDS)
-  kind?: RecoveryKind;
 }
 
 export class ConfirmPasswordResetDto {
@@ -163,12 +163,6 @@ export class ConfirmPasswordResetDto {
   @MinLength(1)
   newPassword?: string;
 
-  @ApiPropertyOptional({ description: "The present password, to remove two-factor sign-in" })
-  @IsOptional()
-  @IsString()
-  @MinLength(1)
-  currentPassword?: string;
-
   @ApiPropertyOptional({ example: "123456" })
   @IsOptional()
   @IsString()
@@ -180,6 +174,11 @@ export class ConfirmPasswordResetDto {
   @IsString()
   @MaxLength(64)
   recoveryCode?: string;
+
+  @ApiPropertyOptional({ description: "Also turn off two-factor sign-in, for somebody who has lost the authenticator app. Needs a recovery code" })
+  @IsOptional()
+  @IsBoolean()
+  removeTotp?: boolean;
 }
 
 export class ActivateAccountDto {

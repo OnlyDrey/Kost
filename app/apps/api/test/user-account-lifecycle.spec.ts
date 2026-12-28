@@ -4,7 +4,7 @@ import * as OTPAuth from "otpauth";
 import {
   createTestApp,
   issueTestSetupHeaders,
-  type TestContext, passRecoveryWait } from "./test-app";
+  type TestContext } from "./test-app";
 
 describe("User & Account Lifecycle Management (real backend)", () => {
   let ctx: TestContext;
@@ -479,7 +479,7 @@ describe("User & Account Lifecycle Management (real backend)", () => {
     await request(server)
       .post("/api/v1/auth/password-reset/issue")
       .set("Authorization", `Bearer ${minaToken}`)
-      .send({ userId: adminUserId, kind: "TWO_FACTOR" })
+      .send({ userId: adminUserId })
       .expect(403);
     await request(server)
       .get(`/api/v1/users/${adminUserId}/sessions`)
@@ -554,7 +554,7 @@ describe("User & Account Lifecycle Management (real backend)", () => {
       .expect(200);
     const minaFreshToken = relogin.body.accessToken as string;
 
-    // Enroll Mina in TOTP 2FA, then test admin TOTP reset (requires explicit confirmation)
+    // Mina turns on two-factor sign-in. No administrator can take it away.
     const totpSetup = await request(server)
       .post("/api/v1/auth/totp/setup")
       .set("Authorization", `Bearer ${minaFreshToken}`)
@@ -566,11 +566,12 @@ describe("User & Account Lifecycle Management (real backend)", () => {
       period: 30,
       secret: OTPAuth.Secret.fromBase32(totpSetup.body.secret as string),
     }).generate();
-    await request(server)
+    const enabled = await request(server)
       .post("/api/v1/auth/totp/enable")
       .set("Authorization", `Bearer ${minaFreshToken}`)
       .send({ code: totpCode })
       .expect(200);
+    const [minaCode] = enabled.body.recoveryCodes as string[];
 
     await request(server)
       .post("/api/v1/auth/totp/setup")
@@ -578,32 +579,7 @@ describe("User & Account Lifecycle Management (real backend)", () => {
       .expect(409);
     expect((await ctx.prisma.totpSecret.findUniqueOrThrow({ where: { userId: minaUserId } })).isEnabled).toBe(true);
 
-    // Removing two-factor sign-in takes a code from the admin and Mina's own password
-    const totpReset = await request(server)
-      .post("/api/v1/auth/password-reset/issue")
-      .set("Authorization", `Bearer ${adminToken}`)
-      .send({ userId: minaUserId, kind: "TWO_FACTOR" })
-      .expect(201);
-    expect((await ctx.prisma.totpSecret.findUniqueOrThrow({ where: { userId: minaUserId } })).isEnabled).toBe(true);
-    const removed = await request(server)
-      .post("/api/v1/auth/password-reset/confirm")
-      .send({ token: totpReset.body.resetToken, currentPassword: "MinaStrongPassword123!" })
-      .expect(200);
-    expect(removed.body).toMatchObject({ totpRemoved: true, passwordChanged: false });
-
-    // Mina's previous session was revoked
-    await request(server)
-      .get("/api/v1/auth/me")
-      .set("Authorization", `Bearer ${minaFreshToken}`)
-      .expect(401);
-
-    // Admin password reset flow (request, wait, code, confirm, login with new password)
-    await request(server)
-      .post("/api/v1/auth/password-reset/issue")
-      .set("Authorization", `Bearer ${adminToken}`)
-      .send({ userId: minaUserId })
-      .expect(201);
-    await passRecoveryWait(ctx, minaUserId);
+    // Admin password reset flow (code from the admin, proof from Mina, login with new password)
     const issuedReset = await request(server)
       .post("/api/v1/auth/password-reset/issue")
       .set("Authorization", `Bearer ${adminToken}`)
@@ -611,13 +587,22 @@ describe("User & Account Lifecycle Management (real backend)", () => {
       .expect(201);
     expect(issuedReset.body.resetPath).toContain("/#/reset-password?token=");
 
-    await request(server)
+    const recovered = await request(server)
       .post("/api/v1/auth/password-reset/confirm")
       .send({
         token: issuedReset.body.resetToken,
         newPassword: "MinaResetPassword987!",
+        recoveryCode: minaCode,
+        removeTotp: true,
       })
       .expect(200);
+    expect(recovered.body.totpRemoved).toBe(true);
+
+    // Mina's previous session was revoked
+    await request(server)
+      .get("/api/v1/auth/me")
+      .set("Authorization", `Bearer ${minaFreshToken}`)
+      .expect(401);
 
     await request(server)
       .post("/api/v1/auth/login")
@@ -662,17 +647,17 @@ describe("User & Account Lifecycle Management (real backend)", () => {
     const auth = { Authorization: `Bearer ${login.body.accessToken}` };
     const setup = await request(server).post("/api/v1/auth/totp/setup").set(auth).expect(201);
     const code = new OTPAuth.TOTP({ secret: OTPAuth.Secret.fromBase32(setup.body.secret) }).generate();
-    await request(server).post("/api/v1/auth/totp/enable").set(auth).send({ code }).expect(200);
+    const [recoveryCode] = (await request(server).post("/api/v1/auth/totp/enable").set(auth).send({ code }).expect(200)).body.recoveryCodes as string[];
     await request(server).post("/api/v1/auth/password").set(auth)
       .send({ currentPassword: "MinaResetPassword987!", newPassword: "shortCase9" }).expect(200);
     const reset = await request(server).post("/api/v1/auth/password-reset/issue")
-      .set("Authorization", `Bearer ${adminToken}`).send({ userId: minaUserId, kind: "TWO_FACTOR" }).expect(201);
-    const confirm = (body: object) => request(server).post("/api/v1/auth/password-reset/confirm").send({ token: reset.body.resetToken, currentPassword: "shortCase9", ...body });
+      .set("Authorization", `Bearer ${adminToken}`).send({ userId: minaUserId }).expect(201);
+    const confirm = (newPassword: string) => request(server).post("/api/v1/auth/password-reset/confirm")
+      .send({ token: reset.body.resetToken, recoveryCode, removeTotp: true, newPassword });
     // Nothing is removed until a password that is long enough on its own has been chosen.
-    expect((await confirm({}).expect(400)).body).toMatchObject({ code: "RECOVERY_PROOF_REQUIRED", details: { needs: "PASSWORD", newPassword: true } });
-    await confirm({ newPassword: "shortCase9" }).expect(400);
+    await confirm("shortCase9").expect(400);
     expect(await ctx.prisma.totpSecret.count({ where: { userId: minaUserId } })).toBe(1);
-    await confirm({ newPassword: "RestoredLongPassword987!" }).expect(200);
+    await confirm("RestoredLongPassword987!").expect(200);
     await request(server).post("/api/v1/auth/login")
       .send({ identifier: "mina.nordas", password: "shortCase9" }).expect(401);
     await request(server).post("/api/v1/auth/login")

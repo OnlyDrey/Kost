@@ -43,7 +43,7 @@ A database changed by hand, for example by adding an index or running `ANALYZE`,
 
 Both the in-app restore and `cli:restore` prepare a staged copy first: sessions and setup credentials are revoked and maintenance mode is cleared before one rename makes it the live database. At any instant the live file is therefore either the complete prior database or a safe restored one.
 
-- The in-app restore keeps the signed-in administrator's own session if the archive contains it.
+- The in-app restore keeps the signed-in administrator's own session if the archive contains the account.
 - A failed restore returns `RESTORE_FAILED_ROLLED_BACK` and leaves current data in place. The pre-restore safety backup remains in the backup directory.
 - A killed process can leave `.kost-restore-swap-*` or `.kost-restore-check-*` directories beside the database. They contain database copies: confirm the application starts with the expected data, then remove them. They are never removed automatically.
 - `.kost-restore-upload-*` and `.kost-restore-incoming-*` hold only the uploaded file and readable copies of it. They are removed when the restore ends, however it ends, and after a killed process when the application next starts.
@@ -51,6 +51,17 @@ Both the in-app restore and `cli:restore` prepare a staged copy first: sessions 
 - Images saved with a backup are restored with it, both in the app and by `cli:restore`, from `<file>.uploads/` or from a downloaded `.kostset` file. Before anything changes, the files are checked against their checksums and every sealed file is opened; a missing, changed or unopenable file refuses the restore. To restore the data of a backup on the server anyway, move its `.uploads` folder away first. Sets written before the checksum file have none to check. Files that are missing or differ are put back, and nothing is removed.
 - The restore reports how many images the restored data names that exist neither in the backup nor on the server (`uploads.missing` from the API, a warning from the command line, and in the security event). It does not refuse for this: a missing picture should not block the recovery of financial data.
 - `cli:restore` restores files only when `UPLOAD_DIR` is set in the environment (it is in the container image). It never takes it from a local `.env`.
+
+## Accounts and restores
+
+An administrator can restore a file they have changed themselves, so an in-app restore takes the household's data from the file but not the means to sign in (PD-IPA-15):
+
+- Every account in use keeps the password, status, two-factor secret and recovery codes it has now. An older backup therefore no longer brings back an old password or a used code, or opens a closed account.
+- Open recovery links in the file end. Only the session that started the restore goes on.
+- A file that lacks an account in use, or ties it to another person, is refused with `RESTORE_ACCOUNTS_DIFFER`. This also happens with an honest backup from before a member got an account. A file that would leave nobody with the administrator role able to sign in is refused with `RESTORE_WITHOUT_ADMIN`. Nothing changes in either case.
+- On a new installation, where only the person who set it up has an account, the accounts come from the file. That is how a household is moved or rebuilt.
+
+`cli:restore` takes the accounts as they are in the file, since it is run by somebody who already controls the database. It ends all sessions and open recovery links. Use it for a backup that the app refuses. After such a restore the passwords and codes are those from when the backup was made, so everybody should check that they can sign in and make new codes.
 
 ## Restoring from an uploaded file (implemented behaviour)
 

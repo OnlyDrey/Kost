@@ -1,0 +1,126 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import request from "supertest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { hashPassword, recoveryCodeHash, sha256Hex } from "../src/modules/auth/crypto.util";
+import { prepareRestoreCandidate } from "../src/modules/data/restore-candidate";
+import { activateAccount, createTestApp, giveRecoveryCode, issueTestSetupHeaders, type TestContext } from "./test-app";
+
+const ADMIN = "Synthetic-admin-password";
+const MEMBER = "Synthetic-member-password";
+const PLANTED = "Planted-by-administrator";
+
+/** An administrator may restore a file of their own making. It must not open another account (PD-IPA-15). */
+describe("accounts through a restore", () => {
+  let ctx: TestContext; let adminId = ""; let token = ""; let memberId = ""; let serial = 0;
+  const http = () => request(ctx.app.getHttpServer());
+  const as = (value: string) => ({ Authorization: `Bearer ${value}` });
+  const login = (identifier: string, password: string) => http().post("/api/v1/auth/login").send({ identifier, password });
+  /** A consistent copy of the database, changed by whoever holds it. */
+  const altered = async (change: (db: DatabaseSync) => void) => {
+    const file = join(ctx.tempDir, `altered-${++serial}.sqlite`);
+    await ctx.prisma.$executeRawUnsafe(`VACUUM INTO '${file.replace(/\\/g, "/")}'`);
+    const db = new DatabaseSync(file);
+    try { change(db); } finally { db.close(); }
+    return file;
+  };
+  const upload = (file: string) => http().post("/api/v1/backups/restore/upload").set(as(token)).field("confirmRestore", "true").attach("backup", readFileSync(file), "backup.sqlite");
+  const secrets = async (userId: string) => ({
+    user: await ctx.prisma.user.findUnique({ where: { id: userId }, select: { passwordHash: true, isActive: true, participantId: true } }),
+    totp: await ctx.prisma.totpSecret.findUnique({ where: { userId }, select: { encryptedSecret: true, isEnabled: true } }),
+    codes: (await ctx.prisma.recoveryCode.findMany({ where: { userId } })).map((code) => [code.codeHash, code.usedAt]),
+  });
+
+  beforeAll(async () => {
+    ctx = await createTestApp();
+    const init = await http().post("/api/v1/setup/initialize").set(await issueTestSetupHeaders(ctx))
+      .send({ householdName: "Restore Fixture", adminDisplayName: "Admin", adminUsername: "head_admin", adminPassword: ADMIN, initialPeriodKey: "2026-12" }).expect(201);
+    token = init.body.accessToken; adminId = init.body.user.id;
+    const made = await http().post("/api/v1/users").set(as(token)).send({ displayName: "Member", username: "a_member", roleKeyOrId: "member" }).expect(201);
+    await activateAccount(ctx, made, MEMBER);
+    memberId = made.body.id;
+    await giveRecoveryCode(ctx, memberId);
+  }, 60_000);
+  afterAll(async () => { await ctx?.cleanup(); });
+
+  it("keeps everybody's password and factors, and starts no recovery that the file brings along", async () => {
+    const before = await secrets(memberId);
+    const hash = await hashPassword(PLANTED);
+    const codeHash = await recoveryCodeHash(memberId, "AAAA-BBBB-CCCC-DDDD");
+    const file = await altered((db) => {
+      db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hash, memberId);
+      db.prepare("UPDATE recovery_codes SET code_hash = ? WHERE user_id = ?").run(codeHash, memberId);
+      db.prepare("INSERT INTO totp_secrets (id, user_id, encrypted_secret, is_enabled, updated_at) VALUES ('planted', ?, 'planted', 1, 0)").run(memberId);
+      db.prepare("INSERT INTO password_reset_tokens (id, user_id, token_hash, expires_at, purpose, from_server) VALUES ('planted', ?, ?, ?, 'ALL', 1)")
+        .run(memberId, sha256Hex("planted-code"), Date.now() + 86_400_000);
+      // The administrator's own session, now said to be the member's.
+      db.prepare("UPDATE sessions SET user_id = ? WHERE user_id = ?").run(memberId, adminId);
+      db.prepare("INSERT INTO categories (id, household_id, name, updated_at) SELECT 'planted', id, 'From the file', 0 FROM households").run();
+    });
+    await upload(file).expect(200);
+
+    // The data came from the file, and the accounts did not.
+    expect(await ctx.prisma.category.count({ where: { name: "From the file" } })).toBe(1);
+    expect(await secrets(memberId)).toEqual(before);
+    await login("a_member", PLANTED).expect(401);
+    await login("a_member", MEMBER).expect(200);
+    await http().post("/api/v1/auth/password-reset/confirm").send({ token: "planted-code", newPassword: PLANTED }).expect(400);
+    expect((await http().get("/api/v1/auth/me").set(as(token)).expect(200)).body.id).toBe(adminId);
+  });
+
+  it("does not bring back a password, a used code or a closed account from an older backup", async () => {
+    const older = await altered(() => undefined);
+    const member = (await login("a_member", MEMBER).expect(200)).body.accessToken as string;
+    const next = `${MEMBER}-2`;
+    await http().post("/api/v1/auth/password").set(as(member)).send({ currentPassword: MEMBER, newPassword: next }).expect(200);
+    await ctx.prisma.recoveryCode.updateMany({ where: { userId: memberId }, data: { usedAt: new Date() } });
+    await http().patch(`/api/v1/users/${memberId}/status`).set(as(token)).send({ isActive: false }).expect(200);
+    const before = await secrets(memberId);
+    await upload(older).expect(200);
+    expect(await secrets(memberId)).toEqual(before);
+    await login("a_member", next).expect(401);
+    await http().patch(`/api/v1/users/${memberId}/status`).set(as(token)).send({ isActive: true }).expect(200);
+    await login("a_member", MEMBER).expect(401);
+    await login("a_member", next).expect(200);
+  });
+
+  it("refuses a file that leaves an account out, gives it to somebody else, or leaves no administrator", async () => {
+    const before = await secrets(memberId);
+    const files: Array<[string, (db: DatabaseSync) => void]> = [
+      ["RESTORE_ACCOUNTS_DIFFER", (db) => {
+        db.exec("PRAGMA foreign_keys = OFF");
+        for (const table of ["sessions", "recovery_codes", "password_reset_tokens", "user_roles", "user_preferences", "notifications"]) db.prepare(`DELETE FROM ${table} WHERE user_id = ?`).run(memberId);
+        db.prepare("DELETE FROM users WHERE id = ?").run(memberId);
+      }],
+      ["RESTORE_ACCOUNTS_DIFFER", (db) => {
+        const [a, b] = db.prepare("SELECT id, participant_id FROM users").all() as Array<{ id: string; participant_id: string }>;
+        db.exec("PRAGMA foreign_keys = OFF");
+        db.prepare("UPDATE users SET participant_id = 'x' WHERE id = ?").run(a!.id);
+        db.prepare("UPDATE users SET participant_id = ? WHERE id = ?").run(a!.participant_id, b!.id);
+        db.prepare("UPDATE users SET participant_id = ? WHERE id = ?").run(b!.participant_id, a!.id);
+      }],
+      ["RESTORE_WITHOUT_ADMIN", (db) => { db.prepare("DELETE FROM user_roles WHERE user_id = ?").run(adminId); }],
+    ];
+    for (const [code, change] of files) {
+      const refused = await upload(await altered(change));
+      expect([refused.status, refused.body.code]).toEqual([409, code]);
+    }
+    expect(await secrets(memberId)).toEqual(before);
+    await http().get("/api/v1/auth/me").set(as(token)).expect(200);
+  });
+
+  it("takes the accounts from the file on a new installation, and from the server command", async () => {
+    // Somebody else's accounts: here only the person who set the installation up has one.
+    const file = await altered(() => undefined);
+    const administrator = await ctx.prisma.user.findUniqueOrThrow({ where: { id: adminId }, include: { totpSecret: true, recoveryCodes: true } });
+    await prepareRestoreCandidate(file, { accounts: { users: [{ ...administrator, id: "new-admin", participantId: "new-person" }], restoredByUserId: "new-admin", session: null } });
+    const db = new DatabaseSync(file);
+    try {
+      expect((db.prepare("SELECT COUNT(*) AS n FROM users").get() as { n: number }).n).toBe(2);
+      expect((db.prepare("SELECT COUNT(*) AS n FROM sessions WHERE revoked_at IS NULL").get() as { n: number }).n).toBe(0);
+      expect((db.prepare("SELECT password_hash FROM users WHERE id = ?").get(memberId) as { password_hash: string }).password_hash).toBe((await secrets(memberId)).user!.passwordHash);
+    } finally { db.close(); }
+    await prepareRestoreCandidate(await altered(() => undefined));
+  });
+});

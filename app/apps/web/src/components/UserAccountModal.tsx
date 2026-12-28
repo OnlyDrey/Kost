@@ -1100,7 +1100,7 @@ export function UserAccountModal({
                         onRun={runWithReauthRetry}
                         onReady={(ready) => setCredentialNotice(ready && {
                           kind: "password_reset", token: ready.resetToken, path: ready.resetPath, expiresAt: ready.expiresAt,
-                          username: currentUsername, extraNote: recoveryInstructions(ready, t),
+                          username: currentUsername, extraNote: recoveryInstructions(t),
                         })}
                       />
                     )}

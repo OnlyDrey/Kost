@@ -43,7 +43,6 @@ Validation runs locally ([how](../development/validation.md)); nothing runs on G
 
 | Item | Question | Proposed |
 |---|---|---|
-| **O8.1** Recovery without a second factor | Accept that an administrator can still take over an account that has neither two-factor sign-in nor recovery codes, if its owner does not use Kost for 24 hours? | Accept, with recovery codes made for every account in A6 |
 | **O8.2** Taking back a confirmed cover | Keep that anyone who may record contributions in the group can do it, or ask both people again? | Your choice |
 
 ## A. Your own installation
@@ -56,7 +55,7 @@ If the installation could be reached from outside while it ran an earlier versio
 - [ ] **A4 Key and restore.** With encryption on, store the backup key away from the backups. Download a backup and restore it on a **separate**, disposable installation that only you can reach, with the same keys ([backup and restore](../deployment/backup-and-restore.md)). Expected: sign-in, records and images are back, old sessions are refused, two-factor sign-in works. Restore it once by [uploading the file](../deployment/backup-and-restore.md#restoring-from-an-uploaded-file-implemented-behaviour) or with `cli:restore`.
 - [ ] **A5 Off-host copy.** A recent backup exists on another device, with its images: a downloaded `.kostset` file, or a backup file with its `.uploads` folder. You can say how old a copy you accept losing.
 
-- [ ] **A6 Keys and accounts.** With Kost stopped, run `rotate-keys` ([how](../deployment/backup-and-restore.md#encryption-and-keys-implemented-behaviour)). Everyone changes password, sets up two-factor sign-in again and saves new recovery codes; those without two-factor sign-in make recovery codes on the profile page. Expected: the [access report](../deployment/windows-production.md#see-who-has-signed-in) shows `newPassword` for every active account, and an older encrypted backup still opens.
+- [ ] **A6 Keys and accounts.** With Kost stopped, run `rotate-keys` ([how](../deployment/backup-and-restore.md#encryption-and-keys-implemented-behaviour)). Everyone changes password, sets up two-factor sign-in again and saves new recovery codes; those without two-factor sign-in make new recovery codes on the profile page, since earlier ones no longer recover an account. Expected: the [access report](../deployment/windows-production.md#see-who-has-signed-in) shows `newPassword` for every active account, and an older encrypted backup still opens.
 - [ ] **A7 From outside.** [Settings, firewall and the outside check](../deployment/windows-production.md#check-the-result). Expected: 404 for every path listed, nothing on port 3001.
 - [ ] **A8 Earlier records.** Go through "Earlier records to review" in the app. Expected: every correction you approve gives the result shown beforehand, once; closed months are unchanged. A missed bill names the rule of its own month, or asks you for the shares.
 
@@ -92,7 +91,7 @@ If the installation could be reached from outside while it ran an earlier versio
 
 - [ ] **F4 What you decided after the audit.** With an administrator, two members and made-up entries. Expected:
   - a member cannot change a shared rule until you give them the right, and can afterwards (R1);
-  - a recovery you start for a member without recovery codes shows a waiting time and no code, the member sees a notice and can stop it, and you never see a password (R2);
+  - Kost refuses to start a recovery for a member with neither recovery codes nor two-factor sign-in; once the member has made codes, your link works only together with one of them, and you never see a password (R2);
   - a cover you record between the two others changes no balance until both have confirmed (R3);
   - after five wrong passwords and a restart, a new browser still has to wait (R6).
 

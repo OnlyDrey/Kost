@@ -6,12 +6,14 @@
  * Usage:
  *   pnpm --filter @kost/api cli:recover-admin --username <admin> [--disable-totp]
  *
- * With two-factor sign-in on, the page also asks for a two-factor or recovery code. --disable-totp
- * leaves that out and removes two-factor sign-in when the recovery is completed.
+ * If the administrator has an authenticator app or personal recovery codes, the page also asks for one
+ * of those. --disable-totp leaves that out, for when all of them are lost, and removes them when the
+ * recovery is completed. This is the one way around an independent factor. It needs control of the
+ * server, which already gives access to the database and its keys, and it is for administrators only.
  */
 import { PrismaClient } from "@prisma/client";
 import { deriveAccountStatus } from "../common/username";
-import { generateSecureToken, hashPassword } from "../modules/auth/crypto.util";
+import { generateSecureToken, hashPassword, STRONG_RECOVERY_CODE } from "../modules/auth/crypto.util";
 import { createRecoveryWithCode, recoveryPath } from "../modules/auth/recovery-requests";
 
 async function main(): Promise<void> {
@@ -27,7 +29,7 @@ async function main(): Promise<void> {
     await prisma.$connect();
     const user = await prisma.user.findUnique({
       where: { usernameNorm: username.trim().toLowerCase() },
-      include: { participant: true, totpSecret: true, recoveryCodes: { where: { usedAt: null } }, userRoles: { include: { role: true } } },
+      include: { participant: true, totpSecret: true, recoveryCodes: { where: { usedAt: null, codeHash: { startsWith: STRONG_RECOVERY_CODE } } }, userRoles: { include: { role: true } } },
     });
     if (!user) throw new Error(`User not found: ${username}`);
     if (!user.userRoles.some((ur) => ur.role.key === "admin")) throw new Error(`User ${username} does not hold the administrator role.`);
@@ -42,8 +44,7 @@ async function main(): Promise<void> {
       if (reactivated) {
         await tx.user.update({ where: { id: user.id }, data: { passwordHash: unusable, passwordMeetsPasswordOnlyPolicy: false, isActive: true, deactivatedAt: null, version: { increment: 1 } } });
       }
-      // Whoever can run this can already read the database, so it does not wait.
-      const made = await createRecoveryWithCode(tx, { userId: user.id, kind, createdByUserId: null, waited: kind === "ALL" || !hasFactor ? new Date() : null });
+      const made = await createRecoveryWithCode(tx, { userId: user.id, kind, createdByUserId: null, fromServer: kind === "ALL" || !hasFactor });
       await tx.securityEvent.create({
         data: { householdId: user.participant.householdId, targetUserId: user.id, actorName: "operator-cli", eventType: "ADMIN_CLI_RECOVERY", severity: "HIGH", metadataJson: JSON.stringify({ kind, reactivated }) },
       });
@@ -52,7 +53,7 @@ async function main(): Promise<void> {
 
     process.stdout.write(
       `Recovery of '${user.username}' started. Open this page on your Kost address within 30 minutes and choose a new password:\n\n  ${recoveryPath(code)}\n\n` +
-      (kind === "ALL" ? "Two-factor sign-in is removed when the recovery is completed.\n" : hasFactor ? "The page also asks for a two-factor or recovery code.\n" : "") +
+      (kind === "ALL" ? "Two-factor sign-in and earlier recovery codes are removed when the recovery is completed.\n" : hasFactor ? "The page also asks for a two-factor or recovery code.\n" : "") +
       "Until then nothing has changed. The code works once; clear the terminal afterwards.\n",
     );
   } finally {

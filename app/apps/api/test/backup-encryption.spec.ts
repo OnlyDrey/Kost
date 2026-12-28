@@ -111,12 +111,12 @@ describe("backup encryption (PD-16)", () => {
   });
 
   it("is turned off only by an administrator who accepts the consequence, and leaves old files sealed", async () => {
-    const made = (await create().expect(201)).body;
-    const path = (await record(made.id)).filePath;
-    const sealed = readFileSync(path);
     const memberAccount = await http().post("/api/v1/users").set(as())
       .send({ displayName: "Member", username: "membertwo", roleKeyOrId: "member" }).expect(201);
     await activateAccount(ctx, memberAccount, "MemberPassword!2026");
+    const made = (await create().expect(201)).body;
+    const path = (await record(made.id)).filePath;
+    const sealed = readFileSync(path);
     const member = (await http().post("/api/v1/auth/login").send({ identifier: "membertwo", password: "MemberPassword!2026" }).expect(200)).body.accessToken;
     await turn({ enabled: false, acknowledgeUnencrypted: true }, { Authorization: `Bearer ${member}` }).expect(403);
     expect((await turn({ enabled: false }).expect(400)).body.code).toBe("ENCRYPTION_ACKNOWLEDGEMENT_REQUIRED");

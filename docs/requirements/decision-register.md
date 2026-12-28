@@ -106,13 +106,20 @@ Given later the same day, on the deferrals and residual risks of the first remed
 | Decision | Approved behavior |
 |---|---|
 | **PD-IPA-07** (R1) | Changing shared allocation rules needs a permission given for that group or, for rules every group uses, for the household. Membership alone is not enough ([rules](../backend/access-rules.md#changing-how-costs-are-shared)). |
-| **PD-IPA-08** (R2) | An administrator starts account recovery and never sets or sees the new password. The credential works once and for a short time, two-factor sign-in stays on, and what remains of the risk of impersonation is stated, not hidden. |
+| **PD-IPA-08** (R2) | An administrator starts account recovery and never sets or sees the new password. The credential works once and for a short time, two-factor sign-in stays on. The waiting period first built for accounts without a second factor is replaced by PD-IPA-15. |
 | **PD-IPA-09** (R3) | A cover recorded by somebody who is neither payer nor beneficiary has no effect until both have confirmed it. |
 | **PD-IPA-10** (R4) | A bill that was left out is shared by the rule that applied in its own month when that is known. Otherwise a person must choose, and the choice is marked as such. |
 | **PD-IPA-11** (R5) | Sign-in, activation and recovery do not reveal through answers or work done whether an account exists. |
 | **PD-IPA-12** (R6) | Waits after failed sign-ins survive a restart. |
 | **PD-IPA-13** (D1) | Faster opening of a very long history is left for a [later version](../development/future-versions.md). Limits on page size and resource use stay. |
 | **PD-IPA-14** (D2) | Push messages are left for a [later version](../development/future-versions.md). Reminders are shown inside Kost. |
+
+Given on 2026-12-28, on the two questions left open by the decisions above.
+
+| Decision | Approved behavior |
+|---|---|
+| **PD-IPA-15** (R2) | Recovery of an account needs an independent factor that its owner controls: a two-factor code or a recovery code. An administrator can start and cancel a recovery, but administrative authority alone never opens an account. Two-factor sign-in stays optional. No waiting period, approval or notice replaces the factor, and without one the recovery is refused ([rules and limits](../backend/security-and-threat-model.md#account-recovery)). |
+| **PD-IPA-16** (R3) | Reversing a confirmed cover needs approval from both people it concerns. Until then nothing changes, and nobody can approve for somebody else ([rules](../backend/group-accounting.md#taking-something-back)). |
 
 ## Remaining open validation gates
 

@@ -303,16 +303,21 @@ describe("the accounting rules in the web app", { timeout: 20_000 }, () => {
   });
 
   it("warns of a recovery nobody asked for, makes personal codes, and turns two-factor sign-in off", async () => {
-    let me = { id: "u-1", participantId: "p-nora", householdId: "h-1", username: "nora", displayName: "Nora Nord", totpEnabled: true, unusedRecoveryCodes: 3,
-      pendingRecovery: { kind: "PASSWORD", requestedAt: "2026-12-24T06:00:00.000Z", opensAt: "2026-12-25T06:00:00.000Z" } as object | null };
+    let me = { id: "u-1", participantId: "p-nora", householdId: "h-1", username: "nora", displayName: "Nora Nord", totpEnabled: true, unusedRecoveryCodes: 0,
+      pendingRecovery: { requestedAt: "2026-12-24T06:00:00.000Z" } as object | null };
     const server = await start((path) => {
       if (path === "/auth/me") return { user: me, isAdmin: true, roleKeys: ["admin"] };
       if (path === "/auth/recovery/cancel") { me = { ...me, pendingRecovery: null }; return { cancelled: true }; }
       if (path === "/auth/recovery-codes/regenerate") return { recoveryCodes: ["fixture-code-1", "fixture-code-2"] };
     });
-    expect(screen.getByRole("alert").textContent).toContain("Noen har bedt om å gjenopprette kontoen din (passord)");
+    expect(screen.getByRole("alert").textContent).toContain("Noen har bedt om å gjenopprette kontoen din");
     fireEvent.click(screen.getByRole("button", { name: "Stopp gjenoppretting" }));
     await waitFor(() => expect(screen.queryByText(/Noen har bedt om/)).toBeNull());
+
+    // Somebody without codes is asked to make them, and told what they are for first.
+    fireEvent.click(screen.getByRole("button", { name: "Lag gjenopprettingskoder" }));
+    expect(screen.getByRole("dialog").textContent).toContain("heller ikke administratoren");
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Lukk" }));
 
     go("#/profile");
     fireEvent.click(await screen.findByRole("button", { name: /Tofaktorautentisering/ }));

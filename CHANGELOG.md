@@ -20,8 +20,9 @@ First version of the independent v3 rewrite: household expenses and income, allo
 
 - The local Windows installation runs one production server with the built web app and the API. It listens on the machine itself unless told otherwise, and answers every path outside the web app and the API with 404.
 - Waits after failed sign-ins are stored, so a restart does not clear them. They apply per account, address and known device, and other people's failures do not keep you out on a device you have used. Existing locks carry over. See [failed sign-ins](docs/backend/security-and-threat-model.md#failed-sign-ins).
-- An administrator no longer sets or sees passwords. Recovery uses a one-time code for 30 minutes together with a two-factor code, a recovery code or the current password; without any of these the member is told and can stop it for 24 hours. New accounts are activated by the person, `cli:recover-admin` prints a one-time link instead of taking a password, and open reset links end with the upgrade. See [account recovery](docs/backend/security-and-threat-model.md#account-recovery).
-- Recovery codes can be made without two-factor sign-in, and two-factor sign-in can be turned off from the profile page again.
+- An administrator no longer sets or sees passwords, and cannot take over an account. Recovery uses a one-time code for 30 minutes together with a two-factor code or a recovery code that only the member has. An account with neither cannot be recovered in the app. New accounts are activated by the person, `cli:recover-admin` prints a one-time link instead of taking a password, and open reset links end with the upgrade. See [account recovery](docs/backend/security-and-threat-model.md#account-recovery).
+- Recovery codes can be made without two-factor sign-in, are longer, and are asked for on the overview until they exist. Codes from before the upgrade no longer recover an account, so everyone must make new ones. Two-factor sign-in can be turned off from the profile page again, also with a recovery code.
+- A restore in the app keeps everybody's present password, two-factor secret and recovery codes, and refuses a backup that lacks an account in use.
 - Access grants name one area and never open private data; nobody approves their own request, and changing access needs a renewed sign-in. See [access rules](docs/backend/access-rules.md).
 - History shows an event only to those who may read what it is about. Unknown kinds of event are hidden.
 - A correction of a closed month always belongs to the group and month of the corrected record, and follows its stored shares.
@@ -56,7 +57,7 @@ First version of the independent v3 rewrite: household expenses and income, allo
 
 - Not yet accepted on a physical iPhone, behind the real reverse proxy, with a screen reader or on a Portainer host.
 - Independent security review is outstanding.
-- An administrator can still take over an account that has neither two-factor sign-in nor recovery codes, if its owner does not use Kost during the 24-hour wait. Recovery codes close this gap.
+- A member who has lost the password, the authenticator app and every recovery code cannot get back into the account.
 - A long history opens slowly, and reminders are shown only inside Kost ([later version](docs/development/future-versions.md)).
 - ARM64 is not built or verified.
 - One server process per database; no offline financial writes.

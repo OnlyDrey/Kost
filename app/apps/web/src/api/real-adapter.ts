@@ -54,17 +54,19 @@ export interface RealUserIdentity {
   mustChangePassword?: boolean;
   unusedRecoveryCodes?: number;
   /** Somebody has asked to recover this account. */
-  pendingRecovery?: { kind: string; requestedAt: string; opensAt: string | null } | null;
+  pendingRecovery?: { requestedAt: string } | null;
 }
 
-export type RecoveryKind = "PASSWORD" | "TWO_FACTOR" | "ALL";
-export interface RecoveryReady {
-  state: "READY"; userId: string; kind: RecoveryKind; resetToken: string; expiresAt: string; resetPath: string; needs: "CODE" | "PASSWORD" | null;
+/** Six digits come from the authenticator app; anything else is a personal recovery code. */
+export function proofOf(code?: string): { totpCode?: string; recoveryCode?: string } {
+  const given = code?.trim();
+  if (!given) return {};
+  const digits = given.replace(/\s/g, "");
+  return /^\d{6}$/.test(digits) ? { totpCode: digits } : { recoveryCode: given };
 }
-export interface RecoveryWaiting {
-  state: "WAITING" | "OPEN" | "CODE_MADE"; userId: string; kind: RecoveryKind; requestedAt: string; opensAt: string | null; closesAt: string;
-}
-export interface RecoveryStatus { userId: string; totpEnabled: boolean; hasFactor: boolean; recovery: RecoveryWaiting | null }
+
+export interface RecoveryReady { userId: string; resetToken: string; expiresAt: string; resetPath: string }
+export interface RecoveryStatus { userId: string; hasFactor: boolean; recovery: { requestedAt: string; expiresAt: string } | null }
 
 export interface RealNotificationItem {
   id: string;
@@ -565,10 +567,9 @@ export class RealBackendClient {
     this.http.setCsrfToken("");
   }
 
-  async reauthenticate(password: string, totpCode?: string): Promise<void> {
-    await this.http.request("POST", "/auth/reauthenticate", {
-      body: { password, ...(totpCode ? { totpCode } : {}) },
-    });
+  /** `code` is from the authenticator app, or a personal recovery code. */
+  async reauthenticate(password: string, code?: string): Promise<void> {
+    await this.http.request("POST", "/auth/reauthenticate", { body: { password, ...proofOf(code) } });
   }
 
   async changePassword(currentPassword: string, newPassword: string): Promise<void> {
@@ -859,8 +860,8 @@ export class RealBackendClient {
   }
 
   /** Starts recovery of a member's account, or makes the link of one whose waiting period is over. */
-  async startRecovery(userId: string, kind: RecoveryKind): Promise<RecoveryReady | RecoveryWaiting> {
-    return this.http.request("POST", "/auth/password-reset/issue", { body: { userId, kind } });
+  async startRecovery(userId: string): Promise<RecoveryReady> {
+    return this.http.request("POST", "/auth/password-reset/issue", { body: { userId } });
   }
 
   async recoveryStatus(userId: string): Promise<RecoveryStatus> {
@@ -876,8 +877,11 @@ export class RealBackendClient {
   }
 
   /** Redeems a one-time code. Sent with the code alone, it is refused with what else is needed. */
-  async confirmRecovery(token: string, given: { newPassword?: string; currentPassword?: string; totpCode?: string; recoveryCode?: string } = {}): Promise<{ reset: boolean; kind: RecoveryKind; passwordChanged: boolean; totpRemoved: boolean }> {
-    return this.http.request("POST", "/auth/password-reset/confirm", { body: { token, ...given } });
+  async confirmRecovery(token: string, given: { newPassword?: string; code?: string; removeTotp?: boolean } = {}): Promise<{ reset: boolean; totpRemoved: boolean; codesLeft: number }> {
+    const { newPassword, code, removeTotp } = given;
+    return this.http.request("POST", "/auth/password-reset/confirm", {
+      body: { token, ...(newPassword ? { newPassword } : {}), ...proofOf(code), ...(removeTotp ? { removeTotp } : {}) },
+    });
   }
 
   async regenerateRecoveryCodes(): Promise<{ recoveryCodes: string[] }> {

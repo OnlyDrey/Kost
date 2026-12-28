@@ -2097,22 +2097,22 @@ export function ResetPasswordScreen({
 }) {
   const { t } = chrome;
   const [token, setToken] = useState(initialToken);
-  /** What the recovery asks for. The server says so when it is given the code alone. */
-  const [required, setRequired] = useState<{ kind: string; needs: "CODE" | "PASSWORD" | null; newPassword: boolean } | null>(null);
+  /** What the recovery asks for. The server says so when it is given the one-time code alone. */
+  const [required, setRequired] = useState<{ needsProof: boolean; totpEnabled: boolean } | null>(null);
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [currentPassword, setCurrentPassword] = useState("");
   const [proof, setProof] = useState("");
+  const [removeTotp, setRemoveTotp] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [completed, setCompleted] = useState<{ passwordChanged: boolean; totpRemoved: boolean } | null>(null);
+  const [completed, setCompleted] = useState<{ totpRemoved: boolean; codesLeft: number } | null>(null);
 
   const send = async (cleanToken: string, given: Parameters<RealBackendClient["confirmRecovery"]>[1]) => {
     setBusy(true);
     setError("");
     try {
       setCompleted(await client.confirmRecovery(cleanToken, given));
-      for (const clear of [setToken, setNewPassword, setConfirmPassword, setCurrentPassword, setProof]) clear("");
+      for (const clear of [setToken, setNewPassword, setConfirmPassword, setProof]) clear("");
     } catch (err) {
       if (err instanceof ApiError && err.code === "RECOVERY_PROOF_REQUIRED") setRequired(err.details as unknown as NonNullable<typeof required>);
       else setError(errorMessage(err, t));
@@ -2137,27 +2137,23 @@ export function ResetPasswordScreen({
       return;
     }
     if (!required) return send(cleanToken, {});
-    if (required.newPassword && newPassword !== confirmPassword) {
+    if (newPassword !== confirmPassword) {
       setError(t("Passordene samsvarer ikke.", "Passwords do not match."));
       return;
     }
-    const code = proof.trim();
-    await send(cleanToken, {
-      ...(required.newPassword ? { newPassword } : {}),
-      ...(required.needs === "PASSWORD" ? { currentPassword } : {}),
-      ...(required.needs === "CODE" ? (/^\d{6}$/.test(code.replace(/\s/g, "")) ? { totpCode: code.replace(/\s/g, "") } : { recoveryCode: code }) : {}),
-    });
+    await send(cleanToken, { newPassword, ...(required.needsProof ? { code: proof, ...(removeTotp ? { removeTotp } : {}) } : {}) });
   };
 
   if (completed) {
     return (
       <AuthShell
         {...chrome}
-        title={completed.passwordChanged ? t("Passordet er oppdatert", "Password updated") : t("Tofaktorinnlogging er fjernet", "Two-factor sign-in is removed")}
-        subtitle={t(
-          `Alle enheter er logget ut. Logg inn på nytt${completed.totpRemoved ? ", og slå på tofaktorinnlogging igjen på profilen" : ""}.`,
-          `Every device is signed out. Sign in again${completed.totpRemoved ? ", and turn two-factor sign-in back on in your profile" : ""}.`,
-        )}
+        title={t("Passordet er oppdatert", "Password updated")}
+        subtitle={[
+          t("Alle enheter er logget ut. Logg inn på nytt.", "Every device is signed out. Sign in again."),
+          completed.totpRemoved && t("Tofaktorinnlogging er slått av og kan slås på igjen på profilen.", "Two-factor sign-in is off and can be turned back on in your profile."),
+          t(`Du har ${completed.codesLeft} ubrukte gjenopprettingskoder.`, `You have ${completed.codesLeft} unused recovery codes.`),
+        ].filter(Boolean).join(" ")}
       >
         <Button
           tone="primary"
@@ -2178,9 +2174,7 @@ export function ResetPasswordScreen({
     <AuthShell
       {...chrome}
       title={t("Gjenopprett kontoen", "Recover your account")}
-      subtitle={required?.kind === "TWO_FACTOR"
-        ? t("Oppgi passordet ditt for å fjerne tofaktorinnlogging.", "Enter your password to remove two-factor sign-in.")
-        : t("Du velger det nye passordet selv. Ingen andre skal se det, heller ikke administratoren.", "You choose the new password yourself. Nobody else should see it, not even the administrator.")}
+      subtitle={t("Du velger det nye passordet selv. Ingen andre skal se det, heller ikke administratoren.", "You choose the new password yourself. Nobody else should see it, not even the administrator.")}
     >
       <form className="auth-form" onSubmit={handleSubmit}>
         <MaskedField
@@ -2193,17 +2187,20 @@ export function ResetPasswordScreen({
           required
         />
 
-        {required?.needs === "PASSWORD" && (
-          <MaskedField label={t("Nåværende passord", "Current password")} value={currentPassword} onChange={setCurrentPassword} autoComplete="current-password"
-            showLabel={t("Vis nåværende passord", "Show current password")} hideLabel={t("Skjul nåværende passord", "Hide current password")} required />
-        )}
-        {required?.needs === "CODE" && (
-          <Field label={t("Tofaktorkode eller gjenopprettingskode", "Two-factor code or recovery code")}>
+        {required?.needsProof && <>
+          <Field label={required.totpEnabled ? t("Tofaktorkode eller gjenopprettingskode", "Two-factor code or recovery code") : t("Gjenopprettingskode", "Recovery code")}
+            helper={t("En av kodene du selv lagret. Uten den kan kontoen ikke gjenopprettes her.", "One of the codes you saved yourself. Without it the account cannot be recovered here.")}>
             <Input value={proof} onChange={(e) => setProof(e.target.value)} autoComplete="one-time-code" autoCapitalize="none" spellCheck={false} maxLength={64} required />
           </Field>
-        )}
+          {required.totpEnabled && (
+            <label className="auth-check-row">
+              <input type="checkbox" checked={removeTotp} onChange={(e) => setRemoveTotp(e.target.checked)} />
+              <span>{t("Jeg har mistet autentiseringsappen. Slå av tofaktorinnlogging (krever gjenopprettingskode).", "I have lost my authenticator app. Turn off two-factor sign-in (needs a recovery code).")}</span>
+            </label>
+          )}
+        </>}
 
-        {required?.newPassword && <>
+        {required && <>
         <MaskedField
           label={t("Nytt passord", "New password")}
           value={newPassword}
@@ -2234,7 +2231,7 @@ export function ResetPasswordScreen({
 
         <Button tone="primary" type="submit" disabled={busy} className="auth-submit-btn">
           <KeyRound size={16} aria-hidden="true" />
-          {busy ? t("Lagrer…", "Saving…") : !required ? t("Fortsett", "Continue") : required.newPassword ? t("Oppdater passord", "Update password") : t("Fjern tofaktorinnlogging", "Remove two-factor sign-in")}
+          {busy ? t("Lagrer…", "Saving…") : !required ? t("Fortsett", "Continue") : t("Oppdater passord", "Update password")}
         </Button>
 
         <div className="auth-secondary-actions">
