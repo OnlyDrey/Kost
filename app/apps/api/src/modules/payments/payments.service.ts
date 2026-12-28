@@ -1,5 +1,5 @@
 import { HttpStatus, Injectable } from "@nestjs/common";
-import type { Loan } from "@prisma/client";
+import type { CoverageAttribution, Loan } from "@prisma/client";
 import type { AuthContext } from "../../common/decorators";
 import { claimFinancialIntent } from "../../common/financial-intent";
 import { DomainException } from "../../common/errors";
@@ -789,18 +789,6 @@ export class PaymentsService {
     return created;
   }
 
-  /** Records a cover by one of the two people in it. Anybody else's goes through CoverProposalsService. */
-  @Atomic
-  async createCoverageAttribution(auth: AuthContext, dto: CreateCoverageAttributionDto, key?: string) {
-    await this.authz.assertGroupAccess(auth, dto.groupId, "contributions", "write");
-    if (dto.coveredByParticipantId !== auth.participantId && dto.coveredForParticipantId !== auth.participantId) {
-      throw new DomainException(HttpStatus.FORBIDDEN, "COVER_CONFIRMATION_REQUIRED", "A cover between two other people needs their confirmation.");
-    }
-    const intent = await claimFinancialIntent(this.prisma, auth, "coverage-attribution", key, dto);
-    if (intent.replay) return this.prisma.coverageAttribution.findUniqueOrThrow({ where: { id: intent.id } });
-    return this.postCover(auth, { ...dto, id: intent.id }, { createdByUserId: auth.userId });
-  }
-
   /** What every cover must satisfy, whether it is recorded now or proposed. */
   async checkCover(householdId: string, dto: CreateCoverageAttributionDto) {
     await this.assertGroupParticipants(dto.groupId, [dto.coveredByParticipantId, dto.coveredForParticipantId]);
@@ -903,36 +891,53 @@ export class PaymentsService {
     return { items: rows.map((row) => ({ ...row, reversesId: reversedCoverId(row.id), isReversed: reversed.has(reversalId(row.id)) })) };
   }
 
-  /**
-   * Takes a cover back with an opposite one in the open month, so that a closed month keeps its
-   * statement. What has been repaid already becomes a credit for the one who paid it.
-   */
-  @Atomic
-  async reverseCoverage(auth: AuthContext, coverId: string, dto: ReversePaymentDto) {
+  /** A cover that still stands. Taking it back is proposed and confirmed in CoverProposalsService. */
+  async standingCover(auth: AuthContext, coverId: string) {
     const cover = await this.prisma.coverageAttribution.findUnique({ where: { id: coverId }, include: { period: true } });
     if (!cover || cover.householdId !== auth.householdId || reversedCoverId(coverId)) {
       throw new DomainException(HttpStatus.NOT_FOUND, "COVER_NOT_FOUND", "Cover not found.");
     }
     await this.authz.assertGroupAccess(auth, cover.groupId, "contributions", "write");
     if (cover.period.status !== "OPEN") await this.authz.assertGroupAccess(auth, cover.groupId, "periods", "write");
-    const open = await this.prisma.period.findFirst({ where: { householdId: auth.householdId, status: "OPEN" } });
-    if (!open) throw new DomainException(HttpStatus.CONFLICT, "NO_OPEN_PERIOD", "Open a month before taking a cover back.");
-    // The id follows from the cover, so that the same cover cannot be taken back twice.
-    if (await this.prisma.coverageAttribution.findUnique({ where: { id: reversalId(coverId) }, select: { id: true } })) {
-      throw new DomainException(HttpStatus.CONFLICT, "COVER_ALREADY_REVERSED", "The cover has already been taken back.");
-    }
+    if (await this.isReversed(coverId)) throw new DomainException(HttpStatus.CONFLICT, "COVER_ALREADY_REVERSED", "The cover has already been taken back.");
+    return cover;
+  }
+
+  async isReversed(coverId: string): Promise<boolean> {
+    return (await this.prisma.coverageAttribution.findUnique({ where: { id: reversalId(coverId) }, select: { id: true } })) !== null;
+  }
+
+  /**
+   * What `for` owes `by` in a group, and has to their credit with them, in the given month. Negative
+   * amounts go the other way. `without` leaves a cover out as if it were already taken back.
+   */
+  async positionBetween(people: { householdId: string; groupId: string; by: string; for: string }, periodKey: string, without?: CoverageAttribution) {
+    const reversal = without && { ...without, id: reversalId(without.id), periodKey, coveredByParticipantId: without.coveredForParticipantId, coveredForParticipantId: without.coveredByParticipantId };
+    const { peerDebts, settlementCredits } = await this.computeGroupReconciliationInternal(people.householdId, people.groupId, periodKey, reversal);
+    const debt = (from: string, to: string) => peerDebts.find((d) => d.fromParticipantId === from && d.toParticipantId === to)?.amountMinor ?? 0n;
+    const credit = (of: string, withWhom: string) => settlementCredits.find((c) => c.participantId === of && c.withParticipantId === withWhom)?.amountMinor ?? 0n;
+    return { debtMinor: debt(people.for, people.by) - debt(people.by, people.for), creditMinor: credit(people.for, people.by) - credit(people.by, people.for) };
+  }
+
+  /**
+   * Takes a cover back with an opposite one in the open month, so that a closed month keeps its
+   * statement. What has been repaid already becomes a credit for the one who paid it. Its caller has
+   * both people's confirmation; the ID follows from the cover, so it happens once.
+   */
+  @Atomic
+  async postCoverReversal(auth: AuthContext, cover: CoverageAttribution, posting: { period: { id: string; periodKey: string }; reason: string; createdByUserId: string; metadata: Record<string, unknown> }) {
     const reversal = await this.prisma.coverageAttribution.create({
       data: {
-        id: reversalId(coverId), householdId: cover.householdId, groupId: cover.groupId, periodId: open.id, periodKey: open.periodKey,
+        id: reversalId(cover.id), householdId: cover.householdId, groupId: cover.groupId, periodId: posting.period.id, periodKey: posting.period.periodKey,
         expenseId: cover.expenseId, coveredByParticipantId: cover.coveredForParticipantId, coveredForParticipantId: cover.coveredByParticipantId,
-        amountMinor: cover.amountMinor, reason: dto.reason.trim(), createdByUserId: auth.userId,
+        amountMinor: cover.amountMinor, reason: posting.reason, createdByUserId: posting.createdByUserId,
       },
     });
     await this.audit.record({
       householdId: auth.householdId, actorUserId: auth.userId, actorName: auth.displayName,
-      module: "contributions", entityType: "coverage_attribution", entityId: coverId, action: "REVERSE",
-      subject: `Funding coverage attribution (${cover.periodKey})`, reason: dto.reason.trim(),
-      after: { amountMinor: cover.amountMinor, bookedInPeriodKey: open.periodKey }, metadata: { groupId: cover.groupId },
+      module: "contributions", entityType: "coverage_attribution", entityId: cover.id, action: "REVERSE",
+      subject: `Funding coverage attribution (${cover.periodKey})`, reason: posting.reason,
+      after: { amountMinor: cover.amountMinor, bookedInPeriodKey: posting.period.periodKey }, metadata: { groupId: cover.groupId, reversalId: reversal.id, ...posting.metadata },
     });
     return reversal;
   }
@@ -1424,12 +1429,14 @@ export class PaymentsService {
     householdId: string,
     groupId: string,
     periodKey: string,
+    /** A cover counted as if it were already recorded, to show what it would change. */
+    supposed?: CoverageAttribution,
   ) {
     const [
       group,
       expenses,
       contributions,
-      coverages,
+      recordedCovers,
       settlements,
       adjustments,
       priorPeriods,
@@ -1599,6 +1606,7 @@ export class PaymentsService {
         (adjustmentsByParticipant[a.participantId] ?? 0n) + a.adjustmentMinor;
     }
 
+    const coverages = supposed ? [...recordedCovers, supposed] : recordedCovers;
     const moving = await this.coversMovingBalance(coverages);
     return computeGroupPeriodReconciliation({
       carriedPeerDebts: await this.peerDebtsBefore(householdId, groupId, periodKey),

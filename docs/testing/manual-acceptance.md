@@ -39,17 +39,11 @@ Validation runs locally ([how](../development/validation.md)); nothing runs on G
 | **O7.5** No upload screen | The upload is an API endpoint and the command line. The app has no restore screen. | Accept for this release |
 | **O7.6** Development sets | The unsigned `.kostset` of earlier development builds restores only with `cli:restore --accept-unauthenticated`. | Accept |
 
-- [ ] **O8 After the independent audit.** You decided D1, D2 and R1 to R6 on 28 December 2026 ([register](../requirements/decision-register.md#owner-decisions-on-the-independent-audit)); they are built or recorded. Two questions came out of building them. Answer each; silence is not acceptance ([what each means](../development/REMEDIATION_PROGRESS.md#open-to-the-owner)).
-
-| Item | Question | Proposed |
-|---|---|---|
-| **O8.2** Taking back a confirmed cover | Keep that anyone who may record contributions in the group can do it, or ask both people again? | Your choice |
-
 ## A. Your own installation
 
 If the installation could be reached from outside while it ran an earlier version, close that access first and keep it closed until A6 is done.
 
-- [ ] **A1 Recovery set.** Follow [the local upgrade](../deployment/local-upgrade.md) steps 1 to 4. Recovery copies older than 30 days are removed once the new version runs (the newest verified one of each kind stays); set `RECOVERY_RETENTION_DAYS=0` first if you want to keep all. Expected: a verified recovery set, and the dry run lists exactly the pending migrations in that document (eight from an installation of 23 December 2026).
+- [ ] **A1 Recovery set.** Follow [the local upgrade](../deployment/local-upgrade.md) steps 1 to 4. Recovery copies older than 30 days are removed once the new version runs (the newest verified one of each kind stays); set `RECOVERY_RETENTION_DAYS=0` first if you want to keep all. Expected: a verified recovery set, and the dry run lists exactly the pending migrations in that document (ten from an installation of 23 December 2026).
 - [ ] **A2 Loan check.** Step 5. Expected: every listed payment matches the lender's statement, or you record what differs.
 - [ ] **A3 After the upgrade.** Steps 6 and 7. Expected: a closed month, the open month, loan balances, debts between people and uploads match what you saw before, apart from [the listed changes](../deployment/local-upgrade.md#after-the-upgrade). Two-factor sign-in works.
 - [ ] **A4 Key and restore.** With encryption on, store the backup key away from the backups. Download a backup and restore it on a **separate**, disposable installation that only you can reach, with the same keys ([backup and restore](../deployment/backup-and-restore.md)). Expected: sign-in, records and images are back, old sessions are refused, two-factor sign-in works. Restore it once by [uploading the file](../deployment/backup-and-restore.md#restoring-from-an-uploaded-file-implemented-behaviour) or with `cli:restore`.
@@ -92,7 +86,7 @@ If the installation could be reached from outside while it ran an earlier versio
 - [ ] **F4 What you decided after the audit.** With an administrator, two members and made-up entries. Expected:
   - a member cannot change a shared rule until you give them the right, and can afterwards (R1);
   - Kost refuses to start a recovery for a member with neither recovery codes nor two-factor sign-in; once the member has made codes, your link works only together with one of them, and you never see a password (R2);
-  - a cover you record between the two others changes no balance until both have confirmed (R3);
+  - a cover you record between the two others changes no balance until both have confirmed, and neither does taking it back; the effect shown beforehand is what happens when both have (R3);
   - after five wrong passwords and a restart, a new browser still has to wait (R6).
 
 ## G. Accessibility
@@ -107,7 +101,7 @@ If the installation could be reached from outside while it ran an earlier versio
 
 ## S. Independent security review
 
-- [ ] **S1 Review.** Someone who did not write the code performs [the review pack](security-review.md): first its [focus after the audit](security-review.md#focus-after-the-audit) (F1 to F12), then its checks S1 to S10, and judges its open points. Expected: each check has a recorded pass, fail or accepted risk, and no material finding is open.
+- [ ] **S1 Review.** Someone who did not write the code performs [the review pack](security-review.md): first its [focus after the audit](security-review.md#focus-after-the-audit) (F1 to F13), then its checks S1 to S10, and judges its open points. Expected: each check has a recorded pass, fail or accepted risk, and no material finding is open.
 
 ## H. Fresh operator
 

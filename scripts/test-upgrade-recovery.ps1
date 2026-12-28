@@ -116,6 +116,10 @@ INSERT INTO role_grants (id, role_id, module, action, scope_type, effect) VALUES
 INSERT INTO participants (id, household_id, display_name, updated_at) VALUES ('p', 'h', 'Synthetic', $now);
 INSERT INTO users (id, participant_id, username, username_norm, password_hash, failed_login_count, locked_until, updated_at) VALUES ('u', 'p', 'synthetic', 'synthetic', 'none', 5, $($now + 86400000), $now);
 INSERT INTO password_reset_tokens (id, user_id, token_hash, expires_at, created_at) VALUES ('t', 'u', 'synthetic', $($now + 86400000), $now);
+INSERT INTO participants (id, household_id, display_name, updated_at) VALUES ('q', 'h', 'Synthetic two', $now);
+INSERT INTO financial_groups (id, household_id, name, description, type, updated_at) VALUES ('f', 'h', 'Synthetic', '', 'SHARED', $now);
+INSERT INTO periods (id, household_id, period_key, status, updated_at) VALUES ('m', 'h', '2026-12', 'OPEN', $now);
+INSERT INTO coverage_attributions (id, household_id, group_id, period_id, period_key, covered_by_participant_id, covered_for_participant_id, amount_minor, created_by_user_id, created_at) VALUES ('c', 'h', 'f', 'm', '2026-12', 'p', 'q', 5000, 'u', $now);
 "@
   $savedDb = $env:DATABASE_URL
   $env:DATABASE_URL = "file:" + ($TargetDb -replace '\\', '/')
@@ -199,6 +203,9 @@ VITE_KOST_API_BASE_URL=/api/v1
   Assert-True ((Get-SynthCount "SELECT key FROM auth_throttles WHERE key='account:u' AND blocked_until > $([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())") -eq 1) "A lock in force survives the upgrade"
   Assert-True ((Get-SynthCount "SELECT id FROM password_reset_tokens WHERE used_at IS NULL") -eq 0) "Reset links from before the upgrade have ended"
   Assert-True ((Get-SynthCount "SELECT id FROM cover_proposals") -eq 0 -and (Get-SynthCount "SELECT name FROM pragma_table_info('expenses') WHERE name IN ('original_period_key','allocation_basis')") -eq 2) "The tables for proposed covers and recovered bills are in place"
+
+  Assert-True ((Get-SynthCount "SELECT id FROM coverage_attributions WHERE id='c' AND amount_minor=5000") -eq 1 -and (Get-SynthCount "SELECT name FROM pragma_table_info('cover_proposals') WHERE name='reverses_cover_id'") -eq 1) "A cover from before stands, and taking one back has its place for both confirmations"
+  Assert-True ((Get-SynthCount "SELECT name FROM pragma_table_info('password_reset_tokens') WHERE name IN ('opens_at','code_expires_at')") -eq 0 -and (Get-SynthCount "SELECT name FROM pragma_table_info('password_reset_tokens') WHERE name='from_server'") -eq 1) "The waiting period of account recovery is gone"
 
   # The running services write their logs through the log runner.
   $tracked = Get-Content -LiteralPath (Join-Path $SynthRuntime "state.json") -Raw | ConvertFrom-Json
@@ -357,6 +364,7 @@ VITE_KOST_API_BASE_URL=/api/v1
   Assert-True ($rbHealth.status -eq "ok" -and $rbReady.status -eq "ready" -and $rbReady.database -eq "ok") "Rolled-back 600d23f instance passes health and readiness checks"
   Test-ProductionServer "The rolled-back older version" -OlderVersion
   Assert-True ((Get-SynthCount "SELECT id FROM users WHERE failed_login_count=5 AND locked_until IS NOT NULL") -eq 1 -and (Get-SynthCount "SELECT name FROM sqlite_master WHERE name='auth_throttles'") -eq 0) "The rolled-back database has its own columns and records again"
+  Assert-True ((Get-SynthCount "SELECT id FROM coverage_attributions WHERE id='c' AND amount_minor=5000") -eq 1 -and (Get-SynthCount "SELECT name FROM sqlite_master WHERE name='cover_proposals'") -eq 0) "The cover is as it was before the upgrade"
   $failedCopies = @(Get-ChildItem $SynthBackups -Directory -Filter "failed-upgrade-*")
   Assert-True ($failedCopies.Count -ge 1) "Failed upgraded database was preserved in failed-upgrade-* before restore"
   Assert-True (-not (Test-Path -LiteralPath $hold)) "A completed rollback removes the retention hold"

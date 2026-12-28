@@ -1175,6 +1175,7 @@ model CoverageAttribution {
   expense     Expense?       @relation(fields: [expenseId], references: [id], onDelete: SetNull)
   coveredBy   Participant    @relation("CoveredBy", fields: [coveredByParticipantId], references: [id], onDelete: Restrict)
   coveredFor  Participant    @relation("CoveredFor", fields: [coveredForParticipantId], references: [id], onDelete: Restrict)
+  reversalProposals CoverProposal[]
 
   @@index([groupId, periodKey])
   @@map("coverage_attributions")
@@ -1182,19 +1183,22 @@ model CoverageAttribution {
 
 /// A cover recorded by somebody else, waiting for both people in it (PD-IPA-09). Never part of a balance.
 model CoverProposal {
-  id                      String    @id @default(uuid()) @map("id") // Also the ID of the cover it becomes
+  id                      String    @id @default(uuid()) @map("id") // Also the ID of the cover it becomes, unless it takes one back
+  // The cover it takes back. The two people and the amount are then those of the opposite cover to post.
+  reversesCoverId         String?   @map("reverses_cover_id")
   householdId             String    @map("household_id")
   groupId                 String    @map("group_id")
   periodId                String    @map("period_id")
   periodKey               String    @map("period_key")
   originalPeriodKey       String    @map("original_period_key")
   expenseId               String?   @map("expense_id")
+  // What the confirmations rest on: the bill, or for a reversal what the two owe each other.
   expenseState            String?   @map("expense_state")
   coveredByParticipantId  String    @map("covered_by_participant_id")
   coveredForParticipantId String    @map("covered_for_participant_id")
   amountMinor             BigInt    @map("amount_minor")
   reason                  String    @default("") @map("reason")
-  status                  String    @default("PENDING") @map("status") // PENDING, CONFIRMED, REJECTED, CANCELLED
+  status                  String    @default("PENDING") @map("status") // PENDING, CONFIRMED, REJECTED, CANCELLED, INVALID
   byConfirmedAt           DateTime? @map("by_confirmed_at")
   forConfirmedAt          DateTime? @map("for_confirmed_at")
   closedByUserId          String?   @map("closed_by_user_id")
@@ -1214,8 +1218,10 @@ model CoverProposal {
   coveredBy  Participant    @relation("ProposalBy", fields: [coveredByParticipantId], references: [id], onDelete: Restrict)
   coveredFor Participant    @relation("ProposalFor", fields: [coveredForParticipantId], references: [id], onDelete: Restrict)
   createdBy  Participant    @relation("ProposalCreator", fields: [createdByParticipantId], references: [id], onDelete: Restrict)
+  reverses   CoverageAttribution? @relation(fields: [reversesCoverId], references: [id], onDelete: Restrict)
 
   @@index([groupId, status])
+  @@index([reversesCoverId, status])
   @@index([householdId, periodKey, status])
   @@map("cover_proposals")
 }

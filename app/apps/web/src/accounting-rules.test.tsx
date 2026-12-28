@@ -146,6 +146,7 @@ describe("the accounting rules in the web app", { timeout: 20_000 }, () => {
       const heading = await screen.findByRole("heading", { name: region });
       fireEvent.click(within(heading.closest(region === "Dekninger" ? "section" : ".card") as HTMLElement).getByRole("button", { name: "Ta tilbake" }));
       const dialog = await screen.findByRole("dialog", { name: title });
+      if (region === "Dekninger") expect(plain(dialog)).toMatch(/Begge dekningen gjelder, må bekrefte.*Ingen saldoer endres før begge har bekreftet/);
       type(dialog, /Begrunnelse/, "Recorded twice");
       fireEvent.submit(dialog.querySelector("form")!);
       await waitFor(() => expect(server.changes().at(-1)).toMatchObject({ path, body: { reason: "Recorded twice" } }));
@@ -202,6 +203,60 @@ describe("the accounting rules in the web app", { timeout: 20_000 }, () => {
     expect(plain(move)).toMatch(/føres i 2026-12, ikke i 2026-11.*Begge må bekrefte på nytt/);
     fireEvent.submit(move.querySelector("form")!);
     await waitFor(() => expect(server.changes().at(-1)).toMatchObject({ method: "PATCH", path: "/contributions/coverage/proposals/old", body: { version: 3, periodKey: "2026-12" } }));
+  });
+
+  it("shows where the taking back of a cover stands, and what a confirmation leads to", async () => {
+    const reversal = (id: string, by: string, covered: string, extra: object) => ({
+      id, status: "PENDING", version: 2, periodKey: "2026-12", originalPeriodKey: "2026-11", periodClosed: false, coveredByParticipantId: covered, coveredForParticipantId: by, amountMinor: "5000",
+      reason: "Recorded twice", createdByParticipantId: "p-kim", confirmedBy: [], canConfirm: false, canReject: false, canCancel: false, canChange: false, problem: null, effect: null, closedAt: null, closedReason: null,
+      reverses: { coverId: `cover-${id}`, periodKey: "2026-11", coveredByParticipantId: by, coveredForParticipantId: covered, amountMinor: "5000", reason: "Synthetic" }, ...extra,
+    });
+    const server = await start((path, init) => {
+      if (init?.method === "POST") return undefined;
+      if (path.startsWith("/contributions/coverage/proposals?")) return {
+        items: [
+          reversal("mine", "p-nora", "p-ola", { canConfirm: true, canReject: true, confirmedBy: ["p-ola"],
+            effect: { debtBeforeMinor: "3000", debtAfterMinor: "0", creditBeforeMinor: "0", creditAfterMinor: "2000", movesBalances: true } }),
+          reversal("asked", "p-nora", "p-kim", { canChange: true, canCancel: true, problem: "COVER_SETTLEMENT_PENDING" }),
+          reversal("dead", "p-kim", "p-nora", { canCancel: true, confirmedBy: ["p-kim"], problem: "COVER_PARTY_CANNOT_CONFIRM" }),
+        ],
+        closedReversals: [
+          reversal("done", "p-ola", "p-nora", { status: "CONFIRMED", confirmedBy: ["p-ola", "p-nora"], closedAt: "2026-12-05T10:00:00.000Z" }),
+          reversal("no", "p-ola", "p-kim", { status: "REJECTED", closedAt: "2026-12-04T10:00:00.000Z", closedReason: "It was right" }),
+          reversal("off", "p-kim", "p-ola", { status: "CANCELLED", closedAt: "2026-12-03T10:00:00.000Z" }),
+          reversal("gone", "p-kim", "p-ola", { status: "INVALID", closedAt: "2026-12-02T10:00:00.000Z", closedReason: "COVER_ALREADY_REVERSED" }),
+        ],
+      };
+      if (path.startsWith("/contributions/coverage?")) return { items: [{ id: "cover-mine", coveredByParticipantId: "p-nora", coveredForParticipantId: "p-ola", amountMinor: "5000", reason: "", reversesId: null, isReversed: false }] };
+      return undefined;
+    });
+    go("#/settlements/settlement");
+    const region = await screen.findByRole("region", { name: "Tilbakeføring av dekninger" });
+    const rows = within(region).getAllByRole("article");
+    const buttons = (row: HTMLElement) => within(row).queryAllByRole("button").map((b) => b.textContent);
+    expect(rows.map((row) => row.querySelector(".chip")!.textContent)).toEqual([
+      "Venter på bekreftelse", "Tilbakeføring foreslått", "Ikke lenger gyldig", "Godkjent og registrert", "Avvist", "Trukket", "Ikke lenger gyldig",
+    ]);
+    expect(rows.map(buttons)).toEqual([["Bekreft", "Avvis"], ["Trekk"], ["Trekk"], [], [], [], []]);
+    // The cover gave Ola a debt of 50 kr, of which 20 kr is repaid. That becomes a credit.
+    const effect = /Nå: Ola Nord skylder Nora Nord 30,00 kr\. Etter tilbakeføringen: Ola Nord har til gode hos Nora Nord 20,00 kr\. Saldoen til Nora Nord går opp med 50,00 kr, og saldoen til Ola Nord går ned like mye/;
+    expect(plain(rows[0]!)).toMatch(effect);
+    expect(plain(rows[0]!)).toMatch(/Nora Nord for Ola Nord.*registrert i 2026-11.*Foreslått av Kim Nord: Recorded twice.*Føres i 2026-12.*Venter på Nora Nord/);
+    expect(plain(rows[1]!)).toMatch(/Venter på Kim Nord og Nora Nord.*Et oppgjør mellom de to venter/);
+    expect(plain(rows[2]!)).toMatch(/Begge må kunne logge inn/);
+    expect(plain(rows[2]!)).not.toMatch(/Venter på/);
+    expect(plain(rows[4]!)).toMatch(/It was right.*Avgjort 04\.12\.2026/);
+    expect(plain(rows[6]!)).toMatch(/allerede tatt tilbake/);
+    // The cover stands, but is not asked about twice.
+    const covers = screen.getByRole("region", { name: "Dekninger" });
+    expect(plain(covers)).toMatch(/Foreslått tatt tilbake/);
+    expect(within(covers).queryByRole("button", { name: "Ta tilbake" })).toBeNull();
+
+    fireEvent.click(within(rows[0]!).getByRole("button", { name: "Bekreft" }));
+    const dialog = await screen.findByRole("dialog", { name: "Bekreft tilbakeføring" });
+    expect(plain(dialog)).toMatch(effect);
+    fireEvent.submit(dialog.querySelector("form")!);
+    await waitFor(() => expect(server.changes().at(-1)).toMatchObject({ method: "POST", path: "/contributions/coverage/proposals/mine/confirm", body: { version: 2 } }));
   });
 
   it.each([

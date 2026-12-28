@@ -3844,7 +3844,7 @@ function AppWorkspace({
                 ))}
               </div>
             )}
-            <GroupCovers client={realClient} groupId={group.id} period={period} revision={data} person={person} money={money} t={t}
+            <GroupCovers client={realClient} groupId={group.id} period={period} revision={data} person={person} money={money} date={displayDate} t={t}
               key={`${group.id}:${refusedActions}`} openMonth={openMonth}
               onProposal={(kind, proposal, summary) => openAction(coverProposalAction(kind, proposal, { summary, openMonth, members }, actionContext))}
               onReverse={openMonth ? (cover) => openAction(reverseCoverAction(cover.id, actionContext)) : undefined} />

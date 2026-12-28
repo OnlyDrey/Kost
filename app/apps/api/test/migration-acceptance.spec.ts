@@ -154,7 +154,9 @@ describe("Migration acceptance: 20261223070000_participant_names_role_pending_no
         INSERT INTO password_reset_tokens (id, user_id, token_hash, expires_at, created_at)
         VALUES ('open-link', 'u-mina', 'synthetic-hash', ${Date.now() + 3_600_000}, ${Date.now()});
         INSERT INTO coverage_attributions (id, household_id, group_id, period_id, period_key, covered_by_participant_id, covered_for_participant_id, amount_minor, created_by_user_id, created_at)
-        VALUES ('cover-1', 'hh-1', 'grp-shared', 'per-dec', '2026-12', 'p-aksel', 'p-mina', 5000, 'u-aksel', ${Date.now()});
+        VALUES ('cover-1', 'hh-1', 'grp-shared', 'per-dec', '2026-12', 'p-aksel', 'p-mina', 5000, 'u-aksel', ${Date.now()}),
+          ('cover-2', 'hh-1', 'grp-shared', 'per-dec', '2026-12', 'p-aksel', 'p-mina', 7000, 'u-aksel', ${Date.now()}),
+          ('cover-2:reversed', 'hh-1', 'grp-shared', 'per-dec', '2026-12', 'p-mina', 'p-aksel', 7000, 'u-aksel', ${Date.now()});
       `;
       execFileSync(
         prismaBinPath(),
@@ -244,8 +246,10 @@ describe("Migration acceptance: 20261223070000_participant_names_role_pending_no
       await request(ctx.app.getHttpServer()).post("/api/v1/auth/login").send({ identifier: "kari", password: "MinaLongPassphrase2026" }).expect(401);
       expect((await ctx.prisma.authThrottle.findUniqueOrThrow({ where: { key: "account:u-kari" } })).blockedUntil!.getTime()).toBeGreaterThan(Date.now());
       expect(await ctx.prisma.passwordResetToken.findUniqueOrThrow({ where: { id: "open-link" } })).toMatchObject({ purpose: "PASSWORD", outcome: "SUPERSEDED", usedAt: expect.any(Date) });
-      // A cover from before stands as it was recorded, and nobody is asked to confirm it.
-      expect(await ctx.prisma.coverageAttribution.count()).toBe(1);
+      // Covers from before, and one that one person took back, stand as they were recorded. Nobody is asked to confirm them.
+      expect(await ctx.prisma.coverageAttribution.findMany({ select: { id: true, amountMinor: true }, orderBy: { id: "asc" } })).toEqual([
+        { id: "cover-1", amountMinor: 5000n }, { id: "cover-2", amountMinor: 7000n }, { id: "cover-2:reversed", amountMinor: 7000n },
+      ]);
       expect(await ctx.prisma.coverProposal.count()).toBe(0);
       // Nothing is claimed about how earlier bills were shared.
       expect(await ctx.prisma.expense.findUniqueOrThrow({ where: { id: "exp-nov-1" } })).toMatchObject({ originalPeriodKey: null, allocationBasis: null });

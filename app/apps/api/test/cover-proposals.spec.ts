@@ -194,7 +194,10 @@ describe("covers proposed by a third person", () => {
     await confirm("owes", id).expect(200);
     await confirm("paid", id).expect(200);
     expect(await debt()).toBe(owed + 30000);
-    await call("owes", "post", `/contributions/coverage/${id}/reverse`, { reason: "Fixture mistake" }).expect(200);
+    // Taking it back needs both again. The whole of it is in cover-reversals.spec.ts.
+    const back = (await call("owes", "post", `/contributions/coverage/${id}/reverse`, { reason: "Fixture mistake" }).expect(200)).body;
+    expect(await debt()).toBe(owed + 30000);
+    await confirm("paid", back.id).expect(200);
     expect(await debt()).toBe(owed - 20000);
     const report = checkFinancialIntegrity(resolve(ctx.dbPath));
     expect(report.violations).toMatchObject({ coversWithoutConfirmation: 0 });

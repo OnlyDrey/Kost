@@ -45,13 +45,17 @@ const messages: Record<string, [nb: string, en: string]> = {
   CONTRIBUTION_ALREADY_REVERSED: ["Innbetalingen er allerede tatt tilbake.", "The contribution has already been taken back."],
   COVER_ALREADY_REVERSED: ["Dekningen er allerede tatt tilbake.", "The cover has already been taken back."],
   COVER_CONFIRMATION_REQUIRED: ["Bare de to dekningen gjelder, kan bekrefte eller avvise den, hver for seg.", "Only the two people in the cover can confirm or reject it, each for themselves."],
-  COVER_PERIOD_CLOSED: ["Måneden er avsluttet. Den som foreslo dekningen, må flytte den til den åpne måneden.", "The month is closed. Whoever proposed the cover must move it to the open month."],
-  COVER_PROPOSER_ACCESS_ENDED: ["Den som foreslo dekningen, har ikke lenger tilgang. Avvis den og registrer den på nytt.", "Whoever proposed the cover no longer has access. Reject it and record it again."],
+  COVER_PERIOD_CLOSED: ["Måneden er avsluttet. Den som foreslo dette, må flytte det til den åpne måneden.", "The month is closed. Whoever proposed this must move it to the open month."],
+  COVER_PROPOSER_ACCESS_ENDED: ["Den som foreslo dette, har ikke lenger tilgang. Det må foreslås på nytt.", "Whoever proposed this no longer has access. It has to be proposed again."],
   COVER_CHANGED: ["Regningen er endret siden dekningen ble foreslått. Lukk, kontroller og bekreft på nytt.", "The bill has changed since the cover was proposed. Close this, check it and confirm again."],
   COVER_PROPOSAL_CLOSED: ["Forslaget er allerede avgjort eller endret.", "The proposal has already been decided or changed."],
-  COVER_NOT_YOURS: ["Bare den som foreslo dekningen, kan endre den. En administrator kan trekke den.", "Only the person who proposed the cover can change it. An administrator can withdraw it."],
+  COVER_NOT_YOURS: ["Bare den som laget forslaget, kan endre det. En administrator kan trekke det.", "Only the person who made the proposal can change it. An administrator can withdraw it."],
   COVER_RECORD_DIRECTLY: ["En dekning som gjelder deg selv, registrerer du direkte. Trekk dette forslaget først.", "You record a cover that concerns yourself directly. Withdraw this proposal first."],
-  COVER_PARTY_CANNOT_CONFIRM: ["Begge må kunne logge inn og registrere i gruppen. Ellers må den som kan, registrere dekningen selv.", "Both must be able to sign in and record in the group. Otherwise the one who can must record the cover."],
+  COVER_PARTY_CANNOT_CONFIRM: ["Begge må kunne logge inn og registrere i gruppen for å bekrefte. En ny dekning kan i stedet registreres av den av dem som kan.", "Both must be able to sign in and record in the group to confirm. A new cover can instead be recorded by the one of them who can."],
+  COVER_REVERSAL_CHANGED: ["Det de to skylder hverandre, er endret siden tilbakeføringen ble foreslått. Lukk, kontroller og bekreft på nytt.", "What the two owe each other has changed since the reversal was proposed. Close this, check it and confirm again."],
+  COVER_REVERSAL_FIXED: ["En dekning tas tilbake i sin helhet. Trekk forslaget og registrer en ny dekning for noe annet.", "A cover is taken back whole. Withdraw the proposal and record a new cover for anything else."],
+  COVER_REVERSAL_INVALID: ["Dekningen er ikke lenger den som skulle tas tilbake.", "The cover is no longer the one that was to be taken back."],
+  COVER_SETTLEMENT_PENDING: ["Et oppgjør mellom de to venter på bekreftelse. Bekreft eller avvis det før dekningen tas tilbake.", "A settlement between the two waits for confirmation. Confirm or reject it before the cover is taken back."],
   COVER_NOT_FOUND: ["Dekningen finnes ikke, eller du har ikke tilgang.", "The cover does not exist, or you do not have access."],
   COVER_EXPENSE_INVALID: ["Regningen finnes ikke i denne gruppen, eller den er kansellert.", "The bill is not in this group, or it is cancelled."],
   ONLY_LATEST_PERIOD_REOPENS: ["Bare den siste avsluttede måneden kan gjenåpnes. Rett eldre måneder med en korreksjon i den åpne måneden.", "Only the latest closed month can be reopened. Correct older months in the open month."],
@@ -92,6 +96,9 @@ const messages: Record<string, [nb: string, en: string]> = {
   ALLOCATION_RULE_REQUIRED: ["Velg en fordelingsregel.", "Choose an allocation rule."],
   SALARY_EMPLOYMENT_EXPIRED: ["Et lønnsgrunnlag er utløpt og må oppdateres.", "A salary basis has expired and must be updated."],
 };
+
+/** The text for a code that is not an error of its own, such as why a proposal cannot be confirmed. */
+export const codeMessage = (code: string, t: Translate): string => messages[code] ? t(...messages[code]) : code;
 
 export function errorMessage(error: unknown, t: Translate): string {
   const detail = error instanceof Error ? error.message : String(error);

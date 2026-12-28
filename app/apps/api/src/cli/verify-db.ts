@@ -242,6 +242,8 @@ export function checkFinancialIntegrity(file: string) {
     // A database from before an upgrade has no such table, and so nothing to check in it.
     const has = (table: string) => count(`SELECT 1 FROM sqlite_master WHERE type='table' AND name='${table}'`) > 0;
     const hasColumn = (table: string, column: string) => count(`SELECT 1 FROM pragma_table_info('${table}') WHERE name='${column}'`) > 0;
+    // One person could take a cover back until the upgrade that brought this migration.
+    const bothConfirmSince = has("_prisma_migrations") ? "coalesce((SELECT max(finished_at) FROM _prisma_migrations WHERE migration_name='20261228160000_cover_reversals'),0)" : "0";
     const violations = {
       foreignKeys: count("SELECT * FROM pragma_foreign_key_check"),
       orphanPayments: count("SELECT p.id FROM expense_payments p LEFT JOIN expenses e ON e.id=p.expense_id WHERE e.id IS NULL OR e.household_id<>p.household_id"),
@@ -259,7 +261,13 @@ export function checkFinancialIntegrity(file: string) {
       deferredInterestNotAdded: loansWith("INTEREST_NOT_ADDED"),
       principalAbovePayment: count("SELECT p.id FROM expense_payments p WHERE p.is_reversed=0 AND p.loan_principal_minor>p.amount_minor+max(0,coalesce((SELECT sum(c.delta_minor) FROM period_corrections c WHERE c.reference_type='PAYMENT_AMOUNT' AND c.reference_id=p.id),0))"),
       // A cover others proposed must have been confirmed by both, and be posted as it was confirmed.
-      coversWithoutConfirmation: !has("cover_proposals") ? 0 : count("SELECT p.id FROM cover_proposals p LEFT JOIN coverage_attributions c ON c.id=p.id WHERE (p.status<>'CONFIRMED' AND c.id IS NOT NULL) OR (p.status='CONFIRMED' AND (c.id IS NULL OR p.by_confirmed_at IS NULL OR p.for_confirmed_at IS NULL OR c.amount_minor<>p.amount_minor OR c.covered_by_participant_id<>p.covered_by_participant_id OR c.covered_for_participant_id<>p.covered_for_participant_id))"),
+      coversWithoutConfirmation: !has("cover_proposals") ? 0 : count("SELECT p.id FROM cover_proposals p LEFT JOIN coverage_attributions c ON c.id=p.id WHERE ((p.status<>'CONFIRMED' AND c.id IS NOT NULL) OR (p.status='CONFIRMED' AND (c.id IS NULL OR p.by_confirmed_at IS NULL OR p.for_confirmed_at IS NULL OR c.amount_minor<>p.amount_minor OR c.covered_by_participant_id<>p.covered_by_participant_id OR c.covered_for_participant_id<>p.covered_for_participant_id)))" + (hasColumn("cover_proposals", "reverses_cover_id") ? " AND p.reverses_cover_id IS NULL" : "")),
+      // Taking a cover back mirrors that cover, and since both must confirm it, has their confirmation.
+      reversalsWithoutConfirmation: !hasColumn("cover_proposals", "reverses_cover_id") ? 0 : count(`
+        SELECT r.id FROM coverage_attributions r LEFT JOIN coverage_attributions c ON r.id=c.id||':reversed' WHERE r.id LIKE '%:reversed' AND (
+          c.id IS NULL OR c.amount_minor<>r.amount_minor OR c.covered_by_participant_id<>r.covered_for_participant_id OR c.covered_for_participant_id<>r.covered_by_participant_id
+          OR (r.created_at>${bothConfirmSince} AND NOT EXISTS (SELECT 1 FROM cover_proposals p WHERE p.reverses_cover_id=c.id AND p.status='CONFIRMED' AND p.by_confirmed_at IS NOT NULL AND p.for_confirmed_at IS NOT NULL AND p.amount_minor=c.amount_minor)))
+        UNION ALL SELECT p.id FROM cover_proposals p WHERE p.reverses_cover_id IS NOT NULL AND p.status='CONFIRMED' AND NOT EXISTS (SELECT 1 FROM coverage_attributions r WHERE r.id=p.reverses_cover_id||':reversed')`),
       // A bill recorded for an earlier month must say which one, and have the shares decided for it.
       recoveredBillsIncomplete: !hasColumn("expenses", "allocation_basis") ? 0 : count("SELECT e.id FROM expenses e WHERE e.is_cancelled=0 AND e.allocation_basis IS NOT NULL AND (e.original_period_key IS NULL OR NOT EXISTS (SELECT 1 FROM expense_allocations a WHERE a.expense_id=e.id))"),
       cancelledBillsWithPayments: count("SELECT DISTINCT e.id FROM expenses e JOIN expense_payments p ON p.expense_id=e.id AND p.is_reversed=0 WHERE e.is_cancelled=1"),

@@ -37,6 +37,18 @@ export function notificationTitle(
       return t(`${actorName} avviste en dekning`, `${actorName} rejected a cover`);
     case "notifications.coverCancelled":
       return t(`${actorName} trakk et forslag om dekning`, `${actorName} withdrew a proposed cover`);
+    case "notifications.coverReversalProposed":
+      return t(`${actorName} foreslår å ta tilbake en dekning som du må bekrefte`, `${actorName} proposes to take back a cover, which you must confirm`);
+    case "notifications.coverReversalChanged":
+      return t("Et forslag om å ta tilbake en dekning er endret og må bekreftes på nytt", "A proposal to take back a cover has changed and must be confirmed again");
+    case "notifications.coverReversalConfirmed":
+      return t("Begge har bekreftet, og en dekning er tatt tilbake", "Both have confirmed, and a cover has been taken back");
+    case "notifications.coverReversalRejected":
+      return t(`${actorName} avviste å ta tilbake en dekning`, `${actorName} rejected taking back a cover`);
+    case "notifications.coverReversalCancelled":
+      return t(`${actorName} trakk et forslag om å ta tilbake en dekning`, `${actorName} withdrew a proposal to take back a cover`);
+    case "notifications.coverReversalInvalid":
+      return t("Et forslag om å ta tilbake en dekning gjelder ikke lenger", "A proposal to take back a cover is no longer valid");
     default:
       return notice.type;
   }

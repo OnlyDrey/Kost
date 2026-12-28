@@ -102,7 +102,7 @@ export class PaymentsController {
   }
 
   @Post("contributions/coverage")
-  @ApiOperation({ summary: "Record that one person covered another's share. Recorded by a third person, it waits (status PENDING) until both have confirmed" })
+  @ApiOperation({ summary: "Record that one person covered another's share. Recorded by a third person, or against an open debt between the two, it waits (status PENDING) until both have confirmed" })
   createCoverage(
     @CurrentAuth() auth: AuthContext,
     @Body() dto: CreateCoverageAttributionDto,
@@ -112,7 +112,7 @@ export class PaymentsController {
   }
 
   @Get("contributions/coverage/proposals")
-  @ApiOperation({ summary: "List covers that wait for confirmation in one group" })
+  @ApiOperation({ summary: "List covers and reversals that wait for confirmation in one group, and recently closed reversals" })
   listCoverProposals(@CurrentAuth() auth: AuthContext, @Query("groupId") groupId: string) {
     return this.proposals.list(auth, groupId ?? "");
   }
@@ -159,9 +159,9 @@ export class PaymentsController {
 
   @Post("contributions/coverage/:id/reverse")
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: "Take a cover back with an opposite one in the open month" })
+  @ApiOperation({ summary: "Propose taking a cover back. Nothing changes until both people have confirmed; then an opposite cover is posted in the open month" })
   reverseCoverage(@CurrentAuth() auth: AuthContext, @Param("id") id: string, @Body() dto: ReversePaymentDto) {
-    return this.service.reverseCoverage(auth, id, dto);
+    return this.proposals.proposeReversal(auth, id, dto.reason);
   }
 
   @Get("settlements")

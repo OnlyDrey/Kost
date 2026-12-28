@@ -313,7 +313,9 @@ export class PeriodsService {
     for (const cover of pendingCovers) {
       warnings.push({
         code: "PENDING_COVER",
-        message: `A cover by ${cover.coveredBy.displayName} for ${cover.coveredFor.displayName} is still awaiting confirmation. It will not be in this month's statement.`,
+        message: cover.reversesCoverId
+          ? `Taking back the cover by ${cover.coveredFor.displayName} for ${cover.coveredBy.displayName} is still awaiting confirmation. The cover stands in this month's statement.`
+          : `A cover by ${cover.coveredBy.displayName} for ${cover.coveredFor.displayName} is still awaiting confirmation. It will not be in this month's statement.`,
         entityId: cover.id,
         groupId: cover.groupId,
       });

@@ -979,15 +979,29 @@ export class RealBackendClient {
     }));
   }
 
-  /** Every cover in the group that waits for somebody, whatever month it was proposed in. */
+  /** Every cover, or taking back of one, that waits for somebody, whatever month it was proposed in, and the reversals decided lately. */
   async getCoverProposals(groupId: string, signal?: AbortSignal): Promise<CoverProposal[]> {
     const raw = await this.http.request<unknown>("GET", `/contributions/coverage/proposals?groupId=${encodeURIComponent(groupId)}`, { signal });
-    return safeArray<Record<string, unknown>>(raw).map((row) => ({
-      id: String(row.id), version: Number(row.version), period: String(row.periodKey), originalPeriod: String(row.originalPeriodKey), periodClosed: row.periodClosed === true,
-      by: String(row.coveredByParticipantId), for: String(row.coveredForParticipantId), amount: minorToNum(row.amountMinor as string), reason: String(row.reason ?? ""),
-      createdBy: String(row.createdByParticipantId), confirmedBy: safeArray<string>(row.confirmedBy),
-      canConfirm: row.canConfirm === true, canReject: row.canReject === true, canCancel: row.canCancel === true, canChange: row.canChange === true,
-    }));
+    const decided = safeArray<Record<string, unknown>>((raw as { closedReversals?: unknown } | null)?.closedReversals);
+    return [...safeArray<Record<string, unknown>>(raw), ...decided].map((row) => {
+      const cover = row.reverses as Record<string, string> | null | undefined;
+      const effect = row.effect as Record<string, string | boolean> | null | undefined;
+      const amount = (key: string) => minorToNum(effect?.[key] as string);
+      return {
+        id: String(row.id), version: Number(row.version), period: String(row.periodKey), originalPeriod: String(row.originalPeriodKey), periodClosed: row.periodClosed === true,
+        by: String(row.coveredByParticipantId), for: String(row.coveredForParticipantId), amount: minorToNum(row.amountMinor as string), reason: String(row.reason ?? ""),
+        createdBy: String(row.createdByParticipantId), confirmedBy: safeArray<string>(row.confirmedBy),
+        canConfirm: row.canConfirm === true, canReject: row.canReject === true, canCancel: row.canCancel === true, canChange: row.canChange === true,
+        status: String(row.status), closedAt: String(row.closedAt ?? ""), closedReason: String(row.closedReason ?? ""), problem: row.problem ? String(row.problem) : null,
+        reverses: cover ? {
+          id: String(cover.coverId), period: String(cover.periodKey), by: String(cover.coveredByParticipantId), for: String(cover.coveredForParticipantId),
+          amount: minorToNum(cover.amountMinor), reason: String(cover.reason ?? ""),
+        } : null,
+        effect: effect ? {
+          debtBefore: amount("debtBeforeMinor"), debtAfter: amount("debtAfterMinor"), creditBefore: amount("creditBeforeMinor"), creditAfter: amount("creditAfterMinor"), movesBalances: effect.movesBalances === true,
+        } : null,
+      };
+    });
   }
 
   async getRecordReview(signal?: AbortSignal): Promise<ReviewItem[]> {

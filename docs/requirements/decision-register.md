@@ -101,7 +101,7 @@ Given on 28 December 2026. Progress is in [the remediation record](../developmen
 | **PD-IPA-05** | Bills missed by earlier versions are found and proposed, sure and doubtful ones apart. Each correction needs approval after its result is shown; it is booked in the open month, once, with a trace ([rules](business-rules.md#earlier-records-to-review)). |
 | **PD-IPA-06** | A settlement may exceed the debt. The rest becomes a credit for the payer, shown apart from debts and before the settlement is confirmed; suggestions take it into account. |
 
-Given later the same day, on the deferrals and residual risks of the first remediation round. All are built or recorded; [status and evidence](../development/REMEDIATION_PROGRESS.md#owner-decisions). Two questions that came up while building them are [open](../development/REMEDIATION_PROGRESS.md#open-to-the-owner).
+Given later the same day, on the deferrals and residual risks of the first remediation round. All are built or recorded; [status and evidence](../development/REMEDIATION_PROGRESS.md#owner-decisions). Two questions that came up while building them were answered the same day, as PD-IPA-15 and PD-IPA-16.
 
 | Decision | Approved behavior |
 |---|---|
@@ -119,7 +119,7 @@ Given on 2026-12-28, on the two questions left open by the decisions above.
 | Decision | Approved behavior |
 |---|---|
 | **PD-IPA-15** (R2) | Recovery of an account needs an independent factor that its owner controls: a two-factor code or a recovery code. An administrator can start and cancel a recovery, but administrative authority alone never opens an account. Two-factor sign-in stays optional. No waiting period, approval or notice replaces the factor, and without one the recovery is refused ([rules and limits](../backend/security-and-threat-model.md#account-recovery)). |
-| **PD-IPA-16** (R3) | Reversing a confirmed cover needs approval from both people it concerns. Until then nothing changes, and nobody can approve for somebody else ([rules](../backend/group-accounting.md#taking-something-back)). |
+| **PD-IPA-16** (R3) | Reversing a confirmed cover needs approval from both people it concerns. Until then nothing changes, and nobody can approve for somebody else ([rules](../backend/group-accounting.md#taking-back-a-cover)). |
 
 ## Remaining open validation gates
 

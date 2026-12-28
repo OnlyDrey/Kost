@@ -90,7 +90,9 @@ describe("group accounting", () => {
     const last = await cover(300);
     expect(await state()).toMatchObject({ bOwes: 250, bCredit: 0 });
     // Without the last cover the credit is there again.
-    await call("a", "post", `/contributions/coverage/${last.id}/reverse`, { reason: "Recorded twice" }).expect(200);
+    const back = (await call("a", "post", `/contributions/coverage/${last.id}/reverse`, { reason: "Recorded twice" }).expect(200)).body;
+    expect(await state()).toMatchObject({ bOwes: 250, bCredit: 0 });
+    await call("b", "post", `/contributions/coverage/proposals/${back.id}/confirm`, { version: 1 }).expect(200);
     expect(await state()).toMatchObject({ bOwes: 0, bCredit: 50 });
     await settle("a", 50);
     expect(await state()).toMatchObject({ bOwes: 0, bCredit: 0 });
@@ -128,7 +130,10 @@ describe("group accounting", () => {
     await next();
     const reverse = () => call("a", "post", `/contributions/coverage/${made.id}/reverse`, { reason: "It was a gift" });
     const answers = await Promise.all([reverse(), reverse()]);
-    expect(answers.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(answers.map((r) => r.status)).toEqual([200, 200]);
+    expect(answers[0]!.body.id).toBe(answers[1]!.body.id);
+    expect(await state()).toEqual({ balances: [0, 0], bOwes: 0, bCredit: 0 });
+    await call("b", "post", `/contributions/coverage/proposals/${answers[0]!.body.id}/confirm`, { version: 1 }).expect(200);
     expect(await state("2026-12")).toEqual({ balances: [0, 0], bOwes: 0, bCredit: 0 });
     expect(await state()).toEqual({ balances: [500, -500], bOwes: 0, bCredit: 500 });
     const listed = (await call("b", "get", `/contributions/coverage?groupId=${group}`).expect(200)).body.items;
