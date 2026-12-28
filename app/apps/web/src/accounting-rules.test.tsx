@@ -58,6 +58,22 @@ describe("the accounting rules in the web app", { timeout: 20_000 }, () => {
   });
   afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
+  it("offers whoever paid neither to confirm the settlement nor to correct it", async () => {
+    const settlement = (id: string, from: string, to: string, status: string) => ({
+      id, groupId: "g-1", periodKey: "2026-12", fromParticipantId: from, toParticipantId: to, amountMinor: "5000", settlementDate: "2026-12-10", status, version: 1 });
+    await start((path) => /^\/settlements(\?|$)/.test(path) ? { items: [
+      settlement("s-1", "p-nora", "p-ola", "PENDING"), settlement("s-2", "p-nora", "p-kim", "CONFIRMED"), settlement("s-3", "p-ola", "p-nora", "PENDING"), settlement("s-4", "p-ola", "p-kim", "CONFIRMED"),
+    ] } : undefined);
+    go("#/settlements/settlement");
+    const row = async (title: string) => (await screen.findAllByText((_, node) => node?.tagName === "STRONG" && plain(node as HTMLElement).trim() === title))
+      .map((name) => name.closest<HTMLElement>(".list-row")).find((found) => found?.querySelector(".date-value"))!;
+    const buttons = async (title: string) => within(await row(title)).queryAllByRole("button").map((button) => button.getAttribute("aria-label") ?? plain(button).trim());
+    expect(await buttons("Nora Nord → Ola Nord")).toEqual([]);
+    expect(await buttons("Nora Nord → Kim Nord")).toEqual([]);
+    expect(await buttons("Ola Nord → Nora Nord")).toEqual(["Bekreft"]);
+    expect(await buttons("Ola Nord → Kim Nord")).toEqual(["Korriger oppgjør"]);
+  });
+
   it("shows debt and credit apart, and asks before a settlement leaves a credit", async () => {
     const server = await start();
     go("#/settlements/settlement");
