@@ -123,8 +123,8 @@ describe("QA-06 AuthorizationService Branch & Guard Unit Verification", () => {
         findUnique: vi.fn().mockResolvedValue(null),
         findMany: vi.fn().mockResolvedValue([
           { id: "g-priv-own", type: "PRIVATE", ownerParticipantId: "p1" },
-          { id: "g-priv-other", type: "PRIVATE", ownerParticipantId: "p2", ownerParticipant: { user: { id: "u2" } } },
-          { id: "g-priv-taken", type: "PRIVATE", ownerParticipantId: "p2", ownerParticipant: { user: { id: "u2" } } },
+          { id: "g-priv-other", type: "PRIVATE", ownerParticipantId: "p2", ownerParticipant: { user: { id: "u2", isActive: true } } },
+          { id: "g-priv-taken", type: "PRIVATE", ownerParticipantId: "p2", ownerParticipant: { user: { id: "u2", isActive: true } } },
           { id: "g-shared-denied", type: "SHARED", ownerParticipantId: null },
           { id: "g-shared-ok", type: "SHARED", ownerParticipantId: null },
         ]),
