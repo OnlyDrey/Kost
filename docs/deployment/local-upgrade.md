@@ -143,6 +143,8 @@ The answer holds only counts, no names or amounts:
 
 Add `--details` after `--financial` to see which month, loan or template each count is about, with the expected amount. That output is private: keep it on your machine.
 
+The commands are the same as before, but this version checks more: covers, repayments, corrections and the statements of closed months. A copy that had no violations earlier can therefore show some now. [What each count proves, and what it cannot tell](../development/financial-verification.md).
+
 Nothing is repaired automatically. For a loan, compare with the lender's statement and record a reconciliation where the balance is wrong.
 
 Also confirm that this copy could be restored by the new version, which accepts only the schema its own migrations make:

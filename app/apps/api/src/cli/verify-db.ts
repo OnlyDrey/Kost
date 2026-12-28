@@ -21,6 +21,7 @@ import { PrismaClient } from "@prisma/client";
 import { fileMagic, filePart } from "../modules/data/backup-bundle";
 import { findBillingGaps, reviewScope, undecided, type BillingGaps, type GapInput } from "../domain/billing-gaps";
 import { verifyRestoreDatabase } from "../modules/data/restore-schema";
+import { checkRecords, money, time } from "./record-checks";
 
 const SQLITE_HEADER = "SQLite format 3\0";
 
@@ -144,11 +145,6 @@ export async function verifySqliteFile(filePath: string): Promise<DbVerification
 
 type Row = Record<string, string | number | bigint | null>;
 
-/** Prisma stores times as milliseconds; older rows may hold text. */
-const time = (value: Row[string] | undefined): number | null =>
-  value === null || value === undefined ? null : typeof value === "string" ? Date.parse(value.includes("T") ? value : `${value.replace(" ", "T")}Z`) : Number(value);
-const money = (value: Row[string] | undefined): bigint => BigInt(value ?? 0);
-
 /** What the billing check needs, one household at a time. Reads only columns that every version has. */
 function readBilling(db: DatabaseSync, householdId: string): GapInput {
   const all = (query: string): Row[] => {
@@ -244,7 +240,9 @@ export function checkFinancialIntegrity(file: string) {
     const hasColumn = (table: string, column: string) => count(`SELECT 1 FROM pragma_table_info('${table}') WHERE name='${column}'`) > 0;
     // One person could take a cover back until the upgrade that brought this migration.
     const bothConfirmSince = has("_prisma_migrations") ? "coalesce((SELECT max(finished_at) FROM _prisma_migrations WHERE migration_name='20261228160000_cover_reversals'),0)" : "0";
+    const checked = checkRecords(db);
     const violations = {
+      ...checked.violations,
       foreignKeys: count("SELECT * FROM pragma_foreign_key_check"),
       orphanPayments: count("SELECT p.id FROM expense_payments p LEFT JOIN expenses e ON e.id=p.expense_id WHERE e.id IS NULL OR e.household_id<>p.household_id"),
       duplicateSources: count("SELECT source_payment_id FROM loan_principal_events WHERE source_payment_id IS NOT NULL GROUP BY source_payment_id HAVING count(*)>1"),
@@ -275,6 +273,7 @@ export function checkFinancialIntegrity(file: string) {
       billsAfterLoanEnded: count("SELECT e.id FROM expenses e JOIN loan_installments i ON i.id=e.loan_installment_id JOIN loan_schedule_versions s ON s.id=i.schedule_version_id JOIN loans l ON l.id=s.loan_id WHERE l.status<>'ACTIVE' AND e.is_cancelled=0 AND l.closed_at IS NOT NULL AND e.created_at>l.closed_at"),
     };
     const warnings = {
+      ...checked.warnings,
       extendedLoanTerms: loansWith("TERM_EXTENDED"),
       loansStartedBeforeRegistration: loansWith("STARTED_BEFORE_REGISTRATION"),
       activeLoansWithoutBalance: loansWith("ACTIVE_WITHOUT_BALANCE"),
@@ -292,6 +291,7 @@ export function checkFinancialIntegrity(file: string) {
       grantsToReview: count("SELECT g.id FROM access_grants g WHERE g.revoked_at IS NULL AND (g.module='*' OR g.action='*' OR g.granted_by_user_id=g.user_id OR (g.module IN ('salaries','credit_cards','private_loans') AND g.object_id IS NULL))"),
     };
     const review = {
+      ...checked.review,
       // A nonzero opening adjustment or imported balance needs manual interpretation.
       privateOpeningDifferences: count("SELECT l.id FROM private_loans l LEFT JOIN private_loan_payments p ON p.private_loan_id=l.id GROUP BY l.id HAVING l.remaining_principal_minor+coalesce(sum(p.amount_minor),0)<>l.initial_principal_minor"),
       loanEventDifferences: count("SELECT l.id FROM loans l JOIN loan_principal_events e ON e.loan_id=l.id GROUP BY l.id HAVING l.current_actual_balance_minor+sum(e.amount_minor)<>l.original_principal_minor"),
@@ -302,7 +302,7 @@ export function checkFinancialIntegrity(file: string) {
       possiblyMissingLoanInstallments: missing("LOAN", "AMBIGUOUS"),
       possiblyMissingRecurringBills: missing("RECURRING", "AMBIGUOUS"),
     };
-    return { ok: Object.values(violations).every(n => n === 0), violations, warnings, review, reviewed, affectedAutoPayments, billing };
+    return { ok: Object.values(violations).every(n => n === 0), violations, warnings, review, reviewed, affectedAutoPayments, billing, records: checked.records };
   } finally {
     db.close();
   }
@@ -330,8 +330,8 @@ async function main(): Promise<void> {
 
   if (args.includes("--financial")) {
     const result = checkFinancialIntegrity(fileArg);
-    const { affectedAutoPayments, billing, ...counts } = result;
-    process.stdout.write(JSON.stringify(args.includes("--details") ? { ...counts, affectedAutoPayments, billing } : counts,
+    const { affectedAutoPayments, billing, records, ...counts } = result;
+    process.stdout.write(JSON.stringify(args.includes("--details") ? { ...counts, affectedAutoPayments, billing, records } : counts,
       (_key, value: unknown) => (typeof value === "bigint" ? value.toString() : value), args.includes("--details") ? 2 : 0) + "\n");
     process.exit(result.ok ? 0 : 1);
   }

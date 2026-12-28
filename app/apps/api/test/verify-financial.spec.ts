@@ -120,6 +120,7 @@ describe("financial integrity check", () => {
     }],
     ["a schedule that begins in a month already billed", { loansNotEndingAtZero: 1 }, (sql) => {
       sql("UPDATE loan_installments SET status='PAID' WHERE schedule_version_id=? AND period_key='2027-02'", id.version);
+      sql("INSERT INTO expense_payments (id, household_id, expense_id, payer_participant_id, payer_name_snapshot, amount_minor, loan_principal_minor, payment_date, created_at) VALUES (?,?,?,?,'Fixture',10000,10000,'2027-02-15',?)", randomUUID(), id.household, id.febBill, id.me, Date.now());
       sql("UPDATE loans SET current_actual_balance_minor=20000 WHERE id=?", id.loan);
       sql("INSERT INTO loan_principal_events (id, loan_id, event_type, amount_minor, balance_after_minor, effective_date, created_by_name, created_at) VALUES (?,?,'SCHEDULED_PAYMENT',10000,20000,'2027-02-15','Fixture',?)", randomUUID(), id.loan, Date.now());
       addVersion(sql, "Extra principal repayment schedule update", [["2027-02", 20000, 7000, 0], ["2027-03", 13000, 7000, 0], ["2027-04", 6000, 6000, 0]]);
@@ -132,7 +133,7 @@ describe("financial integrity check", () => {
       sql("UPDATE loan_installments SET period_key='2026-11' WHERE schedule_version_id=? AND period_key='2027-03'", id.version);
     }],
     ["principal larger than the payment", { principalAbovePayment: 1 }, (sql) => sql("UPDATE expense_payments SET loan_principal_minor=10001 WHERE id=?", id.payment)],
-    ["a cancelled bill with a payment that counts", { cancelledBillsWithPayments: 1 }, (sql) => sql("UPDATE expenses SET is_cancelled=1 WHERE id=?", id.janBill)],
+    ["a cancelled bill with a payment that counts", { cancelledBillsWithPayments: 1, closedStatementsDiffer: 1 }, (sql) => sql("UPDATE expenses SET is_cancelled=1 WHERE id=?", id.janBill)],
     ["a loan with nothing owed that is still billed", { activeLoansWithoutBalance: 1 }, (sql) => {
       sql("UPDATE loans SET current_actual_balance_minor=0 WHERE id=?", id.loan);
       sql("INSERT INTO loan_principal_events (id, loan_id, event_type, amount_minor, balance_after_minor, effective_date, created_by_name, created_at) VALUES (?,?,'RECONCILIATION',30000,0,'2027-02-15','Fixture',?)", randomUUID(), id.loan, Date.now());
