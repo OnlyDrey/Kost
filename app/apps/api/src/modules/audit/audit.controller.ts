@@ -1,5 +1,6 @@
 import { Controller, Get, Query } from "@nestjs/common";
 import { ApiOperation, ApiTags } from "@nestjs/swagger";
+import type { AuditEvent } from "@prisma/client";
 import { CurrentAuth, type AuthContext } from "../../common/decorators";
 import { buildPaginatedResult, normalizePagination } from "../../common/pagination";
 import { PrismaService } from "../../prisma/prisma.service";
@@ -27,6 +28,9 @@ interface AuditEventLike {
   beforeJson: string | null;
   metadataJson: string;
 }
+
+/** Events read at a time. The visibility rule needs their contents, so they cannot be counted in the database. */
+export const SCAN_BATCH = 500;
 
 const parse = (json: string | null): Record<string, unknown> => {
   try {
@@ -131,17 +135,27 @@ export class AuditController {
         : {}),
     };
 
-    const candidates = await this.prisma.auditEvent.findMany({
-      where,
-      orderBy: [{ createdAt: "desc" }, { id: "asc" }],
-    });
-
-    const filtered = candidates.filter((event) => mayReadAuditEvent(event, scope, ruleGroups));
-
-    const total = filtered.length;
+    // Only one batch and one page are held in memory, however long the history is.
     const start = (params.page - 1) * params.pageSize;
-    const paged = filtered.slice(start, start + params.pageSize);
-    return buildPaginatedResult(paged, total, params);
+    const page: AuditEvent[] = [];
+    let total = 0;
+    let last: string | undefined;
+    for (;;) {
+      const batch: AuditEvent[] = await this.prisma.auditEvent.findMany({
+        where,
+        orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+        take: SCAN_BATCH,
+        ...(last ? { cursor: { id: last }, skip: 1 } : {}),
+      });
+      for (const event of batch) {
+        if (!mayReadAuditEvent(event, scope, ruleGroups)) continue;
+        if (total >= start && page.length < params.pageSize) page.push(event);
+        total += 1;
+      }
+      last = batch.at(-1)?.id;
+      if (batch.length < SCAN_BATCH) break;
+    }
+    return buildPaginatedResult(page, total, params);
   }
 
   @Get("security-events")

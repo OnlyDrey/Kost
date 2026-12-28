@@ -96,9 +96,9 @@ The daily `retention` job removes:
 | Notifications | 180 days after being read, or 400 days after being made |
 | Background job runs | after 90 days, except from each job's latest success onwards |
 
-Financial history (`audit_events`) and the receipts that stop a financial command from being repeated are never removed. The history list is sorted out in memory for each page, so a very long history takes longer to open.
+Financial history (`audit_events`) and the receipts that stop a financial command from being repeated are never removed. The history list is read 500 events at a time, because who may see an event depends on its contents. Memory use does not grow with the history, but the time does: about 0.15 seconds for 6,000 events on a development machine. Reading only the wanted page is left for a [later version](../development/future-versions.md).
 
-Push subscriptions can be stored through the API, but nothing sends push messages. Reminders appear only inside Kost.
+Push subscriptions can be stored through the API, but nothing sends push messages. Reminders appear only inside Kost ([later version](../development/future-versions.md)).
 
 ## 3. Dependency Vulnerability Assessment
 
