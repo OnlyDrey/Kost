@@ -8,6 +8,7 @@ import {
   normalizeParticipantNames,
 } from "../../common/names";
 import { assertValidUsername, deriveAccountStatus } from "../../common/username";
+import { applicationKeys } from "../../config/app-keys";
 import { getEnv } from "../../config/env";
 import { todayInTimeZone } from "../../domain/dates";
 import { PrismaService } from "../../prisma/prisma.service";
@@ -34,8 +35,8 @@ import type {
   VerifyTotpDto,
 } from "./auth.dto";
 import {
-  decryptSecret,
   encryptSecret,
+  openSecret,
   generateRecoveryCodes,
   generateSecureToken,
   hashPassword,
@@ -637,7 +638,7 @@ export class AuthService {
   /** Accepts a code once: the same or an earlier 30-second step is refused afterwards. */
   private async consumeTotpCode(userId: string, encryptedSecret: string, code: string): Promise<boolean> {
     const env = getEnv();
-    const base32 = decryptSecret(encryptedSecret, env.APP_ENCRYPTION_KEY);
+    const { plaintext: base32 } = openSecret(encryptedSecret, applicationKeys(env));
     const totp = new OTPAuth.TOTP({
       issuer: "Kost",
       algorithm: "SHA1",

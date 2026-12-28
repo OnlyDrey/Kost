@@ -7,6 +7,7 @@
   requiring administrator privileges or multiple manually opened terminals:
     - start          : Validate settings/DB/port, build the API and the web app, and run them as one production server on port 5173 (this machine only unless KOST_WEB_HOST says otherwise)
     - setup-code     : Generate a temporary single-use 6-digit first-run activation code via the shared Kost CLI
+    - rotate-keys    : With Kost stopped: replace the application key and the backup key, keep the old ones for reading, and end all sessions
     - stop           : Gracefully stop the managed server (never kills unrelated processes)
     - restart        : Check the settings, then stop and start the server
     - status         : Show the managed PID, address, and live health/readiness checks
@@ -51,6 +52,7 @@ param(
     "backup-list",
     "upgrade",
     "rollback",
+    "rotate-keys",
     "test-all"
   )]
   [string]$Action = "status",
@@ -1852,7 +1854,11 @@ function Invoke-Rollback {
 
   $backedApiEnv = Join-Path $selected.BundleDir "config\api.env"
   if (Test-Path $backedApiEnv) {
+    $keyBefore = [string](Read-DotEnvMap $cfg.ApiEnvPath)["APP_ENCRYPTION_KEY"]
     Restore-ConfigKeepingBackupKeys $backedApiEnv $cfg.ApiEnvPath
+    if ($keyBefore -and $keyBefore -ne [string](Read-DotEnvMap $cfg.ApiEnvPath)["APP_ENCRYPTION_KEY"]) {
+      Write-Host "WARNING: the application key from before the last key change is in use again, and the sessions and two-factor secrets of that time with it. Run 'rotate-keys' again before Kost is reachable from outside." -ForegroundColor Red
+    }
   }
   $backedWebEnv = Join-Path $selected.BundleDir "config\web.env.local"
   if (Test-Path $backedWebEnv) {
@@ -1953,6 +1959,67 @@ function Invoke-Rollback {
 
 # The external host name belongs to one installation: take it from the environment or
 # that installation's own settings, never from a built-in default.
+# Replaces the application key and, where there is one, the backup key. The old keys stay in the
+# settings as previous keys, so nothing becomes unreadable if this stops halfway: run it to the end
+# with 'rotate-keys' again, or start Kost and rotate later.
+function Invoke-RotateKeys {
+  $cfg = Resolve-InstallationConfig
+  if (-not (Test-Path -LiteralPath $cfg.DbPath)) { throw "Database not found at '$($cfg.DbPath)'. Nothing was changed." }
+  Assert-PortsStopped @($cfg.ApiPort, $cfg.WebPort)
+  $settings = Read-DotEnvMap $ApiEnvPath
+  if ([string]$settings["APP_ENCRYPTION_KEY"] -notmatch '^[0-9a-fA-F]{64}$') { throw "APP_ENCRYPTION_KEY in '$ApiEnvPath' is missing or not 64 hex characters. Nothing was changed." }
+  $verify = Invoke-ApiDbVerify $cfg.DbPath
+  if (-not $verify.ok) { throw "The database did not pass its integrity check ($($verify.error)). Nothing was changed." }
+
+  $names = @("APP_ENCRYPTION")
+  if ($settings["BACKUP_ENCRYPTION_KEY"]) { $names += "BACKUP_ENCRYPTION" }
+  Write-Host "Keys to replace: $(($names | ForEach-Object { "${_}_KEY" }) -join ', ')" -ForegroundColor Cyan
+  if ($DryRun) {
+    Write-Host "Dry run: the settings, the database and the keys were not changed." -ForegroundColor Yellow
+    return
+  }
+  $updates = @{}
+  foreach ($name in $names) {
+    $old = @([string]$settings["${name}_KEY"]) + @(([string]$settings["${name}_PREVIOUS_KEYS"]) -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    $updates["${name}_KEY"] = New-HexSecret 32
+    $updates["${name}_PREVIOUS_KEYS"] = ($old | Select-Object -Unique) -join ','
+  }
+  # Written beside the settings and then swapped in, so the only copy of a key is never half a file.
+  $next = "$ApiEnvPath.$([guid]::NewGuid().ToString('N')).tmp"
+  try {
+    Copy-Item -LiteralPath $ApiEnvPath -Destination $next
+    Set-DotEnvKeys -Path $next -Updates $updates
+    [System.IO.File]::Replace($next, $ApiEnvPath, [NullString]::Value)
+  } finally {
+    if (Test-Path -LiteralPath $next) { Remove-Item -LiteralPath $next -Force }
+  }
+
+  $saved = @{}
+  $values = @{ KOST_ENV_FILE = $ApiEnvPath; DATABASE_URL = "file:" + ($cfg.DbPath -replace '\\', '/') }
+  # Handed over as well: a key set in this window would otherwise win over the settings file.
+  $current = Read-DotEnvMap $ApiEnvPath
+  foreach ($name in @("APP_ENCRYPTION_KEY", "APP_ENCRYPTION_PREVIOUS_KEYS", "BACKUP_ENCRYPTION_KEY", "BACKUP_ENCRYPTION_PREVIOUS_KEYS")) { $values[$name] = [string]$current[$name] }
+  foreach ($name in $values.Keys) {
+    $saved[$name] = [Environment]::GetEnvironmentVariable($name)
+    [Environment]::SetEnvironmentVariable($name, $values[$name])
+  }
+  try {
+    Invoke-PnpmInApp @("--filter", "@kost/api", "cli:reseal-secrets")
+    $code = $LASTEXITCODE
+  } finally {
+    foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
+  }
+  if ($code -ne 0) {
+    throw "The new keys are in '$ApiEnvPath' with the old ones kept as previous keys, but the database step failed. Two-factor sign-in still works. Fix the cause and run rotate-keys again."
+  }
+  Write-Host ""
+  Write-Host "Keys replaced. Everyone has to sign in again." -ForegroundColor Green
+  if ($names.Count -gt 1) {
+    Write-Host "Copy the new BACKUP_ENCRYPTION_KEY to where you keep it apart from the backups, and keep the old one for older backups." -ForegroundColor Yellow
+  }
+  Write-Host "A secret that somebody has already read is not made safe by this: those members must also change password and set up two-factor sign-in again." -ForegroundColor Yellow
+}
+
 function Resolve-ExternalDomain {
   if ($env:KOST_EXTERNAL_DOMAIN) { return $env:KOST_EXTERNAL_DOMAIN.Trim() }
   if (-not (Test-Path -LiteralPath $ApiEnvPath)) { return "" }
@@ -1984,6 +2051,10 @@ switch ($Action) {
 
   "rollback" {
     Invoke-Rollback
+  }
+
+  "rotate-keys" {
+    Invoke-RotateKeys
   }
 
   "migrate-local" {

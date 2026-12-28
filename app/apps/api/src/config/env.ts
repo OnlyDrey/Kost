@@ -49,6 +49,11 @@ const envSchema = z.object({
     .string()
     .regex(/^[0-9a-fA-F]{64}$/, "APP_ENCRYPTION_KEY must be a 64-char hex string (32 bytes)")
     .default("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"),
+  // Keys this one replaced: they open two-factor secrets and backup signatures made before the change.
+  APP_ENCRYPTION_PREVIOUS_KEYS: z
+    .string()
+    .regex(/^\s*([0-9a-fA-F]{64}(\s*,\s*[0-9a-fA-F]{64})*)?\s*$/, "APP_ENCRYPTION_PREVIOUS_KEYS must be 64-char hex strings separated by commas")
+    .default(""),
   // Seals backups (PD-16). Kept apart from APP_ENCRYPTION_KEY and from the backups themselves.
   BACKUP_ENCRYPTION_KEY: z
     .string()

@@ -93,6 +93,14 @@ $bytes = New-Object byte[] 32
 
 **Rotation.** Set the new key in `BACKUP_ENCRYPTION_KEY`, move the old one to `BACKUP_ENCRYPTION_PREVIOUS_KEYS` (comma separated) and restart. New backups use the new key and earlier files stay readable. They are not re-encrypted: remove an old key only when no backup sealed with it is still needed. If a key may have leaked, treat every backup it sealed as readable and delete the copies you control.
 
+**Changing the application key too.** `APP_ENCRYPTION_KEY` seals two-factor secrets and signs backups made without a backup key. Its old values go in `APP_ENCRYPTION_PREVIOUS_KEYS`, which keeps two-factor sign-in and older backup signatures working.
+
+- **Windows:** stop Kost, then run `.\scripts\kost-local.ps1 rotate-keys` (add `-DryRun` first to see which keys it would replace). It replaces the application key, and the backup key where there is one, in the settings file; keeps the old ones as previous keys; seals the two-factor secrets with the new key; and ends every session and unused invitation or password link. If the database step fails, sign-in still works and the command can be run again.
+- **Containers:** set the new key and add the old one to `APP_ENCRYPTION_PREVIOUS_KEYS` in the stack or Compose environment, redeploy, then run `kost reseal-secrets` in the container.
+- A secret that somebody has already read stays known to them. After a possible disclosure each member must also change password and set up two-factor sign-in again, which gives new recovery codes.
+- A rollback to a copy from before the change brings back the old key, and the sessions of that time. The command warns; rotate again before Kost can be reached from outside.
+- Keep the old application key as a previous key while a backup without a backup key, or a database from before the change, may still be restored.
+
 **Recovery on a new server.** Install the same application version, set both keys (`APP_ENCRYPTION_KEY` for two-factor secrets, the backup key for the files), stop the application, then from `app/`:
 
 ```powershell

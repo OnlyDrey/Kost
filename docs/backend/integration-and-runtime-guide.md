@@ -41,6 +41,7 @@ Safe placeholder templates live at:
 | `DATABASE_URL` | `file:./data/kost-integration.db` | Persistent SQLite database path (isolated from tests and production). |
 | `BACKUP_DIR` | `./data/backups` | Persistent directory for WAL-safe SQLite backups. |
 | `APP_ENCRYPTION_KEY` | 64 hex chars (32 random bytes) | Required AES-256-GCM key for encrypting TOTP secrets, encrypted backups, and deriving the keyed HMAC-SHA256 activation-code verification key. Never use placeholder values. |
+| `APP_ENCRYPTION_PREVIOUS_KEYS` | empty | Older application keys, comma separated: they open what was sealed or signed before [a key change](../deployment/backup-and-restore.md#encryption-and-keys-implemented-behaviour). |
 | `KOST_SETUP_MODE` | `interactive` *(default)* or `bootstrap` | Selects first-run activation mode. `interactive` requires a temporary single-use 6-digit code generated via the `kost setup-code` CLI. `bootstrap` is an explicit advanced opt-in for unattended automation requiring `SETUP_BOOTSTRAP_TOKEN`. |
 | `SETUP_BOOTSTRAP_TOKEN` | Optional (min 16 chars; required only if `KOST_SETUP_MODE=bootstrap`) | Ignored in `interactive` mode (a legacy token never silently enables bootstrap mode). When `KOST_SETUP_MODE=bootstrap` is explicitly set, `POST /api/v1/setup/initialize` enforces a timing-safe `X-Setup-Token` check. |
 | `KOST_WEB_HOST` | `127.0.0.1` | Windows only: the address the installation listens on. |

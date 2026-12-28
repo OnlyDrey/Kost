@@ -15,7 +15,7 @@ Disabling revokes sessions and outstanding credentials without archiving the par
 | Password hashing | Native Node `crypto.scrypt` (`N=32768, r=8, p=3`, 16-byte salt, 64-byte key, `timingSafeEqual`). The cost is stored with each hash; an older, cheaper hash is replaced at the next successful sign-in | N/A |
 | Session management | Server-side opaque sessions (`sessions` table, SHA-256 hashed tokens, configurable expiry & remember-me, remote revocation, logout-all) | TLS termination (`HTTPS`) required for `COOKIE_SECURE=true` |
 | CSRF protection | Double-submit token (`kost_csrf` + `X-CSRF-Token` timing-safe check on all cookie-authenticated mutations) | Same-origin reverse proxy routing |
-| Two-factor authentication | RFC 6238 TOTP (SHA-1, 6 digits, 30s), AES-256-GCM encrypted at rest via `APP_ENCRYPTION_KEY`; 10 single-use recovery codes, hashed with `scrypt` (codes from before this change stay valid with their old hash until they are replaced) | Secure secret injection for `APP_ENCRYPTION_KEY` |
+| Two-factor authentication | RFC 6238 TOTP (SHA-1, 6 digits, 30s), AES-256-GCM encrypted at rest via `APP_ENCRYPTION_KEY`, which can be replaced with `rotate-keys` or `kost reseal-secrets`; 10 single-use recovery codes, hashed with `scrypt` (codes from before this change stay valid with their old hash until they are replaced) | Secure secret injection for `APP_ENCRYPTION_KEY` |
 | Backups (PD-16) | AES-256-GCM with a separate `BACKUP_ENCRYPTION_KEY`, on for new installations, fail-closed without a key, previous keys for rotation | Keep a copy of the key apart from the backups; the live database and local upgrade recovery sets are not encrypted |
 | Brute-force & abuse mitigation | Per-route `@nestjs/throttler` rate limiting + account lockout after 5 failed logins (15 min) + a doubling wait for one address that keeps failing on one account (up to 24 hours) + one identical answer for an unknown account, a wrong password and a locked account. Failed password confirmations inside a session count too, and end the session when the attempts are used up | Optional edge WAF / IP rate limiting |
 | Re-authentication | Fresh password (+ TOTP) verification within configurable window (default 10 min) required for sensitive actions (`REAUTH_REQUIRED`) | N/A |
@@ -50,7 +50,7 @@ The daily `retention` job removes:
 | Notifications | 180 days after being read, or 400 days after being made |
 | Background job runs | after 90 days, except from each job's latest success onwards |
 
-Financial history (`audit_events`) and the receipts that stop a financial command from being repeated are never removed. History has no paging beyond its fixed limit yet.
+Financial history (`audit_events`) and the receipts that stop a financial command from being repeated are never removed. The history list is sorted out in memory for each page, so a very long history takes longer to open.
 
 Push subscriptions can be stored through the API, but nothing sends push messages. Reminders appear only inside Kost.
 

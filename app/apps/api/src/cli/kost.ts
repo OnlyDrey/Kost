@@ -17,6 +17,7 @@ import {
   generateActivationCode,
   isInstallationInitialized,
 } from "../modules/auth/activation.service";
+import { resealSecrets } from "../modules/auth/reseal-secrets";
 
 function printHelp(): void {
   process.stdout.write(
@@ -26,6 +27,8 @@ function printHelp(): void {
       "Usage:",
       "  kost setup-code     Generate a temporary single-use 6-digit activation code",
       "  kost setup-status   Display non-sensitive initialization and setup mode status",
+      "  kost reseal-secrets After a change of APP_ENCRYPTION_KEY: seal two-factor secrets with the new",
+      "                      key (the old one in APP_ENCRYPTION_PREVIOUS_KEYS) and end all sessions",
       "  kost --help         Show this help message",
       "",
     ].join("\n"),
@@ -76,6 +79,23 @@ async function runSetupStatus(): Promise<void> {
   }
 }
 
+async function runResealSecrets(): Promise<void> {
+  const prisma = new PrismaClient();
+  try {
+    await prisma.$connect();
+    await prisma.$queryRawUnsafe("PRAGMA busy_timeout = 5000;");
+    const result = await resealSecrets(prisma, getEnv());
+    process.stdout.write(
+      [
+        `Two-factor secrets sealed with the new key: ${result.resealed} (already done: ${result.alreadyCurrent})`,
+        `Sessions ended: ${result.endedSessions}. Unused invitation and password links ended: ${result.endedLinks}.`,
+      ].join("\n") + "\n",
+    );
+  } finally {
+    await prisma.$disconnect();
+  }
+}
+
 async function main(): Promise<void> {
   const [command] = process.argv.slice(2);
   if (!command || command === "--help" || command === "-h" || command === "help") {
@@ -90,6 +110,11 @@ async function main(): Promise<void> {
 
   if (command === "setup-status") {
     await runSetupStatus();
+    return;
+  }
+
+  if (command === "reseal-secrets") {
+    await runResealSecrets();
     return;
   }
 

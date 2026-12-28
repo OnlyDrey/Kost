@@ -186,6 +186,18 @@ export function decryptSecret(payload: string, hexKey: string): string {
   return decrypted.toString("utf8");
 }
 
+/** Opens a secret with the first key that fits, and says which one it was. */
+export function openSecret(payload: string, hexKeys: string[]): { plaintext: string; keyIndex: number } {
+  for (const [keyIndex, key] of hexKeys.entries()) {
+    try {
+      return { plaintext: decryptSecret(payload, key), keyIndex };
+    } catch {
+      // Sealed with another key.
+    }
+  }
+  throw new Error("No configured key opens this secret");
+}
+
 export function generateRecoveryCodes(count = 10): string[] {
   const codes: string[] = [];
   for (let i = 0; i < count; i++) {

@@ -28,6 +28,7 @@ services:
       UPLOAD_DIR: "/data/uploads"
       STATIC_WEB_DIR: "/app/public"
       APP_ENCRYPTION_KEY: "${APP_ENCRYPTION_KEY:?Set 64-hex-char APP_ENCRYPTION_KEY before starting}"
+      APP_ENCRYPTION_PREVIOUS_KEYS: "${APP_ENCRYPTION_PREVIOUS_KEYS:-}"
       BACKUP_ENCRYPTION_KEY: "${BACKUP_ENCRYPTION_KEY:-}"
       BACKUP_ENCRYPTION_PREVIOUS_KEYS: "${BACKUP_ENCRYPTION_PREVIOUS_KEYS:-}"
       # Setup mode: "interactive" (default: run `docker compose exec kost kost setup-code`)

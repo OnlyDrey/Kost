@@ -14,6 +14,7 @@
  */
 import { createHash, createHmac, hkdfSync, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { closeSync, createReadStream, fstatSync, openSync, readSync, writeSync } from "node:fs";
+import { applicationKeys } from "../../config/app-keys";
 import { getEnv } from "../../config/env";
 import { configuredBackupKeys } from "./backup-crypto";
 
@@ -124,7 +125,7 @@ export function verifyManifest(signed: SignedManifest, password?: string): Manif
   if (key.kind === "password") {
     if (password) secret = scryptSync(password, Buffer.from(key.salt, "hex"), 32);
   } else {
-    const held = key.kind === "backup" ? configuredBackupKeys().all : [applicationSecret()];
+    const held = key.kind === "backup" ? configuredBackupKeys().all : applicationKeys(getEnv()).map((hex) => Buffer.from(hex, "hex"));
     secret = held.find((candidate) => keyId(candidate) === key.id);
   }
   if (!secret && key.kind === "password") {

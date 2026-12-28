@@ -81,6 +81,7 @@ export async function createTestApp(opts?: {
     "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2";
   process.env["BACKUP_ENCRYPTION_KEY"] = "7c".repeat(32);
   process.env["BACKUP_ENCRYPTION_PREVIOUS_KEYS"] = "";
+  process.env["APP_ENCRYPTION_PREVIOUS_KEYS"] = "";
   resetEnvCache();
 
   const env = loadEnv(process.env);
@@ -132,6 +133,7 @@ export async function createTestAppOnExistingDb(
     "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2";
   process.env["BACKUP_ENCRYPTION_KEY"] = "7c".repeat(32);
   process.env["BACKUP_ENCRYPTION_PREVIOUS_KEYS"] = "";
+  process.env["APP_ENCRYPTION_PREVIOUS_KEYS"] = "";
   resetEnvCache();
 
   const env = loadEnv(process.env);
