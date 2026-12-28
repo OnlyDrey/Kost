@@ -20,7 +20,7 @@ The conversations are consolidated in the functional/non-functional requirements
 | Auto paid after late final amount | Manual confirmation required if deadline passed while final amount unknown; explicit responsible payer mandatory (`PD-08`) | 8G, Owner PD-08 |
 | 0 amount indistinguishable from unknown | Explicit confirmed zero; requires no payment | 8G |
 | History retention uncertain | Unlimited by default; separate configurable technical/security log retention | 6D |
-| Admin universal private access | Default deny, reason, re-auth, expiry (30 minutes default), read-only default + non-self-approved write, strict private audit isolation (`PD-07`, `PD-12`) | 6D, 6G, 8F, Owner PD-07/PD-12 |
+| Admin universal private access | Default deny, reason, re-auth, expiry, approval by the affected person, exception for people who never had an account, strict private audit isolation (`PD-07`, `PD-12`, `PD-IPA-17` to `PD-IPA-21`) | 6D, 6G, 8F, Owner PD-07/PD-12, 2026-12-28 |
 | Logo/rebrand | D4 navbar and favicon, original S5 PWA icon, no admin rebrand, personal accent on inline logo | 9 and subsequent selections |
 | Test automation | Agents run targeted checks, developer full local suites, CI automated, no weakening tests | 6G |
 | Technology/framework | React/TS/Vite, NestJS/Node, SQLite/Prisma, pnpm modular monolith, Docker first | 6A–6B |
@@ -38,7 +38,7 @@ All 14 backend product decisions were formally reviewed and approved by the prod
 | **PD-04** | `BR-OPEN-04` | **D — Flexible tax treatment + employment expiry validation** | Per-component `PRE_TAX`/`POST_TAX` (default `POST_TAX`); expired `activeTo` blocks new income-dependent allocations (`422 SALARY_EMPLOYMENT_EXPIRED`) until resolved via update, new salary version, confirmation (`POST /salaries/:id/confirm-basis`), or alternative rule. | Closed (Implemented & Verified) |
 | **PD-05** | `BR-OPEN-05` | **A — Strict allocation validation + deterministic rounding** | Reject invalid sums/weights/fixed overflow without silent fallback; largest-remainder rounding with ascending `participantId` tie-breaker. | Closed (Implemented & Verified) |
 | **PD-06** | `BR-OPEN-06` | **A — Active-period correction with financial reconciliation** | Closed snapshots remain immutable; corrections attribute historical allocation shares to the active open period's reconciliation once, supporting positive/negative/reversal entries. | Closed (Implemented & Verified) |
-| **PD-07** | `BR-OPEN-07` | **A — Owner sharing, scoped temp admin, former-member history** | Owner-controlled read-only private shares; scoped temp admin (default READ, non-self-approved WRITE); former members keep read-only access to own records `<= validTo`. | Closed (Implemented & Verified) |
+| **PD-07** | `BR-OPEN-07` | **A — Owner sharing, scoped temp admin, former-member history** | Owner-controlled read-only private shares; scoped temp admin (default READ; who approves is decided by `PD-IPA-17` to `PD-IPA-21`); former members keep read-only access to own records `<= validTo`. | Closed (Implemented & Verified) |
 | **PD-08** | `INFERRED-01` | **B — Explicit responsible payer required** | `autoMarkPaid` strictly requires an explicit, active, group-authorized `responsiblePayerId`; job never falls back to owner and emits structured warnings if payer becomes invalid. | Closed (Implemented & Verified) |
 | **PD-09** | `INFERRED-02` | **A — Recalculate all eligible open-period allocations (incl. paid)** | **Supersedes paid-expense allocation lock in open month:** salary changes recalculate eligible open-period income allocations (including paid bills), logging `ExpenseAllocationRevision` while preserving actual payments and closed snapshots. | Closed (Implemented & Verified) |
 | **PD-10** | `INFERRED-03` | **A — Optional atomic old-loan closure + overlap warning** | Default manual old-loan closure with explicit `REFINANCING_POTENTIAL_DOUBLE_COUNT` overlap warnings; opt-in `closeOldLoans: true` atomically marks old loans `REFINANCED` preserving full history. | Closed (Implemented & Verified) |
@@ -121,16 +121,30 @@ Given on 2026-12-28, on the two questions left open by the decisions above.
 | **PD-IPA-15** (R2) | Recovery of an account needs an independent factor that its owner controls: a two-factor code or a recovery code. An administrator can start and cancel a recovery, but administrative authority alone never opens an account. Two-factor sign-in stays optional. No waiting period, approval or notice replaces the factor, and without one the recovery is refused ([rules and limits](../backend/security-and-threat-model.md#account-recovery)). |
 | **PD-IPA-16** (R3) | Reversing a confirmed cover needs approval from both people it concerns. Until then nothing changes, and nobody can approve for somebody else ([rules](../backend/group-accounting.md#taking-back-a-cover)). |
 
-## Open question from the independent verification
+Given on 2026-12-28, on the question the independent verification left open (IVR-5): who may open private finances to an administrator. They apply to reading and changing alike, and replace what PD-07 said about temporary administrator access.
 
-Not decided. Until it is, the first option describes how Kost works.
+| Decision | Approved behavior |
+|---|---|
+| **PD-IPA-17** | With an active account, only the affected person can approve temporary access. No administrator can approve it for them. |
+| **PD-IPA-18** | With a deactivated account, nobody can. The person must have the account back and approve themselves. |
+| **PD-IPA-19** | For somebody who has never had an account, an administrator can open temporary access with a reason, an end and a record in the history. |
+| **PD-IPA-20** | Deactivating an account ends all temporary access to its owner's finances. Reactivating it restores nothing. |
+| **PD-IPA-21** | Administrative privileges alone never open the private finances of somebody who has, or has had, an account. When it is not known whether there was one, nothing opens. When somebody gets an account, access under PD-IPA-19 ends and they decide from then on. |
 
-**Who approves temporary write access to private data (PD-07)?** Another person than the one who asks must approve. Kost compares the people in its register, so an administrator who registers a new person with an administrator account can approve with that one. Kost cannot know that the two are one in reality, and does not guess.
+[How it works, and what it cannot stop](../backend/access-rules.md#temporary-access).
+
+## Open question: backups and private finances
+
+Not decided. Found on 2026-12-28 while building `PD-IPA-17` to `PD-IPA-21`; the possibility itself is older and was a known limit.
+
+**May an administrator download a backup that they can read?** They can choose its password, or turn encryption off, and the file holds everybody's private finances. That does not fit `PD-IPA-21`, which says that administrative privileges alone never open them. Backups were left as they are, because changing them touches `PD-16` and how a household is moved to a new server.
 
 | Option | Effect |
 |---|---|
-| Keep today's rule | Another administrator or the affected person approves. The case above is visible afterwards, not prevented. |
-| Require the affected person when they can sign in | Closes the case above for everybody with a login. For people without a login, another administrator still approves. Help is delayed until the person has answered. |
+| Keep it | Whoever is an administrator must be trusted with the whole household, as with the server. The approval then governs what Kost shows, not what an administrator can obtain |
+| Only backups sealed with the server's key can be downloaded, and encryption is turned off on the server only | An administrator without access to the server cannot read the file. Moving a household needs the key from the server. Installations without a key must set one first |
+
+The second option is recommended when somebody other than whoever runs the server is an administrator. When it is the same person, it changes little.
 
 ## Remaining open validation gates
 

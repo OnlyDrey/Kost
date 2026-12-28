@@ -43,7 +43,7 @@ Validation runs locally ([how](../development/validation.md)); nothing runs on G
 
 If the installation could be reached from outside while it ran an earlier version, close that access first and keep it closed until A6 is done.
 
-- [ ] **A1 Recovery set.** Follow [the local upgrade](../deployment/local-upgrade.md) steps 1 to 4. Recovery copies older than 30 days are removed once the new version runs (the newest verified one of each kind stays); set `RECOVERY_RETENTION_DAYS=0` first if you want to keep all. Expected: a verified recovery set, and the dry run lists exactly the pending migrations in that document (ten from an installation of 23 December 2026).
+- [ ] **A1 Recovery set.** Follow [the local upgrade](../deployment/local-upgrade.md) steps 1 to 4. Recovery copies older than 30 days are removed once the new version runs (the newest verified one of each kind stays); set `RECOVERY_RETENTION_DAYS=0` first if you want to keep all. Expected: a verified recovery set, and the dry run lists exactly the pending migrations in that document (eleven from an installation of 23 December 2026).
 - [ ] **A2 Loan check.** Step 5, and before the upgrade the same check on [a fresh copy](../deployment/local-upgrade.md#check-a-fresh-copy-first). Expected: every listed payment matches the lender's statement, or you record what differs.
 - [ ] **A3 After the upgrade.** Steps 6 and 7. Expected: a closed month, the open month, loan balances, debts between people and uploads match what you saw before, apart from [the listed changes](../deployment/local-upgrade.md#after-the-upgrade). Two-factor sign-in works.
 - [ ] **A4 Key and restore.** With encryption on, store the backup key away from the backups. Download a backup and restore it on a **separate**, disposable installation that only you can reach, with the same keys ([backup and restore](../deployment/backup-and-restore.md)). Expected: sign-in, records and images are back, old sessions are refused, two-factor sign-in works. Restore it once by [uploading the file](../deployment/backup-and-restore.md#restoring-from-an-uploaded-file-implemented-behaviour) or with `cli:restore`.
@@ -87,6 +87,7 @@ If the installation could be reached from outside while it ran an earlier versio
   - a member cannot change a shared rule until you give them the right, and can afterwards (R1);
   - Kost refuses to start a recovery for a member with neither recovery codes nor two-factor sign-in; once the member has made codes, your link works only together with one of them, and you never see a password (R2);
   - a cover you record between the two others changes no balance until both have confirmed, and neither does taking it back; the effect shown beforehand is what happens when both have (R3);
+  - an administrator who asks for access to your private finances sees nothing until **you** approve; the other administrator has no button for it, and what you approved ends when you say so, when the time is up and when your account is deactivated. For a person who never had an account, the administrator gives a reason and an end, and it ends when that person gets an account (IVR-5);
   - after five wrong passwords and a restart, a new browser still has to wait (R6).
 
 ## G. Accessibility

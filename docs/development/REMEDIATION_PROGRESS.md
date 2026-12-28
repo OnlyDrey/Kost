@@ -60,12 +60,14 @@ IVR-1 to IVR-5, found on `57e5290`. The columns keep apart what is easily mixed 
 | IVR-1 | High | A cover that would reduce a debt the other way needs both people, whether the debt lies in its month or a later one. Their answers rest on those debts and are asked again if they change | Complete | `cover-obligations` | **No** | Pending | **Yes**, until verified | `9219ccf` |
 | IVR-2 | Medium | Whoever pays never confirms a settlement, or corrects its amount, for the receiver. Somebody else still can, with a reason, when the receiver cannot sign in | Complete | `settlement-self-confirmation`, `accounting-rules.test.tsx` (web) | **No** | Pending | Until verified | `1f9fa46`, `18e5b0d` |
 | IVR-3 | Low | A correction concerns only people the records connect to the corrected record or month. An unclear history refuses it | Complete | `correction-eligibility` | **No** | Pending | Until verified | `971fc7a` |
-| IVR-5 | Low | Whoever asks for access never approves it: the people are compared, read when it is decided | Complete for what the register can show; [one question is open](../requirements/decision-register.md#open-question-from-the-independent-verification) | `access-self-approval` | **No** | Decision pending | Until verified and decided | `e20b24a` |
+| IVR-5 | Low | Only the person themselves opens their private finances to an administrator, for reading and changing. Nobody can when the account is deactivated or its history unknown. For somebody who never had an account, a reason and an end are needed ([rules](../backend/access-rules.md#temporary-access)) | Complete | `temporary-access-policy`, `temporary-access-migration`, `access-self-approval`, `restore-accounts`, `temporary-access.test.tsx` (web) | **No** | [Decided](../requirements/decision-register.md) (`PD-IPA-17` to `PD-IPA-21`); acceptance pending | Until verified | `e20b24a`, `de85903`, `e7beda4` |
 | IVR-4 | Low | The integrity check finds the inconsistencies that were named, and breaches of IVR-1 to IVR-3 that the records can show | Complete | `verify-records` | **No** | Pending | Until verified | `a2964c2` |
 
-- No migration was added. Proposals that wait when this version is installed are kept; one that would reduce a debt the other way asks both again.
+- One migration was added, for IVR-5. It ends all temporary access that is open ([what it does](../deployment/local-upgrade.md#the-new-migrations)). Cover proposals that wait when this version is installed are kept; one that would reduce a debt the other way asks both again.
 - For IVR-1, 2, 3 and 5 the tests of the refused actions failed on the code before each correction. The rest guard what must still work. The former integrity check reported nothing on any of the 18 damaged copies that the new one names.
-- **IVR-5 is not closed in full.** The verification approved with a second person that the administrator had registered. Kost still allows that, because it cannot know that two people in its register are one in reality.
+- **IVR-5 was first corrected only in part:** a second person that the administrator had registered could still approve. The owner then decided that nobody but the affected person can. On the code before that decision, a new test account made for the purpose approved writing; a request that waited could already read; access continued after the owner's account was deactivated; and an administrator changed the salary of somebody without an account with no reason given. All are refused now.
+- The stricter rule has a price. Administrators no longer have standing access to the salaries of people without an account, and must open it each time. Where the history does not show whether somebody had an account, they need one first.
+- **A way around it remains:** an administrator can download a backup that they can read. It was a known limit before, and does not fit the new decision. It is an [open question to the owner](../requirements/decision-register.md#open-question-backups-and-private-finances), not a finding that has been fixed.
 - No finding is deferred with approval.
 
 ## Found while fixing
@@ -94,7 +96,7 @@ Given on 28 December 2026 and recorded in the [decision register](../requirement
 | R5, whether an account exists | Verified | [Same answer, same work](../backend/security-and-threat-model.md#failed-sign-ins) | `sign-in-protection` | `ec082b2` |
 | R6, waits after failed sign-ins | Verified | [Stored waits](../backend/security-and-threat-model.md#failed-sign-ins) | `sign-in-protection`, `restore-uploads` | `ec082b2` |
 
-R1 to R4 and R6 add seven database migrations ([what each does](../deployment/local-upgrade.md#the-new-migrations)).
+R1 to R4 and R6 add seven database migrations, and IVR-5 an eighth ([what each does](../deployment/local-upgrade.md#the-new-migrations)).
 
 ## What the two last decisions mean
 
@@ -120,8 +122,12 @@ On 28 December 2026, on Windows with synthetic data only. The two last decisions
 | A copy of a database that another process was writing to, made with the owner's commands | Complete, passed both checks; made-up data, Windows PowerShell 5.1 |
 | Type checks, lint, API description, schema against migrations | Passed |
 | Corrections of IVR-1 to IVR-5: new suites (obligations 7, self-confirmation 9, eligibility 6, access 8, records 23) and 29 neighbouring API suites, each run on the correction it neighbours | All passed (`18e5b0d`) |
-| Web suite, type check, lint and API description after them | 305 passed; the rest passed |
-| Browser tests, upgrade rehearsal and whole API suite after them | **Not run**; part of Full validation |
+| Web suite, type check, lint and API description after them | 305 passed; the rest passed (`18e5b0d`) |
+| Owner decision on IVR-5: policy 17, migration 3, one's own approval 8, restore of accounts 5, and 36 neighbouring API suites | All passed (`de85903`) |
+| Web and shared suite, type check, lint, API description and both builds after it | 327 passed; the rest passed (`e7beda4`) |
+| Asking, approving, setting a salary and ending, in Chromium at 1280 and 320 pixels, light and dark | Passed on synthetic data |
+| Upgrade, failure and rollback rehearsal with the eighth new migration and an open access from before | All 8 scenarios passed (`e7beda4`) |
+| Browser and accessibility suite, WebKit, and the whole API suite after them | **Not run**; part of Full validation |
 | Whole API suite | Last run on `1893385`, before these two decisions: 427 passed. **Not run again**; Full validation does that |
 | Full validation | **Not run.** The owner runs it on this candidate |
 | Log rotation rehearsal, dependency audits, version rules, two-build comparison | **Not run** on this branch; part of Full validation |

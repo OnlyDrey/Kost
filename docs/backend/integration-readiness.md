@@ -41,7 +41,7 @@ Verified via `git diff --name-only 372f994..HEAD -- apps/web packages`:
 11. **Closed-Period Corrections Ledger (`PD-06`)**: Add UI on closed periods to submit `POST /api/v1/periods/:periodKey/corrections` (with optional group/expense/shares or compensating reversal `reversesCorrectionId`) and show `correctionsMinor` in the active period reconciliation view.
 12. **Private Resource Sharing, Scoped Temp Admin & Former-Member History (`PD-07`, `PD-12`)**:
     - Owner UI for `GET/POST/DELETE /api/v1/access/private-shares` (`PRIVATE_GROUP`, `SALARY`, `CREDIT_CARD`, `PRIVATE_LOAN`, `PRIVATE_AUDIT`).
-    - Admin UI for requesting `READ` vs `WRITE` temporary access + target-owner / second-admin approval UI calling `POST /api/v1/access/temporary-admin/:id/review-write`.
+    - Built: asking for, answering and ending temporary access ([rules](access-rules.md#temporary-access)), through `/api/v1/access/temporary-admin` and `POST /api/v1/access/temporary-admin/:id/review`.
     - Read-only historical badge/view for former group members (`INACTIVE` memberships).
 13. **Explicit Responsible Payer for Auto-Pay (`PD-08`)**: Require selecting an active group member as `responsiblePayerId` before enabling `autoMarkPaid`, and surface `AUTO_PAY_PAYER_INVALID` notification warnings.
 14. **Allocation Revision History on Salary Changes (`PD-09`)**: Display `allocationRevisions` on expense details when an open-period salary update recalculated shares of a paid or unpaid bill, clearly separating recalculated responsibility from untouched payment records.

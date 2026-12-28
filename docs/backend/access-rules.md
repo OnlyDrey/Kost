@@ -1,6 +1,6 @@
 # Access rules
 
-Who may read and change what. The server enforces every rule here; the screens only hide what would be refused. Decisions: PD-07 (private data), PD-12 (audit).
+Who may read and change what. The server enforces every rule here; the screens only hide what would be refused. Decisions: PD-07 and PD-IPA-17 to 21 (private data), PD-12 (audit).
 
 ## Roles
 
@@ -18,7 +18,7 @@ Who may read and change what. The server enforces every rule here; the screens o
 | Someone else's salary, cards, private debts and private group | no | no | no | no |
 | History (audit) | shared groups, household events and own | own groups and own | own groups and own | own groups and own |
 
-"Own groups" are groups where the person is an active member, including their private group. An administrator does **not** see anyone's private data by being an administrator.
+"Own groups" are groups where the person is an active member, including their private group. An administrator does **not** see anyone's private data by being an administrator, also not that of somebody without an account.
 
 ## Ways to open more
 
@@ -28,7 +28,7 @@ Who may read and change what. The server enforces every rule here; the screens o
 | Grant in one's own private group | the owner | reading one named area of it | on expiry, or when the owner removes it |
 | Household-wide grant | an administrator | participants, registers or months | on expiry or removal |
 | Private share (PD-07) | the owner | **reading** a salary, card, private debt or private group | on expiry, or when the owner removes it |
-| Temporary access (PD-07) | an administrator, for themselves, with a reason | reading one person's private data; writing needs approval by someone else | after the set time, or when the person or an administrator ends it |
+| [Temporary access](#temporary-access) | the person themselves, when an administrator asks. For somebody who has **never** had an account: an administrator, with a reason | the named areas of one person's private data, for reading, or for reading and changing | after the set time, when the person or an administrator ends it, or when an account changes |
 | Access request | the requester asks; someone else with authority over the group decides | the same as a grant from the person who decides | as a grant |
 
 Rules for all of them:
@@ -37,10 +37,35 @@ Rules for all of them:
 - A grant names one area. Grants for all areas or all actions are refused.
 - A grant never opens private data. Only the owner's share or temporary access does, and that is checked again on every read. Grants left from earlier versions that break this rule have no effect.
 - A denial limited to a group counts only in that group. An administrator cannot be locked out by a denial.
-- Changing roles, giving or removing a grant, sharing private data, deciding a request and taking temporary access all need a renewed sign-in.
+- Changing roles, giving or removing a grant, sharing private data, deciding a request, and asking for, taking or answering temporary access all need a renewed sign-in.
 - The affected person sees temporary access and access changes in their security events.
 - Whoever asks for access never approves it. The two **people** are compared, not the two accounts, and they are read when it is approved. Nothing is approved when it is not certain who one of them is. A person has one account, and the database refuses a second.
-- **What this cannot stop:** an administrator can register a new person, give that person an administrator account and approve with it. To Kost these are two people. It leaves traces (the new person, the account and the approval are all in the history, and the affected person sees the access), but it is not prevented. Whether the affected person's own approval should be needed is [open](../requirements/decision-register.md#open-question-from-the-independent-verification).
+
+## Temporary access
+
+An administrator can ask to see, or to see and change, one person's private finances for 5 minutes to 4 hours. Who opens them depends on that person's account, read each time (`PD-IPA-17` to `PD-IPA-21`):
+
+| The person | Who can open | Otherwise |
+|---|---|---|
+| Has an active account | **Only that person**, for reading and for changing | Nothing opens. No other administrator can approve, however new or old |
+| Has a deactivated account, or is archived | Nobody | `ACCESS_OWNER_DEACTIVATED`, until they have the account back and approve themselves |
+| Has an account that was never activated | Nobody | `ACCESS_OWNER_NOT_ACTIVATED`, until they activate it and approve themselves |
+| Has never had an account | An administrator, at once, with a reason and an end | — |
+| Has no account now, and it is not known whether there was one | Nobody | `ACCESS_OWNER_HISTORY_UNKNOWN`. Give them an account; then they decide |
+
+- **What is approved is fixed:** the account that asked, the person, the areas, reading or changing, and the duration. Anything else, also more time, is a new request. Asking again replaces the request that was waiting.
+- The time runs from the approval. A request nobody answers lapses after 7 days.
+- **It ends** when the time is up; when the person or any administrator ends it; when the person's account is deactivated or the person archived; when the one who asked stops being an administrator; when the person gets an account; and at a restore or the upgrade that brought this rule. It never comes back by itself: a reactivated account starts with nothing open.
+- **Whether it counts is judged at every use**, from the approval, the approver and the state of the account at that moment. An approval recorded for anybody but the person counts for nothing. A request already being answered when the access ends can finish; it takes milliseconds.
+- **The exception for people without an account** exists because nobody could answer for them, such as a child. It gives no standing right: also setting their salary needs an open access with a reason and an end. It is not for somebody who had an account, however it went away.
+- **Whether somebody has had an account** is stored on the person when they are registered and changes once, for good, when an account is made or an invitation accepted, together with ending what was open. It is never worked out from names or addresses. An account cannot be deleted while the person has records, and access counts as a record.
+- Everything is in the history and the security events: asked, approved, rejected, opened by exception, ended and why, run out, an account that came, and attempts that were refused. They hold the reason and areas, never amounts. The notice to the person says who asks, and nothing more.
+
+A person's own [private share](#ways-to-open-more) is something else. They chose to show it, for reading only, and it stays when their account is deactivated until it runs out. They can end it while they have the account.
+
+**What this cannot stop.** Kost cannot tell whether one human controls two accounts. That no longer matters for private finances, since a second administrator cannot approve. It does matter who receives the activation link of a new account, because that person answers for it. Somebody with access to the server, the database file and the keys can read and change everything, also who approved what ([threat model](security-and-threat-model.md#2-lightweight-threat-model)).
+
+**Backups are a way around it.** A backup holds the whole household. An administrator can make one in the app with a password of their own, or turn encryption off, download it and read everybody's private finances in it with other tools. It needs a renewed sign-in and is in the history, but the affected person is neither asked nor told. Whether that should remain possible is an [open question to the owner](../requirements/decision-register.md#open-question-backups-and-private-finances).
 
 ## Changing how costs are shared
 
@@ -73,6 +98,7 @@ A correction belongs to the group and month of the record it corrects. Naming an
 ## Tests
 
 - [access-misuse.spec.ts](../../app/apps/api/test/access-misuse.spec.ts) tries every shape of grant, request, role and correction as each role, including grants left by earlier versions.
+- [temporary-access-policy.spec.ts](../../app/apps/api/test/temporary-access-policy.spec.ts) covers temporary access for each kind of account, changes of accounts, and approval or access at the same moment as such a change. [temporary-access-migration.spec.ts](../../app/apps/api/test/temporary-access-migration.spec.ts) covers what the upgrade ends and whom it treats as never having had an account; [access-self-approval.spec.ts](../../app/apps/api/test/access-self-approval.spec.ts) covers approving one's own request.
 - [allocation-permission.spec.ts](../../app/apps/api/test/allocation-permission.spec.ts) covers who may change allocation rules, and the ways around it.
 - [household-authz.spec.ts](../../app/apps/api/test/household-authz.spec.ts), [period-privacy.spec.ts](../../app/apps/api/test/period-privacy.spec.ts) and [security-and-auth-hardening.spec.ts](../../app/apps/api/test/security-and-auth-hardening.spec.ts) cover ordinary use, private groups and temporary access.
 - [route-inventory.spec.ts](../../app/apps/api/test/route-inventory.spec.ts) fails when a new route has no access rule.

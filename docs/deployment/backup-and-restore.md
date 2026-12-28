@@ -61,6 +61,8 @@ An administrator can restore a file they have changed themselves, so an in-app r
 - A file that lacks an account in use, or ties it to another person, is refused with `RESTORE_ACCOUNTS_DIFFER`. This also happens with an honest backup from before a member got an account. A file that would leave nobody with the administrator role able to sign in is refused with `RESTORE_WITHOUT_ADMIN`. Nothing changes in either case.
 - On a new installation, where only the person who set it up has an account, the accounts come from the file. That is how a household is moved or rebuilt.
 
+Temporary access to private finances always ends at a restore, in the app and with `cli:restore`. A file cannot make somebody a person who [never had an account](../backend/access-rules.md#temporary-access): the installation being replaced must know it too. After a restore to a new server that is therefore true of nobody, and people without an account need one before their private finances can be opened.
+
 `cli:restore` takes the accounts as they are in the file, since it is run by somebody who already controls the database. It ends all sessions and open recovery links. Use it for a backup that the app refuses. After such a restore the passwords and codes are those from when the backup was made, so everybody should check that they can sign in and make new codes.
 
 ## Restoring from an uploaded file (implemented behaviour)

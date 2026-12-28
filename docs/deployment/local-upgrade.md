@@ -10,11 +10,12 @@ For the operator of an installation run with `scripts\kost-local.ps1`. Run every
 
 | | Before | After |
 |---|---|---|
-| Database migrations | ends at `20261223070000_participant_names_role_pending_notifications` | [ten more](#the-new-migrations) |
+| Database migrations | ends at `20261223070000_participant_names_role_pending_notifications` | [eleven more](#the-new-migrations) |
 | Forgotten password | an administrator chose a new one | the person chooses it with a one-time code; see [account recovery](../backend/security-and-threat-model.md#account-recovery) |
 | Shared allocation rules | every member of a group could change them | needs a permission given for it |
 | Covers between two other people | counted at once | count when both have confirmed |
 | Taking a cover back | not possible | when both have confirmed |
+| An administrator seeing somebody's private finances | reading at once, changing when anybody else approved; salaries of people without an account always | when that person [approves it](../backend/access-rules.md#temporary-access). For somebody who never had an account, with a reason and an end |
 | Dependencies | earlier lock file | changed; install again |
 | Backup encryption | none | available, off until you turn it on |
 | Two-factor codes | a code could be used again while it was valid | each code signs in once |
@@ -40,6 +41,7 @@ All run in order in step 4, after the recovery set is written. None changes an a
 | `20261228140000_recovered_bills` | Adds two empty fields for bills recorded later than their month |
 | `20261228150000_independent_recovery` | **Ends** account recoveries that are still open, drops the two fields of the earlier waiting period and adds a mark for recoveries made on the server. Passwords, two-factor secrets and recovery codes stay |
 | `20261228160000_cover_reversals` | Adds an empty field to the table of proposed covers. Covers, and covers already taken back, stay as they are |
+| `20261228170000_owner_approved_access` | **Ends** all temporary access to private finances, also what somebody approved, since the records do not show that the approval meets the new rule. The records stay, and each ending is in the history. Marks who is known never to have had an account: only people without one whose history starts with their registration, names no account, and was never replaced by a restore. For everybody else without an account, nobody can open their finances until they get one |
 
 The migrations cannot be undone one by one. Going back means [rollback](#rollback) to the recovery set, which has the old database. An older version cannot read the upgraded database, because it expects the dropped columns.
 

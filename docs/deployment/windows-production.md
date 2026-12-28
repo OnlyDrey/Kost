@@ -86,7 +86,7 @@ If any line prints 200, take the proxy route offline and run `status` on the mac
 
 ## See who has signed in
 
-Reads a database file and changes nothing. It lists accounts, sign-ins by address, access given, temporary access and account changes. The output is private.
+Reads a database file and changes nothing. It lists accounts, sign-ins by address, access given, temporary access with its level and approval, and account changes. The output is private.
 
 ```powershell
 Set-Location .\app
