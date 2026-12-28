@@ -1,6 +1,6 @@
 # Kost v3.0.0 release readiness
 
-**28 December 2026: NOT READY.** An independent audit found 29 defects, 11 of them blocking release. All 11 are fixed in code. Ten are verified on synthetic data; the last (IPA-01) needs the owner's own installation to be upgraded and checked. The owner's eight decisions on deferrals and residual risks are built or recorded. [Status of each finding](REMEDIATION_PROGRESS.md).
+**28 December 2026: NOT READY.** An independent audit found 29 defects, 11 of them blocking release. All 11 are fixed in code. Ten are verified on synthetic data; the last (IPA-01) needs the owner's own installation to be upgraded and checked. The owner's decisions on deferrals and residual risks are built or recorded, including the two last ones: account recovery needs a factor its owner holds, and taking back a cover needs both people. [Status of each finding](REMEDIATION_PROGRESS.md).
 
 What still blocks release:
 
@@ -9,8 +9,8 @@ What still blocks release:
 | Full validation of the new candidate on Windows | Owner | [V1](../testing/manual-acceptance.md#v-full-validation) |
 | Container checks on Linux, also for IPA-25. They have not run since `4eda59d` | Owner | [Procedure](../testing/linux-docker-validation.md) |
 | Recovery of the installation that was reachable: upgrade, keys, passwords, check from outside (IPA-01) | Owner | [A1 to A8](../testing/manual-acceptance.md#a-your-own-installation) |
-| New independent review of the changed code | Somebody who did not write it | [F1 to F12](../testing/security-review.md#focus-after-the-audit) |
-| Two open questions, the remaining image findings and the choices in O7 | Owner | [O1, O7, O8](../testing/manual-acceptance.md#o-decisions) |
+| New independent review of the changed code | Somebody who did not write it, in a fresh session | [F1 to F13](../testing/security-review.md#focus-after-the-audit) |
+| The remaining image findings and the choices in O7 | Owner | [O1, O7](../testing/manual-acceptance.md#o-decisions) |
 | 11 work packages that need a person, a device, a host or permission | Owner | [List](../testing/manual-acceptance.md#unfinished-work-packages) |
 
 The assessment below is from before the audit.

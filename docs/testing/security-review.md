@@ -25,27 +25,158 @@ For a reviewer who did not write the code. **The review has not been performed.*
 | Access cannot be widened by its holder; history is closed by default | [access under misuse](../../app/apps/api/test/access-misuse.spec.ts) |
 | Only the built web app is served, never another file | [static delivery](../../app/apps/api/test/static-delivery.spec.ts), [development server](../../app/apps/web/src/dev-server.test.ts), [upgrade rehearsal](../../scripts/test-upgrade-recovery.ps1) |
 | Waits and equal answers at sign-in, costlier hashes | [sign-in protection](../../app/apps/api/test/sign-in-protection.spec.ts) |
-| An administrator starts a recovery but never sets a password | [account recovery](../../app/apps/api/test/account-recovery.spec.ts) |
+| An administrator starts a recovery but never sets a password, and it needs a factor only the member has | [account recovery](../../app/apps/api/test/account-recovery.spec.ts), [accounts in a restore](../../app/apps/api/test/restore-accounts.spec.ts) |
+| A cover by somebody else, and taking one back, needs both people | [proposed covers](../../app/apps/api/test/cover-proposals.spec.ts), [reversals](../../app/apps/api/test/cover-reversals.spec.ts) |
 | Keys can be replaced without losing access or older backups | [key rotation](../../app/apps/api/test/key-rotation.spec.ts) |
 
 ## Focus after the audit
 
-The [remediation](../development/REMEDIATION_PROGRESS.md) changed code that the audit of 28 December 2026 had read, so it needs a new review by someone who did not write it. These are the areas; nothing else has to be audited again from the start. Record a pass, fail or accepted risk for each. Test only a disposable installation with synthetic data.
+The [remediation](../development/REMEDIATION_PROGRESS.md) changed code that the audit of 28 December 2026 had read, so it needs a new review by somebody who did not write it, in a fresh session. **This review has not been done.**
 
-| ID | Area | Read | Try | Evidence to check |
-|---|---|---|---|---|
-| F1 | Production files | [`listWebFiles`](../../app/apps/api/src/common/static-web.ts#L22), [`serveWebApp`](../../app/apps/api/src/common/static-web.ts#L51), [`Assert-ProductionSettings`](../../scripts/kost-local.ps1#L541), [`Get-ExposedFiles`](../../scripts/kost-local.ps1#L738) | Try encoded, double-encoded, UNC, drive-letter, alternate-stream and junction paths against a Windows installation. Put the data folder inside or beside the web folder. Confirm that no command used for a real installation starts a development server. | [static-delivery:65](../../app/apps/api/test/static-delivery.spec.ts#L65), [static-delivery:108](../../app/apps/api/test/static-delivery.spec.ts#L108), [`upgrade rehearsal`](../../scripts/test-upgrade-recovery.ps1) (43 requests) |
-| F2 | Access and raising one's own rights | [`grantCovers`](../../app/apps/api/src/modules/authorization/authorization.service.ts#L196), [`hasPermission`](../../app/apps/api/src/modules/authorization/authorization.service.ts#L351), [`mayChangeAllocation`](../../app/apps/api/src/modules/authorization/authorization.service.ts#L573), [`createAccessGrant`](../../app/apps/api/src/modules/household/household.service.ts#L2313), [`reviewAccessRequest`](../../app/apps/api/src/modules/household/household.service.ts#L2431), [`createRole`](../../app/apps/api/src/modules/household/household.service.ts#L2206), [`mayReadAuditEvent`](../../app/apps/api/src/modules/audit/audit.controller.ts#L51) | As member, group manager and administrator, look for a way to a right one does not have: through roles, grants, requests, a group's default rule, a category, refinancing, or a private group turned shared. Look for a kind of history event that reaches the wrong reader. | [access-misuse:85](../../app/apps/api/test/access-misuse.spec.ts#L85), [access-misuse:144](../../app/apps/api/test/access-misuse.spec.ts#L144), [allocation-permission:93](../../app/apps/api/test/allocation-permission.spec.ts#L93), [allocation-permission:113](../../app/apps/api/test/allocation-permission.spec.ts#L113), [access-misuse:261](../../app/apps/api/test/access-misuse.spec.ts#L261), [history-pages:36](../../app/apps/api/test/history-pages.spec.ts#L36) |
-| F3 | Recovery by an administrator | [`issue`](../../app/apps/api/src/modules/auth/account-recovery.service.ts#L40), [`confirm`](../../app/apps/api/src/modules/auth/account-recovery.service.ts#L108), [`createRecoveryWithCode`](../../app/apps/api/src/modules/auth/recovery-requests.ts#L38), [`recover-admin.ts`](../../app/apps/api/src/cli/recover-admin.ts), [`AccountRecovery.tsx`](../../app/apps/web/src/components/AccountRecovery.tsx) | Try to complete a recovery as the administrator without the member noticing: change kind midway, cancel and start again to shorten the wait, disable and enable the account, change user name or email, reuse an activation link, race the member's own sign-in. Check that the notice cannot be removed by the administrator. Judge the [remaining risk](../development/REMEDIATION_PROGRESS.md#open-to-the-owner). | [account-recovery:57](../../app/apps/api/test/account-recovery.spec.ts#L57), [account-recovery:87](../../app/apps/api/test/account-recovery.spec.ts#L87), [account-recovery:109](../../app/apps/api/test/account-recovery.spec.ts#L109), [account-recovery:155](../../app/apps/api/test/account-recovery.spec.ts#L155), [account-recovery:192](../../app/apps/api/test/account-recovery.spec.ts#L192), [account-recovery:215](../../app/apps/api/test/account-recovery.spec.ts#L215) |
-| F4 | Whether an account exists | [`login`](../../app/apps/api/src/modules/auth/auth.service.ts#L636), [`passwordWork`](../../app/apps/api/src/modules/auth/crypto.util.ts#L108), [`verifyAgainstDummyPassword`](../../app/apps/api/src/modules/auth/crypto.util.ts#L151) | Compare status, body, headers, cookies and time for unknown, waiting, closed, pending and existing accounts, also with older hashes and through activation, recovery and invitations. | [sign-in-protection:138](../../app/apps/api/test/sign-in-protection.spec.ts#L138), [sign-in-protection:165](../../app/apps/api/test/sign-in-protection.spec.ts#L165) |
-| F5 | Stored waits | [`sign-in-throttle.ts`](../../app/apps/api/src/modules/auth/sign-in-throttle.ts): [`signIn`](../../app/apps/api/src/modules/auth/sign-in-throttle.ts#L60), [`count`](../../app/apps/api/src/modules/auth/sign-in-throttle.ts#L100), [`knownDevice`](../../app/apps/api/src/modules/auth/sign-in-throttle.ts#L171), [`prune`](../../app/apps/api/src/modules/auth/sign-in-throttle.ts#L137) | Try to get more attempts by restarting, by parallel requests, by forged addresses, by filling the table, by a stolen or old device cookie, and by restoring a backup. Try to keep the owner out for long. | [sign-in-protection:69](../../app/apps/api/test/sign-in-protection.spec.ts#L69), [sign-in-protection:83](../../app/apps/api/test/sign-in-protection.spec.ts#L83), [sign-in-protection:97](../../app/apps/api/test/sign-in-protection.spec.ts#L97), [sign-in-protection:112](../../app/apps/api/test/sign-in-protection.spec.ts#L112), [sign-in-protection:227](../../app/apps/api/test/sign-in-protection.spec.ts#L227), [sign-in-protection:238](../../app/apps/api/test/sign-in-protection.spec.ts#L238) |
-| F6 | Covers recorded by a third person | [`record`](../../app/apps/api/src/modules/payments/cover-proposals.service.ts#L34), [`confirm`](../../app/apps/api/src/modules/payments/cover-proposals.service.ts#L65), [`change`](../../app/apps/api/src/modules/payments/cover-proposals.service.ts#L108), [`postCover`](../../app/apps/api/src/modules/payments/payments.service.ts#L832), [`reverseCoverage`](../../app/apps/api/src/modules/payments/payments.service.ts#L911) | Try to move a balance without both confirmations: change after one has confirmed, confirm twice, confirm as the proposer, lose access in between, close the month. Judge whether taking a confirmed cover back should also need both. | [cover-proposals:56](../../app/apps/api/test/cover-proposals.spec.ts#L56), [cover-proposals:94](../../app/apps/api/test/cover-proposals.spec.ts#L94), [cover-proposals:119](../../app/apps/api/test/cover-proposals.spec.ts#L119), [cover-proposals:150](../../app/apps/api/test/cover-proposals.spec.ts#L150), [cover-proposals:207](../../app/apps/api/test/cover-proposals.spec.ts#L207) |
-| F7 | Shares of a missed bill | [`resolve`](../../app/apps/api/src/modules/allocation/historical-allocation.service.ts#L61), [`ruleAt`](../../app/apps/api/src/modules/allocation/historical-allocation.service.ts#L179), [`membersAt`](../../app/apps/api/src/modules/allocation/historical-allocation.service.ts#L206), [`decide`](../../app/apps/api/src/modules/corrections/record-review.service.ts#L100) | Find a case where today's rule, salary or members are used without saying so, or where a guess is presented as known. Check rounding and that closed months stay as they are. | [historical-shares:83](../../app/apps/api/test/historical-shares.spec.ts#L83), [historical-shares:129](../../app/apps/api/test/historical-shares.spec.ts#L129), [historical-shares:148](../../app/apps/api/test/historical-shares.spec.ts#L148), [historical-shares:214](../../app/apps/api/test/historical-shares.spec.ts#L214), [record-review:94](../../app/apps/api/test/record-review.spec.ts#L94) |
-| F8 | Loans and recurring bills | [`generateForPeriod`](../../app/apps/api/src/modules/billing/billing.service.ts#L74), [`billInstallment`](../../app/apps/api/src/modules/billing/billing.service.ts#L205), [`rebuild`](../../app/apps/api/src/modules/billing/loan-schedule.service.ts#L88), [`undoExtraRepayment`](../../app/apps/api/src/modules/billing/loan-schedule.service.ts#L250), [`generateLoanSchedule`](../../app/apps/api/src/domain/loans.ts#L93) | Change rate, term, payment, due day and deferral in the same month as a bill, a payment and a reopening. The principal on bills plus what is left must equal the debt, and no month may be missing or double. | [loan-lifecycle:109](../../app/apps/api/test/loan-lifecycle.spec.ts#L109), [loan-lifecycle:254](../../app/apps/api/test/loan-lifecycle.spec.ts#L254), [recurring-billing:51](../../app/apps/api/test/recurring-billing.spec.ts#L51), [recurring-billing:126](../../app/apps/api/test/recurring-billing.spec.ts#L126) |
-| F9 | Credits and carried balances | [`computeGroupPeriodReconciliation`](../../app/apps/api/src/domain/expenses-and-settlements.ts#L191), [`coversMovingBalance`](../../app/apps/api/src/modules/payments/payments.service.ts#L945), [`reopenPeriod`](../../app/apps/api/src/modules/periods/periods.service.ts#L522) | Follow one overpayment, one cover and one correction over a close, a reopening and a second close. The balances of a group must sum to zero and count each event once. | [group-accounting:67](../../app/apps/api/test/group-accounting.spec.ts#L67), [group-accounting:82](../../app/apps/api/test/group-accounting.spec.ts#L82), [group-accounting:124](../../app/apps/api/test/group-accounting.spec.ts#L124), [group-accounting:179](../../app/apps/api/test/group-accounting.spec.ts#L179), [`reconciliation matrix`](../../app/apps/api/test/reconciliation-matrix.spec.ts) |
-| F10 | What the integrity check covers | [`checkFinancialIntegrity`](../../app/apps/api/src/cli/verify-db.ts#L203), [`findBillingGaps`](../../app/apps/api/src/domain/billing-gaps.ts#L167) | Damage a synthetic database in ways F6 to F9 suggest and see whether the check reports it. Confirm that it opens the file read-only and prints nothing private without `--details`. | [verify-financial:80](../../app/apps/api/test/verify-financial.spec.ts#L80), [verify-financial:181](../../app/apps/api/test/verify-financial.spec.ts#L181), [cover-proposals:188](../../app/apps/api/test/cover-proposals.spec.ts#L188), [historical-shares:242](../../app/apps/api/test/historical-shares.spec.ts#L242) |
-| F11 | Changing keys, and backups | [`applicationKeys`](../../app/apps/api/src/config/app-keys.ts#L7), [`resealSecrets`](../../app/apps/api/src/modules/auth/reseal-secrets.ts#L16), [`Invoke-RotateKeys`](../../scripts/kost-local.ps1#L1965), [`prepareRestoreCandidate`](../../app/apps/api/src/modules/data/restore-candidate.ts#L7) | Stop the change of keys at each step and run it again. Open a backup from before it. Check that no key is printed, logged or put into a recovery copy. | [key-rotation:49](../../app/apps/api/test/key-rotation.spec.ts#L49), [key-rotation:57](../../app/apps/api/test/key-rotation.spec.ts#L57), [key-rotation:74](../../app/apps/api/test/key-rotation.spec.ts#L74), [backup-encryption:140](../../app/apps/api/test/backup-encryption.spec.ts#L140) |
-| F12 | New migrations and rollback | [`rule permission`](../../app/apps/api/prisma/migrations/20261228100000_allocation_rule_permission/migration.sql), [`stored waits`](../../app/apps/api/prisma/migrations/20261228110000_auth_throttles/migration.sql), [`account recovery`](../../app/apps/api/prisma/migrations/20261228120000_account_recovery/migration.sql), [`cover proposals`](../../app/apps/api/prisma/migrations/20261228130000_cover_proposals/migration.sql), [`recovered bills`](../../app/apps/api/prisma/migrations/20261228140000_recovered_bills/migration.sql), [`Invoke-Rollback`](../../scripts/kost-local.ps1#L1669) | Two of them take something away: the Member role's rule right, and open reset links. The second also drops two columns, so older code cannot use the new database. Confirm that a rollback restores the recovery copy and listens on this machine only. | [migration-acceptance:35](../../app/apps/api/test/migration-acceptance.spec.ts#L35), [`upgrade rehearsal`](../../scripts/test-upgrade-recovery.ps1) |
+- Review these 13 areas. The rest does not have to be audited again from the start.
+- Do not repeat the listed tests and stop there, and do not take the conclusions of the remediation as given. The tests were written by whoever made the changes. Read the code, form your own attack or calculation, and write your own checks.
+- Test only a disposable installation with synthetic data. Keep raw findings private.
+- Record commit, pass, fail or accepted risk, and what you did, for each area. Only the owner accepts a risk.
+
+### F1 Production files
+
+- **Must hold:** Only files listed when the server started are ever served. No source, setting, log or database is reachable, whatever the path looks like.
+- **Read:** [`listWebFiles`](../../app/apps/api/src/common/static-web.ts#L22), [`serveWebApp`](../../app/apps/api/src/common/static-web.ts#L51), [`Assert-ProductionSettings`](../../scripts/kost-local.ps1#L541), [`Get-ExposedFiles`](../../scripts/kost-local.ps1#L738)
+- **Existing tests:** [static-delivery:65](../../app/apps/api/test/static-delivery.spec.ts#L65), [static-delivery:108](../../app/apps/api/test/static-delivery.spec.ts#L108), [`upgrade rehearsal`](../../scripts/test-upgrade-recovery.ps1)
+- **Known limits:** Checked on Windows with NTFS. The container serves the same code, but has not been built or started since.
+- **Check independently:**
+  - Try encoded, double-encoded, UNC, drive-letter, alternate-stream, trailing-dot and junction paths.
+  - Put the data folder inside or beside the web folder, and replace a listed file by a link while the server runs.
+  - Look for any command or document used for a real installation that starts a development server.
+
+### F2 Permissions and raising one's own rights
+
+- **Must hold:** Nobody can give themselves, or be given by somebody who lacks it, a right they do not hold. Private groups open only through their owner. An unknown kind of history event is hidden.
+- **Read:** [`grantCovers`](../../app/apps/api/src/modules/authorization/authorization.service.ts#L196), [`hasPermission`](../../app/apps/api/src/modules/authorization/authorization.service.ts#L351), [`mayChangeAllocation`](../../app/apps/api/src/modules/authorization/authorization.service.ts#L573), [`createAccessGrant`](../../app/apps/api/src/modules/household/household.service.ts#L2313), [`reviewAccessRequest`](../../app/apps/api/src/modules/household/household.service.ts#L2431), [`createRole`](../../app/apps/api/src/modules/household/household.service.ts#L2206), [`mayReadAuditEvent`](../../app/apps/api/src/modules/audit/audit.controller.ts#L51)
+- **Existing tests:** [access-misuse:85](../../app/apps/api/test/access-misuse.spec.ts#L85), [access-misuse:144](../../app/apps/api/test/access-misuse.spec.ts#L144), [allocation-permission:93](../../app/apps/api/test/allocation-permission.spec.ts#L93), [allocation-permission:113](../../app/apps/api/test/allocation-permission.spec.ts#L113), [access-misuse:261](../../app/apps/api/test/access-misuse.spec.ts#L261), [history-pages:36](../../app/apps/api/test/history-pages.spec.ts#L36)
+- **Known limits:** An administrator can download a backup, which holds the whole household.
+- **Check independently:**
+  - Combine roles, grants, requests, group defaults, categories, refinancing, and a private group turned shared.
+  - Take a right away between two requests, and while one is running.
+  - Add a kind of history event nobody has classified and see who reads it.
+
+### F3 Recovery by an administrator
+
+- **Must hold:** Administrative authority alone never opens another account. Without a factor its owner holds, recovery is refused: no override, wait, approval or notice replaces it.
+- **Read:** [`issue`](../../app/apps/api/src/modules/auth/account-recovery.service.ts#L37), [`confirm`](../../app/apps/api/src/modules/auth/account-recovery.service.ts#L79), [`createRecoveryWithCode`](../../app/apps/api/src/modules/auth/recovery-requests.ts#L41), [`recover-admin.ts`](../../app/apps/api/src/cli/recover-admin.ts), [`keepLiveAccounts`](../../app/apps/api/src/modules/data/restore-candidate.ts#L19)
+- **Existing tests:** [account-recovery:58](../../app/apps/api/test/account-recovery.spec.ts#L58), [account-recovery:74](../../app/apps/api/test/account-recovery.spec.ts#L74), [account-recovery:206](../../app/apps/api/test/account-recovery.spec.ts#L206), [restore-accounts:47](../../app/apps/api/test/restore-accounts.spec.ts#L47), [restore-accounts:72](../../app/apps/api/test/restore-accounts.spec.ts#L72), [account-recovery:272](../../app/apps/api/test/account-recovery.spec.ts#L272)
+- **Known limits:** The first activation trusts whoever opens the link. `cli:recover-admin` works for administrators and needs the server itself. Whoever controls the database file and keys can change anything ([what cannot be promised](../backend/security-and-threat-model.md#what-cannot-be-promised)).
+- **Check independently:**
+  - As administrator, try every route that touches an account: status, user name, address, role, invitation, activation, archive and re-creation, restore of an altered file, import.
+  - Move an account to another participant, or a participant to another account, before a recovery.
+  - Look for an answer, log line or notification that gives the administrator a factor.
+
+### F4 Making and replacing recovery factors
+
+- **Must hold:** Only the signed-in owner makes or replaces factors, after confirming who they are. Two-factor sign-in stays optional. A code works once. Codes from before the upgrade work at sign-in only.
+- **Read:** [`regenerateRecoveryCodes`](../../app/apps/api/src/modules/auth/auth.service.ts#L1275), [`consumeRecoveryCode`](../../app/apps/api/src/modules/auth/auth.service.ts#L731), [`recoveryCodeHash`](../../app/apps/api/src/modules/auth/crypto.util.ts#L146), [`AccountRecovery.tsx`](../../app/apps/web/src/components/AccountRecovery.tsx)
+- **Existing tests:** [account-recovery:110](../../app/apps/api/test/account-recovery.spec.ts#L110), [account-recovery:158](../../app/apps/api/test/account-recovery.spec.ts#L158), [account-recovery:174](../../app/apps/api/test/account-recovery.spec.ts#L174), [account-recovery:195](../../app/apps/api/test/account-recovery.spec.ts#L195)
+- **Known limits:** Losing every factor means losing the account. A person who ignores the notice on the overview has none.
+- **Check independently:**
+  - Use a stolen session without the password to make codes or change the authenticator.
+  - Turn two-factor sign-in off and on, replace codes in two windows, and use one code twice at once.
+  - Reach the state without factors by a route the user is not warned about.
+
+### F5 Whether an account exists, and stored waits
+
+- **Must hold:** Unknown, waiting, closed and existing accounts give the same answer for the same work. Failures and waits survive a restart and a restore, and cannot be reset by the person guessing.
+- **Read:** [`login`](../../app/apps/api/src/modules/auth/auth.service.ts#L636), [`verifyAgainstDummyPassword`](../../app/apps/api/src/modules/auth/crypto.util.ts#L157), [`signIn`](../../app/apps/api/src/modules/auth/sign-in-throttle.ts#L60), [`count`](../../app/apps/api/src/modules/auth/sign-in-throttle.ts#L100), [`knownDevice`](../../app/apps/api/src/modules/auth/sign-in-throttle.ts#L171), [`prune`](../../app/apps/api/src/modules/auth/sign-in-throttle.ts#L137)
+- **Existing tests:** [sign-in-protection:138](../../app/apps/api/test/sign-in-protection.spec.ts#L138), [sign-in-protection:165](../../app/apps/api/test/sign-in-protection.spec.ts#L165), [sign-in-protection:69](../../app/apps/api/test/sign-in-protection.spec.ts#L69), [sign-in-protection:83](../../app/apps/api/test/sign-in-protection.spec.ts#L83), [sign-in-protection:112](../../app/apps/api/test/sign-in-protection.spec.ts#L112), [sign-in-protection:238](../../app/apps/api/test/sign-in-protection.spec.ts#L238)
+- **Known limits:** Somebody who keeps changing address can hold an account waiting on devices it has not been used on. The general request limit is in memory.
+- **Check independently:**
+  - Compare status, body, headers, cookies and time, also through activation, recovery and invitations.
+  - Try forged addresses, a full table, an old device cookie, and a clock that moves.
+  - Measure how long an owner can be kept out.
+
+### F6 Covers recorded by a third person
+
+- **Must hold:** No balance, debt, credit or report moves before both people have confirmed the same version. It is posted once.
+- **Read:** [`record`](../../app/apps/api/src/modules/payments/cover-proposals.service.ts#L43), [`confirm`](../../app/apps/api/src/modules/payments/cover-proposals.service.ts#L110), [`change`](../../app/apps/api/src/modules/payments/cover-proposals.service.ts#L171), [`postCover`](../../app/apps/api/src/modules/payments/payments.service.ts#L820)
+- **Existing tests:** [cover-proposals:56](../../app/apps/api/test/cover-proposals.spec.ts#L56), [cover-proposals:94](../../app/apps/api/test/cover-proposals.spec.ts#L94), [cover-proposals:119](../../app/apps/api/test/cover-proposals.spec.ts#L119), [cover-proposals:150](../../app/apps/api/test/cover-proposals.spec.ts#L150), [cover-proposals:210](../../app/apps/api/test/cover-proposals.spec.ts#L210)
+- **Known limits:** One of the two still records a cover alone when there is no debt the other way, as before.
+- **Check independently:**
+  - Change the proposal, the bill or the month between the two answers.
+  - Confirm as the proposer, an administrator, or with another person's proposal ID.
+  - Lose an answer on the way and send it again.
+
+### F7 Taking back a cover
+
+- **Must hold:** A cover stands until both have confirmed. What was shown to them is what is posted, whole and once, in the open month. Closed statements do not change. No other route has the same effect for one person ([rules](../backend/group-accounting.md#taking-back-a-cover)).
+- **Read:** [`proposeReversal`](../../app/apps/api/src/modules/payments/cover-proposals.service.ts#L74), [`confirm`](../../app/apps/api/src/modules/payments/cover-proposals.service.ts#L110), [`changeReversal`](../../app/apps/api/src/modules/payments/cover-proposals.service.ts#L199), [`reversalLost`](../../app/apps/api/src/modules/payments/cover-proposals.service.ts#L271), [`positionState`](../../app/apps/api/src/modules/payments/cover-proposals.service.ts#L310), [`postCoverReversal`](../../app/apps/api/src/modules/payments/payments.service.ts#L928), [`GroupCovers.tsx`](../../app/apps/web/src/components/GroupCovers.tsx)
+- **Existing tests:** [cover-reversals:69](../../app/apps/api/test/cover-reversals.spec.ts#L69), [cover-reversals:119](../../app/apps/api/test/cover-reversals.spec.ts#L119), [cover-reversals:177](../../app/apps/api/test/cover-reversals.spec.ts#L177), [cover-reversals:213](../../app/apps/api/test/cover-reversals.spec.ts#L213), [cover-reversals:263](../../app/apps/api/test/cover-reversals.spec.ts#L263), [cover-reversals:292](../../app/apps/api/test/cover-reversals.spec.ts#L292), [cover-reversals:327](../../app/apps/api/test/cover-reversals.spec.ts#L327)
+- **Known limits:** One of the two still records a new cover alone when there is no debt the other way, also right after an earlier one was repaid; it then takes both to remove it. Without a login for both, a cover cannot be taken back. A balance adjustment still changes one person's group balance alone, with a reason. A settlement to somebody without an active login can be confirmed for them by an administrator or group manager.
+- **Check independently:**
+  - Reach the same result alone: opposite covers in small amounts or another month, adjustments, a settlement, a closed login followed by a confirmation on the person's behalf.
+  - Record, repay, reverse and settle in every order, also at the same time, and compare group balances with debts and credits.
+  - Change membership, role and login between the two answers, and reopen a month.
+  - Judge whether adjustments and confirmations on somebody's behalf should have the same protection.
+
+### F8 Shares and corrections of earlier months
+
+- **Must hold:** A missed bill is shared as its own month would have shared it. When the records cannot tell, a person decides and the bill says so. Nothing is corrected without a preview and approval.
+- **Read:** [`resolve`](../../app/apps/api/src/modules/allocation/historical-allocation.service.ts#L61), [`ruleAt`](../../app/apps/api/src/modules/allocation/historical-allocation.service.ts#L179), [`membersAt`](../../app/apps/api/src/modules/allocation/historical-allocation.service.ts#L206), [`decide`](../../app/apps/api/src/modules/corrections/record-review.service.ts#L100)
+- **Existing tests:** [historical-shares:83](../../app/apps/api/test/historical-shares.spec.ts#L83), [historical-shares:129](../../app/apps/api/test/historical-shares.spec.ts#L129), [historical-shares:148](../../app/apps/api/test/historical-shares.spec.ts#L148), [historical-shares:214](../../app/apps/api/test/historical-shares.spec.ts#L214), [record-review:94](../../app/apps/api/test/record-review.spec.ts#L94)
+- **Known limits:** It relies on the history of rules and members.
+- **Check independently:**
+  - Find a case where today's rule, salary or members are used without saying so.
+  - Look for a guess presented as known, and for a share lost in rounding.
+
+### F9 Loans and recurring bills
+
+- **Must hold:** Every month is billed once and none is left out. Principal on bills plus what is left equals the debt.
+- **Read:** [`generateForPeriod`](../../app/apps/api/src/modules/billing/billing.service.ts#L74), [`billInstallment`](../../app/apps/api/src/modules/billing/billing.service.ts#L205), [`rebuild`](../../app/apps/api/src/modules/billing/loan-schedule.service.ts#L88), [`undoExtraRepayment`](../../app/apps/api/src/modules/billing/loan-schedule.service.ts#L250), [`generateLoanSchedule`](../../app/apps/api/src/domain/loans.ts#L93)
+- **Existing tests:** [loan-lifecycle:109](../../app/apps/api/test/loan-lifecycle.spec.ts#L109), [loan-lifecycle:254](../../app/apps/api/test/loan-lifecycle.spec.ts#L254), [recurring-billing:51](../../app/apps/api/test/recurring-billing.spec.ts#L51), [recurring-billing:126](../../app/apps/api/test/recurring-billing.spec.ts#L126)
+- **Known limits:** Agreement with a lender's own statement is checked by the owner (A2).
+- **Check independently:**
+  - Change rate, term, payment, due day and deferral in the month of a bill, a payment and a reopening.
+  - Calculate one loan of each kind outside Kost and compare.
+
+### F10 Credits and carried balances
+
+- **Must hold:** Covers and settlements leave a group's total unchanged. Each event counts once. Debt never becomes negative; paying more gives a credit with that person.
+- **Read:** [`computeGroupPeriodReconciliation`](../../app/apps/api/src/domain/expenses-and-settlements.ts#L191), [`coversMovingBalance`](../../app/apps/api/src/modules/payments/payments.service.ts#L950), [`positionBetween`](../../app/apps/api/src/modules/payments/payments.service.ts#L914), [`reopenPeriod`](../../app/apps/api/src/modules/periods/periods.service.ts#L524)
+- **Existing tests:** [group-accounting:67](../../app/apps/api/test/group-accounting.spec.ts#L67), [group-accounting:82](../../app/apps/api/test/group-accounting.spec.ts#L82), [group-accounting:110](../../app/apps/api/test/group-accounting.spec.ts#L110), [group-accounting:184](../../app/apps/api/test/group-accounting.spec.ts#L184), [`reconciliation matrix`](../../app/apps/api/test/reconciliation-matrix.spec.ts)
+- **Known limits:** Months closed by earlier versions keep their statements, also where those counted a cover differently.
+- **Check independently:**
+  - Follow an overpayment, a cover, its reversal and a correction over a close, a reopening and a second close, with your own arithmetic.
+  - Try three people who owe each other in a ring.
+
+### F11 What the integrity check finds
+
+- **Must hold:** It reads a file without changing it, reports what breaks the rules above, and prints nothing private without `--details`.
+- **Read:** [`checkFinancialIntegrity`](../../app/apps/api/src/cli/verify-db.ts#L203), [`findBillingGaps`](../../app/apps/api/src/domain/billing-gaps.ts#L167)
+- **Existing tests:** [verify-financial:160](../../app/apps/api/test/verify-financial.spec.ts#L160), [verify-financial:181](../../app/apps/api/test/verify-financial.spec.ts#L181), [cover-reversals:327](../../app/apps/api/test/cover-reversals.spec.ts#L327), [historical-shares:242](../../app/apps/api/test/historical-shares.spec.ts#L242)
+- **Known limits:** It cannot know what never was recorded, or whether a recorded amount is right. A clean result is not proof of correct figures.
+- **Check independently:**
+  - Damage a synthetic database in the ways areas 6 to 10 suggest, and list what it misses.
+  - Run it on a file from before the upgrade and on a damaged one.
+
+### F12 Changing keys, and restoring backups
+
+- **Must hold:** New keys replace old ones without locking anybody out, and older backups still open while the old key is kept. No key is printed, logged or stored with a backup. A failed encryption writes no backup.
+- **Read:** [`applicationKeys`](../../app/apps/api/src/config/app-keys.ts#L7), [`resealSecrets`](../../app/apps/api/src/modules/auth/reseal-secrets.ts#L16), [`Invoke-RotateKeys`](../../scripts/kost-local.ps1#L1965), [`prepareRestoreCandidate`](../../app/apps/api/src/modules/data/restore-candidate.ts#L47)
+- **Existing tests:** [key-rotation:57](../../app/apps/api/test/key-rotation.spec.ts#L57), [key-rotation:74](../../app/apps/api/test/key-rotation.spec.ts#L74), [backup-encryption:140](../../app/apps/api/test/backup-encryption.spec.ts#L140), [backup-encryption:99](../../app/apps/api/test/backup-encryption.spec.ts#L99), [restore-interruption:105](../../app/apps/api/test/restore-interruption.spec.ts#L105)
+- **Known limits:** The live database and the recovery sets of a local upgrade are not encrypted. A restore in the app refuses a backup that lacks an account in use; the server command does not.
+- **Check independently:**
+  - Stop the change of keys at each step and run it again.
+  - Restore a set with one part changed, a set signed by another key, and one from before the change.
+  - Search logs, recovery sets and error messages for a key.
+
+### F13 Migrations and rollback
+
+- **Must hold:** No amount, share, payment or closed month changes. What is taken away is listed: the Member role's rule right, and open reset links and recoveries. A failed migration leaves the old database in use.
+- **Read:** [`allocation rule permission`](../../app/apps/api/prisma/migrations/20261228100000_allocation_rule_permission/migration.sql), [`auth throttles`](../../app/apps/api/prisma/migrations/20261228110000_auth_throttles/migration.sql), [`account recovery`](../../app/apps/api/prisma/migrations/20261228120000_account_recovery/migration.sql), [`cover proposals`](../../app/apps/api/prisma/migrations/20261228130000_cover_proposals/migration.sql), [`recovered bills`](../../app/apps/api/prisma/migrations/20261228140000_recovered_bills/migration.sql), [`independent recovery`](../../app/apps/api/prisma/migrations/20261228150000_independent_recovery/migration.sql), [`cover reversals`](../../app/apps/api/prisma/migrations/20261228160000_cover_reversals/migration.sql), [`Invoke-Rollback`](../../scripts/kost-local.ps1#L1669)
+- **Existing tests:** [migration-acceptance:35](../../app/apps/api/test/migration-acceptance.spec.ts#L35), [`upgrade rehearsal`](../../scripts/test-upgrade-recovery.ps1)
+- **Known limits:** Older code cannot read the new database, so going back means the recovery set and losing what was recorded since. The older version listens on this machine only.
+- **Check independently:**
+  - Upgrade a synthetic database with many years of data and compare every table before and after.
+  - Interrupt it, fill the disk, and run it twice.
+  - Roll back after new covers, reversals and recovery codes exist, and check that nothing half-new is left.
 
 ## Checks for the reviewer
 
@@ -58,9 +189,9 @@ Each needs a recorded pass, fail or accepted risk.
 | S3 | Behind the real proxy, inspect cookies, TLS, HSTS, `Origin` handling and response headers. | `Secure` and `HttpOnly` session cookie, `SameSite=Lax`, other origins refused, no API response cached. |
 | S4 | Send forged `X-Forwarded-For` values directly to the published port and through the proxy, and try to exceed the sign-in limit. | The limit cannot be reset from outside the proxy. The server trusts exactly one hop, so the port must not be reachable except through the proxy. |
 | S5 | Test the content security policy and inject markup into names, notes and artwork text; upload disguised, oversized and huge-dimension images. | Nothing executes; uploads are refused; no file is served as HTML. |
-| S6 | Recovery codes for an account, activation and invitation links: reuse, expiry, concurrent use, use after the account is disabled. | Each works once, within its lifetime, for its account. A recovery never shows the administrator a password. |
+| S6 | One-time recovery codes, personal recovery codes, activation and invitation links: reuse, expiry, concurrent use, use after the account is disabled. | Each works once, within its lifetime, for its account. A recovery never shows the administrator a password, and never completes without a personal factor. |
 | S7 | Guess two-factor codes and recovery codes; reuse a code. | Locked after the configured attempts; no code works twice. |
-| S8 | Restore a backup taken before a password change or account removal. | Behaviour matches [backup and restore](../deployment/backup-and-restore.md); old sessions are refused. |
+| S8 | Restore a backup taken before a password change, new recovery codes or an account removal: in the app, and with `cli:restore`. | In the app everybody keeps today's password and factors; the server command takes those of the file. Behaviour matches [backup and restore](../deployment/backup-and-restore.md#accounts-and-restores); old sessions are refused. |
 | S9 | Review where keys live, key rotation, file modes on `/data` and `/backups`, and what a copy of each volume reveals. | Keys are only in the operator's secret store; a backup alone cannot be read. |
 | S10 | Run your own secret, dependency and image scans against the candidate. | No unexplained secret; no unresolved high or critical finding with a fix. |
 
@@ -70,9 +201,9 @@ Known design choices that a reviewer may want changed. None is hidden behind a p
 
 - The sign-in, setup and account-activation responses also return the session token in their body, for API clients. The web app uses the `HttpOnly` cookie and ignores it. Script injected while signing in could read it.
 - `TRUST_PROXY=true` is the Compose default, with the port published on the host itself only. An operator who sets `KOST_BIND_ADDRESS` must also name the proxy (see S4).
-- An administrator cannot set another person's password. For an account with neither two-factor sign-in nor recovery codes, a recovery that its owner does not stop within 24 hours still lets the administrator in ([details](../backend/security-and-threat-model.md#account-recovery)). The single-use code does not prevent that.
-- Kost sends no messages, so the owner sees the notice about a recovery only by opening Kost in that time.
-- A cover that both people have confirmed can be taken back by anyone who may record contributions in the group.
+- An administrator cannot set another person's password or factors, and cannot recover an account without a factor its owner holds. The price is that an account without any factor is lost ([details](../backend/security-and-threat-model.md#account-recovery)).
+- Kost sends no messages. Notices about recoveries, and covers that wait for an answer, are seen only by opening Kost.
+- Taking back a cover needs both people. If one has no login or has left the group, it cannot be done, not even by an administrator.
 - Five failures from anywhere make an account wait 15 minutes on devices it has not been used on. Somebody who keeps changing address can repeat that.
 - The shares of a missed bill rely on the history of rules and members. Where it cannot tell, a person decides.
 - The general request limit is per address and held in memory: it resets on restart. Waits after failed sign-ins are stored.

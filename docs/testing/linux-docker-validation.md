@@ -1,6 +1,6 @@
 # Container validation on a Linux Docker server
 
-The container part of [Full validation](../development/validation.md), for a Linux AMD64 machine with Docker. It runs [`scripts/validate-container.sh`](../../scripts/validate-container.sh), which has **not yet been run on a Docker host**: treat a first failure as possibly the script's own and send back the log. The upgrade it tests starts from an earlier build, so it also runs the five migrations added after the audit.
+The container part of [Full validation](../development/validation.md), for a Linux AMD64 machine with Docker. It runs [`scripts/validate-container.sh`](../../scripts/validate-container.sh), which has **not yet been run on a Docker host**: treat a first failure as possibly the script's own and send back the log. The upgrade it tests starts from an earlier build, so it also runs the seven migrations added after the audit.
 
 ## What it needs
 

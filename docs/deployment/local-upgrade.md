@@ -14,6 +14,7 @@ For the operator of an installation run with `scripts\kost-local.ps1`. Run every
 | Forgotten password | an administrator chose a new one | the person chooses it with a one-time code; see [account recovery](../backend/security-and-threat-model.md#account-recovery) |
 | Shared allocation rules | every member of a group could change them | needs a permission given for it |
 | Covers between two other people | counted at once | count when both have confirmed |
+| Taking a cover back | not possible | when both have confirmed |
 | Dependencies | earlier lock file | changed; install again |
 | Backup encryption | none | available, off until you turn it on |
 | Two-factor codes | a code could be used again while it was valid | each code signs in once |
@@ -41,6 +42,43 @@ All run in order in step 4, after the recovery set is written. None changes an a
 | `20261228160000_cover_reversals` | Adds an empty field to the table of proposed covers. Covers, and covers already taken back, stay as they are |
 
 The migrations cannot be undone one by one. Going back means [rollback](#rollback) to the recovery set, which has the old database. An older version cannot read the upgraded database, because it expects the dropped columns.
+
+## Check a fresh copy first
+
+Optional, and worth doing: it shows what the integrity check finds before anything is changed. An existing backup may be old, so make a new copy. **Never copy the database file in Explorer or with `Copy-Item` while Kost runs**: the latest changes are in a file beside it, and the copy can be incomplete or damaged. The command below lets SQLite write one consistent copy, checks it, and leaves the database as it is. Kost may run meanwhile.
+
+`Active DB` is the path that `upgrade -DryRun` prints. Run this in the folder that holds the new version, after its [dependencies](#2-install-dependencies) are installed:
+
+```powershell
+$database = '<Active DB>'
+$work = "$env:USERPROFILE\Kost-check-$(Get-Date -Format yyyyMMdd-HHmmss)"
+if (-not (Test-Path -LiteralPath $database -PathType Leaf)) { throw 'No such database. Copy the path from Active DB.' }
+New-Item -ItemType Directory -Path $work | Out-Null
+icacls $work /inheritance:r /grant:r "$($env:USERNAME):(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'The folder could not be restricted to you. Stop here.' }
+$copy = "$work\kost-copy.sqlite"
+Push-Location .\app
+$env:DATABASE_URL = 'file:' + ($database -replace '\\', '/')
+try {
+  pnpm.cmd --silent --filter '@kost/api' cli:backup --out $copy --database-only --plaintext --verify
+  $made = $LASTEXITCODE
+} finally { Remove-Item Env:DATABASE_URL }
+if ($made -ne 0) { Pop-Location; throw 'No verified copy was made. Do not use what is in the folder.' }
+pnpm.cmd --silent --filter '@kost/api' cli:verify-db --file $copy --financial
+pnpm.cmd --silent --filter '@kost/api' cli:verify-db --file $copy --financial --details | Out-File "$work\details.json" -Encoding utf8
+Pop-Location
+```
+
+It works if the first line says `Backup created`. The rest is explained in [step 5](#5-check-earlier-bills-and-loans). The upgrade makes its own recovery set later; this copy does not replace it.
+
+**The folder holds your whole household, unencrypted.** Keep it off cloud sync and shared drives, and delete it when you have read the answer:
+
+```powershell
+Remove-Item -LiteralPath $work -Recurse -Force
+Test-Path -LiteralPath $work
+```
+
+The last line must print `False`. Deleting does not erase the blocks on the disk. Only disk encryption such as BitLocker protects against somebody who gets hold of the disk.
 
 ## 1. Stop the application
 

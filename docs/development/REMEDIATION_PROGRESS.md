@@ -21,13 +21,13 @@ Tests are in [`app/apps/api/test`](../../app/apps/api/test) unless another place
 |---|---|---|---|---|---|---|---|---|
 | IPA-01 | Critical, confirmed | The Windows installation runs one production server, on the machine itself by default, that serves only the built web app and the API | **Implemented, awaiting validation** | `static-delivery`, `dev-server.test.ts` (web), [upgrade rehearsal](../../scripts/test-upgrade-recovery.ps1) | `e3c4374` | The private runbook, then [A1 to A7](../testing/manual-acceptance.md#a-your-own-installation) | What may have been read before containment cannot be taken back | **Yes** |
 | IPA-02 | Critical, confirmed | A grant names one area of a shared group, never private data, and nobody approves their own request. Changing shared rules needs a given permission (R1) | Verified | `access-misuse`, `allocation-permission` | `c01bba1`, `2287d52` | S1; give the rule permission to those who need it | None known | Fixed; V1 and S1 remain |
-| IPA-03 | High, confirmed | Administrators reach private data only through temporary access; access changes need a renewed sign-in. An administrator no longer sets passwords (R2) | Verified | `access-misuse`, `account-recovery` | `c01bba1`, `2f3ad3b` | S1; everyone makes recovery codes | [Recovery without a second factor](#open-to-the-owner) | Fixed; V1 and S1 remain |
+| IPA-03 | High, confirmed | Administrators reach private data only through temporary access; access changes need a renewed sign-in. An administrator no longer sets passwords, and cannot recover an account without a factor its owner holds (R2) | Verified | `access-misuse`, `account-recovery`, `restore-accounts` | `c01bba1`, `2f3ad3b`, `63c60fa` | S1; everyone makes recovery codes | [An account without a factor is lost](#what-the-two-last-decisions-mean) | Fixed; V1 and S1 remain |
 | IPA-04 | High, confirmed | New loans, templates and subscriptions are billed in the open month or from a chosen later one. A bill missed earlier is shared as its own month would have shared it (R4) | Verified | `recurring-billing`, `loan-lifecycle`, `historical-shares`, `accounting-rules.test.tsx` (web) | `eac5615`, `ef0694a`, `1893385` | A8 | Some earlier bills need a person to choose the shares | Fixed; V1 and S1 remain |
 | IPA-05 | High, confirmed | A loan change continues after the last billed month; no month disappears | Verified | `loan-lifecycle` | `eac5615` | A8 | — | Fixed; V1 and S1 remain |
 | IPA-06 | High, confirmed | A loan change keeps the remaining term unless told otherwise | Verified | `loan-lifecycle`, `recurring-billing` | `eac5615` | A8, against the lender's statement | — | Fixed; V1 and S1 remain |
 | IPA-07 | High, confirmed | A change in a billed month takes effect after it | Verified | `loan-lifecycle` | `eac5615` | — | — | Fixed; V1 and S1 remain |
 | IPA-08 | High, confirmed | Only the latest closed month can be reopened, and its changes reach the open one | Verified | `group-accounting`, `accounting-rules.test.tsx` (web) | `f0b750f`, `ef0694a` | — | — | Fixed; V1 and S1 remain |
-| IPA-09 | High, confirmed | A cover counts once, when it is recorded. One that a third person records counts when both have confirmed it (R3) | Verified | `group-accounting`, `cover-proposals`, `accounting-rules.test.tsx` (web) | `f0b750f`, `4c23635` | A8 | [Taking back a confirmed cover](#open-to-the-owner) | Fixed; V1 and S1 remain |
+| IPA-09 | High, confirmed | A cover counts once, when it is recorded. One that a third person records counts when both have confirmed it, and taking one back needs both (R3) | Verified | `group-accounting`, `cover-proposals`, `cover-reversals`, `accounting-rules.test.tsx` (web) | `f0b750f`, `4c23635`, `41837a9` | A8 | [No way back without both](#what-the-two-last-decisions-mean) | Fixed; V1 and S1 remain |
 | IPA-10 | High, confirmed | A bill with payments cannot be cancelled | Verified | `recurring-billing` | `eac5615` | — | — | Fixed; V1 and S1 remain |
 | IPA-11 | Medium, confirmed | A loan bill is changed by principal, interest and fee together | Verified | `loan-lifecycle`, `accounting-rules.test.tsx` (web) | `eac5615`, `ef0694a` | — | — | No |
 | IPA-12 | Medium, confirmed | A template edit leaves an amount that was set on the bill | Verified | `recurring-billing`, `accounting-rules.test.tsx` (web) | `eac5615`, `ef0694a` | — | — | No |
@@ -68,38 +68,40 @@ Given on 28 December 2026 and recorded in the [decision register](../requirement
 | D1, history speed | Deferral approved and recorded | [Later version](future-versions.md). Limits on size and memory are in place | `history-pages` | `7b866d9` |
 | D2, push messages | Deferral approved and recorded | [Later version](future-versions.md). Reminders inside Kost are unchanged | `dates-and-cleanup`, `pd-financial-regression` | `7b866d9` |
 | R1, shared rules | Verified | [Who may change them](../backend/access-rules.md#changing-how-costs-are-shared) | `allocation-permission` | `2287d52` |
-| R2, account recovery | Verified; one risk [open](#open-to-the-owner) | [Account recovery](../backend/security-and-threat-model.md#account-recovery) | `account-recovery` | `2f3ad3b` |
-| R3, covers by a third person | Verified; one question [open](#open-to-the-owner) | [Confirmation by both](../backend/group-accounting.md#a-cover-recorded-by-somebody-else) | `cover-proposals` | `4c23635` |
+| R2, account recovery needs an independent factor | Verified | [Account recovery](../backend/security-and-threat-model.md#account-recovery) | `account-recovery`, `restore-accounts` | `2f3ad3b`, `63c60fa` |
+| R3, covers by a third person | Verified | [Confirmation by both](../backend/group-accounting.md#a-cover-recorded-by-somebody-else) | `cover-proposals` | `4c23635` |
+| R3, taking back a cover | Verified | [Confirmation by both](../backend/group-accounting.md#taking-back-a-cover) | `cover-reversals`, `accounting-rules.test.tsx` (web) | `41837a9` |
 | R4, shares of a missed bill | Verified | [Rules](../requirements/business-rules.md#the-shares-of-a-missed-bill) | `historical-shares` | `1893385` |
 | R5, whether an account exists | Verified | [Same answer, same work](../backend/security-and-threat-model.md#failed-sign-ins) | `sign-in-protection` | `ec082b2` |
 | R6, waits after failed sign-ins | Verified | [Stored waits](../backend/security-and-threat-model.md#failed-sign-ins) | `sign-in-protection`, `restore-uploads` | `ec082b2` |
 
-R1 to R4 and R6 add five database migrations ([what each does](../deployment/local-upgrade.md#the-new-migrations)).
+R1 to R4 and R6 add seven database migrations ([what each does](../deployment/local-upgrade.md#the-new-migrations)).
 
-## Open to the owner
+## What the two last decisions mean
 
-Neither is accepted until the owner says so in [O8](../testing/manual-acceptance.md#o-decisions).
+The owner answered both remaining questions on 28 December 2026 (`PD-IPA-15`, `PD-IPA-16`). Both rules refuse when in doubt, and that has a price:
 
-| ID | Question | What it means | Proposed |
-|---|---|---|---|
-| Q1 (R2) | Accept what remains of the risk that an administrator takes over an account? | It takes an account with neither two-factor sign-in nor recovery codes, and a member who does not use Kost for the 24 hours of the wait. The administrator can then complete the recovery and sign in as the member. The member's own password stops working and the log shows it, but nothing prevents it. The only complete remedy is a second factor on every account. An administrator who also controls the server can read the data regardless. | Accept, with recovery codes made for every account during the upgrade |
-| Q2 (R3) | Should taking back a cover that both have confirmed also need both? | Today anyone who may record contributions in the group can take it back, as for any other cover. It is in the history, and the balances change at once. | Decide; leaving it is safe if everyone in the group trusts each other with entries |
+| Decision | What is no longer possible | What remains |
+|---|---|---|
+| R2 | An administrator opening an account whose owner has no two-factor sign-in and no recovery codes. That account is lost, and everyone must make new codes after the upgrade | The first activation trusts the administrator. Whoever controls the server, the database file and the keys can read and change everything. A backup holds the whole household. `cli:recover-admin` works for administrators only, on the server |
+| R3 | One person taking back a cover, also one they recorded by mistake. If one of the two has no login or has left the group, the cover stays | One of the two still records a **new** cover alone when there is no debt the other way. A balance adjustment changes one person's group balance, with a reason. A settlement to somebody without an active login can be confirmed for them by an administrator or group manager |
 
 ## Validation
 
-On 28 December 2026, on Windows with synthetic data only. The whole API suite ran on `1893385`; the three small commits after it (`4ad5fa2`, `78adc31`, `7b866d9`) were checked with the suites they touch.
+On 28 December 2026, on Windows with synthetic data only. The two last decisions were checked with the suites they touch, not with the whole suite again.
 
 | Check | Result |
 |---|---|
-| API suite, without the files in the rows below | 427 passed on `1893385`, as three processes |
-| After it: history, access report, access, sign-in, periods, public routes, API contract, audit | All passed. The migration test missed its 30-second limit while the web suite ran beside it, and passed alone in 12 seconds |
-| API unit tests | 34 passed on `1893385` |
-| Web and shared suite | 318 passed |
-| Browser and accessibility tests | 10 passed in Chromium, 10 in WebKit, on `7b866d9` |
-| Performance checks | 2 passed |
-| Upgrade, failure and rollback rehearsal, with the five new migrations | All 8 scenarios passed |
+| R2: recovery, account lifecycle, sign-in, restore of accounts, migrations, backups, uploads, keys, routes | All suites it touches passed (`63c60fa`) |
+| R3: reversals 15, proposed covers and group accounting 22, and reconciliation, closed months, privacy, corrections, integrity check, migrations | All passed (`41837a9`) |
+| Last batch on `10e533d`: 12 API suites cited in the review pack or run before the last migration | 119 passed |
+| Web and shared suite | 320 passed |
+| Browser and accessibility tests, now with the settlement page and reversals in three states | 10 passed in Chromium, 10 in WebKit |
+| Upgrade, failure and rollback rehearsal, with the seven new migrations and a cover from before | All 8 scenarios passed |
+| A copy of a database that another process was writing to, made with the owner's commands | Complete, passed both checks; made-up data, Windows PowerShell 5.1 |
 | Type checks, lint, API description, schema against migrations | Passed |
-| Full validation | **Not run.** The owner runs it |
+| Whole API suite | Last run on `1893385`, before these two decisions: 427 passed. **Not run again**; Full validation does that |
+| Full validation | **Not run.** The owner runs it on this candidate |
 | Log rotation rehearsal, dependency audits, version rules, two-build comparison | **Not run** on this branch; part of Full validation |
 | Container image, Compose, Portainer, scan | **BLOCKED**: Docker is not installed. The changed templates have never been started |
 | An actual installation, a real proxy, a physical device | **Not checked** |

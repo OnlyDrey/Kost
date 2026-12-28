@@ -5,7 +5,7 @@
 Branch `remediation/ipa`, local only, on top of `v3.0.0` at `23fea3c`. Its tip is the new validation candidate. Nothing is pushed, merged, tagged, published or deployed. Release is **NOT READY** ([blockers](RELEASE_READINESS.md)).
 
 - **Audit:** of 29 findings, 25 are verified, 2 are verified with the rest left for a later version by approval, and 2 await validation. [Each finding](REMEDIATION_PROGRESS.md), with evidence, commits and what is left.
-- **Owner decisions:** D1 and D2 are recorded as [left for a later version](future-versions.md). R1 to R6 are built. Two questions are [open to the owner](REMEDIATION_PROGRESS.md#open-to-the-owner).
+- **Owner decisions:** D1 and D2 are recorded as [left for a later version](future-versions.md). R1 to R6 are built. The two last questions are answered and built: recovery of an account needs a factor its owner holds (`PD-IPA-15`), and taking back a cover needs both people (`PD-IPA-16`). [What that means](REMEDIATION_PROGRESS.md#what-the-two-last-decisions-mean). No question from the audit is open.
 - **Work packages:** unchanged at 33 verified, 10 implemented, 1 blocked and 5 deferred.
 
 **Rules while this is open**
@@ -19,12 +19,12 @@ Branch `remediation/ipa`, local only, on top of `v3.0.0` at `23fea3c`. Its tip i
 1. Steps 1 to 3 of the private notes: contain, keep the evidence, read the logs.
 2. Full validation on `remediation/ipa` ([how](validation.md)), and the [container part on Linux](../testing/linux-docker-validation.md) on the same commit.
 3. [Upgrade](../deployment/local-upgrade.md), replace keys and passwords, make recovery codes, and check from outside ([A1 to A8](../testing/manual-acceptance.md#a-your-own-installation)).
-4. Answer [O1, O7 and O8](../testing/manual-acceptance.md#o-decisions).
-5. A new independent review of the changed code ([F1 to F12](../testing/security-review.md#focus-after-the-audit)).
+4. Answer [O1 and O7](../testing/manual-acceptance.md#o-decisions).
+5. A new independent review of the changed code, in a fresh session ([F1 to F13](../testing/security-review.md#focus-after-the-audit)).
 
 **For a developer**
 
-- An upgrade from an installation of 23 December 2026 now runs eight migrations, five of them new ([what each does](../deployment/local-upgrade.md#the-new-migrations)). A later migration needs the same treatment: a synthetic older record in `migration-acceptance.spec.ts` and `scripts/test-upgrade-recovery.ps1`, and a row in that table.
+- An upgrade from an installation of 23 December 2026 now runs ten migrations, seven of them from this work ([what each does](../deployment/local-upgrade.md#the-new-migrations)). A later migration needs the same treatment: a synthetic older record in `migration-acceptance.spec.ts` and `scripts/test-upgrade-recovery.ps1`, and a row in that table.
 - `POST /users` takes no password. Tests make an active account with `activateAccount` from `test-app.ts`.
 - `migration-acceptance.spec.ts` takes about 12 of its 30 seconds. It can miss the limit when several suites run at once; run it alone before looking for a fault.
 - **Next:** fix what the validation runs and the review find. Do not start work from the later-version list.
