@@ -54,6 +54,10 @@ export interface Group {
 }
 export interface Rule {
   effectiveFrom?: string;
+  /** The group the rule belongs to. Without one it can be used by every group. */
+  group?: Id;
+  /** Whether this user may change the rule. Decided by the server. */
+  canWrite?: boolean;
   id: Id;
   name: string;
   mode:

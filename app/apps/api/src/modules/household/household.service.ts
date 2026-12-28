@@ -2173,6 +2173,10 @@ export class HouseholdService {
       throw new DomainException(400, "INVALID_ALLOCATION_RULE", "Allocation rule unavailable for this group.");
     }
 
+    if (dto.type === "SHARED" && dto.defaultAllocationRuleId) {
+      await this.authz.assertPermission(auth, { module: "allocation_rules", action: "write" });
+    }
+
     const group = await this.prisma.financialGroup.create({
       data: {
         householdId: auth.householdId,
@@ -2219,6 +2223,10 @@ export class HouseholdService {
         throwVersionConflict(existing.version, "FinancialGroup");
       }
 
+      // Choosing another default rule changes how the group shares costs, like changing the rule itself.
+      if (dto.defaultAllocationRuleId !== undefined && dto.defaultAllocationRuleId !== existing.defaultAllocationRuleId) {
+        await this.authz.assertMayChangeAllocation(auth, groupId);
+      }
       if (dto.defaultAllocationRuleId) {
         const rule = await tx.allocationRule.findFirst({
           where: {
@@ -2458,6 +2466,10 @@ export class HouseholdService {
     if (!manager || manager.role !== "MANAGER" || manager.status !== "ACTIVE") {
       refuse("FORBIDDEN", "Group Manager role required for this group.");
     }
+    // Nobody hands out more than they hold: otherwise two people could raise each other.
+    if (grant.effect === "ALLOW" && !(await this.authz.hasPermission(auth, { module: grant.module, action: grant.action, groupId: group!.id }))) {
+      refuse("GRANT_EXCEEDS_OWN_ACCESS", "You can only grant access that you have yourself.");
+    }
   }
 
   @Atomic
@@ -2495,7 +2507,23 @@ export class HouseholdService {
     return grant;
   }
 
-  async listAccessGrants(auth: AuthContext, userId?: string) {
+  async listAccessGrants(auth: AuthContext, userId?: string, groupId?: string) {
+    // Whoever may give access in a group sees what is in force there.
+    if (groupId) {
+      const manages = auth.isAdmin || Boolean(await this.prisma.groupMembership.findFirst({
+        where: { groupId, participantId: auth.participantId, role: "MANAGER", status: "ACTIVE", group: { type: "SHARED" } },
+      }));
+      if (!manages) throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Group Manager role required for this group.");
+      return {
+        items: await this.prisma.accessGrant.findMany({
+          where: {
+            householdId: auth.householdId, groupId, group: { type: "SHARED" }, objectId: null, revokedAt: null,
+            OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+          },
+          orderBy: { createdAt: "desc" },
+        }),
+      };
+    }
     const targetUserId = auth.isAdmin && userId ? userId : auth.userId;
     const items = await this.prisma.accessGrant.findMany({
       where: { householdId: auth.householdId, userId: targetUserId },

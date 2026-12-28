@@ -210,4 +210,35 @@ describe("the accounting rules in the web app", { timeout: 20_000 }, () => {
     await within(dialog).findByText("Alt er gjennomgått.");
     expect(server.changes().map((call) => call.body)).toEqual([1, 2].map(() => ({ itemId: "bill:x", action: "RECORD", fingerprint: "f".repeat(64), reason: "Checked with the lender" })));
   });
+
+  it("offers a rule change only where the server allows it, and lets the group's manager give the permission", async () => {
+    const rule = (id: string, groupId: string | null, canWrite: boolean) => ({ id, name: `Rule ${id}`, groupId, canWrite, versions: [{ method: "EQUAL", members: [] }] });
+    let granted: Array<Record<string, unknown>> = [];
+    const server = await start((path, init) => {
+      if (path === "/allocation-rules") return { items: [rule("r-1", "g-1", true), rule("r-2", null, false)], canCreateForHousehold: false, writableGroupIds: ["g-1"] };
+      if (path.startsWith("/access/grants?")) return { items: granted };
+      if (path === "/access/grants" && init?.method === "POST") { granted = [{ id: "a-1", userId: "u-2", module: "allocation_rules", action: "write", effect: "ALLOW" }]; return granted[0]; }
+      if (path.startsWith("/users?")) return { items: [{ id: "u-2", participantId: "p-ola", username: "ola", isActive: true, roles: ["member"] }] };
+      return undefined;
+    });
+    go("#/expenses/rules");
+    const card = (await screen.findByRole("heading", { name: "Fordelingsregler" })).closest(".card") as HTMLElement;
+    expect(within(card).getAllByRole("button", { name: /Rediger/ })).toHaveLength(1);
+    expect(plain(card)).toContain("Du kan endre reglene i grupper der du har tillatelse");
+    fireEvent.click(within(card).getByRole("button", { name: /Ny regel/ }));
+    const form = await screen.findByRole("dialog", { name: "Fordelingsregel" });
+    fireEvent.click(within(form).getByRole("combobox", { name: /Gjelder for/ }));
+    expect(screen.queryByRole("option", { name: "Hele husholdningen" })).toBeNull();
+    fireEvent.click(screen.getByRole("option", { name: "Felles" }));
+    type(form, /Navn/, "Synthetic rule");
+    fireEvent.submit(form.querySelector("form")!);
+    await waitFor(() => expect(server.changes()).toMatchObject([{ path: "/allocation-rules", body: { groupId: "g-1", scopeType: "GROUP" } }]));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    go("#/settings/household");
+    fireEvent.click(await screen.findByRole("button", { name: "Hvem kan endre fordelingen i Felles" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Gi tillatelse: Ola/ }));
+    await screen.findByRole("button", { name: /Trekk tilbake: Ola/ });
+    expect(server.changes()[1]).toMatchObject({ path: "/access/grants", body: { userId: "u-2", groupId: "g-1", module: "allocation_rules", action: "write" } });
+  });
 });

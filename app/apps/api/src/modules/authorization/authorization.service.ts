@@ -87,7 +87,6 @@ export const BUILT_IN_ROLES: BuiltInRoleSeed[] = [
       { module: "salaries", action: "read", scopeType: "OWN" },
       { module: "salaries", action: "write", scopeType: "OWN" },
       { module: "allocation_rules", action: "read", scopeType: "ASSIGNED" },
-      { module: "allocation_rules", action: "write", scopeType: "ASSIGNED" },
       { module: "expenses", action: "read", scopeType: "ASSIGNED" },
       { module: "expenses", action: "write", scopeType: "ASSIGNED" },
       { module: "templates", action: "read", scopeType: "ASSIGNED" },
@@ -536,6 +535,60 @@ export class AuthorizationService {
     }
 
     return group;
+  }
+
+  /**
+   * Whether this user may do something for the whole household rather than inside one group: an
+   * administrator, a role with household scope, or a grant that an administrator gave without a group.
+   */
+  async hasHouseholdPermission(auth: AuthContext, module: string, action: string): Promise<boolean> {
+    if (!(await this.hasPermission(auth, { module, action }))) return false;
+    if (auth.isAdmin) return true;
+    const [userRoles, grants] = await Promise.all([
+      this.prisma.userRole.findMany({ where: { userId: auth.userId }, include: { role: { include: { grants: true } } } }),
+      this.activeGrants(auth),
+    ]);
+    const covers = (g: { module: string; action: string; effect: string }) =>
+      g.effect === "ALLOW" && this.matchesPattern(g.module, module) && this.matchesPattern(g.action, action);
+    return userRoles.some((entry) => entry.role.grants.some((g) => g.scopeType === "HOUSEHOLD" && covers(g))) ||
+      grants.some((g) => !g.groupId && !g.objectId && !g.fieldName && covers(g));
+  }
+
+  /**
+   * Whether this user may decide how costs are shared: in one group, or for the whole household when
+   * no group is given. Membership alone never gives it; a role or a grant must. The owner of a
+   * private group decides there, unless their role only reads.
+   */
+  async mayChangeAllocation(auth: AuthContext, groupId: string | null): Promise<boolean> {
+    if (!groupId) return this.hasHouseholdPermission(auth, "allocation_rules", "write");
+    const group = await this.prisma.financialGroup.findUnique({ where: { id: groupId } });
+    if (!group || group.householdId !== auth.householdId) return false;
+    if (group.type === "PRIVATE" && group.ownerParticipantId === auth.participantId) {
+      return this.hasPermission(auth, { module: "expenses", action: "write", groupId, ownerParticipantId: auth.participantId, isPrivateResource: true });
+    }
+    return (await this.hasPermission(auth, {
+      module: "allocation_rules", action: "write", groupId,
+      ownerParticipantId: group.ownerParticipantId, isPrivateResource: group.type === "PRIVATE",
+    })) && (await this.getAccessibleGroupIds(auth, "allocation_rules", "write")).includes(groupId);
+  }
+
+  async assertMayChangeAllocation(auth: AuthContext, groupId: string | null): Promise<void> {
+    if (await this.mayChangeAllocation(auth, groupId)) return;
+    if (groupId && !(await this.prisma.financialGroup.findFirst({ where: { id: groupId, householdId: auth.householdId }, select: { id: true } }))) {
+      throw new DomainException(HttpStatus.NOT_FOUND, "GROUP_NOT_FOUND", "Financial group not found.");
+    }
+    await this.securityEvents.record({
+      householdId: auth.householdId, actorUserId: auth.userId, actorName: auth.displayName,
+      eventType: "ACCESS_DENIED", severity: "WARN",
+      metadata: { module: "allocation_rules", action: "write", groupId },
+    });
+    throw new DomainException(
+      HttpStatus.FORBIDDEN,
+      "ALLOCATION_CHANGE_FORBIDDEN",
+      groupId
+        ? "Changing how this group shares costs needs a permission that an administrator or the group's manager gives."
+        : "Changing how the whole household shares costs needs a permission that an administrator gives.",
+    );
   }
 
   async assertParticipantPrivateAccess(

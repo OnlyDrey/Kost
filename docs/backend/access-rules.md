@@ -6,7 +6,9 @@ Who may read and change what. The server enforces every rule here; the screens o
 
 | Area | Administrator | Group manager | Member | Viewer |
 |---|---|---|---|---|
-| Expenses, templates, subscriptions, payments, contributions, settlements, loans, allocation rules | read and write in shared groups | read and write in own groups | read and write in own groups | read in own groups |
+| Expenses, templates, subscriptions, payments, contributions, settlements, loans | read and write in shared groups | read and write in own groups | read and write in own groups | read in own groups |
+| Allocation rules of one shared group | read and write | read and write in own groups | read; write with a grant for that group | read in own groups |
+| Allocation rules for the whole household, category defaults | read and write | read | read | read |
 | Overview, reports | shared groups | own groups | own groups | own groups |
 | Group details and members | read and write in shared groups | read; write in groups they manage | read | read |
 | Months: close, reopen, correct | yes; corrections only in groups they can write in | same | same | read |
@@ -38,6 +40,22 @@ Rules for all of them:
 - Changing roles, giving or removing a grant, sharing private data, deciding a request and taking temporary access all need a renewed sign-in.
 - The affected person sees temporary access and access changes in their security events.
 
+## Changing how costs are shared
+
+Belonging to a group does not give the right to change its allocation rules (`PD-IPA-07`). The right comes from:
+
+- the administrator or group manager role, or a role made by an administrator that includes `allocation_rules` / `write`, in the groups the person belongs to;
+- a grant to one person in one shared group, given under *Settings > Household and access > Who may change the allocation* and withdrawn in the same place;
+- owning a private group.
+
+Rules without a group are used by every group, so only an administrator changes them, or somebody whose role or grant covers the whole household.
+
+The same right is needed for everything that has the same effect: making a rule, adding a version, choosing a group's default rule, and refinancing in a shared group, which makes a rule for the new loan. A category's default rule needs the household-wide right. Rules cannot be deleted; a new version replaces the old from its date, and that date cannot be in a closed month. Each change is in the history with who made it.
+
+Choosing one of the existing rules for a bill, template or loan is part of recording it and needs only the right to record. The rule must belong to the same group or to the whole household.
+
+Nobody can give a grant for something they may not do themselves, also when they manage the group.
+
 ## History
 
 An event is shown only when a rule says the reader may see it. Unknown kinds of event are hidden, also from administrators.
@@ -53,6 +71,7 @@ A correction belongs to the group and month of the record it corrects. Naming an
 ## Tests
 
 - [access-misuse.spec.ts](../../app/apps/api/test/access-misuse.spec.ts) tries every shape of grant, request, role and correction as each role, including grants left by earlier versions.
+- [allocation-permission.spec.ts](../../app/apps/api/test/allocation-permission.spec.ts) covers who may change allocation rules, and the ways around it.
 - [household-authz.spec.ts](../../app/apps/api/test/household-authz.spec.ts), [period-privacy.spec.ts](../../app/apps/api/test/period-privacy.spec.ts) and [security-and-auth-hardening.spec.ts](../../app/apps/api/test/security-and-auth-hardening.spec.ts) cover ordinary use, private groups and temporary access.
 - [route-inventory.spec.ts](../../app/apps/api/test/route-inventory.spec.ts) fails when a new route has no access rule.
 - [correction-shares.spec.ts](../../app/apps/api/test/correction-shares.spec.ts) covers corrections for 3, 6 and 7 participants.

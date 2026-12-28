@@ -133,6 +133,10 @@ export interface ReviewPreview {
 
 export interface RealWorkspaceMeta {
   canCreateVendor?: boolean;
+  /** Where this user may make allocation rules: for the whole household, and in which groups. */
+  ruleScopes?: { household: boolean; groupIds: string[] };
+  /** Shared groups that this user manages. */
+  managedGroupIds?: string[];
   unavailable?: WorkspacePart[];
   me: RealUserIdentity;
   householdName: string;
@@ -936,6 +940,22 @@ export class RealBackendClient {
     }));
   }
 
+  /** The allocation permissions in force in one group. Only for those who may give them. */
+  async getAllocationGrants(groupId: string, signal?: AbortSignal) {
+    const raw = await this.http.request<unknown>("GET", `/access/grants?groupId=${encodeURIComponent(groupId)}`, { signal });
+    return safeArray<Record<string, unknown>>(raw)
+      .filter((grant) => grant.module === "allocation_rules" && grant.action === "write" && grant.effect === "ALLOW")
+      .map((grant) => ({ id: String(grant.id), userId: String(grant.userId) }));
+  }
+
+  async grantAllocation(groupId: string, userId: string): Promise<void> {
+    await this.http.request("POST", "/access/grants", { body: { userId, groupId, module: "allocation_rules", action: "write", effect: "ALLOW" } });
+  }
+
+  async revokeGrant(id: string): Promise<void> {
+    await this.http.request("DELETE", `/access/grants/${encodeURIComponent(id)}`);
+  }
+
   async getCovers(groupId: string, period: string, signal?: AbortSignal) {
     const raw = await this.http.request<unknown>("GET",
       `/contributions/coverage?groupId=${encodeURIComponent(groupId)}&periodKey=${encodeURIComponent(period)}`, { signal });
@@ -1416,6 +1436,8 @@ export class RealBackendClient {
         name: String(r.name ?? ""),
         mode: ruleMethodToUi(String(latestVersion?.method ?? "EQUAL")),
         shares,
+        ...(r.groupId ? { group: String(r.groupId) } : {}),
+        canWrite: r.canWrite === true,
       };
     });
 
@@ -1652,6 +1674,13 @@ export class RealBackendClient {
 
     const meta: RealWorkspaceMeta = {
       canCreateVendor,
+      managedGroupIds: groupsList.filter((g) => String(g.type).toUpperCase() !== "PRIVATE" &&
+        safeArray<Record<string, unknown>>(g.memberships).some((m) => m.participantId === me.participantId && m.role === "MANAGER" && m.status === "ACTIVE"))
+        .map((g) => String(g.id)),
+      ruleScopes: {
+        household: (rulesRaw as Record<string, unknown> | null)?.canCreateForHousehold === true,
+        groupIds: safeArray<string>((rulesRaw as Record<string, unknown> | null)?.writableGroupIds),
+      },
       unavailable: [...missing],
       me,
       householdName: String(householdRaw.name ?? "Kost"),
@@ -2154,7 +2183,8 @@ export class RealBackendClient {
       await this.http.request("POST", "/allocation-rules", {
         body: {
           name: item.name,
-          scopeType: "GENERAL",
+          scopeType: item.group ? "GROUP" : "GENERAL",
+          ...(item.group ? { groupId: item.group } : {}),
           method,
           effectiveFrom: `${activePeriod}-01`,
           ...(members.length ? { members } : {}),

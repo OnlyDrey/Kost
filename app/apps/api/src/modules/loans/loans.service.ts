@@ -816,6 +816,9 @@ export class LoansService {
       }
     }
 
+    // The new loan gets a rule of its own, which decides how the group shares its debt.
+    await this.authz.assertMayChangeAllocation(auth, dto.groupId);
+
     const now = new Date();
     const { debtRule, newLoan, record, closedOldLoanIds } = await this.store.atomic(
       async (tx) => {
@@ -992,6 +995,7 @@ export class LoansService {
     await this.checkVendor(auth.householdId, dto.vendorId);
     const intent = await claimFinancialIntent(this.prisma, auth, "create-card", key, dto);
     if (intent.replay) return this.prisma.creditCard.findUniqueOrThrow({ where: { id: intent.id, ownerParticipantId: auth.participantId } });
+    await this.allocation.assertRuleSelectable(auth.householdId, dto.groupId ?? null, dto.allocationRuleId);
     const card = await this.prisma.creditCard.create({
       data: {
         id: intent.id,

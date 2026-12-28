@@ -101,6 +101,19 @@ Given on 28 December 2026. Progress is in [the remediation record](../developmen
 | **PD-IPA-05** | Bills missed by earlier versions are found and proposed, sure and doubtful ones apart. Each correction needs approval after its result is shown; it is booked in the open month, once, with a trace ([rules](business-rules.md#earlier-records-to-review)). |
 | **PD-IPA-06** | A settlement may exceed the debt. The rest becomes a credit for the payer, shown apart from debts and before the settlement is confirmed; suggestions take it into account. |
 
+Given later the same day, on the deferrals and residual risks of the first remediation round.
+
+| Decision | Approved behavior |
+|---|---|
+| **PD-IPA-07** (R1) | Changing shared allocation rules needs a permission given for that group or, for rules every group uses, for the household. Membership alone is not enough ([rules](../backend/access-rules.md#changing-how-costs-are-shared)). |
+| **PD-IPA-08** (R2) | An administrator starts account recovery and never sets or sees the new password. The credential works once and for a short time, two-factor sign-in stays on, and what remains of the risk of impersonation is stated, not hidden. |
+| **PD-IPA-09** (R3) | A cover recorded by somebody who is neither payer nor beneficiary has no effect until both have confirmed it. |
+| **PD-IPA-10** (R4) | A bill that was left out is shared by the rule that applied in its own month when that is known. Otherwise a person must choose, and the choice is marked as such. |
+| **PD-IPA-11** (R5) | Sign-in, activation and recovery do not reveal through answers or work done whether an account exists. |
+| **PD-IPA-12** (R6) | Waits after failed sign-ins survive a restart. |
+| **PD-IPA-13** (D1) | Faster opening of a very long history is left for a later version. Limits on page size and resource use stay. |
+| **PD-IPA-14** (D2) | Push messages are left for a later version. Reminders are shown inside Kost. |
+
 ## Remaining open validation gates
 
 - **BR-OPEN-08 Brand deployment:** verify actual iOS/Android launcher asset caching and mask-safe rendering on device; do not alter accepted D4/S5 geometry without approval. PWA icon is original S5 default colors; favicon is D4. Browser favicon adapts to system dark; user accent applied to in-app SVG.

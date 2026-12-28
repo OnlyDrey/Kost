@@ -49,6 +49,7 @@ import {
 } from "@kost/ui";
 import { SalaryModal } from "./components/SalaryModal";
 import { GroupEditor } from "./components/GroupEditor";
+import { AllocationPermissions } from "./components/AllocationPermissions";
 import { IllustrationPicker } from "./components/IllustrationPicker";
 import { createMockApi, uid, fixtures } from "@kost/mock-api";
 import {
@@ -1526,7 +1527,9 @@ function AppWorkspace({
     ],
     rule: [
       { value: "", label: t("Standard for gruppe", "Group default") },
-      ...opts(data.rules),
+      ...data.rules.map((rule) => ({
+        value: rule.id, label: rule.group ? `${rule.name} · ${data.groups.find((g) => g.id === rule.group)?.name ?? ""}` : rule.name,
+      })),
     ],
     person: opts(data.people.filter((p) => p.active)),
   };
@@ -2395,11 +2398,17 @@ function AppWorkspace({
     const a = r ?? { id: uid(), name: "", mode: "equal", shares: {} };
     const revising = isRealMode && Boolean(r);
     const isPercentMode = a.mode === "percent";
+    const scopes = realMeta?.ruleScopes;
+    const scopeOptions = [
+      ...(scopes?.household ? [{ value: "", label: t("Hele husholdningen", "The whole household") }] : []),
+      ...opts(data.groups.filter((g) => scopes?.groupIds.includes(g.id))),
+    ];
     edit(
       t("Fordelingsregel", "Allocation rule"),
       [
         ...(revising ? [field("effectiveFrom", t("Gjelder fra", "Effective from"), "date")]
-          : [field("name", t("Navn", "Name"))]),
+          : [field("name", t("Navn", "Name")),
+            ...(isRealMode ? [field("group", t("Gjelder for", "Applies to"), "select", scopeOptions)] : [])]),
         field(
           "mode",
           t("Metode", "Method"),
@@ -2428,6 +2437,7 @@ function AppWorkspace({
       {
         name: a.name,
         effectiveFrom: today,
+        group: scopeOptions.find((option) => option.value === defaultSharedGroupId)?.value ?? scopeOptions[0]?.value ?? "",
         mode: a.mode,
         ...Object.fromEntries(
           data.people.map((p) => [
@@ -2447,6 +2457,7 @@ function AppWorkspace({
             ...a,
             name: revising ? a.name : val(f, "name"),
             effectiveFrom: revising ? val(f, "effectiveFrom") : undefined,
+            ...(isRealMode && !revising ? { group: val(f, "group") || undefined } : {}),
             mode: val(f, "mode") as Rule["mode"],
             shares: Object.fromEntries(
               data.people.map((p) => {
@@ -2822,6 +2833,18 @@ function AppWorkspace({
         });
       },
     );
+  }
+  function openAllocationPermissions(g: Group) {
+    if (!realClient) return;
+    setModal({
+      layout: "form",
+      size: "md",
+      title: `${t("Fordeling i", "Allocation in")} ${g.name}`,
+      body: (
+        <AllocationPermissions client={realClient} groupId={g.id} onFail={fail} t={t}
+          members={data.people.filter((p) => g.members.includes(p.id))} />
+      ),
+    });
   }
   function editGroup(g?: Group) {
     const a = g ?? { id: uid(), name: "", members: [], private: false };
@@ -4802,7 +4825,16 @@ function AppWorkspace({
     <Card className="compact-card">
       {head(
         t("Fordelingsregler", "Allocation rules"),
-        newButton(t("Ny regel", "New rule"), () => editRule()),
+        !isRealMode || realMeta?.ruleScopes?.household || realMeta?.ruleScopes?.groupIds.length
+          ? newButton(t("Ny regel", "New rule"), () => editRule()) : undefined,
+      )}
+      {isRealMode && data.rules.some((r) => !r.canWrite) && (
+        <p className="muted">
+          {t(
+            "Du kan endre reglene i grupper der du har tillatelse. En administrator eller den som styrer gruppen kan gi den.",
+            "You can change the rules in groups where you have permission. An administrator or the group's manager can give it.",
+          )}
+        </p>
       )}
       <p className="muted">
         {t(
@@ -4819,7 +4851,9 @@ function AppWorkspace({
             </div>
           }
           title={r.name}
-          subtitle={ruleModeLabel(r.mode)}
+          subtitle={[ruleModeLabel(r.mode), isRealMode
+            ? r.group ? data.groups.find((g) => g.id === r.group)?.name : t("Hele husholdningen", "The whole household")
+            : undefined].filter(Boolean).join(" · ")}
           meta={(() => {
             // Other people's income is private; only the server can split by it.
             if (isRealMode && r.mode === "income") return t("Fordeles av serveren etter inntekt", "Split by income on the server");
@@ -4837,7 +4871,7 @@ function AppWorkspace({
               return t("Krever gyldig grunnlag", "Requires valid basis");
             }
           })()}
-          actions={editButton(() => editRule(r))}
+          actions={!isRealMode || r.canWrite ? editButton(() => editRule(r)) : undefined}
         />
       ))}
     </Card>
@@ -6304,6 +6338,13 @@ function AppWorkspace({
                     · {g.members.length}
                   </small>
                 </div>
+                {realClient && !g.private && (isAdmin || realMeta?.managedGroupIds?.includes(g.id)) && (
+                  <Button tone="ghost" className="icon-btn" title={t("Hvem kan endre fordelingen", "Who may change the allocation")}
+                    aria-label={t(`Hvem kan endre fordelingen i ${g.name}`, `Who may change the allocation in ${g.name}`)}
+                    onClick={() => openAllocationPermissions(g)}>
+                    <Shield size={17} />
+                  </Button>
+                )}
                 {isAdmin && editButton(() => editGroup(g))}
               </div>
             )}

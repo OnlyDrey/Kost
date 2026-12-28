@@ -139,11 +139,23 @@ export class RegistersService {
     return buildPaginatedResult(items, total, params);
   }
 
+  /**
+   * A category's default rule decides how its bills are shared in every group, so changing it needs
+   * the same permission as changing a household-wide rule, and only such a rule can be chosen.
+   */
+  private async assertDefaultRule(auth: AuthContext, ruleId: string | null): Promise<void> {
+    await this.authz.assertMayChangeAllocation(auth, null);
+    if (ruleId && !(await this.prisma.allocationRule.findFirst({ where: { id: ruleId, householdId: auth.householdId, groupId: null, isArchived: false } }))) {
+      throw new DomainException(HttpStatus.BAD_REQUEST, "INVALID_ALLOCATION_RULE", "Allocation rule unavailable for categories.");
+    }
+  }
+
   @Atomic
   async create(auth: AuthContext, rawType: string, dto: CreateRegisterItemDto) {
     const type = this.assertValidType(rawType);
     await this.authz.assertPermission(auth, { module: "registers", action: "write" });
     this.validateArtwork(dto.artworkKind, dto.artworkValue);
+    if (type === "categories" && dto.defaultAllocationRuleId) await this.assertDefaultRule(auth, dto.defaultAllocationRuleId);
 
     const baseData = {
       householdId: auth.householdId,
@@ -202,6 +214,9 @@ export class RegistersService {
         throw new DomainException(HttpStatus.NOT_FOUND, "NOT_FOUND", "Category not found.");
       }
       if (existing.version !== dto.version) throwVersionConflict(existing.version, "Category");
+      if (dto.defaultAllocationRuleId !== undefined && dto.defaultAllocationRuleId !== existing.defaultAllocationRuleId) {
+        await this.assertDefaultRule(auth, dto.defaultAllocationRuleId);
+      }
       const updated = await this.prisma.category.update({
         where: { id },
         data: {

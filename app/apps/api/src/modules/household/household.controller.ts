@@ -317,12 +317,13 @@ export class HouseholdController {
   }
 
   @Get("access/grants")
-  @ApiOperation({ summary: "List individual access grants" })
+  @ApiOperation({ summary: "List individual access grants, or those in force in one shared group (admin or the group's manager)" })
   listAccessGrants(
     @CurrentAuth() auth: AuthContext,
     @Query("userId") userId?: string,
+    @Query("groupId") groupId?: string,
   ) {
-    return this.service.listAccessGrants(auth, userId);
+    return this.service.listAccessGrants(auth, userId, groupId);
   }
 
   @RequireReauth()

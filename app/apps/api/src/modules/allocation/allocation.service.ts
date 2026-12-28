@@ -70,15 +70,49 @@ export class AllocationRulesService {
         },
       },
     });
-    return { items };
+    // One answer per group: several rules usually belong to the same one.
+    const scopes = [...new Set([null, ...accessibleGroupIds, ...items.map((rule) => rule.groupId)])];
+    const writable = new Set<string | null>();
+    for (const scope of scopes) if (await this.authz.mayChangeAllocation(auth, scope)) writable.add(scope);
+    return {
+      items: items.map((rule) => ({ ...rule, canWrite: writable.has(rule.groupId) })),
+      canCreateForHousehold: writable.has(null),
+      writableGroupIds: [...writable].filter((id): id is string => id !== null),
+    };
+  }
+
+  /**
+   * A rule's members are people of this household, and for a group's own rule people of that group.
+   * Otherwise a share would go to somebody who does not take part.
+   */
+  private async assertMembersBelong(auth: AuthContext, groupId: string | null, participantIds: string[]): Promise<void> {
+    const ids = [...new Set(participantIds)];
+    if (!ids.length) return;
+    const known = await this.prisma.participant.count({
+      where: { id: { in: ids }, householdId: auth.householdId, ...(groupId ? { groupMemberships: { some: { groupId } } } : {}) },
+    });
+    if (known !== ids.length) {
+      throw new DomainException(HttpStatus.BAD_REQUEST, "INVALID_GROUP_MEMBER", "Participant unavailable.");
+    }
+  }
+
+  /**
+   * Choosing a rule for one bill, template, loan or card: it must be a rule of the same group or of
+   * the whole household. Another group's rule would show its shares to people outside that group.
+   */
+  async assertRuleSelectable(householdId: string, groupId: string | null, ruleId: string | null | undefined): Promise<void> {
+    if (!ruleId) return;
+    const rule = await this.prisma.allocationRule.findFirst({
+      where: { id: ruleId, householdId, isArchived: false, OR: [{ groupId: null }, ...(groupId ? [{ groupId }] : [])] },
+      select: { id: true },
+    });
+    if (!rule) throw new DomainException(HttpStatus.BAD_REQUEST, "INVALID_ALLOCATION_RULE", "Allocation rule unavailable for this group.");
   }
 
   @Atomic
   async create(auth: AuthContext, dto: CreateAllocationRuleDto) {
-    await this.authz.assertPermission(auth, { module: "allocation_rules", action: "write" });
-    if (dto.groupId) {
-      await this.authz.assertGroupAccess(auth, dto.groupId, "allocation_rules", "write");
-    }
+    await this.authz.assertMayChangeAllocation(auth, dto.groupId ?? null);
+    await this.assertMembersBelong(auth, dto.groupId ?? null, (dto.members ?? []).map((m) => m.participantId));
     const effectiveFrom = dto.effectiveFrom ?? await this.store.householdToday(auth.householdId);
     assertValidIsoDate(effectiveFrom, "effectiveFrom");
 
@@ -132,18 +166,27 @@ export class AllocationRulesService {
     ruleId: string,
     dto: CreateAllocationRuleVersionDto,
   ) {
-    await this.authz.assertPermission(auth, { module: "allocation_rules", action: "write" });
     assertValidIsoDate(dto.effectiveFrom, "effectiveFrom");
 
     const existing = await this.prisma.allocationRule.findUnique({
       where: { id: ruleId },
       include: { versions: { orderBy: { versionNumber: "desc" }, take: 1 } },
     });
-    if (!existing || existing.householdId !== auth.householdId) {
+    // A rule of a group this user cannot see is answered like one that does not exist.
+    if (!existing || existing.householdId !== auth.householdId || (existing.groupId &&
+      !(await this.authz.getAccessibleGroupIds(auth, "allocation_rules", "read")).includes(existing.groupId))) {
       throw new DomainException(HttpStatus.NOT_FOUND, "RULE_NOT_FOUND", "Allocation rule not found.");
     }
-    if (existing.groupId) {
-      await this.authz.assertGroupAccess(auth, existing.groupId, "allocation_rules", "write");
+    await this.authz.assertMayChangeAllocation(auth, existing.groupId);
+    await this.assertMembersBelong(auth, existing.groupId, (dto.members ?? []).map((m) => m.participantId));
+    // Closed months keep their shares. A version that reached into one would also become the
+    // "historical" rule for a bill that is found missing there later.
+    const lastClosed = await this.prisma.period.findFirst({
+      where: { householdId: auth.householdId, status: "CLOSED" }, orderBy: { periodKey: "desc" }, select: { periodKey: true },
+    });
+    if (lastClosed && dto.effectiveFrom.slice(0, 7) <= lastClosed.periodKey) {
+      throw new DomainException(HttpStatus.CONFLICT, "ALLOCATION_DATE_CLOSED", "A new version cannot start in a month that is closed. Choose a date in an open month.",
+        { details: { lastClosedPeriod: lastClosed.periodKey } });
     }
 
     const nextVersionNumber = (existing.versions[0]?.versionNumber ?? 0) + 1;
@@ -264,7 +307,8 @@ export class AllocationRulesService {
       where: { id: resolvedRuleId },
       include: {
         versions: {
-          orderBy: { effectiveFrom: "asc" },
+          // The last one made wins when two start on the same date.
+          orderBy: [{ effectiveFrom: "asc" }, { versionNumber: "asc" }],
           include: { members: true },
         },
       },

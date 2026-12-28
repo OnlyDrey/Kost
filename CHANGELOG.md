@@ -36,10 +36,12 @@ First version of the independent v3 rewrite: household expenses and income, allo
 - `cli:access-report` lists sign-ins by address, access given and account changes from a database file, without changing it.
 - `kost-local.ps1 rotate-keys` replaces the application key and the backup key, keeps older backups readable and signs everybody out.
 - Old notifications, expired reset links and old job runs are cleaned up daily.
+- Members can no longer change shared allocation rules by belonging to a group. An administrator or the group's manager gives the permission to one person at a time, and a new version cannot start in a closed month. See [access rules](docs/backend/access-rules.md#changing-how-costs-are-shared).
 - The integrity check finds missing and double bills, loan plans that do not match the debt, and more. It changes nothing.
 
 ### Upgrade notes
 
+- The upgrade takes the right to change shared allocation rules away from the built-in Member role. Give it to those who need it under Settings, Household and access.
 - Port 3001 is no longer used on Windows. A reverse proxy on another machine needs `KOST_WEB_HOST` and `TRUST_PROXY`; see [running Kost safely on Windows](docs/deployment/windows-production.md).
 - The Compose and Portainer templates publish the port on the host itself. Set `KOST_BIND_ADDRESS` if the proxy is elsewhere.
 - Database migrations run at container start, after a pre-migration recovery set is written to the backup volume. New installations encrypt backups and need `BACKUP_ENCRYPTION_KEY`.

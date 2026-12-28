@@ -417,6 +417,7 @@ export class ExpensesService {
       expectedAmountMinor = finalAmountMinor;
     }
 
+    await this.allocation.assertRuleSelectable(auth.householdId, dto.groupId, dto.allocationRuleId);
     const allocTotal = finalAmountMinor ?? expectedAmountMinor ?? 0n;
     const resolvedAlloc = await this.allocation.computeForResource({
       householdId: auth.householdId,
@@ -581,6 +582,7 @@ export class ExpensesService {
       dto.categoryId !== undefined ? dto.categoryId : existing.categoryId;
     const nextRuleId =
       dto.allocationRuleId !== undefined ? dto.allocationRuleId : existing.allocationRuleId;
+    if (nextRuleId !== existing.allocationRuleId) await this.allocation.assertRuleSelectable(auth.householdId, existing.groupId, nextRuleId);
 
     const allocTotal = nextFinalMinor ?? nextExpectedMinor ?? 0n;
     const resolvedAlloc = await this.allocation.computeForResource({
@@ -930,6 +932,7 @@ export class ExpensesService {
 
   /** The caller has checked write access and claimed the operation inside this transaction. */
   private async insertTemplate(auth: AuthContext, dto: CreateTemplateDto, id: string) {
+    await this.allocation.assertRuleSelectable(auth.householdId, dto.groupId, dto.allocationRuleId);
     assertValidIsoDate(dto.startDate, "startDate");
     if (dto.endDate) assertValidIsoDate(dto.endDate, "endDate");
     await this.assertValidAutoPayPayer(
@@ -1005,6 +1008,9 @@ export class ExpensesService {
     }
     await this.authz.assertGroupAccess(auth, existing.groupId, "templates", "write");
     if (existing.version !== dto.version) throwVersionConflict(existing.version, "ExpenseTemplate");
+    if (dto.allocationRuleId !== undefined && dto.allocationRuleId !== existing.allocationRuleId) {
+      await this.allocation.assertRuleSelectable(auth.householdId, existing.groupId, dto.allocationRuleId);
+    }
 
     const nextAutoMarkPaid = dto.autoMarkPaid ?? existing.autoMarkPaid;
     const nextTemplatePayerId =
@@ -1213,6 +1219,7 @@ export class ExpensesService {
     await this.authz.assertGroupAccess(auth, dto.groupId, "subscriptions", "write");
     const intent = await claimFinancialIntent(this.prisma, auth, "create-subscription", key, dto);
     if (intent.replay) return this.prisma.subscription.findUniqueOrThrow({ where: { id: intent.id }, include: { expenseTemplate: true, priceVersions: true } });
+    await this.allocation.assertRuleSelectable(auth.householdId, dto.groupId, dto.allocationRuleId);
     assertValidIsoDate(dto.startDate, "startDate");
     if (dto.nextRenewalDate) assertValidIsoDate(dto.nextRenewalDate, "nextRenewalDate");
     if (dto.bindingEndDate) assertValidIsoDate(dto.bindingEndDate, "bindingEndDate");

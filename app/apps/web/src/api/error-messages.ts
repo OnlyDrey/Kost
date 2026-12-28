@@ -63,6 +63,10 @@ const messages: Record<string, [nb: string, en: string]> = {
   REVIEW_ITEM_DECIDED: ["Dette er allerede avgjort.", "This has already been decided."],
   REVIEW_ITEM_NOT_FOUND: ["Dette trenger ikke lenger en avgjørelse.", "This no longer needs a decision."],
   GROUP_ACCESS_DENIED: ["Du har ikke tilgang til denne gruppen.", "You do not have access to this group."],
+  ALLOCATION_CHANGE_FORBIDDEN: ["Du har ikke tillatelse til å endre fordelingen her. Be en administrator eller den som styrer gruppen.", "You do not have permission to change the allocation here. Ask an administrator or the group's manager."],
+  ALLOCATION_DATE_CLOSED: ["Endringen kan ikke starte i en avsluttet måned. Velg en dato i en åpen måned.", "The change cannot start in a closed month. Choose a date in an open month."],
+  INVALID_ALLOCATION_RULE: ["Regelen kan ikke brukes i denne gruppen. Velg en annen.", "The rule cannot be used in this group. Choose another."],
+  GRANT_EXCEEDS_OWN_ACCESS: ["Du kan bare gi tilgang som du selv har.", "You can only give access that you have yourself."],
   ALLOCATION_RULE_REQUIRED: ["Velg en fordelingsregel.", "Choose an allocation rule."],
   SALARY_EMPLOYMENT_EXPIRED: ["Et lønnsgrunnlag er utløpt og må oppdateres.", "A salary basis has expired and must be updated."],
 };
