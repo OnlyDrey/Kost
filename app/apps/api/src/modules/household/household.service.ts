@@ -1061,6 +1061,7 @@ export class HouseholdService {
       }
       if (existing.user) {
         await this.assertNotLastAdmin(tx, auth.householdId, existing.user.id);
+        await this.temporaryAccess.accountClosed({ participantId: id, userId: existing.user.id }, auth);
         await tx.user.delete({ where: { id: existing.user.id } });
       }
       await tx.groupMembership.deleteMany({ where: { participantId: id } });
@@ -1860,6 +1861,8 @@ export class HouseholdService {
         });
         await endRecoveries(tx, userId, "CANCELLED", { activation: true });
         await this.temporaryAccess.accountClosed({ participantId: target.participantId, userId }, auth);
+      } else if (!target.isActive) {
+        await this.temporaryAccess.endShares({ participantId: target.participantId, userId }, "OWNER_REACTIVATED", auth);
       }
       return u;
     });
@@ -2323,6 +2326,7 @@ export class HouseholdService {
       if (group!.ownerParticipantId !== auth.participantId || grant.action !== "read") {
         refuse("PRIVATE_ACCESS_REQUIRES_OWNER", "A private group can only be shared by its owner, for reading.");
       }
+      await this.assertAccountInUse(auth);
       return;
     }
     if (auth.isAdmin) return;
@@ -2515,8 +2519,15 @@ export class HouseholdService {
 
   // ---- OWNER-CONTROLLED PRIVATE RESOURCE SHARING (PD-07) ----
 
+  /** Judged in the transaction: the session was read before it, and the account may have been deactivated since. */
+  private async assertAccountInUse(auth: AuthContext): Promise<void> {
+    if (await this.prisma.user.count({ where: { id: auth.userId, participantId: auth.participantId, isActive: true } })) return;
+    throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "The account is not active.");
+  }
+
   @Atomic
   async createPrivateShare(auth: AuthContext, dto: CreatePrivateShareDto) {
+    await this.assertAccountInUse(auth);
     const recipient = await this.prisma.user.findUnique({
       where: { id: dto.targetUserId },
       include: { participant: true },

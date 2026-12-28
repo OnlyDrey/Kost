@@ -6,6 +6,7 @@ import { Atomic, PrismaService } from "../../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { SecurityEventsService } from "../security/security-events.service";
 import { GROUP_MODULES, PRIVATE_MODULES } from "./authorization.service";
+import { endPrivateShares } from "./private-shares";
 import { accessPolicy, accessScope, accessState, OWNER, type AccessPolicy, type Owner } from "./temporary-access";
 import type { RequestTemporaryAccessDto, ReviewTemporaryAccessDto } from "./temporary-access.dto";
 
@@ -135,10 +136,27 @@ export class TemporaryAccessService {
     return open.length;
   }
 
-  /** An account is deactivated or its person archived: what it had opened, and what it had been given, is over. */
+  /** An account is deactivated or goes away, or its person is archived: what it had opened, and what it had been given, is over. */
   async accountClosed(account: { participantId: string; userId: string | null }, actor: Actor): Promise<void> {
     await this.end({ targetParticipantId: account.participantId }, "OWNER_DEACTIVATED", actor);
-    if (account.userId) await this.requesterChanged(account.userId, actor);
+    if (!account.userId) return;
+    await this.requesterChanged(account.userId, actor);
+    await this.endShares({ participantId: account.participantId, userId: account.userId }, "OWNER_DEACTIVATED", actor);
+  }
+
+  /** The owner's own shares. Also called when an account opens again, for those an earlier version left standing. */
+  async endShares(owner: { participantId: string; userId: string }, because: string, actor: Actor): Promise<void> {
+    for (const share of await endPrivateShares(this.prisma, owner.userId)) {
+      const metadata = { ownerParticipantId: owner.participantId, targetUserId: share.userId, because };
+      await this.audit.record({
+        householdId: share.householdId, actorUserId: actor.userId, actorName: actor.displayName, module: "access", entityType: "private_share", entityId: share.id,
+        action: "REVOKE", subject: `Revoked private share ${share.objectType ?? share.module}`, metadata,
+      });
+      await this.securityEvents.record({
+        householdId: share.householdId, actorUserId: actor.userId, actorName: actor.displayName, targetUserId: share.userId,
+        eventType: "PRIVATE_RESOURCE_SHARE_REVOKED", metadata: { grantId: share.id, ...metadata },
+      });
+    }
   }
 
   /** Somebody stops being an administrator. Becoming one again does not bring the access back. */

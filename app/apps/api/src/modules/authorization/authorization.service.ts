@@ -156,6 +156,8 @@ export const HOUSEHOLD_MODULES: ReadonlySet<string> = new Set(["participants", "
 /** One person's own finances: opened by that person's read-only share or by temporary access, never by a grant. */
 export const PRIVATE_MODULES: ReadonlySet<string> = new Set(["salaries", "credit_cards", "private_loans"]);
 
+const ACCOUNT = { select: { id: true, isActive: true } } as const;
+
 interface GrantLike {
   module: string;
   action: string;
@@ -222,9 +224,12 @@ export class AuthorizationService {
     };
   }
 
-  /** The login account of a participant, whose own shares are the only ones that open their private records. */
+  /**
+   * The account in use of a participant, whose own shares are the only ones that open their private
+   * records. A deactivated account shares nothing (B6).
+   */
   private async accountOf(participantId: string): Promise<string | null> {
-    const user = await this.prisma.user.findUnique({ where: { participantId }, select: { id: true } });
+    const user = await this.prisma.user.findUnique({ where: { participantId, isActive: true }, select: { id: true } });
     return user?.id ?? null;
   }
 
@@ -239,12 +244,12 @@ export class AuthorizationService {
     if (!shares.length) return [];
     const ids = shares.map((g) => g.objectId!);
     const owners = objectType === "CREDIT_CARD"
-      ? await this.prisma.creditCard.findMany({ where: { id: { in: ids } }, select: { id: true, ownerParticipant: { select: { user: { select: { id: true } } } } } })
+      ? await this.prisma.creditCard.findMany({ where: { id: { in: ids } }, select: { id: true, ownerParticipant: { select: { user: ACCOUNT } } } })
       : objectType === "PRIVATE_LOAN"
-        ? await this.prisma.privateLoan.findMany({ where: { id: { in: ids } }, select: { id: true, ownerParticipant: { select: { user: { select: { id: true } } } } } })
-        : (await this.prisma.participant.findMany({ where: { id: { in: ids } }, select: { id: true, user: { select: { id: true } } } }))
+        ? await this.prisma.privateLoan.findMany({ where: { id: { in: ids } }, select: { id: true, ownerParticipant: { select: { user: ACCOUNT } } } })
+        : (await this.prisma.participant.findMany({ where: { id: { in: ids } }, select: { id: true, user: ACCOUNT } }))
           .map((row) => ({ id: row.id, ownerParticipant: { user: row.user } }));
-    const ownerOf = new Map(owners.map((row) => [row.id, row.ownerParticipant.user?.id]));
+    const ownerOf = new Map(owners.map((row) => [row.id, row.ownerParticipant.user?.isActive ? row.ownerParticipant.user.id : null]));
     return ids.filter((id, index) => ownerOf.get(id) === shares[index]!.grantedByUserId);
   }
 
@@ -401,7 +406,7 @@ export class AuthorizationService {
     const [groups, memberships, grants, tempAdminTargets] = await Promise.all([
       this.prisma.financialGroup.findMany({
         where: { householdId: auth.householdId },
-        select: { id: true, type: true, ownerParticipantId: true, ownerParticipant: { select: { user: { select: { id: true } } } } },
+        select: { id: true, type: true, ownerParticipantId: true, ownerParticipant: { select: { user: ACCOUNT } } },
       }),
       this.prisma.groupMembership.findMany({
         where: { participantId: auth.participantId, status: "ACTIVE" },
@@ -427,7 +432,8 @@ export class AuthorizationService {
       if (group.type === "PRIVATE") {
         const isOwner = group.ownerParticipantId === auth.participantId;
         // Only the owner can share a private group, and only for reading (PD-07).
-        const ownerUserId = group.ownerParticipant?.user?.id;
+        const owner = group.ownerParticipant?.user;
+        const ownerUserId = owner?.isActive ? owner.id : null;
         const isExplicitlyShared = action !== "write" && Boolean(ownerUserId) &&
           allowing.some((g) => g.groupId === group.id && g.grantedByUserId === ownerUserId);
         const isTempAdminAllowed =

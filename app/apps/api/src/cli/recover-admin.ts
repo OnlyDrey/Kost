@@ -14,6 +14,7 @@
 import { PrismaClient } from "@prisma/client";
 import { deriveAccountStatus } from "../common/username";
 import { generateSecureToken, hashPassword, STRONG_RECOVERY_CODE } from "../modules/auth/crypto.util";
+import { endPrivateShares } from "../modules/authorization/private-shares";
 import { createRecoveryWithCode, recoveryPath } from "../modules/auth/recovery-requests";
 
 async function main(): Promise<void> {
@@ -43,6 +44,8 @@ async function main(): Promise<void> {
     const { code } = await prisma.$transaction(async (tx) => {
       if (reactivated) {
         await tx.user.update({ where: { id: user.id }, data: { passwordHash: unusable, passwordMeetsPasswordOnlyPolicy: false, isActive: true, deactivatedAt: null, version: { increment: 1 } } });
+        // What the account shared before it was closed does not come back with it.
+        await endPrivateShares(tx, user.id);
       }
       const made = await createRecoveryWithCode(tx, { userId: user.id, kind, createdByUserId: null, fromServer: kind === "ALL" || !hasFactor });
       await tx.securityEvent.create({
