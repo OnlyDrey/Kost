@@ -19,6 +19,7 @@ First version of the independent v3 rewrite: household expenses and income, allo
 - Old upgrade and restore copies are removed after 30 days by default (`RECOVERY_RETENTION_DAYS`); the newest verified copy of each kind is kept.
 
 - The local Windows installation runs one production server with the built web app and the API. It listens on the machine itself unless told otherwise, and answers every path outside the web app and the API with 404.
+- Waits after failed sign-ins are stored, so a restart does not clear them. They apply per account, address and known device, and other people's failures do not keep you out on a device you have used. Existing locks carry over. See [failed sign-ins](docs/backend/security-and-threat-model.md#failed-sign-ins).
 - Access grants name one area and never open private data; nobody approves their own request, and changing access needs a renewed sign-in. See [access rules](docs/backend/access-rules.md).
 - History shows an event only to those who may read what it is about. Unknown kinds of event are hidden.
 - A correction of a closed month always belongs to the group and month of the corrected record, and follows its stored shares.

@@ -113,6 +113,8 @@ To look inside without restoring, `cli:decrypt-backup --in <file.kostset> --out 
 
 In a container the same tools are `node dist/cli/restore.js` and `node dist/cli/decrypt-backup.js`. Restore needs an archive with the same database migrations as the installed version, so a backup from before an upgrade is restored with the earlier version and then upgraded.
 
+**Failed sign-ins.** Restoring over an existing database keeps the [waits after failed sign-ins](../backend/security-and-threat-model.md#failed-sign-ins) that apply at the time. A restore to a new server starts without them, so do it before the server can be reached from outside.
+
 **Not encrypted:** the live database and upload directory, the local upgrade recovery sets written by `kost-local.ps1 upgrade` (they stay beside the live database, hold no backup key, and [expire](local-upgrade.md#automatic-cleanup) after 30 days except the newest), JSON exports, and anything written with `cli:backup --plaintext`.
 
 **Interrupted writes.** A backup appears under its final name only when complete and, if sealed, read back successfully. A killed process can leave `*.partial` files or a `.kost-backup-staging-*` directory (a plaintext copy) beside the database; the next backup removes those older than an hour.

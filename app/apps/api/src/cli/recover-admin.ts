@@ -11,6 +11,7 @@ import {
   meetsPasswordOnlyPolicy,
   validatePasswordStrength,
 } from "../modules/auth/crypto.util";
+import { accountThrottleKeys } from "../modules/auth/sign-in-throttle";
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
@@ -72,11 +73,10 @@ async function main(): Promise<void> {
           passwordMeetsPasswordOnlyPolicy: meetsPwOnly,
           isActive: true,
           deactivatedAt: null,
-          failedLoginCount: 0,
-          lockedUntil: null,
           version: { increment: 1 },
         },
       });
+      await tx.authThrottle.deleteMany({ where: { key: { in: accountThrottleKeys(user.id) } } });
       await tx.session.updateMany({
         where: { userId: user.id, revokedAt: null },
         data: { revokedAt: now },

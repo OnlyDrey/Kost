@@ -241,13 +241,14 @@ describe("dual-mode real backend & redesigned auth/onboarding experience", () =>
       "fetch",
       vi.fn().mockRejectedValue(new TypeError("Failed to fetch")),
     );
+    // The client asks once more after a random 200-500 ms, and the first search by role in a file
+    // takes a few hundred more. Together they came close to the one-second limit on a busy machine.
+    vi.spyOn(Math, "random").mockReturnValue(0);
     render(<App mode="real" baseUrl="/api/v1" />);
 
-    await waitFor(() =>
-      expect(
-        screen.getByRole("heading", { name: "Kan ikke koble til serveren" }),
-      ).toBeTruthy(),
-    );
+    await screen.findByText("Kan ikke koble til serveren");
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("heading", { name: "Kan ikke koble til serveren" })).toBeTruthy();
     expect(screen.queryByText("Oversikt, Emma")).toBeNull();
     expect(screen.getByRole("button", { name: "Prøv igjen" })).toBeTruthy();
 
@@ -258,6 +259,20 @@ describe("dual-mode real backend & redesigned auth/onboarding experience", () =>
       screen.getByRole("heading", { name: "Cannot connect to backend" }),
     ).toBeTruthy();
     expect(localStorage.getItem(UI_LANGUAGE_STORAGE_KEY)).toBe("en");
+  });
+
+  it("does not call the password wrong when sign-in is unavailable", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/setup/status")) return jsonResponse({ initialized: true, version: "3.0.0-alpha.1", bootstrapTokenRequired: false });
+      if (url.endsWith("/auth/login")) return jsonResponse({ code: "SIGN_IN_UNAVAILABLE", message: "Unavailable." }, 503);
+      return jsonResponse({ code: "UNAUTHORIZED" }, 401);
+    }));
+    render(<App mode="real" baseUrl="/api/v1" />);
+    fireEvent.change(await screen.findByLabelText("Brukernavn eller e-post"), { target: { value: "nora" } });
+    fireEvent.change(screen.getByLabelText("Passord"), { target: { value: "synthetic-password" } });
+    fireEvent.click(screen.getByRole("button", { name: "Logg inn" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("ikke tilgjengelig akkurat nå");
   });
 
   it("drives the 3-step onboarding wizard with validation, value preservation, live language/theme switching, zero sensitive storage, and final submission", async () => {

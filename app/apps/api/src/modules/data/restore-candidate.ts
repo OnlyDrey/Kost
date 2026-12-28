@@ -1,4 +1,4 @@
-import { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma, PrismaClient, type AuthThrottle } from "@prisma/client";
 
 /**
  * Makes a staged copy safe before it can become the live database, so that an
@@ -10,6 +10,8 @@ export async function prepareRestoreCandidate(
     keepSessionId?: string;
     /** The installation's current choice; restoring old data does not change it. */
     backupEncryptionEnabled?: boolean;
+    /** Waits after failed sign-ins that are in force now. Restoring old data must not lift them. */
+    throttles?: AuthThrottle[];
     record?: (db: Prisma.TransactionClient) => Promise<void>;
   } = {},
 ): Promise<void> {
@@ -36,6 +38,10 @@ export async function prepareRestoreCandidate(
           ...(options.backupEncryptionEnabled === undefined ? {} : { backupEncryptionEnabled: options.backupEncryptionEnabled }),
         },
       });
+      if (options.throttles) {
+        await db.authThrottle.deleteMany({});
+        for (const data of options.throttles) await db.authThrottle.create({ data });
+      }
       await options.record?.(db);
     });
   } finally {

@@ -63,6 +63,7 @@ const messages: Record<string, [nb: string, en: string]> = {
   REVIEW_ITEM_DECIDED: ["Dette er allerede avgjort.", "This has already been decided."],
   REVIEW_ITEM_NOT_FOUND: ["Dette trenger ikke lenger en avgjørelse.", "This no longer needs a decision."],
   GROUP_ACCESS_DENIED: ["Du har ikke tilgang til denne gruppen.", "You do not have access to this group."],
+  SIGN_IN_UNAVAILABLE: ["Innlogging er ikke tilgjengelig akkurat nå. Prøv igjen om litt.", "Sign-in is not available right now. Try again shortly."],
   ALLOCATION_CHANGE_FORBIDDEN: ["Du har ikke tillatelse til å endre fordelingen her. Be en administrator eller den som styrer gruppen.", "You do not have permission to change the allocation here. Ask an administrator or the group's manager."],
   ALLOCATION_DATE_CLOSED: ["Endringen kan ikke starte i en avsluttet måned. Velg en dato i en åpen måned.", "The change cannot start in a closed month. Choose a date in an open month."],
   INVALID_ALLOCATION_RULE: ["Regelen kan ikke brukes i denne gruppen. Velg en annen.", "The rule cannot be used in this group. Choose another."],

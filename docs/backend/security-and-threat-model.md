@@ -17,7 +17,7 @@ Disabling revokes sessions and outstanding credentials without archiving the par
 | CSRF protection | Double-submit token (`kost_csrf` + `X-CSRF-Token` timing-safe check on all cookie-authenticated mutations) | Same-origin reverse proxy routing |
 | Two-factor authentication | RFC 6238 TOTP (SHA-1, 6 digits, 30s), AES-256-GCM encrypted at rest via `APP_ENCRYPTION_KEY`, which can be replaced with `rotate-keys` or `kost reseal-secrets`; 10 single-use recovery codes, hashed with `scrypt` (codes from before this change stay valid with their old hash until they are replaced) | Secure secret injection for `APP_ENCRYPTION_KEY` |
 | Backups (PD-16) | AES-256-GCM with a separate `BACKUP_ENCRYPTION_KEY`, on for new installations, fail-closed without a key, previous keys for rotation | Keep a copy of the key apart from the backups; the live database and local upgrade recovery sets are not encrypted |
-| Brute-force & abuse mitigation | Per-route `@nestjs/throttler` rate limiting + account lockout after 5 failed logins (15 min) + a doubling wait for one address that keeps failing on one account (up to 24 hours) + one identical answer for an unknown account, a wrong password and a locked account. Failed password confirmations inside a session count too, and end the session when the attempts are used up | Optional edge WAF / IP rate limiting |
+| Brute-force & abuse mitigation | Per-route `@nestjs/throttler` rate limiting + [stored waits after failed sign-ins](#failed-sign-ins) per account, address and known device + one identical answer for an unknown account, a wrong password, a waiting account and an account that cannot sign in. Failed password confirmations inside a session count too, and end the session when the attempts are used up | Optional edge WAF / IP rate limiting |
 | Re-authentication | Fresh password (+ TOTP) verification within configurable window (default 10 min) required for sensitive actions (`REAUTH_REQUIRED`) | N/A |
 | Two-factor codes | A code is accepted once: the last accepted 30-second step is stored and only a later one is accepted (RFC 6238 §5.2), so a second sign-in or re-authentication within the same half minute needs the next code | Server and phone clocks must agree within 30 seconds |
 | Authorization & privacy | Deny-by-default global guards, explicit `DENY` precedence, resource/group/ownership checks, strict private isolation (no automatic admin private access), reasoned time-limited temporary admin access | N/A |
@@ -29,7 +29,7 @@ Disabling revokes sessions and outstanding credentials without archiving the par
 
 | Threat | Attack Vector | Mitigation in `@kost/api` | Residual Risk / Operational Requirement |
 | --- | --- | --- | --- |
-| Credential stuffing / brute force | Automated login attempts against local accounts | Fixed sign-in rate limit (15 a minute per address), 5-attempt lockout, doubling wait per address and account, identical `401 INVALID_CREDENTIALS` answer, optional TOTP. A locked account is only named after the right password, at the second-factor step | The wait is kept in memory and a restart clears it; the account lock is stored. Somebody who changes address can still lock an account for 15 minutes at a time. Recommend VPN or reverse-proxy MFA/fail2ban for internet-exposed instances |
+| Credential stuffing / brute force | Automated login attempts against local accounts | Fixed sign-in rate limit (15 a minute per address), [stored waits](#failed-sign-ins), identical `401 INVALID_CREDENTIALS` answer, optional TOTP | Somebody who changes address can still make an account wait 15 minutes at a time for devices it has not been used on before. Recommend VPN or reverse-proxy MFA/fail2ban for internet-exposed instances |
 | Session hijacking / fixation | Stealing or fixing session IDs | Fresh 256-bit random session token on login, SHA-256 hash stored in DB, `HttpOnly` + `SameSite=Lax` + `Secure` cookies, remote revoke & logout-all | Requires HTTPS in production (`COOKIE_SECURE=true`) |
 | Cross-Site Request Forgery (CSRF) | Malicious site triggering state-changing cookies | `SameSite=Lax` + mandatory `X-CSRF-Token` verified against `session.csrfTokenHash` on every non-safe cookie request | Keep `CORS_ORIGINS` strictly scoped to trusted origin(s) |
 | Horizontal / vertical privilege escalation | Member reading another user's salary, private group, or private loan | `AuthorizationService` enforces group membership and private ownership on every query, aggregate, report, export, and search | Final policy sign-off tracked in `BR-OPEN-07` |
@@ -39,6 +39,31 @@ Disabling revokes sessions and outstanding credentials without archiving the par
 | Malicious artwork upload | Uploading SVG with XSS or oversized file | Magic-byte check restricting uploads to PNG, JPEG, WebP (<=1MB), stored with UUID filename outside executable paths | Serve uploads with `Content-Disposition` / `X-Content-Type-Options: nosniff` |
 | Backup corruption or disclosure | Copying live SQLite WAL file or leaking unencrypted backup | Consistent `VACUUM INTO` + SQLite header & SHA-256 verification + optional AES-256-GCM encryption + re-auth required for download/restore | Operators must safeguard backup encryption passwords offline |
 
+### Failed sign-ins
+
+Waits are stored in the database table `auth_throttles`, so a restart, crash or new container does not clear them. With the default policy (5 attempts, 15 minutes):
+
+| Counted | Limit | Wait |
+|---|---|---|
+| One account, or one unknown user name, from anywhere | 5 failures | 15 minutes, never longer |
+| One address for one account | 5 failures | 15 minutes, doubling to 24 hours |
+| One address over all user names | 50 failures | 15 minutes, doubling to 1 hour |
+| A device the person has signed in from before | 5 failures | on its own, doubling to 24 hours; the three rows above do not apply to it |
+| Password confirmations inside a session, per account | 5 failures | 15 minutes, and the session ends |
+
+- **Counted first.** An attempt is counted before the password is checked and given back if it was right, in one transaction. Parallel attempts cannot pass the limit, and an attempt cut off by a crash counts.
+- **No permanent lockout.** Attempts made during a wait do not extend it. Failures from elsewhere do not keep somebody out on a device they have used, unless it has been used to fail too.
+- **Address.** It comes from the connection, or from the proxies counted in `TRUST_PROXY_HOPS`; other forwarding headers are ignored. An IPv6 /64 network counts as one address.
+- **What is stored.** Account IDs, and keyed hashes of names, addresses and devices. No password, name or address. Rows expire a day after the last failure or wait, and the table is held to about 20,000 rows.
+- **Known device.** After a sign-in the browser gets the cookie `kost_device` (HttpOnly, SameSite=Strict, 180 days, sent only to `/api/v1/auth`). It gives no access and stops working when the password or the application key changes.
+- **Recovery.** A completed password recovery ends the waits of that account. The waits of an address remain.
+- **Restore.** Restoring over an existing database keeps the waits that apply now, so an older backup does not clear them. A restore to a new server starts without waits.
+- **Database unavailable.** Nobody is signed in: the answer is `503 SIGN_IN_UNAVAILABLE`.
+
+**Same answer, same work.** Unknown, participant-only, pending, disabled and waiting accounts and wrong passwords all give `401 INVALID_CREDENTIALS` with the same body. Each does the same password calculation, also where an account still has an older, cheaper hash. No random delay is used. `sign-in-protection.spec.ts` checks the number of calculations and compares the timing of the cases.
+
+What remains: a right password shows that the account exists, and that it has two-factor sign-in, by asking for the code. Database lookups differ by well under a millisecond between a name that exists and one that does not, which is far below the variation of the password calculation, but it is not zero. Setup shows whether an installation has been set up.
+
 ### Clean-up of old records
 
 The daily `retention` job removes:
@@ -46,6 +71,7 @@ The daily `retention` job removes:
 | Record | Removed |
 |---|---|
 | Sessions, invitations and password-reset tokens | 30 days after they expired |
+| Waits after failed sign-ins | when they expire, a day after the last failure or wait |
 | Security events | after the configured security-log retention |
 | Notifications | 180 days after being read, or 400 days after being made |
 | Background job runs | after 90 days, except from each job's latest success onwards |

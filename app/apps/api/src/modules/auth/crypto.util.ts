@@ -97,26 +97,37 @@ export async function hashPassword(password: string): Promise<string> {
   return `scrypt$${SCRYPT_N}$${SCRYPT_R}$${SCRYPT_P}$${salt.toString("hex")}$${derived.toString("hex")}`;
 }
 
-export async function verifyPassword(
-  password: string,
-  storedHash: string,
-): Promise<boolean> {
+const LEGACY_N = 16384;
+
+/**
+ * The derivations that checking a password against this hash takes. An earlier hash is cheaper to
+ * check, which told accounts from before apart from unknown names; a second derivation makes up the
+ * difference, so that every check costs the same N x r x p. The cost is stored with the hash, so that
+ * earlier passwords keep working. Undefined for a value that is not a password hash.
+ */
+export function passwordWork(storedHash: string): Array<{ N: number; r: number; p: number }> | undefined {
   const parts = storedHash.split("$");
-  if (parts.length !== 6 || parts[0] !== "scrypt") {
+  if (parts.length !== 6 || parts[0] !== "scrypt" || !parts[4] || !parts[5]) return undefined;
+  const [N, r, p] = parts.slice(1, 4).map(Number) as [number, number, number];
+  if (r !== SCRYPT_R) return undefined;
+  if (N === SCRYPT_N && p === SCRYPT_P) return [{ N, r, p }];
+  if (N === LEGACY_N && p === 1) return [{ N, r, p }, { N, r, p: (SCRYPT_N / LEGACY_N) * SCRYPT_P - 1 }];
+  return undefined;
+}
+
+export async function verifyPassword(password: string, storedHash: string): Promise<boolean> {
+  const work = passwordWork(storedHash);
+  if (!work) {
+    await verifyAgainstDummyPassword(password);
     return false;
   }
-  const saltHex = parts[4];
-  const hashHex = parts[5];
-  if (!saltHex || !hashHex) return false;
-
+  const [saltHex, hashHex] = storedHash.split("$").slice(4) as [string, string];
   const salt = Buffer.from(saltHex, "hex");
   const expected = Buffer.from(hashHex, "hex");
-  const [N, r, p] = parts.slice(1, 4).map(Number) as [number, number, number];
-  // The cost is stored with the hash, so that earlier passwords keep working.
-  if (![16384, SCRYPT_N].includes(N) || r !== SCRYPT_R || ![1, SCRYPT_P].includes(p)) return false;
-  const derived = await scryptAsync(password, salt, expected.length, { ...SCRYPT_COST, N, r, p });
-  if (derived.length !== expected.length) return false;
-  return timingSafeEqual(derived, expected);
+  const [first, ...rest] = work;
+  const derived = await scryptAsync(password, salt, expected.length, { ...SCRYPT_COST, ...first });
+  for (const cost of rest) await scryptAsync(password, salt, expected.length, { ...SCRYPT_COST, ...cost });
+  return derived.length === expected.length && timingSafeEqual(derived, expected);
 }
 
 /** Whether a password hash was made with an earlier, lower cost. */
@@ -134,13 +145,11 @@ export async function recoveryCodeHash(userId: string, code: string): Promise<st
 /** How codes were kept before; they are still accepted until they are used or replaced. */
 export const legacyRecoveryCodeHash = (userId: string, code: string) => sha256Hex(`${userId}:${normalizeRecoveryCode(code)}`);
 
-// Dummy hash used to equalize timing when a login identifier does not match any account
-let cachedDummyHash: string | null = null;
+// Checked when no account matches, so that the answer takes as long as for one that does.
+let dummyHash: Promise<string> | undefined;
+export const dummyPasswordHash = () => (dummyHash ??= hashPassword("kost-dummy-timing-equalization-value"));
 export async function verifyAgainstDummyPassword(password: string): Promise<void> {
-  if (!cachedDummyHash) {
-    cachedDummyHash = await hashPassword("kost-dummy-timing-equalization-value");
-  }
-  await verifyPassword(password, cachedDummyHash);
+  await verifyPassword(password, await dummyPasswordHash());
 }
 
 export function generateSecureToken(bytes = 32): string {

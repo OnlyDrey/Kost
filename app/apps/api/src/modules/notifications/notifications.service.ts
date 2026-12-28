@@ -723,6 +723,7 @@ export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestro
           where: { householdId, OR: [{ readAt: { not: null, lt: daysAgo(180) } }, { createdAt: { lt: daysAgo(400) } }] },
         }),
         this.prisma.passwordResetToken.deleteMany({ where: { expiresAt: { lt: daysAgo(30) } } }),
+        this.prisma.authThrottle.deleteMany({ where: { expiresAt: { lte: now } } }),
       ]);
       // The latest successful run of each job is what the status page and its warnings go by.
       const latest = await this.prisma.backgroundJobRun.groupBy({ by: ["jobName"], where: { householdId, status: "SUCCEEDED" }, _max: { startedAt: true } });

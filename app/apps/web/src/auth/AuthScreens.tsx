@@ -1538,6 +1538,7 @@ type LoginErrorKind =
   | { kind: "rateLimited" }
   | { kind: "locked" }
   | { kind: "network" }
+  | { kind: "unavailable" }
   | { kind: "invalid" };
 
 export function LoginScreen({
@@ -1622,6 +1623,8 @@ export function LoginScreen({
         setErrorKind({ kind: "rateLimited" });
       } else if (err instanceof ApiError && err.code === "ACCOUNT_LOCKED") {
         setErrorKind({ kind: "locked" });
+      } else if (err instanceof ApiError && (err.code === "SIGN_IN_UNAVAILABLE" || err.status === 500)) {
+        setErrorKind({ kind: "unavailable" });
       } else if (err instanceof ApiError && err.isNetworkError) {
         setErrorKind({ kind: "network" });
       } else {
@@ -1695,6 +1698,11 @@ export function LoginScreen({
                   "Kan ikke nå Kost-serveren. Kontroller at backend kjører.",
                   "Cannot reach the Kost server. Check that the backend is running.",
                 )
+              : errorKind.kind === "unavailable"
+                ? t(
+                    "Innlogging er ikke tilgjengelig akkurat nå. Prøv igjen om litt.",
+                    "Sign-in is not available right now. Try again shortly.",
+                  )
               : errorKind.kind === "invalid"
                 ? needsTotp
                   ? useRecovery

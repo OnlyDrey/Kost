@@ -38,10 +38,15 @@ import {
 import { AuthService, type RequestMeta, type SessionTokensResult } from "./auth.service";
 import { CSRF_COOKIE_NAME, SESSION_COOKIE_NAME } from "./session.guard";
 
+/** Tells a device somebody has signed in from before, so that others' failures do not lock it out. */
+const DEVICE_COOKIE_NAME = "kost_device";
+const DEVICE_COOKIE_PATH = "/api/v1/auth";
+
 function extractMeta(req: Request): RequestMeta {
   return {
     ipAddress: req.ip ?? req.socket?.remoteAddress ?? null,
     userAgent: req.header("user-agent") ?? null,
+    deviceCookie: (req.cookies as Record<string, string> | undefined)?.[DEVICE_COOKIE_NAME],
   };
 }
 
@@ -92,6 +97,11 @@ export class AuthController {
   ) {
     const result = await this.authService.login(dto, extractMeta(req));
     attachSessionCookies(res, result.tokens, req);
+    if (result.deviceCookie) {
+      res.cookie(DEVICE_COOKIE_NAME, result.deviceCookie, {
+        httpOnly: true, secure: getEnv().COOKIE_SECURE || req.secure, sameSite: "strict", maxAge: 180 * 24 * 60 * 60_000, path: DEVICE_COOKIE_PATH,
+      });
+    }
     return {
       user: result.user,
       sessionId: result.tokens.sessionId,

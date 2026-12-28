@@ -1,6 +1,7 @@
 import { execFileSync } from "child_process";
 import { readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { join, resolve } from "path";
+import { DatabaseSync } from "node:sqlite";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { uploadsDirFor } from "../src/modules/data/scheduled-backup";
@@ -65,7 +66,11 @@ describe("restoring a backup with its uploaded files", () => {
   });
 
   it("puts the missing image back and keeps files added since", async () => {
+    // A backup from before the failed sign-ins is no way to clear them (PD-IPA-12).
+    const waiting = { key: "account:fixture", rounds: 1, failures: 0, blockedUntil: new Date(Date.now() + 600_000), lastFailureAt: new Date(), expiresAt: new Date(Date.now() + 900_000) };
+    await ctx.prisma.authThrottle.create({ data: waiting });
     const response = await restore().expect(200);
+    expect(await ctx.prisma.authThrottle.findMany()).toEqual([waiting]);
     expect(response.body.uploads).toEqual({ restored: 1, missing: 0 });
     expect(await marks()).toBe(0);
     const image = await avatar().expect(200);
@@ -81,14 +86,24 @@ describe("restoring a backup with its uploaded files", () => {
     const target = join(ctx.tempDir, "cli-target");
     const root = resolve(__dirname, "..");
     const windows = process.platform === "win32";
-    const output = execFileSync(
+    const database = join(ctx.tempDir, "cli-restored.db");
+    const run = () => execFileSync(
       join(root, "node_modules", ".bin", windows ? "tsx.cmd" : "tsx"),
       [join(root, "src", "cli", "restore.ts"), "--confirm-stopped", "--file", record.filePath],
       {
         cwd: root, encoding: "utf8", shell: windows,
-        env: { ...process.env, DATABASE_URL: `file:${join(ctx.tempDir, "cli-restored.db")}`, UPLOAD_DIR: target },
+        env: { ...process.env, DATABASE_URL: `file:${database}`, UPLOAD_DIR: target },
       },
     );
+    const output = run();
+    // Restoring over a database keeps the waits after failed sign-ins that are in force there.
+    const db = new DatabaseSync(database);
+    db.prepare("INSERT INTO auth_throttles (key, rounds, last_failure_at, expires_at) VALUES ('account:fixture', 2, ?, ?)").run(Date.now(), Date.now() + 900_000);
+    db.close();
+    run();
+    const after = new DatabaseSync(database, { readOnly: true });
+    expect(after.prepare("SELECT key, rounds FROM auth_throttles").all().map((row) => ({ ...row }))).toEqual([{ key: "account:fixture", rounds: 2 }]);
+    after.close();
     expect(output).toContain("uploaded file(s) restored");
     expect(output).not.toContain("Warning");
     const names = readdirSync(join(target, "avatars"));

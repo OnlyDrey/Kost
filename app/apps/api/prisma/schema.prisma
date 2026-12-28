@@ -171,8 +171,6 @@ model User {
   passwordMeetsPasswordOnlyPolicy  Boolean   @default(true) @map("password_meets_password_only_policy")
   isActive                         Boolean   @default(true) @map("is_active")
   deactivatedAt    DateTime? @map("deactivated_at")
-  failedLoginCount Int       @default(0) @map("failed_login_count")
-  lockedUntil      DateTime? @map("locked_until")
   lastLoginAt      DateTime? @map("last_login_at")
   version          Int       @default(1) @map("version")
   createdAt        DateTime  @default(now()) @map("created_at")
@@ -258,6 +256,21 @@ model Invitation {
 
   @@index([householdId, expiresAt])
   @@map("invitations")
+}
+
+/// Failed sign-ins and the waits they caused (PD-IPA-12). The key names an account by its ID; user
+/// names, addresses and devices only as keyed hashes.
+model AuthThrottle {
+  key           String    @id @map("key")
+  failures      Int       @default(0) @map("failures")
+  rounds        Int       @default(0) @map("rounds")
+  blockedUntil  DateTime? @map("blocked_until")
+  lastFailureAt DateTime  @map("last_failure_at")
+  expiresAt     DateTime  @map("expires_at")
+
+  @@index([expiresAt])
+  @@index([lastFailureAt])
+  @@map("auth_throttles")
 }
 
 model PasswordResetToken {

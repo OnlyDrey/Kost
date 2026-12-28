@@ -12,6 +12,7 @@
  */
 import { copyFileSync, existsSync, mkdtempSync, renameSync, rmSync, unlinkSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
+import { PrismaClient, type AuthThrottle } from "@prisma/client";
 import { verifySqliteFile } from "./verify-db";
 import { basename, dirname, join, resolve } from "node:path";
 import { loadLocalDotenvIfPresent } from "../config/env";
@@ -57,6 +58,15 @@ async function main(): Promise<void> {
   }
 }
 
+async function storedThrottles(dbPath: string): Promise<AuthThrottle[]> {
+  const prisma = new PrismaClient({ datasources: { db: { url: `file:${dbPath.replace(/\\/g, "/")}?connection_limit=1` } } });
+  try {
+    return await prisma.authThrottle.findMany({ where: { expiresAt: { gt: new Date() } } });
+  } finally {
+    await prisma.$disconnect();
+  }
+}
+
 async function restore(
   dbPath: string, file: string, uploadDir: string | undefined, workDirectory: string,
   options: { password?: string; databaseOnly: boolean; acceptUnauthenticated: boolean },
@@ -81,6 +91,8 @@ async function restore(
   // Restoring old data does not change whether this installation encrypts its backups.
   await prepareRestoreCandidate(staged, {
     backupEncryptionEnabled: existsSync(dbPath) ? storedEncryptionEnabled(dbPath) : undefined,
+    // Without a database to read them from, waits after failed sign-ins start afresh.
+    throttles: existsSync(dbPath) ? await storedThrottles(dbPath) : [],
   });
   if (!(await verifySqliteFile(staged)).ok) throw new Error("Staged database failed final verification.");
 

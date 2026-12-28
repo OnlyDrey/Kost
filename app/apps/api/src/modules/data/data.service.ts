@@ -610,6 +610,7 @@ export class DataManagementService implements OnModuleInit {
       await prepareRestoreCandidate(candidate, {
         keepSessionId: auth.sessionId,
         backupEncryptionEnabled: current?.backupEncryptionEnabled,
+        throttles: await this.prisma.authThrottle.findMany({ where: { expiresAt: { gt: new Date() } } }),
         record: async (db) => {
           const householdId = (await db.household.findUnique({
             where: { id: auth.householdId }, select: { id: true },

@@ -633,8 +633,8 @@ describe("QA-06, PD-07, PD-12 & PD-14 Security, Privacy, Authorization & Auth Po
       .expect(401);
     expect(lockedAttempt.body.code).toBe("INVALID_CREDENTIALS");
 
-    // Verify DB user record reflects lockout
-    const dbUser = await ctx.prisma.user.findUniqueOrThrow({ where: { id: passUser.body.id } });
-    expect(dbUser.lockedUntil).not.toBeNull();
+    // The lock is stored, not only held in memory.
+    const lock = await ctx.prisma.authThrottle.findUniqueOrThrow({ where: { key: `account:${passUser.body.id}` } });
+    expect(lock.blockedUntil!.getTime()).toBeGreaterThan(Date.now());
   });
 });
