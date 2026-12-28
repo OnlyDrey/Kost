@@ -919,6 +919,41 @@ export class PaymentsService {
     }).map((cover) => cover.id));
   }
 
+  /** Covers that no balance accounts for, because their month was closed before covers moved the balances. */
+  async coversOutsideBalances(householdId: string, groupIds: string[]) {
+    const rows = await this.prisma.coverageAttribution.findMany({
+      where: { householdId, groupId: { in: groupIds }, period: { status: "CLOSED" } }, orderBy: { createdAt: "asc" },
+    });
+    const originals = rows.filter((row) => reversedCoverId(row.id) === null);
+    const [moving, handled, reversed] = await Promise.all([
+      this.coversMovingBalance(originals),
+      this.prisma.balanceAdjustment.findMany({ where: { id: { in: originals.map((row) => coverAdjustmentId(row.id, "for")) } }, select: { id: true } }),
+      this.prisma.coverageAttribution.findMany({ where: { id: { in: originals.map((row) => reversalId(row.id)) } }, select: { id: true } }),
+    ]);
+    const done = new Set([...handled, ...reversed].map((row) => row.id));
+    return originals.filter((row) => !moving.has(row.id) && !done.has(coverAdjustmentId(row.id, "for")) && !done.has(reversalId(row.id)));
+  }
+
+  /** Lets the open month's balances account for such a cover. The closed month keeps its statement. */
+  async adjustForCover(auth: AuthContext, coverId: string, period: { id: string; periodKey: string }, reason: string) {
+    const cover = await this.prisma.coverageAttribution.findUniqueOrThrow({ where: { id: coverId } });
+    const before = await this.computeGroupReconciliationInternal(auth.householdId, cover.groupId, period.periodKey);
+    const rows = [];
+    for (const [side, participantId, adjustmentMinor] of [
+      ["by", cover.coveredByParticipantId, -cover.amountMinor], ["for", cover.coveredForParticipantId, cover.amountMinor],
+    ] as const) {
+      const previousBalanceMinor = before.participantBalances.find((b) => b.participantId === participantId)?.closingBalanceMinor ?? 0n;
+      rows.push(await this.prisma.balanceAdjustment.create({
+        data: {
+          id: coverAdjustmentId(coverId, side), householdId: auth.householdId, groupId: cover.groupId, participantId,
+          periodId: period.id, periodKey: period.periodKey, previousBalanceMinor, adjustmentMinor, newBalanceMinor: previousBalanceMinor + adjustmentMinor,
+          reason, createdByUserId: auth.userId, createdByName: auth.displayName,
+        },
+      }));
+    }
+    return rows;
+  }
+
   // ---- SETTLEMENTS (FR-042) ----
 
   async listSettlements(

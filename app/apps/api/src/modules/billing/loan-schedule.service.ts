@@ -14,6 +14,8 @@ export interface ScheduleChange {
   deferral?: { startPeriod: string; months: number; mode: DeferralMode };
   /** Pay the same as before and finish earlier or later, instead of keeping the last month. */
   keepPayment?: boolean;
+  /** Works the payment out again so that the loan ends in this month. */
+  lastPeriodKey?: string;
   /** An extra repayment that is taken back; the loan goes on as it was planned without it. */
   undo?: { createdAt: Date };
 }
@@ -127,7 +129,7 @@ export class LoanScheduleService {
     if (settledMonths.length) first = later(first, nextPeriodKey(settledMonths[settledMonths.length - 1]!));
 
     const opening = max0(loan.currentActualBalanceMinor - settled.reduce((sum, bill) => sum + bill.unpaidPrincipalMinor, 0n));
-    const lastPlanned = base[base.length - 1]?.periodKey ?? addMonthsToPeriod(first, loan.remainingMonths - 1);
+    const lastPlanned = change.lastPeriodKey ?? base[base.length - 1]?.periodKey ?? addMonthsToPeriod(first, loan.remainingMonths - 1);
     if (from !== undefined && opening > 0n && (from > lastPlanned || first > lastPlanned)) {
       throw new DomainException(HttpStatus.BAD_REQUEST, "LOAN_CHANGE_AFTER_END", "The change begins after the loan's last installment.");
     }
@@ -180,7 +182,7 @@ export class LoanScheduleService {
         ?? Math.max(0, ...settled.map((bill) => bill.loanInstallment?.installmentNumber ?? 0)) + 1,
       deferredPeriods: deferred,
       // The payment is worked out again when the balance is not the planned one.
-      keptPaymentMinor: paying && (asPlanned || change.keepPayment)
+      keptPaymentMinor: paying && !change.lastPeriodKey && (asPlanned || change.keepPayment)
         ? (byPrincipal ? paying.principalMinor : paying.principalMinor + paying.interestMinor) : null,
       untilPaid: change.keepPayment,
       laterTerms,

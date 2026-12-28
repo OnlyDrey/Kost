@@ -19,7 +19,7 @@ import { existsSync, statSync } from "fs";
 import { resolve } from "path";
 import { PrismaClient } from "@prisma/client";
 import { fileMagic, filePart } from "../modules/data/backup-bundle";
-import { findBillingGaps, type BillingGaps, type GapInput } from "../domain/billing-gaps";
+import { findBillingGaps, reviewScope, undecided, type BillingGaps, type GapInput } from "../domain/billing-gaps";
 import { verifyRestoreDatabase } from "../modules/data/restore-schema";
 
 const SQLITE_HEADER = "SQLite format 3\0";
@@ -224,8 +224,12 @@ export function checkFinancialIntegrity(file: string) {
       .map(row => ({ ...row, reconciledSince: Boolean(row.reconciledSince) }));
     const households = db.prepare("SELECT id FROM households").all().map((row) => String(row.id));
     const billing: BillingGaps = { missing: [], loanIssues: [], duplicates: [], skippedPeriods: [] };
+    let reviewed = 0;
     for (const household of households) {
-      const found = findBillingGaps(readBilling(db, household));
+      const scope = reviewScope(household);
+      const decisions = db.prepare("SELECT scope_key FROM idempotency_records WHERE substr(scope_key,1,?)=?").all(scope.length, scope).map((row) => String(row.scope_key).slice(scope.length));
+      reviewed += decisions.length;
+      const found = undecided(findBillingGaps(readBilling(db, household)), decisions);
       billing.missing.push(...found.missing);
       billing.loanIssues.push(...found.loanIssues);
       billing.duplicates.push(...found.duplicates);
@@ -265,6 +269,11 @@ export function checkFinancialIntegrity(file: string) {
       olderMonthsClosedAgain: count("SELECT DISTINCT p.id FROM periods p JOIN period_revisions r ON r.period_id=p.id AND r.revision_number>1 JOIN periods q ON q.household_id=p.household_id AND q.period_key>p.period_key JOIN period_revisions s ON s.period_id=q.id AND s.revision_number=1 WHERE s.created_at<r.created_at"),
       outsidersInGroups: count("SELECT p.id FROM expense_payments p JOIN expenses e ON e.id=p.expense_id WHERE p.is_reversed=0 AND NOT EXISTS (SELECT 1 FROM group_memberships m WHERE m.group_id=e.group_id AND m.participant_id=p.payer_participant_id) UNION ALL SELECT c.id FROM contributions c WHERE c.is_reversed=0 AND NOT EXISTS (SELECT 1 FROM group_memberships m WHERE m.group_id=c.group_id AND m.participant_id=c.participant_id) UNION ALL SELECT s.id FROM settlements s WHERE s.status IN ('PENDING','CONFIRMED') AND (NOT EXISTS (SELECT 1 FROM group_memberships m WHERE m.group_id=s.group_id AND m.participant_id=s.from_participant_id) OR NOT EXISTS (SELECT 1 FROM group_memberships m WHERE m.group_id=s.group_id AND m.participant_id=s.to_participant_id))"),
       // Access given under earlier rules that no longer opens anything, or that names everything.
+      // Covers from months closed before covers moved the balances: repaying them counts twice.
+      coversNotInBalances: count(`SELECT c.id FROM coverage_attributions c JOIN periods p ON p.id=c.period_id WHERE p.status='CLOSED' AND c.id NOT LIKE '%:reversed'
+        AND coalesce((SELECT json_extract(r.snapshot_json,'$.coversInBalances') FROM period_revisions r WHERE r.period_id=p.id ORDER BY r.revision_number DESC LIMIT 1),0)<>1
+        AND NOT EXISTS (SELECT 1 FROM coverage_attributions x WHERE x.id=c.id||':reversed') AND NOT EXISTS (SELECT 1 FROM balance_adjustments a WHERE a.id='cover:'||c.id||':for')
+        AND NOT EXISTS (SELECT 1 FROM idempotency_records d WHERE d.scope_key='review:'||c.household_id||':cover:'||c.id)`),
       grantsToReview: count("SELECT g.id FROM access_grants g WHERE g.revoked_at IS NULL AND (g.module='*' OR g.action='*' OR g.granted_by_user_id=g.user_id OR (g.module IN ('salaries','credit_cards','private_loans') AND g.object_id IS NULL))"),
     };
     const review = {
@@ -275,7 +284,7 @@ export function checkFinancialIntegrity(file: string) {
       possiblyMissingLoanInstallments: missing("LOAN", "AMBIGUOUS"),
       possiblyMissingRecurringBills: missing("RECURRING", "AMBIGUOUS"),
     };
-    return { ok: Object.values(violations).every(n => n === 0), violations, warnings, review, affectedAutoPayments, billing };
+    return { ok: Object.values(violations).every(n => n === 0), violations, warnings, review, reviewed, affectedAutoPayments, billing };
   } finally {
     db.close();
   }

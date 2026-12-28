@@ -17,6 +17,7 @@ import { NotificationsModule } from "./modules/notifications/notifications.modul
 import { OperationsModule } from "./modules/operations/operations.module";
 import { PaymentsModule } from "./modules/payments/payments.module";
 import { PeriodsModule } from "./modules/periods/periods.module";
+import { RecordReviewModule } from "./modules/corrections/record-review.module";
 import { RegistersModule } from "./modules/registers/registers.module";
 import { ReportsModule } from "./modules/reports/reports.module";
 import { SalariesModule } from "./modules/salaries/salaries.module";
@@ -50,6 +51,7 @@ import { PrismaModule } from "./prisma/prisma.module";
     LoansModule,
     PaymentsModule,
     PeriodsModule,
+    RecordReviewModule,
     ReportsModule,
     NotificationsModule,
     DataManagementModule,

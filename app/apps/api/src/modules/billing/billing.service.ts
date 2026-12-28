@@ -1,7 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import type { Prisma } from "@prisma/client";
 import { DomainException } from "../../common/errors";
-import { generateOccurrencesForPeriod, type RecurrenceUnit } from "../../domain/dates";
+import { anchoredDateForPeriod, generateOccurrencesForPeriod, periodKeyFromDate, type RecurrenceUnit } from "../../domain/dates";
 import { PrismaService } from "../../prisma/prisma.service";
 import { AllocationRulesService } from "../allocation/allocation.service";
 
@@ -16,6 +16,12 @@ export interface BillingSource {
   templateId?: string;
   loanId?: string;
 }
+
+const TEMPLATE_PARTS = {
+  lines: { orderBy: { sortOrder: "asc" } },
+  subscription: { include: { priceVersions: { orderBy: [{ effectiveFrom: "asc" }, { createdAt: "asc" }] } } },
+} satisfies Prisma.ExpenseTemplateInclude;
+type BilledTemplate = Prisma.ExpenseTemplateGetPayload<{ include: typeof TEMPLATE_PARTS }>;
 
 /** What an installment bill is called, and what it consists of. */
 export const installmentText = (
@@ -77,10 +83,7 @@ export class BillingService {
     const { periodKey } = period;
     const templates = await this.prisma.expenseTemplate.findMany({
       where: { householdId, status: "ACTIVE", ...(templateId ? { id: templateId } : {}) },
-      include: {
-        lines: { orderBy: { sortOrder: "asc" } },
-        subscription: { include: { priceVersions: { orderBy: [{ effectiveFrom: "asc" }, { createdAt: "asc" }] } } },
-      },
+      include: TEMPLATE_PARTS,
     });
 
     for (const tpl of templates) {
@@ -97,26 +100,8 @@ export class BillingService {
           continue;
         }
 
-        // A subscription costs what its price history says on the due date. An amount from before
-        // the history was kept in step only gives way to a price that begins this month.
-        const prices = tpl.subscription?.priceVersions ?? [];
-        const inStep = prices.some((version) => version.amountMinor === tpl.amountMinor);
-        const price = prices.filter((version) => version.effectiveFrom <= occ.dueDate && (inStep || version.effectiveFrom >= periodKey)).pop()?.amountMinor;
-        const amountMinor = price ?? tpl.amountMinor;
-        const expectedMinor = price ?? tpl.expectedMinor ?? tpl.amountMinor;
-        const finalMinor = tpl.amountState === "CONFIRMED" ? amountMinor : null;
-
-        await this.createBill(householdId, period, {
-          ruleId: tpl.allocationRuleId, totalMinor: finalMinor ?? expectedMinor ?? 0n,
-          data: {
-            templateId: tpl.id, occurrenceKey: occ.occurrenceKey, name: tpl.name, description: tpl.description,
-            ownerParticipantId: tpl.ownerParticipantId, categoryId: tpl.categoryId, vendorId: tpl.vendorId,
-            paymentMethodId: tpl.paymentMethodId, responsiblePayerId: tpl.responsiblePayerId, dueDate: occ.dueDate,
-            amountState: tpl.amountState, finalAmountMinor: finalMinor, expectedAmountMinor: expectedMinor, autoMarkPaid: tpl.autoMarkPaid,
-            groupId: tpl.groupId,
-            lines: { create: tpl.lines.map((l) => ({ name: l.name, amountMinor: l.amountMinor, sortOrder: l.sortOrder })) },
-          },
-        });
+        const { price, amountMinor, expectedMinor } = this.costOn(tpl, occ.dueDate);
+        await this.billOccurrence(householdId, period, tpl, occ);
         await this.prisma.expenseTemplate.update({
           where: { id: tpl.id },
           // A price that has come into force is what the subscription costs from now on.
@@ -125,6 +110,52 @@ export class BillingService {
         result.createdFromTemplates++;
       }
     }
+  }
+
+  /**
+   * A subscription costs what its price history says on the due date. An amount from before the
+   * history was kept in step only gives way to a price that begins that month.
+   */
+  private costOn(tpl: BilledTemplate, dueDate: string) {
+    const prices = tpl.subscription?.priceVersions ?? [];
+    const inStep = prices.some((version) => version.amountMinor === tpl.amountMinor);
+    const price = prices.filter((version) => version.effectiveFrom <= dueDate && (inStep || version.effectiveFrom >= periodKeyFromDate(dueDate))).pop()?.amountMinor;
+    return { price, amountMinor: price ?? tpl.amountMinor, expectedMinor: price ?? tpl.expectedMinor ?? tpl.amountMinor };
+  }
+
+  /** Makes the bill for one occurrence; a missed one is booked in the month and on the day given. */
+  private async billOccurrence(
+    householdId: string, period: { id: string; periodKey: string }, tpl: BilledTemplate, occ: { occurrenceKey: string; dueDate: string }, late?: { dueDate: string },
+  ) {
+    const { amountMinor, expectedMinor } = this.costOn(tpl, occ.dueDate);
+    const finalMinor = tpl.amountState === "CONFIRMED" ? amountMinor : null;
+    return this.createBill(householdId, period, {
+      ruleId: tpl.allocationRuleId, totalMinor: finalMinor ?? expectedMinor ?? 0n,
+      data: {
+        templateId: tpl.id, occurrenceKey: occ.occurrenceKey, description: tpl.description,
+        name: late ? `${tpl.name} (${periodKeyFromDate(occ.dueDate)})` : tpl.name,
+        ownerParticipantId: tpl.ownerParticipantId, categoryId: tpl.categoryId, vendorId: tpl.vendorId,
+        paymentMethodId: tpl.paymentMethodId, responsiblePayerId: tpl.responsiblePayerId, dueDate: late?.dueDate ?? occ.dueDate,
+        amountState: tpl.amountState, finalAmountMinor: finalMinor, expectedAmountMinor: expectedMinor,
+        // Nobody has said that a missed bill was paid.
+        autoMarkPaid: late ? false : tpl.autoMarkPaid,
+        groupId: tpl.groupId,
+        lines: { create: tpl.lines.map((l) => ({ name: l.name, amountMinor: l.amountMinor, sortOrder: l.sortOrder })) },
+      },
+    });
+  }
+
+  /** Makes the bill for an occurrence that was missed. The caller has checked that it is missing. */
+  async billMissedOccurrence(householdId: string, period: { id: string; periodKey: string }, templateId: string, occ: { occurrenceKey: string; dueDate: string }) {
+    const tpl = await this.prisma.expenseTemplate.findUniqueOrThrow({ where: { id: templateId }, include: TEMPLATE_PARTS });
+    const bill = await this.billOccurrence(householdId, period, tpl, occ, { dueDate: this.dayIn(period.periodKey, occ.dueDate) });
+    await this.prisma.expenseTemplate.update({ where: { id: templateId }, data: { generatedCount: { increment: 1 } } });
+    return bill;
+  }
+
+  /** The same day of the month in another month. */
+  dayIn(periodKey: string, date: string): string {
+    return anchoredDateForPeriod(periodKey, Number(date.slice(8)));
   }
 
   private async fromLoans(householdId: string, period: { id: string; periodKey: string }, loanId: string | undefined, result: GeneratedBills) {
@@ -205,7 +236,7 @@ export class BillingService {
   }
 
   /** Interest that a deferral adds to the debt is a balance event of its own, once per month. */
-  private async addDeferredInterest(loanId: string, inst: { periodKey: string; dueDate: string; openingBalanceMinor: bigint; principalMinor: bigint; closingBalanceMinor: bigint }) {
+  async addDeferredInterest(loanId: string, inst: { periodKey: string; dueDate: string; openingBalanceMinor: bigint; principalMinor: bigint; closingBalanceMinor: bigint }) {
     const added = inst.closingBalanceMinor + inst.principalMinor - inst.openingBalanceMinor;
     if (added <= 0n) return;
     if (await this.prisma.loanPrincipalEvent.findFirst({

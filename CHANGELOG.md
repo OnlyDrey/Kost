@@ -27,6 +27,7 @@ First version of the independent v3 rewrite: household expenses and income, allo
 - Months open in order. A bill with payments cannot be cancelled, and a new amount on a loan bill needs its principal, interest and fee.
 - A cover moves the amount between the two group balances when it is recorded, so a repaid cover is not asked for again. Paying somebody more than is owed gives a credit with that person. Covers can be taken back. See [group accounting](docs/backend/group-accounting.md).
 - Only the latest closed month can be reopened. Payers, contributors and settling parties must belong to the group.
+- Missed bills, wrong loan plans and old covers are listed for review. Nothing is corrected until a person has seen the result and approved it. See [earlier records](docs/requirements/business-rules.md#earlier-records-to-review).
 - The integrity check finds missing and double bills, loan plans that do not match the debt, and more. It changes nothing.
 
 ### Upgrade notes

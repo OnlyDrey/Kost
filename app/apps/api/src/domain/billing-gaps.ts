@@ -118,6 +118,8 @@ export interface LoanScheduleIssue {
   periodKey: string | null;
   amountMinor: bigint | null;
   months: number | null;
+  /** The schedule version it shows in; a decision about that version settles it. */
+  version: number;
 }
 
 export interface BillingGaps {
@@ -127,6 +129,29 @@ export interface BillingGaps {
   duplicates: Array<{ sourceId: string; groupId: string; periodKey: string; count: number }>;
   /** Months between the first and the latest that were never opened. */
   skippedPeriods: string[];
+}
+
+/** What a decision by the household is kept under. Such a decision is never made automatically. */
+export const reviewScope = (householdId: string) => `review:${householdId}:`;
+export const billReviewId = (occurrenceKey: string) => `bill:${occurrenceKey}`;
+export const loanReviewId = (loanId: string, version: number) => `loan:${loanId}:v${version}`;
+export const duplicateReviewId = (sourceId: string, periodKey: string) => `duplicate:${sourceId}:${periodKey}`;
+export const coverReviewId = (coverId: string) => `cover:${coverId}`;
+
+/** Leaves out what the household has already decided about. */
+export function undecided(gaps: BillingGaps, decided: Iterable<string>): BillingGaps {
+  const ids = new Set(decided);
+  const versions = new Map<string, number>();
+  for (const id of ids) {
+    const [, loanId, version] = /^loan:(.+):v(\d+)$/.exec(id) ?? [];
+    if (loanId) versions.set(loanId, Math.max(versions.get(loanId) ?? 0, Number(version)));
+  }
+  return {
+    ...gaps,
+    missing: gaps.missing.filter((bill) => !ids.has(billReviewId(bill.occurrenceKey))),
+    loanIssues: gaps.loanIssues.filter((issue) => issue.version > (versions.get(issue.loanId) ?? -1)),
+    duplicates: gaps.duplicates.filter((item) => !ids.has(duplicateReviewId(item.sourceId, item.periodKey))),
+  };
 }
 
 const AMORTISING = new Set(["ANNUITY", "SERIAL", "INTEREST_FREE"]);
@@ -171,8 +196,9 @@ function findLoanGaps(
   similar: (periodKey: string, groupId: string, amount: bigint | null, name: string | null) => boolean,
   result: BillingGaps,
 ): void {
-  const issue = (code: LoanScheduleIssueCode, periodKey: string | null, amountMinor: bigint | null, months: number | null = null) =>
-    result.loanIssues.push({ code, loanId: loan.id, groupId: loan.groupId, periodKey, amountMinor, months });
+  const newestVersion = last(loan.versions)?.versionNumber ?? 0;
+  const issue = (code: LoanScheduleIssueCode, periodKey: string | null, amountMinor: bigint | null, months: number | null = null, version = newestVersion) =>
+    result.loanIssues.push({ code, loanId: loan.id, groupId: loan.groupId, periodKey, amountMinor, months, version });
   const rowOf = new Map<string, GapInstallment>();
   for (const version of loan.versions) for (const row of version.installments) rowOf.set(row.id, row);
   const bills = expenses.filter((e) => (e.loanInstallmentId && rowOf.has(e.loanInstallmentId)) || e.occurrenceKey?.startsWith(`loan:${loan.id}:`));
@@ -189,7 +215,7 @@ function findLoanGaps(
     if (index < 0) continue;
     const row = loan.versions[index]!.installments.find((r) => r.periodKey === period.periodKey)!;
     const added = row.closingBalanceMinor + row.principalMinor - row.openingBalanceMinor;
-    if (added > 0n && !capitalized.has(period.periodKey)) issue("INTEREST_NOT_ADDED", period.periodKey, added);
+    if (added > 0n && !capitalized.has(period.periodKey)) issue("INTEREST_NOT_ADDED", period.periodKey, added, null, loan.versions[index]!.versionNumber);
     if (row.totalMinor === 0n || row.status === "PAID" || billed.has(period.periodKey)) continue;
     const doubts: GapDoubt[] = [];
     if (similar(period.periodKey, loan.groupId, row.totalMinor, null)) doubts.push("SIMILAR_BILL_EXISTS");
@@ -211,7 +237,7 @@ function findLoanGaps(
     // Taking back a repayment gives the loan its former length again.
     if (!before || !after || loan.versions[i]!.reason === "Extra repayment taken back") continue;
     const longer = monthIndex(after.periodKey) - monthIndex(before.periodKey) - deferred;
-    if (longer > 0) issue("TERM_EXTENDED", loan.versions[i]!.installments[0]!.periodKey, null, longer);
+    if (longer > 0) issue("TERM_EXTENDED", loan.versions[i]!.installments[0]!.periodKey, null, longer, loan.versions[i]!.versionNumber);
   }
 
   if (loan.status !== "ACTIVE" || !AMORTISING.has(loan.repaymentModel)) return;

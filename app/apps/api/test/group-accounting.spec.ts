@@ -146,7 +146,8 @@ describe("group accounting", () => {
     await next();
     // The statement as an earlier version closed it.
     const revision = await ctx!.prisma.periodRevision.findFirstOrThrow({ where: { period: { periodKey: "2026-12" } } });
-    const { coversInBalances: _new, ...snapshot } = JSON.parse(revision.snapshotJson);
+    const snapshot = JSON.parse(revision.snapshotJson);
+    delete snapshot.coversInBalances;
     snapshot.groups[group].closingBalances = { [who.a]: "500", [who.b]: "-500" };
     await ctx!.prisma.periodRevision.update({ where: { id: revision.id }, data: { snapshotJson: JSON.stringify(snapshot) } });
     expect(await state("2026-12")).toEqual({ balances: [500, -500], bOwes: 0, bCredit: 0 });
