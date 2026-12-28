@@ -6,7 +6,7 @@ import request from "supertest";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { checkFinancialIntegrity } from "../src/cli/verify-db";
 import { nextPeriodKey } from "../src/domain/dates";
-import { createTestApp, issueTestSetupHeaders, type TestContext } from "./test-app";
+import { createTestApp, issueTestSetupHeaders, type TestContext, activateAccount } from "./test-app";
 
 const PASSWORD = "Synthetic-only-passphrase-2026";
 const REASON = "Checked against the bank";
@@ -69,7 +69,8 @@ describe("reviewing earlier records", () => {
       householdName: "Review fixture", adminDisplayName: "Fixture A", adminUsername: "a_fixture", adminPassword: PASSWORD, initialPeriodKey: period,
     }).expect(201);
     token.a = init.body.accessToken; who.a = init.body.user.participantId; group = init.body.sharedGroupId;
-    const made = await call("a", "post", "/users", { displayName: "Fixture b", username: "b_fixture", password: PASSWORD, roleKeyOrId: "member" }).expect(201);
+    const made = await call("a", "post", "/users", { displayName: "Fixture b", username: "b_fixture", roleKeyOrId: "member" }).expect(201);
+    await activateAccount(ctx, made, PASSWORD);
     who.b = made.body.participantId;
     token.b = (await request(ctx.app.getHttpServer()).post("/api/v1/auth/login").send({ identifier: "b_fixture", password: PASSWORD }).expect(200)).body.accessToken;
     await ctx.prisma.groupMembership.deleteMany({ where: { groupId: group, participantId: who.b } });

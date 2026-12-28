@@ -3,7 +3,7 @@ import request from "supertest";
 import {
   createTestApp,
   issueTestSetupHeaders,
-  type TestContext,
+  type TestContext, activateAccount
 } from "./test-app";
 
 describe("UI-008: Real backend username availability & visibility boundaries", () => {
@@ -46,10 +46,10 @@ describe("UI-008: Real backend username availability & visibility boundaries", (
         displayName: "Mina",
         username: "mina_n",
         email: "mina@example.test",
-        password: "MinaSecurePassword123!",
         roleKeyOrId: "member",
       })
       .expect(201);
+    await activateAccount(ctx, createUserRes, "MinaSecurePassword123!");
     expect(createUserRes.body.username).toBe("mina_n");
 
     // 2. Create a pre-account participant WITHOUT a login account
@@ -105,7 +105,9 @@ describe("UI-008: Real backend username availability & visibility boundaries", (
       adminAgent.patch(userPath + "/status").send({ isActive: false }),
       adminAgent.post(userPath + "/activation/reissue").send({}),
       adminAgent.post(userPath + "/activation/revoke").send({}),
-      adminAgent.post(userPath + "/totp/reset").send({ confirmReset: true }),
+      adminAgent.get(userPath + "/recovery"),
+      adminAgent.delete(userPath + "/recovery"),
+      adminAgent.post("/api/v1/auth/password-reset/issue").send({ userId: target.id, kind: "ALL" }),
       adminAgent.get(userPath + "/sessions"),
       adminAgent.post("/api/v1/auth/password-reset/issue").send({ userId: target.id }),
       adminAgent.post(`/api/v1/participants/${target.participantId}/account`).send({ username: "another" }),

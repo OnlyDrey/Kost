@@ -4,9 +4,29 @@
 
 The financial participant remains the owner of all existing financial references. Creating a login is not creating a second participant. Account states are participant-only, pending activation, active and disabled; a disabled account keeps its user ID. The original migration enforces unique participant, normalized username and normalized email keys. New usernames are trimmed, 3–40 ASCII letters, digits, dots, underscores or hyphens, excluding reserved names. The leading @ is display-only. Existing logins are not renamed. Email and username login are case-insensitive.
 
-Activation (72 hours by default) and password reset (30 minutes by default) use random credentials stored as hashes, not SMTP. Share the one-time link directly with the verified recipient over a confidential channel. Use a trusted HTTPS origin and a signed-out browser. The token travels in the URL fragment and is removed from the current history entry; reopening the original link is necessary after a reload. Never paste it into tickets or logs. Reissue if lost. Issuance, revocation and use are audited by stable IDs. Redemption checks expiry, non-use and account state inside the transaction. No separate refresh token exists: remember-me extends the same revocable session.
+Activation links (72 hours by default) and recovery codes (30 minutes) are random, stored as hashes and not sent by Kost. Give the link directly to the verified person over a confidential channel. Use a trusted HTTPS origin and a signed-out browser. The code travels in the URL fragment and is removed from the current history entry; reopening the original link is necessary after a reload. Never paste it into tickets or logs. No separate refresh token exists: remember-me extends the same revocable session.
 
-Disabling revokes sessions and outstanding credentials without archiving the participant. Reactivation does not restore sessions. Administrative TOTP reset deletes the factor and recovery codes, revokes sessions and outstanding reset credentials, and replaces a password marked insufficient for password-only login with an unknown random one. In that case deliver the new reset link before asking the user to sign in. Re-enroll TOTP and store new recovery codes privately. Account administration grants no new financial permissions. As with any manually delivered reset, an administrator controlling recovery credentials is a trusted operator; protect the admin session and review security events.
+Disabling revokes sessions and outstanding codes without archiving the participant. Reactivation does not restore sessions. An administrator adds an account without a password; the person chooses it when activating. Account administration grants no new financial permissions.
+
+## Account recovery
+
+An administrator can start recovery of another member's account, but never chooses, sees or sets a password. The administrator confirms their own identity, gets a one-time code and hands it over. What the code needs besides itself depends on what the account has:
+
+| Lost | Needed with the code | When the code can be made |
+|---|---|---|
+| Password; the account has two-factor sign-in or recovery codes | a two-factor code or a recovery code | at once |
+| Two-factor device; the password is known | the current password | at once |
+| Password; the account has no two-factor sign-in and no recovery codes | nothing | after 24 hours |
+| Password, two-factor device and recovery codes | nothing | after 24 hours |
+
+- **The waiting period** exists because nothing else can tell the member from the administrator. The member gets a notification and a warning on the overview, and can stop the recovery there. Signing in, changing the password, turning on two-factor sign-in or making recovery codes also stops it. After the wait the code can be made for 72 hours.
+- **The code** has 256 random bits, lasts 30 minutes and works once. Only its SHA-256 hash is stored. A newer code, a cancellation or disabling the account ends it. Codes used in parallel complete once.
+- **Wrong proofs** are limited to 5, with waits that double to 24 hours. A new code does not give new attempts.
+- **On completion** every session ends, waits after failed sign-ins on the account end, and the member is notified. Two-factor sign-in stays on unless its removal was what was recovered.
+- **Logged** without codes or passwords: start, code made, cancellation, expiry, wrong proof and completion, with who did it.
+- **Recovery codes** can be made on the profile page with or without two-factor sign-in. They are what lets a member skip the wait, and what keeps an administrator with a code from completing the recovery.
+
+**What this does not prevent.** An administrator who starts a recovery of an account without a second factor, and whose member does not use Kost during the 24 hours, can redeem the code and sign in as that member, private data included. It cannot be hidden: the log shows it, and the member's own password stops working. Members close this gap by turning on two-factor sign-in or making recovery codes. An administrator who also controls the server, its keys or its backups can read the data without any of this, because the database is not encrypted per member.
 
 ## 1. Control Ownership Matrix
 
@@ -87,12 +107,14 @@ Push subscriptions can be stored through the API, but nothing sends push message
 - **Remaining `@kost/api` transitive advisories (3 high)**: `effect` (2 advisories, Prisma CLI/internal transitive dependency) and `deepmerge-ts` (1 advisory, Prisma transitive dependency) — none are directly invoked with untrusted user input by `@kost/api`, and resolving them cleanly tracks Prisma major version upgrades before stable release.
 - **Pre-existing `@kost/web` advisories**: Vite `7.2.2` advisories exist in `apps/web`, intentionally untouched per strict frontend isolation rules.
 
-## 4. Operator CLI Admin Recovery (No Email / SaaS Required)
+## 4. Recovery of the last administrator
 
-When an administrator loses their password or 2FA device, an operator with container/host shell access runs:
+When no other administrator can help, somebody with access to the server starts the recovery there. From `app/`:
 
 ```sh
-pnpm --filter @kost/api cli:recover-admin --username <adminUsername> --password "<NewStrongPassword123!>" --disable-totp
+pnpm --filter @kost/api cli:recover-admin --username <adminUsername>
 ```
 
-This resets the password hash, unlocks the account, revokes all active sessions, optionally clears TOTP/recovery codes, and records an `ADMIN_CLI_RECOVERY` high-severity security event.
+In a container: `node /app/apps/api/dist/cli/recover-admin.js --username <adminUsername>`.
+
+It prints the recovery page's path with a one-time code. Open it on your Kost address within 30 minutes and choose a new password. Two-factor sign-in still applies: the page asks for a two-factor or recovery code. If both are lost, add `--disable-totp`, which removes two-factor sign-in when the recovery is completed. There is no waiting period, because whoever can run the command can already read the database. Signing in as usual ends the recovery. The command records `ADMIN_CLI_RECOVERY`.

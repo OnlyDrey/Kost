@@ -77,6 +77,11 @@ export class SignInThrottle {
     return this.count([{ key: `confirm:${userId}`, limit: policy.maxFailedLoginAttempts, waitMs, maxWaitMs: waitMs }]);
   }
 
+  /** Counts one attempt to prove a recovery with a code or the present password. */
+  recovery(policy: ThrottlePolicy, userId: string): Promise<Attempt> {
+    return this.count([{ key: `recover:${userId}`, limit: policy.maxFailedLoginAttempts, waitMs: policy.lockoutDurationMinutes * 60_000, maxWaitMs: DAY }]);
+  }
+
   /** The attempt was no failure, but nothing is proven yet either: only its own count is given back. */
   async giveBack(attempt: Attempt): Promise<void> {
     if (attempt.blocked) return;
@@ -154,7 +159,7 @@ export class SignInThrottle {
 }
 
 /** Ends the waits of one account after its owner recovered it. */
-export const accountThrottleKeys = (userId: string) => [`account:${userId}`, `confirm:${userId}`];
+export const accountThrottleKeys = (userId: string) => [`account:${userId}`, `confirm:${userId}`, `recover:${userId}`];
 
 const DEVICE_LIMIT = 4;
 const devicePattern = /^[\w-]{22}\.[\w-]{43}$/;

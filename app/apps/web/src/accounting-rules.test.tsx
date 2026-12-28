@@ -211,6 +211,34 @@ describe("the accounting rules in the web app", { timeout: 20_000 }, () => {
     expect(server.changes().map((call) => call.body)).toEqual([1, 2].map(() => ({ itemId: "bill:x", action: "RECORD", fingerprint: "f".repeat(64), reason: "Checked with the lender" })));
   });
 
+  it("warns of a recovery nobody asked for, makes personal codes, and turns two-factor sign-in off", async () => {
+    let me = { id: "u-1", participantId: "p-nora", householdId: "h-1", username: "nora", displayName: "Nora Nord", totpEnabled: true, unusedRecoveryCodes: 3,
+      pendingRecovery: { kind: "PASSWORD", requestedAt: "2026-12-24T06:00:00.000Z", opensAt: "2026-12-25T06:00:00.000Z" } as object | null };
+    const server = await start((path) => {
+      if (path === "/auth/me") return { user: me, isAdmin: true, roleKeys: ["admin"] };
+      if (path === "/auth/recovery/cancel") { me = { ...me, pendingRecovery: null }; return { cancelled: true }; }
+      if (path === "/auth/recovery-codes/regenerate") return { recoveryCodes: ["fixture-code-1", "fixture-code-2"] };
+    });
+    expect(screen.getByRole("alert").textContent).toContain("Noen har bedt om å gjenopprette kontoen din (passord)");
+    fireEvent.click(screen.getByRole("button", { name: "Stopp gjenoppretting" }));
+    await waitFor(() => expect(screen.queryByText(/Noen har bedt om/)).toBeNull());
+
+    go("#/profile");
+    fireEvent.click(await screen.findByRole("button", { name: /Tofaktorautentisering/ }));
+    const dialog = screen.getByRole("dialog", { name: "Deaktiver 2FA" });
+    fireEvent.change(within(dialog).getByLabelText(/^Passord/), { target: { value: "synthetic-password" } });
+    fireEvent.change(within(dialog).getByLabelText(/Tofaktorkode/), { target: { value: "123456" } });
+    fireEvent.submit(dialog.querySelector("form")!);
+    // The server refuses fields it does not know, so the code goes only where it is checked.
+    await waitFor(() => expect(server.sent.find((call) => call.path === "/auth/totp/disable")?.body).toEqual({}));
+    expect(server.sent.find((call) => call.path === "/auth/reauthenticate")?.body).toEqual({ password: "synthetic-password", totpCode: "123456" });
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: /Gjenopprettingskoder/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Lag nye koder" }));
+    expect(await screen.findByText("fixture-code-1")).toBeTruthy();
+  });
+
   it("offers a rule change only where the server allows it, and lets the group's manager give the permission", async () => {
     const rule = (id: string, groupId: string | null, canWrite: boolean) => ({ id, name: `Rule ${id}`, groupId, canWrite, versions: [{ method: "EQUAL", members: [] }] });
     let granted: Array<Record<string, unknown>> = [];

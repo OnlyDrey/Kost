@@ -383,11 +383,6 @@ export class AdminCreateUserDto {
   @IsEmail()
   email?: string;
 
-  @ApiProperty({ minLength: 15, description: "Minimum 15 characters for password-only accounts (PD-14)" })
-  @IsString()
-  @MinLength(1)
-  password!: string;
-
   @ApiProperty()
   @IsString()
   roleKeyOrId!: string;

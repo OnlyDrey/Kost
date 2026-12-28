@@ -34,12 +34,12 @@ These routes are live under `/api/v1`; see [generated OpenAPI](../backend/openap
 | --- | --- |
 | POST /participants/:id/account | Admin, recent verification. Supply username, optional email, roleKeyOrId and expiresInHours. Links the participant once, provisions preferences/role and a private group if absent, supersedes invitations, returns user ID, version and one-time activation path/token. |
 | POST /users/:id/activation/reissue or /revoke | Admin, recent verification, pending account only. Reissue replaces previous credentials; revocation does not enable or delete the account. |
-| POST /auth/activate-account or /auth/password-reset/confirm | Public, throttled. Submit token and newPassword. Only the appropriate account state is accepted. Sign in separately. |
+| POST /auth/activate-account or /auth/password-reset/confirm | Public, throttled. Submit token and newPassword. A recovery may also need totpCode, recoveryCode or currentPassword; `RECOVERY_PROOF_REQUIRED` says which. Only the appropriate account state is accepted. Sign in separately. |
 | GET /users/username-availability | Authenticated hint only; username and optional excludeUserId. The database decides conflicts on save. |
 | PATCH /users/:id or /me/profile | Admin or self respectively. Send changed username/email only; null or empty email clears it. Use the returned user version for subsequent admin edits. Recent verification for identity changes. |
 | PATCH /users/:id/status | Admin, recent verification, isActive boolean. Cannot bypass activation, enable an archived participant, disable oneself or remove the last active admin. |
-| POST /auth/password-reset/issue | Admin, recent verification, active userId. Returns a one-time reset path/token. |
-| POST /users/:id/totp/reset | Admin, recent verification and confirmReset. Clears recovery codes, revokes sessions and returns passwordResetRequired; deliver the replacement credential if present. |
+| POST /auth/password-reset/issue | Admin, recent verification, another active userId, `kind` PASSWORD (default), TWO_FACTOR or ALL. Returns `READY` with a one-time reset path/token and what else is needed, or `WAITING` with `opensAt`. See [account recovery](../backend/security-and-threat-model.md#account-recovery). |
+| GET or DELETE /users/:id/recovery; POST /auth/recovery/cancel | Admin sees or stops an open recovery; the member stops their own. |
 | GET /users/:id/sessions; DELETE /sessions/:id | Admin session inventory; revoke one's own session or, as administrator, one in the same household. Session IDs are not bearer tokens. |
 
 Handle `REAUTH_REQUIRED` with `POST /auth/reauthenticate` (password plus TOTP if enabled), then retry the intended operation. Refresh before retrying version conflicts. Never log response bodies containing credentials.

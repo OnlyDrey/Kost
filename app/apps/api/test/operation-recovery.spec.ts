@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
-import { createTestApp, issueTestSetupHeaders, type TestContext } from "./test-app";
+import { createTestApp, issueTestSetupHeaders, type TestContext, activateAccount } from "./test-app";
 
 /** PD-21: after a restart a browser asks whether each unanswered operation was recorded. */
 describe("operation status after an unanswered request", () => {
@@ -37,9 +37,9 @@ describe("operation status after an unanswered request", () => {
     admin = { token: init.body.accessToken, participant: init.body.user.participantId };
     group = init.body.sharedGroupId;
     const created = await ok("/users", {
-      displayName: "Member Two", username: "membertwo", email: "member.two@example.test",
-      password: "MemberPassword!2026", roleKeyOrId: "member",
+      displayName: "Member Two", username: "membertwo", email: "member.two@example.test", roleKeyOrId: "member",
     });
+    await activateAccount(ctx, { body: created }, "MemberPassword!2026");
     const login = await http().post("/api/v1/auth/login").send({ identifier: "membertwo", password: "MemberPassword!2026" }).expect(200);
     member = { token: login.body.accessToken, participant: created.participantId };
     await http().patch(`/api/v1/groups/${group}`).set("Authorization", `Bearer ${admin.token}`)

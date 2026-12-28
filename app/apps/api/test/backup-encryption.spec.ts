@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { backupKeyId, configuredBackupKeys, decryptBackup, encryptBackup } from "../src/modules/data/backup-crypto";
 import { removeAbandonedBackupWork, writeSnapshot } from "../src/modules/data/backup-files";
 import { NotificationsAndJobsService } from "../src/modules/notifications/notifications.service";
-import { createTestApp, issueTestSetupHeaders, type TestContext } from "./test-app";
+import { createTestApp, issueTestSetupHeaders, type TestContext, activateAccount } from "./test-app";
 
 const API_ROOT = resolve(__dirname, "..");
 const KEY = "7c".repeat(32);
@@ -114,8 +114,9 @@ describe("backup encryption (PD-16)", () => {
     const made = (await create().expect(201)).body;
     const path = (await record(made.id)).filePath;
     const sealed = readFileSync(path);
-    await http().post("/api/v1/users").set(as())
-      .send({ displayName: "Member", username: "membertwo", password: "MemberPassword!2026", roleKeyOrId: "member" }).expect(201);
+    const memberAccount = await http().post("/api/v1/users").set(as())
+      .send({ displayName: "Member", username: "membertwo", roleKeyOrId: "member" }).expect(201);
+    await activateAccount(ctx, memberAccount, "MemberPassword!2026");
     const member = (await http().post("/api/v1/auth/login").send({ identifier: "membertwo", password: "MemberPassword!2026" }).expect(200)).body.accessToken;
     await turn({ enabled: false, acknowledgeUnencrypted: true }, { Authorization: `Bearer ${member}` }).expect(403);
     expect((await turn({ enabled: false }).expect(400)).body.code).toBe("ENCRYPTION_ACKNOWLEDGEMENT_REQUIRED");
@@ -183,8 +184,9 @@ describe("backup encryption (PD-16)", () => {
 
   it("lets only an administrator reach backups, and asks for the password before a file leaves", async () => {
     const made = (await create().expect(201)).body;
-    await http().post("/api/v1/users").set(as())
-      .send({ displayName: "Reader", username: "readerthree", password: "MemberPassword!2026", roleKeyOrId: "member" }).expect(201);
+    const memberAccount2 = await http().post("/api/v1/users").set(as())
+      .send({ displayName: "Reader", username: "readerthree", roleKeyOrId: "member" }).expect(201);
+    await activateAccount(ctx, memberAccount2, "MemberPassword!2026");
     const member = (await http().post("/api/v1/auth/login").send({ identifier: "readerthree", password: "MemberPassword!2026" }).expect(200)).body.accessToken;
     const theirs = { Authorization: `Bearer ${member}` };
     await http().get("/api/v1/backups").set(theirs).expect(403);

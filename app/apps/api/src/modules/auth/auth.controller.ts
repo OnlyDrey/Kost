@@ -24,7 +24,6 @@ import { getEnv } from "../../config/env";
 import {
   AcceptInvitationDto,
   ActivateAccountDto,
-  AdminResetTotpDto,
   ChangePasswordDto,
   ConfirmPasswordResetDto,
   CreateInvitationDto,
@@ -35,6 +34,7 @@ import {
   UpdateAuthSecurityPolicyDto,
   VerifyTotpDto,
 } from "./auth.dto";
+import { AccountRecoveryService } from "./account-recovery.service";
 import { AuthService, type RequestMeta, type SessionTokensResult } from "./auth.service";
 import { CSRF_COOKIE_NAME, SESSION_COOKIE_NAME } from "./session.guard";
 
@@ -83,7 +83,7 @@ function clearSessionCookies(res: Response): void {
 @ApiTags("auth")
 @Controller()
 export class AuthController {
-  constructor(private readonly authService: AuthService) {}
+  constructor(private readonly authService: AuthService, private readonly recovery: AccountRecoveryService) {}
 
   @Public()
   @Throttle({ default: { ttl: 60000, limit: 15 } })
@@ -168,25 +168,44 @@ export class AuthController {
 
   @RequireReauth()
   @Post("auth/password-reset/issue")
-  @ApiOperation({ summary: "Administrator issues one-time temporary password reset token" })
+  @ApiOperation({ summary: "Start recovery of a household member's account, or make its one-time code (admin + re-auth). Without another factor the code comes after a waiting period" })
   async issuePasswordReset(
     @CurrentAuth() auth: AuthContext,
     @Body() dto: IssuePasswordResetDto,
     @Req() req: Request,
   ) {
-    return this.authService.issuePasswordReset(auth, dto, extractMeta(req));
+    return this.recovery.issue(auth, dto, extractMeta(req));
+  }
+
+  @Get("users/:id/recovery")
+  @ApiOperation({ summary: "What recovery of an account needs and whether one is open (admin)" })
+  async recoveryStatus(@CurrentAuth() auth: AuthContext, @Param("id") id: string) {
+    return this.recovery.status(auth, id);
+  }
+
+  @Delete("users/:id/recovery")
+  @ApiOperation({ summary: "Cancel an open account recovery (admin)" })
+  async cancelRecovery(@CurrentAuth() auth: AuthContext, @Param("id") id: string, @Req() req: Request) {
+    return this.recovery.cancel(auth, id, extractMeta(req));
+  }
+
+  @Post("auth/recovery/cancel")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "Stop a recovery of your own account" })
+  async cancelOwnRecovery(@CurrentAuth() auth: AuthContext, @Req() req: Request) {
+    return this.recovery.cancelOwn(auth, extractMeta(req));
   }
 
   @Public()
   @Throttle({ default: { ttl: 60000, limit: 10 } })
   @Post("auth/password-reset/confirm")
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: "Complete password reset using one-time token" })
+  @ApiOperation({ summary: "Complete a recovery with the one-time code, and a two-factor code, recovery code or the current password where asked for" })
   async confirmPasswordReset(
     @Body() dto: ConfirmPasswordResetDto,
     @Req() req: Request,
   ) {
-    return this.authService.confirmPasswordReset(dto, extractMeta(req));
+    return this.recovery.confirm(dto, extractMeta(req));
   }
 
   @Public()
@@ -199,19 +218,6 @@ export class AuthController {
     @Req() req: Request,
   ) {
     return this.authService.activateAccount(dto, extractMeta(req));
-  }
-
-  @RequireReauth()
-  @Post("users/:id/totp/reset")
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: "Administrator resets a user's two-factor authentication (requires explicit confirmation + re-auth)" })
-  async adminResetTotp(
-    @CurrentAuth() auth: AuthContext,
-    @Param("id") id: string,
-    @Body() dto: AdminResetTotpDto,
-    @Req() req: Request,
-  ) {
-    return this.authService.adminResetTotp(auth, id, dto, extractMeta(req));
   }
 
   @Get("users/:id/sessions")

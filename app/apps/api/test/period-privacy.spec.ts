@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
-import { createTestApp, issueTestSetupHeaders, type TestContext } from "./test-app";
+import { createTestApp, issueTestSetupHeaders, type TestContext, activateAccount } from "./test-app";
 
 /** SEC-05-21: period history must not reveal another person's private group. */
 describe("private groups in period history", () => {
@@ -23,8 +23,9 @@ describe("private groups in period history", () => {
     }).expect(201);
     who.admin.token = init.body.accessToken;
     const member = await http().post("/api/v1/users").set(as("admin")).send({
-      displayName: "Member Two", username: "membertwo", password: "MemberPassword!2026", roleKeyOrId: "member",
+      displayName: "Member Two", username: "membertwo", roleKeyOrId: "member",
     }).expect(201);
+    await activateAccount(ctx, member, "MemberPassword!2026");
     const login = await http().post("/api/v1/auth/login")
       .send({ identifier: "membertwo", password: "MemberPassword!2026" }).expect(200);
     who.member.token = login.body.accessToken;

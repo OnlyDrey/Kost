@@ -7,11 +7,10 @@ import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { scryptSync } from "node:crypto";
 import request from "supertest";
-import { ThrottlerStorage } from "@nestjs/throttler";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { dummyPasswordHash, legacyRecoveryCodeHash, needsRehash, passwordWork, recoveryCodeHash } from "../src/modules/auth/crypto.util";
 import { SignInThrottle, sourceOf } from "../src/modules/auth/sign-in-throttle";
-import { createTestApp, createTestAppOnExistingDb, issueTestSetupHeaders, type TestContext } from "./test-app";
+import { clearRequestLimit, createTestApp, createTestAppOnExistingDb, issueTestSetupHeaders, type TestContext } from "./test-app";
 
 const PASSWORD = "Synthetic-only-passphrase-2026";
 const WRONG = "wrong password value";
@@ -26,7 +25,7 @@ describe("sign-in protection", () => {
   let userId = "";
   /** The separate limit on requests per minute is not what these tests are about. */
   const http = () => {
-    (ctx.app.get(ThrottlerStorage) as unknown as { storage: Map<string, unknown> }).storage.clear();
+    clearRequestLimit(ctx);
     return request(ctx.app.getHttpServer());
   };
   const signIn = (password: string, extra: object = {}, identifier = "a_fixture") => http().post("/api/v1/auth/login").send({ identifier, password, ...extra });

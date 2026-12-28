@@ -5,7 +5,7 @@ import { join, resolve } from "path";
 import { PrismaClient } from "@prisma/client";
 import request from "supertest";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { createTestApp, issueTestSetupHeaders, type TestContext } from "./test-app";
+import { createTestApp, issueTestSetupHeaders, type TestContext, activateAccount } from "./test-app";
 
 describe("QA-03 & QA-05 Complete API Matrix, Concurrency, Rollback & Migration Integrity", () => {
   let ctx: TestContext;
@@ -42,10 +42,10 @@ describe("QA-03 & QA-05 Complete API Matrix, Concurrency, Rollback & Migration I
       .send({
         displayName: "Jon Matrix",
         username: "jonmatrix",
-        password: "JonMatrixPassphrase2026",
         roleKeyOrId: "member",
       })
       .expect(201);
+    await activateAccount(ctx, jonCreate, "JonMatrixPassphrase2026");
     jonPid = jonCreate.body.participantId;
 
     const nonLogin = await request(ctx.app.getHttpServer())

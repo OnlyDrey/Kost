@@ -1,104 +1,59 @@
 /**
- * Operator CLI tool for recovering an administrator account when locked out or 2FA device is lost.
- * Requires direct container/host filesystem access (no external email/SaaS required, FR-002 / NFR-03).
+ * Recovery of an administrator account from the server itself, for when nobody else can start it.
+ * It prints a one-time code, valid for 30 minutes, with which the person chooses a new password on
+ * the recovery page. No password is given on the command line, where the shell would remember it.
  *
  * Usage:
- *   pnpm --filter @kost/api cli:recover-admin --username <admin> --password <newPassword> [--disable-totp]
+ *   pnpm --filter @kost/api cli:recover-admin --username <admin> [--disable-totp]
+ *
+ * With two-factor sign-in on, the page also asks for a two-factor or recovery code. --disable-totp
+ * leaves that out and removes two-factor sign-in when the recovery is completed.
  */
 import { PrismaClient } from "@prisma/client";
-import {
-  hashPassword,
-  meetsPasswordOnlyPolicy,
-  validatePasswordStrength,
-} from "../modules/auth/crypto.util";
-import { accountThrottleKeys } from "../modules/auth/sign-in-throttle";
+import { deriveAccountStatus } from "../common/username";
+import { generateSecureToken, hashPassword } from "../modules/auth/crypto.util";
+import { createRecoveryWithCode, recoveryPath } from "../modules/auth/recovery-requests";
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
-  const getArg = (flag: string): string | undefined => {
-    const idx = args.indexOf(flag);
-    return idx >= 0 ? args[idx + 1] : undefined;
-  };
-
-  const username = getArg("--username");
-  const password = getArg("--password");
-  const disableTotp = args.includes("--disable-totp");
-
-  if (!username || !password) {
-    process.stderr.write(
-      "Usage: cli:recover-admin --username <username> --password <newPassword> [--disable-totp]\n",
-    );
+  const username = args.includes("--username") ? args[args.indexOf("--username") + 1] : undefined;
+  if (!username || args.includes("--password")) {
+    process.stderr.write("Usage: cli:recover-admin --username <username> [--disable-totp]\nThe person chooses the new password on the recovery page; --password is no longer used.\n");
     process.exit(1);
   }
 
   const prisma = new PrismaClient();
   try {
     await prisma.$connect();
-    const policy = await prisma.authSecurityPolicy.findUnique({ where: { id: "default" } });
-    const minPasswordOnlyLength = policy?.minPasswordOnlyLength ?? 15;
-    const minPasswordWithTotpLength = policy?.minPasswordWithTotpLength ?? 8;
-
     const user = await prisma.user.findUnique({
       where: { usernameNorm: username.trim().toLowerCase() },
-      include: {
-        participant: true,
-        totpSecret: true,
-        userRoles: { include: { role: true } },
-      },
+      include: { participant: true, totpSecret: true, recoveryCodes: { where: { usedAt: null } }, userRoles: { include: { role: true } } },
     });
-    if (!user) {
-      throw new Error(`User not found: ${username}`);
-    }
-    const isAdmin = user.userRoles.some((ur) => ur.role.key === "admin");
-    if (!isAdmin) {
-      throw new Error(`User ${username} does not hold the administrator role.`);
-    }
+    if (!user) throw new Error(`User not found: ${username}`);
+    if (!user.userRoles.some((ur) => ur.role.key === "admin")) throw new Error(`User ${username} does not hold the administrator role.`);
+    if (user.participant.isArchived) throw new Error(`User ${username} belongs to an archived person.`);
 
-    const willHaveTotp = Boolean(user.totpSecret?.isEnabled) && !disableTotp;
-    validatePasswordStrength(password, {
-      totpEnabled: willHaveTotp,
-      minPasswordOnlyLength,
-      minPasswordWithTotpLength,
-    });
-
-    const passwordHash = await hashPassword(password);
-    const meetsPwOnly = meetsPasswordOnlyPolicy(password, minPasswordOnlyLength);
-    const now = new Date();
-
-    await prisma.$transaction(async (tx) => {
-      await tx.user.update({
-        where: { id: user.id },
-        data: {
-          passwordHash,
-          passwordMeetsPasswordOnlyPolicy: meetsPwOnly,
-          isActive: true,
-          deactivatedAt: null,
-          version: { increment: 1 },
-        },
-      });
-      await tx.authThrottle.deleteMany({ where: { key: { in: accountThrottleKeys(user.id) } } });
-      await tx.session.updateMany({
-        where: { userId: user.id, revokedAt: null },
-        data: { revokedAt: now },
-      });
-      if (disableTotp) {
-        await tx.totpSecret.deleteMany({ where: { userId: user.id } });
-        await tx.recoveryCode.deleteMany({ where: { userId: user.id } });
+    const hasFactor = Boolean(user.totpSecret?.isEnabled) || user.recoveryCodes.length > 0;
+    const kind = args.includes("--disable-totp") && hasFactor ? "ALL" as const : "PASSWORD" as const;
+    const reactivated = deriveAccountStatus(user) !== "ACTIVE";
+    // A closed account opens for the recovery only: its earlier password must not work again.
+    const unusable = reactivated ? await hashPassword(generateSecureToken(32)) : undefined;
+    const { code } = await prisma.$transaction(async (tx) => {
+      if (reactivated) {
+        await tx.user.update({ where: { id: user.id }, data: { passwordHash: unusable, passwordMeetsPasswordOnlyPolicy: false, isActive: true, deactivatedAt: null, version: { increment: 1 } } });
       }
+      // Whoever can run this can already read the database, so it does not wait.
+      const made = await createRecoveryWithCode(tx, { userId: user.id, kind, createdByUserId: null, waited: kind === "ALL" || !hasFactor ? new Date() : null });
       await tx.securityEvent.create({
-        data: {
-          householdId: user.participant.householdId,
-          targetUserId: user.id,
-          actorName: "operator-cli",
-          eventType: "ADMIN_CLI_RECOVERY",
-          severity: "HIGH",
-          metadataJson: JSON.stringify({ disableTotp }),
-        },
+        data: { householdId: user.participant.householdId, targetUserId: user.id, actorName: "operator-cli", eventType: "ADMIN_CLI_RECOVERY", severity: "HIGH", metadataJson: JSON.stringify({ kind, reactivated }) },
       });
+      return made;
     });
 
     process.stdout.write(
-      `Admin account '${user.username}' recovered successfully. Existing sessions revoked.${disableTotp ? " TOTP disabled." : ""}\n`,
+      `Recovery of '${user.username}' started. Open this page on your Kost address within 30 minutes and choose a new password:\n\n  ${recoveryPath(code)}\n\n` +
+      (kind === "ALL" ? "Two-factor sign-in is removed when the recovery is completed.\n" : hasFactor ? "The page also asks for a two-factor or recovery code.\n" : "") +
+      "Until then nothing has changed. The code works once; clear the terminal afterwards.\n",
     );
   } finally {
     await prisma.$disconnect();

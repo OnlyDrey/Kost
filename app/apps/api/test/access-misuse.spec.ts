@@ -6,7 +6,7 @@ import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { GROUP_MODULES } from "../src/modules/authorization/authorization.service";
 import { mayReadAuditEvent, type AuditScope } from "../src/modules/audit/audit.controller";
-import { createTestApp, issueTestSetupHeaders, type TestContext } from "./test-app";
+import { createTestApp, issueTestSetupHeaders, type TestContext, activateAccount } from "./test-app";
 
 const PASSWORD = "Synthetic-only-passphrase-2026";
 type Who = "admin" | "member" | "other" | "viewer" | "manager" | "admin2";
@@ -58,7 +58,8 @@ describe("access rules under misuse", () => {
     shared = init.body.sharedGroupId;
     household = (await ctx.prisma.household.findFirstOrThrow()).id;
     for (const [who, role] of [["member", "member"], ["other", "member"], ["viewer", "viewer"], ["manager", "group_manager"], ["admin2", "admin"]] as const) {
-      const created = await call("admin", "post", "/users", { displayName: `Synthetic ${who}`, username: `${who}_fixture`, password: PASSWORD, roleKeyOrId: role }).expect(201);
+      const created = await call("admin", "post", "/users", { displayName: `Synthetic ${who}`, username: `${who}_fixture`, roleKeyOrId: role }).expect(201);
+      await activateAccount(ctx, created, PASSWORD);
       user[who] = created.body.id; person[who] = created.body.participantId;
       token[who] = (await request(ctx.app.getHttpServer()).post("/api/v1/auth/login").send({ identifier: `${who}_fixture`, password: PASSWORD }).expect(200)).body.accessToken;
       ownGroup[who] = (await call(who, "get", "/groups").expect(200)).body.items.find((g: { type: string }) => g.type === "PRIVATE").id;

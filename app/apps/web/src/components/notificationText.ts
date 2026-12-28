@@ -5,7 +5,7 @@ export function notificationTitle(
   notice: { type: string; titleKey: string; params: Record<string, string> },
   t: Translate,
 ): string {
-  const { expenseName = "", subscriptionName = "", actorName = "" } = notice.params;
+  const { expenseName = "", subscriptionName = "", actorName = "", adminName = t("En administrator", "An administrator") } = notice.params;
   switch (notice.titleKey) {
     case "notifications.salaryChangedByAdmin":
       return t(`${actorName || "Administrator"} endret lønnen din`, `${actorName || "Administrator"} updated your salary`);
@@ -21,6 +21,14 @@ export function notificationTitle(
       return t(`Automatisk betaling mangler gyldig betaler: ${expenseName}`, `Automatic payment has no valid payer: ${expenseName}`);
     case "notifications.backupFailed":
       return t("Automatisk sikkerhetskopi mislyktes", "The automatic backup failed");
+    case "notifications.recoveryRequested":
+      return t(`${adminName} har bedt om gjenoppretting av kontoen din`, `${adminName} has asked to recover your account`);
+    case "notifications.recoveryCodeMade":
+      return t(`${adminName} har laget en lenke for gjenoppretting av kontoen din`, `${adminName} has made a recovery link for your account`);
+    case "notifications.recoveryCancelled":
+      return t(`${adminName} stoppet gjenopprettingen av kontoen din`, `${adminName} stopped the recovery of your account`);
+    case "notifications.recoveryCompleted":
+      return t("Kontoen din ble gjenopprettet, og alle enheter ble logget ut", "Your account was recovered, and every device was signed out");
     default:
       return notice.type;
   }

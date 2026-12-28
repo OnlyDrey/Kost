@@ -169,8 +169,8 @@ export function RecoveryCodesModal({
         <div className="dialog-body recovery-modal-body">
           <p id="recovery-codes-desc" className="muted recovery-modal-intro">
             {t(
-              "Bruk disse engangskodene dersom du mister tilgangen til autentiseringsappen din. Kodene vises kun én gang og kan ikke hentes frem senere.",
-              "Use these single-use codes if you lose access to your authenticator app. They are shown only once and cannot be retrieved later.",
+              "Bruk disse engangskodene hvis du mister passordet eller autentiseringsappen. Del dem ikke med noen, heller ikke administratoren. Kodene vises kun én gang og kan ikke hentes frem senere.",
+              "Use these single-use codes if you lose your password or authenticator app. Do not share them with anyone, not even the administrator. They are shown only once and cannot be retrieved later.",
             )}
           </p>
 

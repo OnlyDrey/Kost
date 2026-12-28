@@ -51,7 +51,19 @@ export interface RealUserIdentity {
   roles: string[];
   totpEnabled: boolean;
   mustChangePassword?: boolean;
+  unusedRecoveryCodes?: number;
+  /** Somebody has asked to recover this account. */
+  pendingRecovery?: { kind: string; requestedAt: string; opensAt: string | null } | null;
 }
+
+export type RecoveryKind = "PASSWORD" | "TWO_FACTOR" | "ALL";
+export interface RecoveryReady {
+  state: "READY"; userId: string; kind: RecoveryKind; resetToken: string; expiresAt: string; resetPath: string; needs: "CODE" | "PASSWORD" | null;
+}
+export interface RecoveryWaiting {
+  state: "WAITING" | "OPEN" | "CODE_MADE"; userId: string; kind: RecoveryKind; requestedAt: string; opensAt: string | null; closesAt: string;
+}
+export interface RecoveryStatus { userId: string; totpEnabled: boolean; hasFactor: boolean; recovery: RecoveryWaiting | null }
 
 export interface RealNotificationItem {
   id: string;
@@ -565,10 +577,9 @@ export class RealBackendClient {
     return this.http.request("POST", "/auth/totp/enable", { body: { code } });
   }
 
-  async disableTotp(code: string, newPassword?: string): Promise<void> {
-    await this.http.request("POST", "/auth/totp/disable", {
-      body: { code, ...(newPassword ? { newPassword } : {}) },
-    });
+  /** Needs a confirmation of the password and a code just before, which `reauthenticate` gives. */
+  async disableTotp(newPassword?: string): Promise<void> {
+    await this.http.request("POST", "/auth/totp/disable", { body: newPassword ? { newPassword } : {} });
   }
 
   async uploadProfileAvatar(imageBase64: string): Promise<{
@@ -839,40 +850,30 @@ export class RealBackendClient {
     });
   }
 
-  async issuePasswordReset(
-    userId: string,
-    expiresInMinutes?: number,
-  ): Promise<{ userId: string; resetToken: string; expiresAt: string; resetPath: string }> {
-    return this.http.request("POST", "/auth/password-reset/issue", {
-      body: { userId, ...(expiresInMinutes ? { expiresInMinutes } : {}) },
-    });
+  /** Starts recovery of a member's account, or makes the link of one whose waiting period is over. */
+  async startRecovery(userId: string, kind: RecoveryKind): Promise<RecoveryReady | RecoveryWaiting> {
+    return this.http.request("POST", "/auth/password-reset/issue", { body: { userId, kind } });
   }
 
-  async confirmPasswordReset(
-    token: string,
-    newPassword: string,
-  ): Promise<{ reset: boolean }> {
-    return this.http.request("POST", "/auth/password-reset/confirm", {
-      body: { token, newPassword },
-    });
+  async recoveryStatus(userId: string): Promise<RecoveryStatus> {
+    return this.http.request("GET", `/users/${encodeURIComponent(userId)}/recovery`);
   }
 
-  async adminResetTotp(
-    userId: string,
-    reason?: string,
-  ): Promise<{
-    reset: boolean;
-    version: number;
-    userId: string;
-    sessionsRevokedCount: number;
-    passwordResetRequired: boolean;
-    resetToken?: string;
-    resetExpiresAt?: string;
-    resetPath?: string;
-  }> {
-    return this.http.request("POST", `/users/${encodeURIComponent(userId)}/totp/reset`, {
-      body: { confirmReset: true, ...(reason ? { reason } : {}) },
-    });
+  async cancelRecovery(userId: string): Promise<{ cancelled: boolean }> {
+    return this.http.request("DELETE", `/users/${encodeURIComponent(userId)}/recovery`);
+  }
+
+  async cancelOwnRecovery(): Promise<{ cancelled: boolean }> {
+    return this.http.request("POST", "/auth/recovery/cancel");
+  }
+
+  /** Redeems a one-time code. Sent with the code alone, it is refused with what else is needed. */
+  async confirmRecovery(token: string, given: { newPassword?: string; currentPassword?: string; totpCode?: string; recoveryCode?: string } = {}): Promise<{ reset: boolean; kind: RecoveryKind; passwordChanged: boolean; totpRemoved: boolean }> {
+    return this.http.request("POST", "/auth/password-reset/confirm", { body: { token, ...given } });
+  }
+
+  async regenerateRecoveryCodes(): Promise<{ recoveryCodes: string[] }> {
+    return this.http.request("POST", "/auth/recovery-codes/regenerate");
   }
 
   async listUserSessions(userId: string): Promise<RealSessionSummary[]> {
@@ -1057,6 +1058,8 @@ export class RealBackendClient {
       roles,
       totpEnabled: Boolean(user.totpEnabled),
       mustChangePassword: Boolean(user.mustChangePassword),
+      unusedRecoveryCodes: Number(user.unusedRecoveryCodes ?? 0),
+      pendingRecovery: (user.pendingRecovery as RealUserIdentity["pendingRecovery"]) ?? null,
     };
   }
 

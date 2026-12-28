@@ -4,7 +4,7 @@
  */
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createTestApp, issueTestSetupHeaders, type TestContext } from "./test-app";
+import { createTestApp, issueTestSetupHeaders, type TestContext, activateAccount } from "./test-app";
 
 const PASSWORD = "Synthetic-only-passphrase-2026";
 type Who = "admin" | "member" | "keeper" | "viewer" | "manager" | "outsider";
@@ -36,7 +36,8 @@ describe("permission to change allocation rules", () => {
       { module: "allocation_rules", action: "write" }, { module: "allocation_rules", action: "read" }, { module: "groups", action: "read" },
     ] }).expect(201);
     for (const [who, role] of [["member", "member"], ["keeper", "rule_keeper"], ["viewer", "viewer"], ["manager", "group_manager"], ["outsider", "member"]] as const) {
-      const created = await call("admin", "post", "/users", { displayName: `Synthetic ${who}`, username: `${who}_fixture`, password: PASSWORD, roleKeyOrId: role }).expect(201);
+      const created = await call("admin", "post", "/users", { displayName: `Synthetic ${who}`, username: `${who}_fixture`, roleKeyOrId: role }).expect(201);
+      await activateAccount(ctx, created, PASSWORD);
       user[who] = created.body.id; person[who] = created.body.participantId;
       token[who] = (await request(ctx.app.getHttpServer()).post("/api/v1/auth/login").send({ identifier: `${who}_fixture`, password: PASSWORD }).expect(200)).body.accessToken;
       if (who !== "outsider") await call("admin", "post", `/groups/${shared}/members`, { participantId: person[who] }).expect(201);

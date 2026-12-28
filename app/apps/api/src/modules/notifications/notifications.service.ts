@@ -10,6 +10,7 @@ import { PrismaService } from "../../prisma/prisma.service";
 import { PaymentsService } from "../payments/payments.service";
 import { expensesWithCorrections, paidTotal, withCorrections } from "../payments/paid-totals";
 import { sqliteFilePath } from "../data/backup-files";
+import { AccountRecoveryService } from "../auth/account-recovery.service";
 import { pruneRecoveryCopies } from "../data/recovery-retention";
 import { dueBackupDate, pruneScheduledBackups, writeScheduledBackup } from "../data/scheduled-backup";
 import type { JobName } from "./job-status";
@@ -42,6 +43,7 @@ export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestro
   constructor(
     readonly store: PrismaService,
     private readonly payments: PaymentsService,
+    private readonly recovery: AccountRecoveryService,
   ) {}
 
   private get prisma() {
@@ -707,6 +709,7 @@ export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestro
     const runKey = `retention:${householdId}:${today}`;
 
     try {
+      await this.recovery.expireAll();
       const [expiredSessions, expiredIdempotency, oldSecEvents, oldNotifications, spentTokens] = await Promise.all([
         this.prisma.session.deleteMany({
           where: {

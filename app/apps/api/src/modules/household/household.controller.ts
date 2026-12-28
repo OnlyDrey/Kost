@@ -203,7 +203,7 @@ export class HouseholdController {
 
   @RequireReauth()
   @Post("users")
-  @ApiOperation({ summary: "Admin directly creates a user account" })
+  @ApiOperation({ summary: "Add a person with a login account and issue a one-time activation link (admin + re-auth)" })
   createUser(@CurrentAuth() auth: AuthContext, @Body() dto: AdminCreateUserDto) {
     return this.service.adminCreateUser(auth, dto);
   }

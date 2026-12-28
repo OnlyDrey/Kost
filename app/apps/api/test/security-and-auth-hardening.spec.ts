@@ -1,7 +1,7 @@
 import * as OTPAuth from "otpauth";
 import request from "supertest";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { createTestApp, issueTestSetupHeaders, type TestContext } from "./test-app";
+import { createTestApp, issueTestSetupHeaders, type TestContext, activateAccount } from "./test-app";
 
 describe("QA-06, PD-07, PD-12 & PD-14 Security, Privacy, Authorization & Auth Policy Hardening", () => {
   let ctx: TestContext;
@@ -43,10 +43,10 @@ describe("QA-06, PD-07, PD-12 & PD-14 Security, Privacy, Authorization & Auth Po
       .send({
         displayName: "Jon Member",
         username: "jon",
-        password: "JonLongPassphrase2026",
         roleKeyOrId: "member",
       })
       .expect(201);
+    await activateAccount(ctx, jonCreate, "JonLongPassphrase2026");
     jonUserId = jonCreate.body.id;
     jonPid = jonCreate.body.participantId;
 
@@ -56,10 +56,10 @@ describe("QA-06, PD-07, PD-12 & PD-14 Security, Privacy, Authorization & Auth Po
       .send({
         displayName: "Vera Viewer",
         username: "vera",
-        password: "VeraLongPassphrase2026",
         roleKeyOrId: "viewer",
       })
       .expect(201);
+    await activateAccount(ctx, viewerCreate, "VeraLongPassphrase2026");
     viewerUserId = viewerCreate.body.id;
 
     // Add both to shared group
@@ -505,15 +505,14 @@ describe("QA-06, PD-07, PD-12 & PD-14 Security, Privacy, Authorization & Auth Po
 
   it("PD-14: conditional 15/8 password policy, TOTP disable password-upgrade guard, configurable lockout & concurrent brute-force protection", async () => {
     // 1. Password-only account creation rejects 14-char password, accepts 15-char lowercase passphrase (no arbitrary composition rules!)
-    await request(ctx.app.getHttpServer())
+    const shortUser = await request(ctx.app.getHttpServer())
       .post("/api/v1/users")
       .set("Authorization", `Bearer ${adminToken}`)
-      .send({
-        displayName: "Short Pw User",
-        username: "shortpw",
-        password: "fourteenchars1", // 14 chars -> rejected!
-        roleKeyOrId: "member",
-      })
+      .send({ displayName: "Short Pw User", username: "shortpw", roleKeyOrId: "member" })
+      .expect(201);
+    await request(ctx.app.getHttpServer())
+      .post("/api/v1/auth/activate-account")
+      .send({ token: shortUser.body.activationToken, newPassword: "fourteenchars1" }) // 14 chars -> rejected!
       .expect(400)
       .expect((res) => expect(res.body.code).toBe("WEAK_PASSWORD"));
 
@@ -523,10 +522,10 @@ describe("QA-06, PD-07, PD-12 & PD-14 Security, Privacy, Authorization & Auth Po
       .send({
         displayName: "Passphrase User",
         username: "passphraseuser",
-        password: "correct horse battery staple", // lowercase passphrase with spaces, >=15 chars -> accepted!
         roleKeyOrId: "member",
       })
       .expect(201);
+    await activateAccount(ctx, passUser, "correct horse battery staple");
 
     const loginPass = await request(ctx.app.getHttpServer())
       .post("/api/v1/auth/login")

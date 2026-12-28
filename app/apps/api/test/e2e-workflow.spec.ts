@@ -1,6 +1,6 @@
 import request from "supertest";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { createTestApp, issueTestSetupHeaders, type TestContext } from "./test-app";
+import { createTestApp, issueTestSetupHeaders, type TestContext, activateAccount } from "./test-app";
 
 describe("WP-05..WP-11 End-to-End Household Finance Lifecycle & Security Isolation", () => {
   let ctx: TestContext;
@@ -50,10 +50,10 @@ describe("WP-05..WP-11 End-to-End Household Finance Lifecycle & Security Isolati
         displayName: "Jon Solberg",
         username: "jon",
         email: "jon@example.test",
-        password: "JonStrongPassword!2026",
         roleKeyOrId: "member",
       })
       .expect(201);
+    await activateAccount(ctx, jonRes, "JonStrongPassword!2026");
     jonParticipantId = jonRes.body.participantId;
 
     await request(ctx.app.getHttpServer())

@@ -10,7 +10,7 @@ Status legend:
 | ID | Summary | Status | Evidence / Notes |
 | --- | --- | --- | --- |
 | FR-001 | Single household, arbitrary participants (login/non-login), private & shared groups | Implemented | `HouseholdModule`, `household-authz.spec.ts`, `security-and-auth-hardening.spec.ts` |
-| FR-002 | Local username/email auth, admin create/one-time invite, TOTP, recovery codes, admin reset, CLI admin recovery, conditional 15/8 password policy & configurable global lockout (`PD-14`) | Implemented | `AuthModule`, `src/cli/recover-admin.ts`, `auth.spec.ts`, `security-and-auth-hardening.spec.ts` |
+| FR-002 | Local username/email auth, admin create/one-time invite, TOTP, recovery codes, account recovery without administrator passwords (PD-IPA-08), CLI admin recovery, conditional 15/8 password policy & configurable global lockout (`PD-14`) | Implemented | `AuthModule`, `src/cli/recover-admin.ts`, `auth.spec.ts`, `security-and-auth-hardening.spec.ts` |
 | FR-003 | Profile, password, 2FA, personal preferences, sessions, remembered device, remote revoke, security history | Implemented | `AuthModule`, `HouseholdModule`, `auth.spec.ts` |
 | FR-004 | Built-in + custom roles, explicit DENY precedence, per-group/user/module/action/object/field grants | Implemented | `AuthorizationService`, `household-authz.spec.ts`, `authorization.service.spec.ts`, `security-and-auth-hardening.spec.ts` |
 | FR-005 | Group membership editing, access requests/approvals, expiry, effective permissions, owner-controlled read-only private sharing & former-member historical read isolation (`PD-07`) | Implemented | `AuthorizationService`, `HouseholdModule`, `ExpensesService`, `PaymentsService`, `security-and-auth-hardening.spec.ts` |

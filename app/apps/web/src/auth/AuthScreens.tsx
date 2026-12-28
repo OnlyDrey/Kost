@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { Button, Card, Field, Input, Select } from "@kost/ui";
 import { ApiError } from "../api/http-client";
+import { errorMessage } from "../api/error-messages";
 import type { RealBackendClient, SetupStatus } from "../api/real-adapter";
 import type { UiLanguage, UiTheme } from "./ui-preferences";
 import { WEB_VERSION } from "../api/compatibility";
@@ -2096,14 +2097,35 @@ export function ResetPasswordScreen({
 }) {
   const { t } = chrome;
   const [token, setToken] = useState(initialToken);
+  /** What the recovery asks for. The server says so when it is given the code alone. */
+  const [required, setRequired] = useState<{ kind: string; needs: "CODE" | "PASSWORD" | null; newPassword: boolean } | null>(null);
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [proof, setProof] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [completed, setCompleted] = useState(false);
+  const [completed, setCompleted] = useState<{ passwordChanged: boolean; totpRemoved: boolean } | null>(null);
+
+  const send = async (cleanToken: string, given: Parameters<RealBackendClient["confirmRecovery"]>[1]) => {
+    setBusy(true);
+    setError("");
+    try {
+      setCompleted(await client.confirmRecovery(cleanToken, given));
+      for (const clear of [setToken, setNewPassword, setConfirmPassword, setCurrentPassword, setProof]) clear("");
+    } catch (err) {
+      if (err instanceof ApiError && err.code === "RECOVERY_PROOF_REQUIRED") setRequired(err.details as unknown as NonNullable<typeof required>);
+      else setError(errorMessage(err, t));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   useEffect(() => {
-    if (initialToken) setToken(initialToken);
+    if (!initialToken) return;
+    setToken(initialToken);
+    void send(initialToken.trim(), {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialToken]);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -2111,54 +2133,30 @@ export function ResetPasswordScreen({
     if (busy) return;
     const cleanToken = token.trim();
     if (!cleanToken) {
-      setError(t("Skriv inn eller lim inn tilbakestillingskoden.", "Enter or paste your reset token."));
+      setError(t("Skriv inn eller lim inn engangskoden.", "Enter or paste the one-time code."));
       return;
     }
-    if (newPassword.length < 8) {
-      setError(
-        t(
-          "Passordet er for kort (minst 15 tegn uten 2FA, eller minst 8 tegn med 2FA).",
-          "Password is too short (at least 15 characters without 2FA, or 8 characters with 2FA).",
-        ),
-      );
-      return;
-    }
-    if (newPassword !== confirmPassword) {
+    if (!required) return send(cleanToken, {});
+    if (required.newPassword && newPassword !== confirmPassword) {
       setError(t("Passordene samsvarer ikke.", "Passwords do not match."));
       return;
     }
-    setBusy(true);
-    setError("");
-    try {
-      await client.confirmPasswordReset(cleanToken, newPassword);
-      setCompleted(true);
-      setToken("");
-      setNewPassword("");
-      setConfirmPassword("");
-    } catch (err) {
-      setError(
-        err instanceof ApiError
-          ? err.code === "INVALID_RESET_TOKEN"
-            ? t(
-                "Tilbakestillingslenken eller koden er ugyldig, utløpt eller allerede brukt.",
-                "The reset link or token is invalid, expired, or already used.",
-              )
-            : err.message
-          : t("Kunne ikke tilbakestille passordet.", "Could not reset password."),
-      );
-    } finally {
-      setBusy(false);
-    }
+    const code = proof.trim();
+    await send(cleanToken, {
+      ...(required.newPassword ? { newPassword } : {}),
+      ...(required.needs === "PASSWORD" ? { currentPassword } : {}),
+      ...(required.needs === "CODE" ? (/^\d{6}$/.test(code.replace(/\s/g, "")) ? { totpCode: code.replace(/\s/g, "") } : { recoveryCode: code }) : {}),
+    });
   };
 
   if (completed) {
     return (
       <AuthShell
         {...chrome}
-        title={t("Passordet er oppdatert", "Password updated")}
+        title={completed.passwordChanged ? t("Passordet er oppdatert", "Password updated") : t("Tofaktorinnlogging er fjernet", "Two-factor sign-in is removed")}
         subtitle={t(
-          "Tidligere aktive økter er avsluttet. Du kan nå logge inn med ditt nye passord.",
-          "Previous active sessions have been revoked. You can now sign in with your new password.",
+          `Alle enheter er logget ut. Logg inn på nytt${completed.totpRemoved ? ", og slå på tofaktorinnlogging igjen på profilen" : ""}.`,
+          `Every device is signed out. Sign in again${completed.totpRemoved ? ", and turn two-factor sign-in back on in your profile" : ""}.`,
         )}
       >
         <Button
@@ -2179,23 +2177,33 @@ export function ResetPasswordScreen({
   return (
     <AuthShell
       {...chrome}
-      title={t("Tilbakestill passord", "Reset password")}
-      subtitle={t(
-        "Bruk engangskoden fra administratoren for å velge et nytt passord.",
-        "Use the one-time token from your administrator to choose a new password.",
-      )}
+      title={t("Gjenopprett kontoen", "Recover your account")}
+      subtitle={required?.kind === "TWO_FACTOR"
+        ? t("Oppgi passordet ditt for å fjerne tofaktorinnlogging.", "Enter your password to remove two-factor sign-in.")
+        : t("Du velger det nye passordet selv. Ingen andre skal se det, heller ikke administratoren.", "You choose the new password yourself. Nobody else should see it, not even the administrator.")}
     >
       <form className="auth-form" onSubmit={handleSubmit}>
         <MaskedField
-          label={t("Tilbakestillingskode", "Reset token")}
+          label={t("Engangskode", "One-time code")}
           value={token}
           onChange={setToken}
           autoComplete="off"
-          showLabel={t("Vis tilbakestillingskode", "Show reset token")}
-          hideLabel={t("Skjul tilbakestillingskode", "Hide reset token")}
+          showLabel={t("Vis engangskode", "Show one-time code")}
+          hideLabel={t("Skjul engangskode", "Hide one-time code")}
           required
         />
 
+        {required?.needs === "PASSWORD" && (
+          <MaskedField label={t("Nåværende passord", "Current password")} value={currentPassword} onChange={setCurrentPassword} autoComplete="current-password"
+            showLabel={t("Vis nåværende passord", "Show current password")} hideLabel={t("Skjul nåværende passord", "Hide current password")} required />
+        )}
+        {required?.needs === "CODE" && (
+          <Field label={t("Tofaktorkode eller gjenopprettingskode", "Two-factor code or recovery code")}>
+            <Input value={proof} onChange={(e) => setProof(e.target.value)} autoComplete="one-time-code" autoCapitalize="none" spellCheck={false} maxLength={64} required />
+          </Field>
+        )}
+
+        {required?.newPassword && <>
         <MaskedField
           label={t("Nytt passord", "New password")}
           value={newPassword}
@@ -2215,6 +2223,7 @@ export function ResetPasswordScreen({
           hideLabel={t("Skjul passord", "Hide password")}
           required
         />
+        </>}
 
         {error && (
           <div className="auth-alert" role="alert">
@@ -2225,7 +2234,7 @@ export function ResetPasswordScreen({
 
         <Button tone="primary" type="submit" disabled={busy} className="auth-submit-btn">
           <KeyRound size={16} aria-hidden="true" />
-          {busy ? t("Lagrer…", "Saving…") : t("Oppdater passord", "Update password")}
+          {busy ? t("Lagrer…", "Saving…") : !required ? t("Fortsett", "Continue") : required.newPassword ? t("Oppdater passord", "Update password") : t("Fjern tofaktorinnlogging", "Remove two-factor sign-in")}
         </Button>
 
         <div className="auth-secondary-actions">

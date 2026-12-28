@@ -5,6 +5,7 @@ import { tmpdir } from "os";
 import { join, resolve } from "path";
 import { INestApplication } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
+import { ThrottlerStorage } from "@nestjs/throttler";
 import request from "supertest";
 import { AppModule } from "../src/app.module";
 import { configureApp } from "../src/app.factory";
@@ -188,4 +189,21 @@ export async function issueTestSetupHeaders(
     Cookie: cookies,
     "X-CSRF-Token": String(res.body.csrfToken ?? ""),
   };
+}
+
+/** The person's own part of a new account: opens the activation link and chooses the password. */
+export async function activateAccount(ctx: TestContext, created: { body: { activationToken: string } }, password: string): Promise<void> {
+  await request(ctx.app.getHttpServer()).post("/api/v1/auth/activate-account").send({ token: created.body.activationToken, newPassword: password }).expect(200);
+}
+
+/** Lets the waiting period of an account recovery pass. */
+export async function passRecoveryWait(ctx: TestContext, userId: string): Promise<void> {
+  await ctx.prisma.passwordResetToken.updateMany({ where: { userId, usedAt: null }, data: { opensAt: new Date(Date.now() - 1000) } });
+}
+
+/** Empties the separate limit on requests per minute, with its timers, for tests of something else. */
+export function clearRequestLimit(ctx: TestContext): void {
+  const limit = ctx.app.get(ThrottlerStorage) as unknown as { storage: Map<string, unknown>; onApplicationShutdown(): void };
+  limit.onApplicationShutdown();
+  limit.storage.clear();
 }

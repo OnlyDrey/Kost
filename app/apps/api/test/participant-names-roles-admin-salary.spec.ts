@@ -4,7 +4,7 @@ import {
   createTestApp,
   createTestAppOnExistingDb,
   issueTestSetupHeaders,
-  type TestContext,
+  type TestContext, activateAccount
 } from "./test-app";
 
 describe("Participant structured names, designated member role, admin salary permission matrix, notifications & financial regression", () => {
@@ -152,10 +152,10 @@ describe("Participant structured names, designated member role, admin salary per
         firstName: "Oskar",
         displayName: "Oskar",
         username: "oskar",
-        password: "OskarLongPassphrase2026",
         roleKeyOrId: "member",
       })
       .expect(201);
+    await activateAccount(ctx, oskar, "OskarLongPassphrase2026");
     const oskarToken = (
       await request(ctx.app.getHttpServer())
         .post("/api/v1/auth/login")
@@ -183,10 +183,10 @@ describe("Participant structured names, designated member role, admin salary per
         firstName: "Sindre",
         displayName: "Sindre",
         username: "sindre",
-        password: "SindreLongPassphrase2026",
         roleKeyOrId: customRole.body.id,
       })
       .expect(201);
+    await activateAccount(ctx, sindre, "SindreLongPassphrase2026");
     const sindreToken = (
       await request(ctx.app.getHttpServer())
         .post("/api/v1/auth/login")

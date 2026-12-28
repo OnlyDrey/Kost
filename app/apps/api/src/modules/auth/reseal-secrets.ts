@@ -33,7 +33,7 @@ export async function resealSecrets(prisma: PrismaClient, env: AppEnv): Promise<
       throw new Error(`${unreadable} two-factor secret(s) cannot be opened with the configured keys. Nothing was changed. Add the key they were made with to APP_ENCRYPTION_PREVIOUS_KEYS.`);
     }
     const sessions = await tx.session.updateMany({ where: { revokedAt: null }, data: { revokedAt: new Date() } });
-    const links = await tx.passwordResetToken.deleteMany({ where: { usedAt: null } });
+    const links = await tx.passwordResetToken.updateMany({ where: { usedAt: null }, data: { usedAt: new Date(), outcome: "CANCELLED" } });
     const result = { resealed, alreadyCurrent: secrets.length - resealed, endedSessions: sessions.count, endedLinks: links.count };
     for (const household of await tx.household.findMany({ select: { id: true } })) {
       await tx.securityEvent.create({

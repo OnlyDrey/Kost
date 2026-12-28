@@ -4,8 +4,7 @@ import * as OTPAuth from "otpauth";
 import {
   createTestApp,
   issueTestSetupHeaders,
-  type TestContext,
-} from "./test-app";
+  type TestContext, passRecoveryWait } from "./test-app";
 
 describe("User & Account Lifecycle Management (real backend)", () => {
   let ctx: TestContext;
@@ -478,9 +477,9 @@ describe("User & Account Lifecycle Management (real backend)", () => {
       .send({ isActive: false })
       .expect(403);
     await request(server)
-      .post(`/api/v1/users/${adminUserId}/totp/reset`)
+      .post("/api/v1/auth/password-reset/issue")
       .set("Authorization", `Bearer ${minaToken}`)
-      .send({ confirmReset: true })
+      .send({ userId: adminUserId, kind: "TWO_FACTOR" })
       .expect(403);
     await request(server)
       .get(`/api/v1/users/${adminUserId}/sessions`)
@@ -579,22 +578,18 @@ describe("User & Account Lifecycle Management (real backend)", () => {
       .expect(409);
     expect((await ctx.prisma.totpSecret.findUniqueOrThrow({ where: { userId: minaUserId } })).isEnabled).toBe(true);
 
-    // Missing confirmation rejected
-    await request(server)
-      .post(`/api/v1/users/${minaUserId}/totp/reset`)
-      .set("Authorization", `Bearer ${adminToken}`)
-      .send({ confirmReset: false })
-      .expect(400);
-
-    // Confirmed admin TOTP reset disables 2FA and revokes Mina's active sessions
+    // Removing two-factor sign-in takes a code from the admin and Mina's own password
     const totpReset = await request(server)
-      .post(`/api/v1/users/${minaUserId}/totp/reset`)
+      .post("/api/v1/auth/password-reset/issue")
       .set("Authorization", `Bearer ${adminToken}`)
-      .send({ confirmReset: true, reason: "Lost authenticator device" })
+      .send({ userId: minaUserId, kind: "TWO_FACTOR" })
+      .expect(201);
+    expect((await ctx.prisma.totpSecret.findUniqueOrThrow({ where: { userId: minaUserId } })).isEnabled).toBe(true);
+    const removed = await request(server)
+      .post("/api/v1/auth/password-reset/confirm")
+      .send({ token: totpReset.body.resetToken, currentPassword: "MinaStrongPassword123!" })
       .expect(200);
-    expect(totpReset.body.reset).toBe(true);
-    expect(totpReset.body.sessionsRevokedCount).toBeGreaterThanOrEqual(1);
-    expect(totpReset.body.passwordResetRequired).toBe(false);
+    expect(removed.body).toMatchObject({ totpRemoved: true, passwordChanged: false });
 
     // Mina's previous session was revoked
     await request(server)
@@ -602,7 +597,13 @@ describe("User & Account Lifecycle Management (real backend)", () => {
       .set("Authorization", `Bearer ${minaFreshToken}`)
       .expect(401);
 
-    // Admin password reset flow (issue + confirm + login with new password)
+    // Admin password reset flow (request, wait, code, confirm, login with new password)
+    await request(server)
+      .post("/api/v1/auth/password-reset/issue")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ userId: minaUserId })
+      .expect(201);
+    await passRecoveryWait(ctx, minaUserId);
     const issuedReset = await request(server)
       .post("/api/v1/auth/password-reset/issue")
       .set("Authorization", `Bearer ${adminToken}`)
@@ -664,15 +665,16 @@ describe("User & Account Lifecycle Management (real backend)", () => {
     await request(server).post("/api/v1/auth/totp/enable").set(auth).send({ code }).expect(200);
     await request(server).post("/api/v1/auth/password").set(auth)
       .send({ currentPassword: "MinaResetPassword987!", newPassword: "shortCase9" }).expect(200);
-    const reset = await request(server).post(`/api/v1/users/${minaUserId}/totp/reset`)
-      .set("Authorization", `Bearer ${adminToken}`).send({ confirmReset: true }).expect(200);
-    expect(reset.body.passwordResetRequired).toBe(true);
+    const reset = await request(server).post("/api/v1/auth/password-reset/issue")
+      .set("Authorization", `Bearer ${adminToken}`).send({ userId: minaUserId, kind: "TWO_FACTOR" }).expect(201);
+    const confirm = (body: object) => request(server).post("/api/v1/auth/password-reset/confirm").send({ token: reset.body.resetToken, currentPassword: "shortCase9", ...body });
+    // Nothing is removed until a password that is long enough on its own has been chosen.
+    expect((await confirm({}).expect(400)).body).toMatchObject({ code: "RECOVERY_PROOF_REQUIRED", details: { needs: "PASSWORD", newPassword: true } });
+    await confirm({ newPassword: "shortCase9" }).expect(400);
+    expect(await ctx.prisma.totpSecret.count({ where: { userId: minaUserId } })).toBe(1);
+    await confirm({ newPassword: "RestoredLongPassword987!" }).expect(200);
     await request(server).post("/api/v1/auth/login")
       .send({ identifier: "mina.nordas", password: "shortCase9" }).expect(401);
-    await request(server).post("/api/v1/auth/password-reset/confirm")
-      .send({ token: reset.body.resetToken, newPassword: "shortCase9" }).expect(400);
-    await request(server).post("/api/v1/auth/password-reset/confirm")
-      .send({ token: reset.body.resetToken, newPassword: "RestoredLongPassword987!" }).expect(200);
     await request(server).post("/api/v1/auth/login")
       .send({ identifier: "mina.nordas", password: "RestoredLongPassword987!" }).expect(200);
   });

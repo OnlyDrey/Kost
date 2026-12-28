@@ -12,6 +12,7 @@ import {
   Min,
   MinLength,
 } from "class-validator";
+import { RECOVERY_KINDS, type RecoveryKind } from "./recovery-requests";
 
 export class ActivateSetupDto {
   @ApiProperty({ example: "482 916", description: "Six-digit one-time activation code" })
@@ -145,12 +146,10 @@ export class IssuePasswordResetDto {
   @IsString()
   userId!: string;
 
-  @ApiPropertyOptional({ default: 30 })
+  @ApiPropertyOptional({ enum: RECOVERY_KINDS, default: "PASSWORD", description: "PASSWORD, TWO_FACTOR (needs the current password) or ALL (needs a waiting period)" })
   @IsOptional()
-  @IsInt()
-  @Min(5)
-  @Max(1440)
-  expiresInMinutes?: number;
+  @IsIn(RECOVERY_KINDS)
+  kind?: RecoveryKind;
 }
 
 export class ConfirmPasswordResetDto {
@@ -158,10 +157,29 @@ export class ConfirmPasswordResetDto {
   @IsString()
   token!: string;
 
-  @ApiProperty({ minLength: 8, description: "Minimum 15 chars without TOTP, or 8 chars when TOTP is enabled (PD-14)" })
+  @ApiPropertyOptional({ minLength: 8, description: "Minimum 15 chars without TOTP, or 8 chars when TOTP is enabled (PD-14)" })
+  @IsOptional()
   @IsString()
   @MinLength(1)
-  newPassword!: string;
+  newPassword?: string;
+
+  @ApiPropertyOptional({ description: "The present password, to remove two-factor sign-in" })
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  currentPassword?: string;
+
+  @ApiPropertyOptional({ example: "123456" })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{6}$/)
+  totpCode?: string;
+
+  @ApiPropertyOptional({ description: "An unused personal recovery code" })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  recoveryCode?: string;
 }
 
 export class ActivateAccountDto {
@@ -174,18 +192,6 @@ export class ActivateAccountDto {
   @IsString()
   @MinLength(1)
   newPassword!: string;
-}
-
-export class AdminResetTotpDto {
-  @ApiProperty({ description: "Explicit confirmation required to reset a user's two-factor authentication" })
-  @IsBoolean()
-  confirmReset!: boolean;
-
-  @ApiPropertyOptional({ description: "Optional administrative reason recorded in audit logs" })
-  @IsOptional()
-  @IsString()
-  @MaxLength(300)
-  reason?: string;
 }
 
 export class VerifyTotpDto {

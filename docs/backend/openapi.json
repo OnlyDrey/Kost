@@ -265,7 +265,68 @@
             "description": ""
           }
         },
-        "summary": "Administrator issues one-time temporary password reset token",
+        "summary": "Start recovery of a household member's account, or make its one-time code (admin + re-auth). Without another factor the code comes after a waiting period",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/users/{id}/recovery": {
+      "get": {
+        "operationId": "AuthController_recoveryStatus",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "What recovery of an account needs and whether one is open (admin)",
+        "tags": [
+          "auth"
+        ]
+      },
+      "delete": {
+        "operationId": "AuthController_cancelRecovery",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Cancel an open account recovery (admin)",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/recovery/cancel": {
+      "post": {
+        "operationId": "AuthController_cancelOwnRecovery",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Stop a recovery of your own account",
         "tags": [
           "auth"
         ]
@@ -290,7 +351,7 @@
             "description": ""
           }
         },
-        "summary": "Complete password reset using one-time token",
+        "summary": "Complete a recovery with the one-time code, and a two-factor code, recovery code or the current password where asked for",
         "tags": [
           "auth"
         ]
@@ -316,40 +377,6 @@
           }
         },
         "summary": "Activate a newly created user account using a one-time activation token and choose a password",
-        "tags": [
-          "auth"
-        ]
-      }
-    },
-    "/api/v1/users/{id}/totp/reset": {
-      "post": {
-        "operationId": "AuthController_adminResetTotp",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AdminResetTotpDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "summary": "Administrator resets a user's two-factor authentication (requires explicit confirmation + re-auth)",
         "tags": [
           "auth"
         ]
@@ -1029,7 +1056,7 @@
             "description": ""
           }
         },
-        "summary": "Admin directly creates a user account",
+        "summary": "Add a person with a login account and issue a one-time activation link (admin + re-auth)",
         "tags": [
           "household-and-access"
         ]
@@ -4878,9 +4905,15 @@
           "userId": {
             "type": "string"
           },
-          "expiresInMinutes": {
-            "type": "number",
-            "default": 30
+          "kind": {
+            "type": "string",
+            "enum": [
+              "PASSWORD",
+              "TWO_FACTOR",
+              "ALL"
+            ],
+            "default": "PASSWORD",
+            "description": "PASSWORD, TWO_FACTOR (needs the current password) or ALL (needs a waiting period)"
           }
         },
         "required": [
@@ -4897,11 +4930,22 @@
             "type": "string",
             "minLength": 8,
             "description": "Minimum 15 chars without TOTP, or 8 chars when TOTP is enabled (PD-14)"
+          },
+          "currentPassword": {
+            "type": "string",
+            "description": "The present password, to remove two-factor sign-in"
+          },
+          "totpCode": {
+            "type": "string",
+            "example": "123456"
+          },
+          "recoveryCode": {
+            "type": "string",
+            "description": "An unused personal recovery code"
           }
         },
         "required": [
-          "token",
-          "newPassword"
+          "token"
         ]
       },
       "ActivateAccountDto": {
@@ -4920,22 +4964,6 @@
         "required": [
           "token",
           "newPassword"
-        ]
-      },
-      "AdminResetTotpDto": {
-        "type": "object",
-        "properties": {
-          "confirmReset": {
-            "type": "boolean",
-            "description": "Explicit confirmation required to reset a user's two-factor authentication"
-          },
-          "reason": {
-            "type": "string",
-            "description": "Optional administrative reason recorded in audit logs"
-          }
-        },
-        "required": [
-          "confirmReset"
         ]
       },
       "VerifyTotpDto": {
@@ -5330,11 +5358,6 @@
           "email": {
             "type": "string"
           },
-          "password": {
-            "type": "string",
-            "minLength": 15,
-            "description": "Minimum 15 characters for password-only accounts (PD-14)"
-          },
           "roleKeyOrId": {
             "type": "string"
           },
@@ -5345,7 +5368,6 @@
         "required": [
           "displayName",
           "username",
-          "password",
           "roleKeyOrId"
         ]
       },

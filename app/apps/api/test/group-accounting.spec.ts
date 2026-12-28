@@ -5,7 +5,7 @@
 import request from "supertest";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { nextPeriodKey } from "../src/domain/dates";
-import { createTestApp, issueTestSetupHeaders, type TestContext } from "./test-app";
+import { createTestApp, issueTestSetupHeaders, type TestContext, activateAccount } from "./test-app";
 
 const PASSWORD = "Synthetic-only-passphrase-2026";
 
@@ -54,7 +54,8 @@ describe("group accounting", () => {
     }).expect(201);
     token.a = init.body.accessToken; who.a = init.body.user.participantId; group = init.body.sharedGroupId;
     for (const name of ["b", "c"] as const) {
-      const made = await call("a", "post", "/users", { displayName: `Fixture ${name}`, username: `${name}_fixture`, password: PASSWORD, roleKeyOrId: "member" }).expect(201);
+      const made = await call("a", "post", "/users", { displayName: `Fixture ${name}`, username: `${name}_fixture`, roleKeyOrId: "member" }).expect(201);
+      await activateAccount(ctx, made, PASSWORD);
       who[name] = made.body.participantId;
       token[name] = (await request(ctx.app.getHttpServer()).post("/api/v1/auth/login").send({ identifier: `${name}_fixture`, password: PASSWORD }).expect(200)).body.accessToken;
     }

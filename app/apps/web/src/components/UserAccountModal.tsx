@@ -5,12 +5,10 @@ import {
   CheckCircle2,
   Clock,
   Copy,
-  KeyRound,
   Link2,
   Lock,
   Monitor,
   RefreshCw,
-  Shield,
   ShieldAlert,
   ShieldOff,
   UserCheck,
@@ -20,6 +18,7 @@ import {
 } from "lucide-react";
 import type { AccountStatus, Person } from "@kost/contracts";
 import { accountStatusText } from "./AccountStatus";
+import { AccountRecovery, recoveryInstructions } from "./AccountRecovery";
 import { RoleIndicator } from "./RoleIndicator";
 import { validateUsername } from "@kost/domain";
 import {
@@ -195,7 +194,6 @@ export function UserAccountModal({
   const [userId, setUserId] = useState<string | undefined>(person.userId);
   const [currentUsername, setCurrentUsername] = useState(person.username ?? "");
   const [currentEmail, setCurrentEmail] = useState(person.email ?? "");
-  const [totpEnabled, setTotpEnabled] = useState(Boolean(person.totpEnabled));
   const [pendingExpiry, setPendingExpiry] = useState<string | null>(
     person.pendingActivationExpiresAt ?? null,
   );
@@ -224,8 +222,6 @@ export function UserAccountModal({
     | null
     | "disable"
     | "enable"
-    | "reset_password"
-    | "reset_totp"
     | "revoke_activation"
   >(null);
 
@@ -559,49 +555,6 @@ export function UserAccountModal({
       return;
     }
 
-    if (action === "reset_password") {
-      await runWithReauthRetry(async () => {
-        const res = await realClient.issuePasswordReset(userId);
-        setCredentialNotice({
-          kind: "password_reset",
-          token: res.resetToken,
-          path: res.resetPath,
-          expiresAt: res.expiresAt,
-          username: currentUsername,
-        });
-        onToast(t("Engangslenke for passordtilbakestilling opprettet", "One-time password reset link created"));
-      });
-      return;
-    }
-
-    if (action === "reset_totp") {
-      await runWithReauthRetry(async () => {
-        const res = await realClient.adminResetTotp(userId);
-        setUserVersion(res.version);
-        setTotpEnabled(false);
-        setUserSessions([]);
-        if (res.passwordResetRequired && res.resetToken && res.resetPath && res.resetExpiresAt) {
-          setCredentialNotice({
-            kind: "password_reset",
-            token: res.resetToken,
-            path: res.resetPath,
-            expiresAt: res.resetExpiresAt,
-            username: currentUsername,
-            extraNote: t(
-              "Brukerens tidligere passord var under 15 tegn og krever derfor et nytt passord før neste innlogging.",
-              "The user's previous password was shorter than 15 characters and requires a new password before signing in again.",
-            ),
-          });
-        }
-        await onRefreshWorkspace?.();
-        onToast(
-          t(
-            "Tofaktorautentisering tilbakestilt og økter avsluttet",
-            "Two-factor authentication reset and sessions revoked",
-          ),
-        );
-      });
-    }
   };
 
   const handleToggleSessions = async () => {
@@ -763,7 +716,7 @@ export function UserAccountModal({
                 <strong>
                   {credentialNotice.kind === "activation"
                     ? t("Engangslenke for kontoaktivering", "One-time account activation link")
-                    : t("Engangslenke for passordtilbakestilling", "One-time password reset link")}
+                    : t("Engangslenke for gjenoppretting", "One-time recovery link")}
                 </strong>
               </div>
               <p className="muted">
@@ -773,8 +726,8 @@ export function UserAccountModal({
                       `Share this link securely with @${credentialNotice.username}. It is single-use and shown only once.`,
                     )
                   : t(
-                      `Del tilbakestillingslenken sikkert med @${credentialNotice.username}. Lenken kan kun brukes én gang og vises bare nå.`,
-                      `Share this reset link securely with @${credentialNotice.username}. It is single-use and shown only once.`,
+                      `Gi lenken til @${credentialNotice.username}. Den gjelder i 30 minutter, kan brukes én gang og vises bare nå.`,
+                      `Give this link to @${credentialNotice.username}. It is valid for 30 minutes, works once and is shown only now.`,
                     )}
               </p>
               {credentialNotice.extraNote && (
@@ -1070,11 +1023,7 @@ export function UserAccountModal({
                         ? t("Deaktiver innlogging?", "Disable login?")
                         : confirmAction === "enable"
                           ? t("Aktiver innlogging?", "Enable login?")
-                          : confirmAction === "reset_password"
-                            ? t("Tilbakestill passord?", "Reset password?")
-                            : confirmAction === "reset_totp"
-                              ? t("Tilbakestill tofaktorautentisering?", "Reset two-factor authentication?")
-                              : t("Tilbakekall aktiveringslenke?", "Revoke activation link?")}
+                          : t("Tilbakekall aktiveringslenke?", "Revoke activation link?")}
                     </strong>
                   </div>
                   <p className="muted">
@@ -1088,16 +1037,6 @@ export function UserAccountModal({
                             "Brukeren vil igjen kunne logge inn med sin eksisterende konto. Tidligere avsluttede økter gjenopprettes ikke.",
                             "The user will be able to sign in again with their existing account. Previously revoked sessions are not restored.",
                           )
-                        : confirmAction === "reset_password"
-                          ? t(
-                              "Det opprettes en ny engangslenke for tilbakestilling av passord. Eventuelle tidligere ubrukte lenker ugyldiggjøres.",
-                              "A new one-time password reset link will be issued. Any previous unused reset links will be invalidated.",
-                            )
-                          : confirmAction === "reset_totp"
-                            ? t(
-                                "Tofaktorautentisering og gjenopprettingskoder fjernes, og alle aktive økter for brukeren avsluttes umiddelbart.",
-                                "Two-factor authentication and recovery codes will be removed, and all active sessions for this user will be revoked immediately.",
-                              )
                             : t(
                                 "Den utstedte aktiveringslenken vil slutte å fungere umiddelbart. Du kan utstede en ny lenke senere.",
                                 "The issued activation link will stop working immediately. You can reissue a new link later.",
@@ -1114,7 +1053,6 @@ export function UserAccountModal({
                     <Button
                       tone={
                         confirmAction === "disable" ||
-                        confirmAction === "reset_totp" ||
                         confirmAction === "revoke_activation"
                           ? "danger"
                           : "primary"
@@ -1153,27 +1091,18 @@ export function UserAccountModal({
 
                 {status === "active" && (
                   <>
-                    <Button
-                      tone="secondary"
-                      disabled={accountBusy}
-                      onClick={() => setConfirmAction("reset_password")}
-                    >
-                      <KeyRound size={15} aria-hidden="true" />
-                      {t("Tilbakestill passord", "Reset password")}
-                    </Button>
-
-                    {totpEnabled && (
-                      <Button
-                        tone="secondary"
-                        disabled={accountBusy}
-                        onClick={() => setConfirmAction("reset_totp")}
-                      >
-                        <Shield size={15} aria-hidden="true" />
-                        {t(
-                          "Tilbakestill tofaktorautentisering",
-                          "Reset two-factor authentication",
-                        )}
-                      </Button>
+                    {isCurrentUser ? (
+                      <p className="muted user-account-help">
+                        {t("Du endrer ditt eget passord og din tofaktorinnlogging på profilen din.", "You change your own password and two-factor sign-in on your profile.")}
+                      </p>
+                    ) : userId && realClient && (
+                      <AccountRecovery userId={userId} client={realClient} busy={accountBusy} t={t} onToast={onToast}
+                        onRun={runWithReauthRetry}
+                        onReady={(ready) => setCredentialNotice(ready && {
+                          kind: "password_reset", token: ready.resetToken, path: ready.resetPath, expiresAt: ready.expiresAt,
+                          username: currentUsername, extraNote: recoveryInstructions(ready, t),
+                        })}
+                      />
                     )}
 
                     <Button

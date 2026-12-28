@@ -3,7 +3,7 @@ import request from "supertest";
 import {
   createTestApp,
   createTestAppOnExistingDb,
-  type TestContext,
+  type TestContext, activateAccount
 } from "./test-app";
 
 /**
@@ -86,10 +86,10 @@ describe("3-Month Financial Acceptance, Bootstrap Security & Restart Persistence
         displayName: "Henrik Nord",
         username: "henrik",
         email: "henrik@example.test",
-        password: "HenrikSecurePassword2026!",
         roleKeyOrId: "member",
       })
       .expect(201);
+    await activateAccount(ctx, henrikRes, "HenrikSecurePassword2026!");
     const henrikParticipantId = henrikRes.body.participantId as string;
 
     await request(server)

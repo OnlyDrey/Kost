@@ -9,7 +9,7 @@ import {
 } from "../src/modules/data/backup-bundle";
 import { uploadManifestFor, uploadsDirFor } from "../src/modules/data/backup-files";
 import { resetEnvCache } from "../src/config/env";
-import { createTestApp, issueTestSetupHeaders, type TestContext } from "./test-app";
+import { createTestApp, issueTestSetupHeaders, type TestContext, activateAccount } from "./test-app";
 
 /** A 1x1 PNG. */
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
@@ -195,8 +195,9 @@ describe("backup upload and restore", () => {
     const file = Buffer.from("anything");
     await api().post("/api/v1/backups/restore/upload").field("confirmRestore", "true")
       .attach("backup", file, "a").expect(401);
-    await api().post("/api/v1/users").set(auth)
-      .send({ displayName: "Reader", username: "upload_reader", password: "MemberPassword!2026", roleKeyOrId: "member" }).expect(201);
+    const memberAccount = await api().post("/api/v1/users").set(auth)
+      .send({ displayName: "Reader", username: "upload_reader", roleKeyOrId: "member" }).expect(201);
+    await activateAccount(ctx, memberAccount, "MemberPassword!2026");
     const member = (await api().post("/api/v1/auth/login")
       .send({ identifier: "upload_reader", password: "MemberPassword!2026" }).expect(200)).body.accessToken as string;
     await api().post("/api/v1/backups/restore/upload").set({ Authorization: `Bearer ${member}` })

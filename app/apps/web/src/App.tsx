@@ -141,6 +141,7 @@ import {
   type ProcessedImageResult,
 } from "./lib/image-processor";
 import { incompatibleWith, WEB_VERSION } from "./api/compatibility";
+import { recoveryName } from "./components/AccountRecovery";
 import { ReauthDialog } from "./components/ReauthDialog";
 import { FeatureBoundary, PageContent } from "./components/FeatureBoundary";
 import type { FormField } from "./components/formField";
@@ -4455,6 +4456,18 @@ function AppWorkspace({
           {t("Tilpass", "Customize")}
         </Button>
       </div>
+      {realMeta?.me.pendingRecovery && realClient && (
+        <div className="job-alert" role="alert">
+          <span>
+            {t(`Noen har bedt om å gjenopprette kontoen din (${recoveryName(realMeta.me.pendingRecovery.kind, t)}). Stopp det hvis det ikke er deg.`,
+              `Somebody has asked to recover your account (${recoveryName(realMeta.me.pendingRecovery.kind, t)}). Stop it if it is not you.`)}
+          </span>
+          <Button onClick={() => void realClient.cancelOwnRecovery().then(async () => {
+            await onReloadWorkspace?.(period);
+            setToast(t("Gjenopprettingen er stoppet", "The recovery is stopped"));
+          }).catch(fail)}>{t("Stopp gjenoppretting", "Stop recovery")}</Button>
+        </div>
+      )}
       {troubledJobs.length > 0 && (
         <div className="job-alert" role="status">
           <span>
@@ -5266,10 +5279,7 @@ function AppWorkspace({
                               void realClient
                                 .reauthenticate(val(f, "password"), val(f, "code"))
                                 .then(() =>
-                                  realClient.disableTotp(
-                                    val(f, "code"),
-                                    val(f, "newPassword") || undefined,
-                                  ),
+                                  realClient.disableTotp(val(f, "newPassword") || undefined),
                                 )
                                 .then(async () => {
                                   await onReloadWorkspace?.(period);
@@ -5367,6 +5377,34 @@ function AppWorkspace({
                           className="profile-security-chevron"
                           aria-hidden="true"
                         />
+                      </span>
+                    </Button>
+                    <Button
+                      tone="ghost"
+                      className="profile-link profile-security-row"
+                      onClick={() => setModal({
+                        title: t("Lage nye gjenopprettingskoder?", "Make new recovery codes?"),
+                        layout: "center",
+                        body: <p>{t("Tidligere koder slutter å virke. Med en kode kan du få nytt passord uten å vente, og ingen andre kan ta over kontoen med en lenke alene.",
+                          "Earlier codes stop working. With a code you can get a new password without waiting, and nobody else can take over the account with a link alone.")}</p>,
+                        footer: (
+                          <Button tone="primary" onClick={() => {
+                            void realClient.regenerateRecoveryCodes().then(async ({ recoveryCodes }) => {
+                              setModal(null);
+                              setRecoveryCodesModal({ codes: recoveryCodes, generatedAt: new Date().toISOString() });
+                              await onReloadWorkspace?.(period);
+                            }).catch(fail);
+                          }}>{t("Lag nye koder", "Make new codes")}</Button>
+                        ),
+                      })}
+                    >
+                      <span className="profile-security-row-inner">
+                        <Icons.LifeBuoy size={17} className="profile-security-leading-icon" aria-hidden="true" />
+                        <span className="profile-security-row-copy">
+                          <span className="profile-security-row-label">{t("Gjenopprettingskoder", "Recovery codes")}</span>
+                        </span>
+                        <span className="profile-security-count">{realMeta.me.unusedRecoveryCodes ?? 0}</span>
+                        <ChevronRight size={16} className="profile-security-chevron" aria-hidden="true" />
                       </span>
                     </Button>
                     <Button

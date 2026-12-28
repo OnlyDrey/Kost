@@ -13,7 +13,6 @@ import {
 } from "../../common/image-validation";
 import { buildPaginatedResult, normalizePagination } from "../../common/pagination";
 import {
-  deliverPendingParticipantNotifications,
   normalizeParticipantNames,
   primaryRoleKeyFromKeys,
 } from "../../common/names";
@@ -30,8 +29,8 @@ import {
   generateSecureToken,
   hashPassword,
   sha256Hex,
-  validatePasswordStrength,
 } from "../auth/crypto.util";
+import { endRecoveries } from "../auth/recovery-requests";
 import { AuthorizationService, GROUP_MODULES, HOUSEHOLD_MODULES, PRIVATE_MODULES } from "../authorization/authorization.service";
 import { SecurityEventsService } from "../security/security-events.service";
 import type {
@@ -984,10 +983,7 @@ export class HouseholdService {
           where: { id: existing.user.id },
           data: { isActive: false, deactivatedAt: new Date(), version: { increment: 1 } },
         });
-        await tx.passwordResetToken.updateMany({
-          where: { userId: existing.user.id, usedAt: null },
-          data: { usedAt: new Date() },
-        });
+        await endRecoveries(tx, existing.user.id, "CANCELLED", { activation: true });
         await tx.session.updateMany({
           where: { userId: existing.user.id, revokedAt: null },
           data: { revokedAt: new Date() },
@@ -1336,6 +1332,7 @@ export class HouseholdService {
         await tx.passwordResetToken.create({
           data: {
             userId: user.id,
+            purpose: "ACTIVATION",
             tokenHash: sha256Hex(rawActivationToken),
             expiresAt,
             createdByUserId: auth.userId,
@@ -1442,11 +1439,12 @@ export class HouseholdService {
       }
       await tx.passwordResetToken.updateMany({
         where: { userId, usedAt: null },
-        data: { usedAt: now },
+        data: { usedAt: now, outcome: "SUPERSEDED" },
       });
       await tx.passwordResetToken.create({
         data: {
           userId,
+          purpose: "ACTIVATION",
           tokenHash: sha256Hex(rawActivationToken),
           expiresAt,
           createdByUserId: auth.userId,
@@ -1516,7 +1514,7 @@ export class HouseholdService {
     const now = new Date();
     const result = await this.prisma.passwordResetToken.updateMany({
       where: { userId, usedAt: null, user: { isActive: false, deactivatedAt: null } },
-      data: { usedAt: now },
+      data: { usedAt: now, outcome: "CANCELLED" },
     });
 
     await this.audit.record({
@@ -1787,178 +1785,21 @@ export class HouseholdService {
     return buildPaginatedResult(items, total, params);
   }
 
+  /** Adds a person with an account. The person chooses the password; the administrator gets an activation link to pass on. */
   @Atomic
   async adminCreateUser(auth: AuthContext, dto: AdminCreateUserDto) {
     if (!auth.isAdmin) {
       throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Administrator role required.");
     }
-    const policy = await this.prisma.authSecurityPolicy.findUnique({ where: { id: "default" } });
-    validatePasswordStrength(dto.password, {
-      totpEnabled: false,
-      minPasswordOnlyLength: policy?.minPasswordOnlyLength ?? 15,
-      minPasswordWithTotpLength: policy?.minPasswordWithTotpLength ?? 8,
-    });
-
-    const { username, usernameNorm } = assertValidUsername(dto.username);
-    const parsedEmail = this.normalizeOptionalEmail(dto.email);
-
-    const role = await this.prisma.role.findFirst({
-      where: {
-        householdId: auth.householdId,
-        OR: [{ id: dto.roleKeyOrId }, { key: dto.roleKeyOrId }],
-      },
-    });
-    if (!role) {
-      throw new DomainException(HttpStatus.BAD_REQUEST, "ROLE_NOT_FOUND", "Role not found.");
-    }
-
-    if (dto.participantId) {
-      const existingParticipant = await this.prisma.participant.findUnique({
-        where: { id: dto.participantId },
-        include: { user: { select: { id: true } } },
+    let participantId = dto.participantId;
+    if (!participantId) {
+      const { displayName, firstName, middleName, lastName } = normalizeParticipantNames(dto);
+      const participant = await this.prisma.participant.create({
+        data: { householdId: auth.householdId, displayName, firstName, middleName, lastName, designatedRoleKey: "participant" },
       });
-      if (!existingParticipant || existingParticipant.householdId !== auth.householdId) {
-        throw new DomainException(
-          HttpStatus.NOT_FOUND,
-          "PARTICIPANT_NOT_FOUND",
-          "Participant not found.",
-        );
-      }
-      if (existingParticipant.isArchived) {
-        throw new DomainException(
-          HttpStatus.CONFLICT,
-          "PARTICIPANT_ARCHIVED",
-          "Cannot attach a user account to an archived participant.",
-        );
-      }
-      if (existingParticipant.user) {
-        throw new DomainException(
-          HttpStatus.CONFLICT,
-          "PARTICIPANT_ALREADY_HAS_USER",
-          "Participant already has an associated user account.",
-        );
-      }
+      participantId = participant.id;
     }
-
-    const conflict = await this.prisma.user.findFirst({
-      where: { OR: [{ usernameNorm }, ...(parsedEmail.emailNorm ? [{ emailNorm: parsedEmail.emailNorm }] : [])] },
-    });
-    if (conflict) {
-      throw new DomainException(HttpStatus.CONFLICT, "IDENTITY_ALREADY_EXISTS", "Username or email already exists.");
-    }
-
-    const passwordHash = await hashPassword(dto.password);
-    const todayIso = await this.store.householdToday(auth.householdId);
-
-    let created: { user: { id: string; username: string; email: string | null }; participant: { id: string; displayName: string } };
-    try {
-      created = await this.store.atomic(async (tx) => {
-        const normalized = normalizeParticipantNames({
-          firstName: dto.firstName,
-          middleName: dto.middleName,
-          lastName: dto.lastName,
-          displayName: dto.displayName,
-        });
-        const participant = dto.participantId
-          ? await tx.participant.update({
-              where: { id: dto.participantId, householdId: auth.householdId, isArchived: false, user: null },
-              data: { designatedRoleKey: role.key, version: { increment: 1 } },
-            })
-          : await tx.participant.create({
-              data: {
-                householdId: auth.householdId,
-                displayName: normalized.displayName,
-                firstName: normalized.firstName,
-                middleName: normalized.middleName,
-                lastName: normalized.lastName,
-                designatedRoleKey: role.key,
-              },
-            });
-
-        const user = await tx.user.create({
-          data: {
-            participantId: participant.id,
-            username,
-            usernameNorm,
-            email: parsedEmail.email,
-            emailNorm: parsedEmail.emailNorm,
-            passwordHash,
-            isActive: true,
-          },
-        });
-        await tx.userPreferences.create({ data: { userId: user.id } });
-        await tx.userRole.create({
-          data: { userId: user.id, roleId: role.id, assignedByUserId: auth.userId },
-        });
-        await deliverPendingParticipantNotifications(tx, participant.id, user.id);
-
-        const existingPrivateGroup = await tx.financialGroup.findFirst({
-          where: {
-            householdId: auth.householdId,
-            type: "PRIVATE",
-            ownerParticipantId: participant.id,
-          },
-          select: { id: true },
-        });
-        if (!existingPrivateGroup) {
-          await tx.financialGroup.create({
-            data: {
-              householdId: auth.householdId,
-              name: `${participant.displayName} – privat`,
-              type: "PRIVATE",
-              ownerParticipantId: participant.id,
-              memberships: {
-                create: {
-                  participantId: participant.id,
-                  role: "MANAGER",
-                  status: "ACTIVE",
-                  displayNameSnapshot: participant.displayName,
-                  validFrom: todayIso,
-                },
-              },
-            },
-          });
-        }
-        return { user, participant };
-      });
-    } catch (err) {
-      this.mapUniqueIdentityError(err);
-    }
-
-    await this.audit.record({
-      householdId: auth.householdId,
-      actorUserId: auth.userId,
-      actorName: auth.displayName,
-      module: "users",
-      entityType: "user",
-      entityId: created.user.id,
-      action: "CREATE",
-      subject: created.participant.displayName,
-      after: {
-        userId: created.user.id,
-        participantId: created.participant.id,
-        username: created.user.username,
-        roleKey: role.key,
-      },
-    });
-
-    await this.securityEvents.record({
-      householdId: auth.householdId,
-      actorUserId: auth.userId,
-      actorName: auth.displayName,
-      targetUserId: created.user.id,
-      eventType: "USER_CREATED",
-      metadata: { roleKey: role.key, participantId: created.participant.id },
-    });
-
-    return {
-      id: created.user.id,
-      participantId: created.participant.id,
-      username: created.user.username,
-      email: created.user.email,
-      displayName: created.participant.displayName,
-      role: { id: role.id, key: role.key, name: role.name },
-    };
+    return this.createParticipantAccount(auth, participantId, { username: dto.username, email: dto.email, roleKeyOrId: dto.roleKeyOrId });
   }
 
   @Atomic
@@ -2010,10 +1851,7 @@ export class HouseholdService {
           where: { userId, revokedAt: null },
           data: { revokedAt: now },
         });
-        await tx.passwordResetToken.updateMany({
-          where: { userId, usedAt: null },
-          data: { usedAt: now },
-        });
+        await endRecoveries(tx, userId, "CANCELLED", { activation: true });
       }
       return u;
     });
