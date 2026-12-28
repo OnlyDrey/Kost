@@ -4,12 +4,12 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import request from "supertest";
 import { createTestApp, issueTestSetupHeaders } from "./test-app";
-import { browserType, playwrightPath, startServedApp, webDist } from "./browser-harness";
+import { browserType, playwrightPath, PORT, startServedApp, webDist } from "./browser-harness";
 
 it.skipIf(!playwrightPath)("opens the built real-backend dashboard at all requested viewport widths", async () => {
   process.env.STATIC_WEB_DIR = webDist();
-  process.env.CORS_ORIGINS = "http://127.0.0.1:3009";
-  const ctx = await createTestApp({ listenPort: 3009 });
+  process.env.CORS_ORIGINS = `http://127.0.0.1:${PORT}`;
+  const ctx = await createTestApp({ listenPort: PORT });
   try {
     await request(ctx.app.getHttpServer()).post("/api/v1/setup/initialize")
       .set(await issueTestSetupHeaders(ctx)).send({
@@ -72,8 +72,8 @@ it.skipIf(!playwrightPath)("opens the built real-backend dashboard at all reques
 
 it.skipIf(!playwrightPath)("keeps a draft through an expired session, and signs out across tabs, in a real browser", async () => {
   process.env.STATIC_WEB_DIR = webDist();
-  process.env.CORS_ORIGINS = "http://127.0.0.1:3009";
-  const ctx = await createTestApp({ listenPort: 3009 });
+  process.env.CORS_ORIGINS = `http://127.0.0.1:${PORT}`;
+  const ctx = await createTestApp({ listenPort: PORT });
   try {
     const password = "Synthetic-only-browser-password";
     await request(ctx.app.getHttpServer()).post("/api/v1/setup/initialize")
@@ -152,8 +152,8 @@ it.skipIf(!playwrightPath)("offers a new build to two tabs without taking a draf
   const served = mkdtempSync(join(tmpdir(), "kost-web-build-"));
   cpSync(webDist(), served, { recursive: true });
   process.env.STATIC_WEB_DIR = served;
-  process.env.CORS_ORIGINS = "http://127.0.0.1:3009";
-  const ctx = await createTestApp({ listenPort: 3009 });
+  process.env.CORS_ORIGINS = `http://127.0.0.1:${PORT}`;
+  const ctx = await createTestApp({ listenPort: PORT });
   try {
     const password = "Synthetic-only-browser-password";
     const owner = await request(ctx.app.getHttpServer()).post("/api/v1/setup/initialize")

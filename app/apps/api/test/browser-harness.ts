@@ -10,7 +10,8 @@ import { createTestApp, issueTestSetupHeaders, type TestContext } from "./test-a
 export const playwrightPath = process.env.KOST_PLAYWRIGHT_PATH;
 export const browserName = process.env.KOST_BROWSER === "webkit" ? "webkit" : "chromium";
 export const webDist = () => resolve(process.env.KOST_WEB_DIST ?? "../web/dist");
-export const PORT = 3009;
+/** Another port lets two browsers be tested side by side. */
+export const PORT = Number(process.env.KOST_BROWSER_PORT ?? 3009);
 export const PASSWORD = "Synthetic-only-browser-password";
 export const USERNAME = "browser_fixture";
 

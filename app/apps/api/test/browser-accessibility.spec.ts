@@ -3,14 +3,15 @@ import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { browserType, playwrightPath, signIn, startServedApp, type Browsing } from "./browser-harness";
+import { browserType, PASSWORD, playwrightPath, signIn, startServedApp, type Browsing } from "./browser-harness";
+import { activateAccount } from "./test-app";
 
 /** Every screen, as routed by the app. */
 const ROUTES = [
   "home", "month/overview", "month/expenses", "month/contributions", "month/settlement",
   "expenses/list", "expenses/templates", "expenses/subscriptions", "expenses/rules", "income/salary",
   "loans/loans", "loans/cards", "loans/private", "loans/refinance", "loans/forecast",
-  "settlements/contributions", "reports/report", "reports/forecast", "history",
+  "settlements/contributions", "settlements/settlement", "reports/report", "reports/forecast", "history",
   "settings/household", "settings/registers", "settings/system", "profile",
 ];
 const WIDTHS = { phone: 320, desktop: 1280 };
@@ -53,7 +54,9 @@ describe.skipIf(!playwrightPath)("automated accessibility checks in a real brows
     const post = (path: string, body: object) => request(app.ctx.app.getHttpServer())
       .post(`/api/v1/${path}`).set("Authorization", `Bearer ${app.token}`).send(body)
       .expect((res) => { if (res.status >= 300) throw new Error(`${path}: ${res.status} ${JSON.stringify(res.body)}`); });
-    const other = (await post("participants", { displayName: "Second Person" })).body.id as string;
+    const made = await post("users", { displayName: "Second Person", username: "second_fixture", roleKeyOrId: "member" });
+    await activateAccount(app.ctx, made, PASSWORD);
+    const other = made.body.participantId as string;
     await request(app.ctx.app.getHttpServer()).patch(`/api/v1/groups/${app.groupId}`)
       .set("Authorization", `Bearer ${app.token}`).send({ version: 1, memberParticipantIds: [app.participantId, other] }).expect(200);
     await post("expenses", { name: "Electricity", groupId: app.groupId, dueDate: "2026-12-05", finalAmountMinor: "123400" });
@@ -65,6 +68,15 @@ describe.skipIf(!playwrightPath)("automated accessibility checks in a real brows
     await post("private-loans", { name: "Lent", direction: "LENT", counterpartyName: "Friend", initialPrincipalMinor: "5000", loanDate: "2026-12-03" });
     await post("contributions", { groupId: app.groupId, participantId: app.participantId, periodKey: "2026-12", amountMinor: "10000", contributionDate: "2026-12-07" });
     await post("subscriptions", { name: "Streaming", groupId: app.groupId, amountMinor: "12900", startDate: "2026-12-01" });
+    // Covers whose reversal waits, was turned down and is no longer valid, so each kind of status is scanned.
+    const reversal = async (amountMinor: string, decided?: object) => {
+      const cover = await post("contributions/coverage", { groupId: app.groupId, periodKey: "2026-12", coveredByParticipantId: app.participantId, coveredForParticipantId: other, amountMinor, reason: "Groceries" });
+      const asked = await post(`contributions/coverage/${cover.body.id}/reverse`, { reason: "Recorded twice" });
+      if (decided) await app.ctx.prisma.coverProposal.update({ where: { id: asked.body.id }, data: { closedAt: new Date(), ...decided } });
+    };
+    await reversal("20000");
+    await reversal("30000", { status: "REJECTED", closedReason: "It was right" });
+    await reversal("40000", { status: "INVALID", closedReason: "COVER_ALREADY_REVERSED" });
     // A failed job, so the warning on the overview and the job rows are scanned as well.
     await app.ctx.prisma.backgroundJobRun.create({
       data: {
@@ -86,13 +98,19 @@ describe.skipIf(!playwrightPath)("automated accessibility checks in a real brows
     await page.getByRole("button", { name: /^(Logg inn|Sign in)$/ }).waitFor();
     failures.push(...await violations(page, "sign-in"));
     await signIn(page, app.url);
-    await page.locator(".job-alert").waitFor();
+    // The failed job, next to the notice about recovery codes.
+    await page.locator(".job-alert", { hasText: /Bakgrunnsjobber|Background jobs/ }).waitFor();
+    await page.locator(".job-alert", { hasText: /gjenopprettingskoder|recovery codes/ }).waitFor();
     for (const [size, width] of Object.entries(WIDTHS)) {
       await page.setViewportSize({ width, height: 900 });
       for (const route of ROUTES) {
         await page.goto(`${app.url}/#/${route}`);
         await page.locator(".page-content").waitFor();
         await page.waitForLoadState("networkidle");
+        if (route === "settlements/settlement") {
+          const reversals = page.getByRole("region", { name: /^(Tilbakeføring av dekninger|Reversals of covers)$/ }).getByRole("article");
+          await reversals.nth(2).waitFor();
+        }
         failures.push(...await violations(page, `${route} (${size})`));
         const extra = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
         if (extra > 0) overflow.push(`${route} (${size}): ${extra}px`);
