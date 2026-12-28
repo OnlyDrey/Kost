@@ -2,8 +2,8 @@
 
 > **Branch**: `v3.0.0` (local integration validated)  
 > **Architecture**: React/Vite (`@kost/web`) + NestJS/Prisma/SQLite modular monolith (`@kost/api`)  
-> **Same-origin proxy**: Frontend (`:5173`) proxies `/api/*` → Backend (`127.0.0.1:3001`)  
-> **External domain**: `https://kost.example.com` (reverse proxy → port `5173` in local test mode; single container or reverse proxy in production)
+> **Same origin**: one production server serves the built web app and `/api/v1`, on Windows (port `5173`) and in the container (port `3001`)  
+> **External access**: only through an HTTPS reverse proxy; see [Windows](../deployment/windows-production.md) and [Docker](../deployment/docker.md)
 
 ---
 
@@ -43,7 +43,8 @@ Safe placeholder templates live at:
 | `APP_ENCRYPTION_KEY` | 64 hex chars (32 random bytes) | Required AES-256-GCM key for encrypting TOTP secrets, encrypted backups, and deriving the keyed HMAC-SHA256 activation-code verification key. Never use placeholder values. |
 | `KOST_SETUP_MODE` | `interactive` *(default)* or `bootstrap` | Selects first-run activation mode. `interactive` requires a temporary single-use 6-digit code generated via the `kost setup-code` CLI. `bootstrap` is an explicit advanced opt-in for unattended automation requiring `SETUP_BOOTSTRAP_TOKEN`. |
 | `SETUP_BOOTSTRAP_TOKEN` | Optional (min 16 chars; required only if `KOST_SETUP_MODE=bootstrap`) | Ignored in `interactive` mode (a legacy token never silently enables bootstrap mode). When `KOST_SETUP_MODE=bootstrap` is explicitly set, `POST /api/v1/setup/initialize` enforces a timing-safe `X-Setup-Token` check. |
-| `TRUST_PROXY` | `true` | Enables reading `X-Forwarded-Proto` from the reverse proxy so session cookies automatically set `Secure` over HTTPS while remaining usable over local HTTP. |
+| `KOST_WEB_HOST` | `127.0.0.1` | Windows only: the address the installation listens on. |
+| `TRUST_PROXY` | `loopback` | Whose `X-Forwarded-*` headers count: `false`, or the proxy's address (comma separated). `true` believes whoever connects and is only for a port nothing but the proxy can reach. Session cookies are `Secure` for HTTPS requests that arrive through a trusted proxy. |
 | `CORS_ORIGINS` | `http://localhost:5173,https://kost.example.com` | Strict allowlist; no wildcard `*`. |
 | `STATIC_WEB_DIR` | *(unset in dev; `/app/public` in Docker)* | When set, NestJS serves the built frontend SPA directly alongside `/api/v1/*` (no Vite dev server in production). |
 
@@ -54,28 +55,25 @@ Safe placeholder templates live at:
 | `VITE_KOST_API_MODE` | `real` or `mock` | Selects active frontend data mode. **Never place secrets in `VITE_*` variables.** |
 | `VITE_KOST_API_BASE_URL` | `/api` | Same-origin API prefix (normalized to `/api/v1`). |
 | `KOST_API_PORT` | `3001` | Target loopback port for the Vite `/api` development proxy. |
-| `KOST_EXTERNAL_DOMAIN` | `kost.example.com` | Added to Vite `server.allowedHosts` (also supports existing `$env:__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS`). Unset, the local script uses the first `https` host name in `CORS_ORIGINS`. |
 
 ---
 
 ## 3. Same-Origin Proxy & Reverse Proxy Flow
 
-### Local integration & external testing (`https://kost.example.com`)
+### Windows installation
 
 ```text
 Browser / PWA (https://kost.example.com)
     |
     | HTTPS (reverse proxy terminates TLS, sends X-Forwarded-Proto: https)
     v
-Vite frontend (port 5173, VITE_KOST_API_MODE=real)
-    |
-    | Same-origin /api/* proxy (xfwd: true, changeOrigin: false)
-    v
-NestJS API (127.0.0.1:3001, TRUST_PROXY=true)
+Kost server (port 5173: built web app and /api/v1, one production process)
     |
     v
 SQLite database (WAL mode, foreign_keys=ON)
 ```
+
+`kost-local.ps1 start` runs this. The Vite development server is for `start-mock` and `start-web-real` only, listens on this machine only, and must never be reachable through a proxy. See [running Kost safely on Windows](../deployment/windows-production.md).
 
 - Same-origin cookies (`kost_session`, `kost_csrf`) work without cross-site cookie issues or CORS relaxation.
 - All `/api/*` responses include `Cache-Control: no-store, private, max-age=0` and `Pragma: no-cache` so financial responses are never cached by browsers, service workers, or intermediate proxies.
@@ -100,35 +98,35 @@ Helper script (Windows PowerShell 5.1 compatible): [`scripts/kost-local.ps1`](..
 .\scripts\kost-local.ps1 init-env
 .\scripts\kost-local.ps1 migrate
 
-# Start both backend (127.0.0.1:3001) and real-mode frontend (0.0.0.0:5173, kost.example.com allowed)
-# Verifies health, readiness, and same-origin /api proxy before reporting success
+# Build and start the production server (web app and API) on 127.0.0.1:5173
+# Verifies health, readiness and that nothing but the built app is served
 .\scripts\kost-local.ps1 start
 
 # First-time only (while awaiting activation): generate a single-use 6-digit activation code
 .\scripts\kost-local.ps1 setup-code
 
-# Inspect live PIDs, ports, DB status, health, readiness, and API proxy status
+# Inspect the running server: address, database, health, readiness and exposed files
 .\scripts\kost-local.ps1 status
 
-# View separate backend/frontend logs (.kost-runtime\*.log, ignored by Git)
+# View the logs (.kost-runtime\*.log, ignored by Git)
 .\scripts\kost-local.ps1 logs
 .\scripts\kost-local.ps1 logs -Service backend -Tail 80
 
-# Stop and restart both managed service process trees cleanly
+# Stop and start again
 .\scripts\kost-local.ps1 restart
 
-# Gracefully stop both managed service process trees (never terminates unrelated processes)
+# Stop the processes the script started (never terminates unrelated ones)
 .\scripts\kost-local.ps1 stop
 ```
 
 ### Log files
 
-`start` runs both services through [a log runner](../../scripts/log-runner.mjs) that writes `.kost-runtime\backend.stdout.log`, `backend.stderr.log`, `frontend.stdout.log` and `frontend.stderr.log`. Set the limits in `app/apps/api/.env`; a restart applies them.
+`start` runs the server through [a log runner](../../scripts/log-runner.mjs) that writes `.kost-runtime\backend.stdout.log` and `backend.stderr.log`. `frontend.*` logs are from versions that ran a separate web server. Set the limits in `app/apps/api/.env`; a restart applies them.
 
 | Setting | Default | Meaning |
 |---|---|---|
 | `KOST_LOG_MAX_MB` | 10 | A file is rotated before it passes this size (1 MB is 1024 × 1024 bytes). |
-| `KOST_LOG_FILES` | 5 | Rotated files kept for each of the four logs, `name.1.log` being the newest. |
+| `KOST_LOG_FILES` | 5 | Rotated files kept for each log, `name.1.log` being the newest. |
 | `KOST_LOG_RETENTION_DAYS` | 30 | A rotated file is removed this long after its last line. |
 
 - Each start moves the previous run's output to `name.1.log`. `logs` shows the current files.
@@ -136,17 +134,17 @@ Helper script (Windows PowerShell 5.1 compatible): [`scripts/kost-local.ps1`](..
 - If another program holds a log so that it cannot be renamed, output keeps going into it, past the limit, and the error log names the file. Rotation is retried and resumes when the file is released. A file that cannot be removed is retried the same way.
 - The runner adds nothing to the logs but those notices. What the server logs, and what it redacts, is unchanged.
 - `start` limits `.kost-runtime` to your account and the system, so other accounts on the computer cannot read the logs.
-- `backend.runner.*.log` and `frontend.runner.*.log` hold the runner's own output and are empty unless it fails.
+- `backend.runner.*.log` holds the runner's own output and is empty unless it fails.
 
 A container logs to its runtime, which rotates there; these settings do not apply to it.
 
-### Individual & utility commands (preserved)
+### Development and utility commands
 
 ```powershell
 # Run backend in foreground watch mode (tsc --watch + node --watch dist/main.js with full emitDecoratorMetadata)
 .\scripts\kost-local.ps1 start-api
 
-# Run real-mode frontend in foreground (port 5173, allows kost.example.com)
+# DEVELOPMENT ONLY: real-mode frontend with Vite (port 5173, this machine only)
 .\scripts\kost-local.ps1 start-web-real
 
 # Start isolated MOCK demo frontend on port 5173 (no backend/DB required)
@@ -207,6 +205,6 @@ To automate setup without interactive CLI access, set `KOST_SETUP_MODE=bootstrap
 ## 7. Troubleshooting
 
 - **`422 Unprocessable Entity` on `Inntektsbasert` (Income-based) allocation in a new household**: Expected per `PD-05`. Register each participating adult's gross salary under `Income → Salary` first, or select `Equal split` (`Lik fordeling`) / `Percentage` / `Fixed` allocation.
-- **`Kan ikke koble til serveren` in real mode**: Ensure the backend is running on `127.0.0.1:3001` (`.\scripts\kost-local.ps1 start-api`) and `KOST_API_PORT` matches `PORT`.
-- **Cookies not persisting over `https://kost.example.com`**: Confirm `TRUST_PROXY=true` in `apps/api/.env` and that your reverse proxy forwards `X-Forwarded-Proto: https` and `Host: kost.example.com`.
-- **Vite blocks `https://kost.example.com`**: Set `$env:KOST_EXTERNAL_DOMAIN = "kost.example.com"` (or `$env:__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS = "kost.example.com"`), both handled automatically by `scripts/kost-local.ps1 start-web-real`.
+- **`Kan ikke koble til serveren` in real mode**: Run `.\scripts\kost-local.ps1 status`. In development, start the backend with `start-api` and check that `KOST_API_PORT` matches `PORT`.
+- **Cookies not persisting over `https://kost.example.com`**: Confirm that `TRUST_PROXY` in `apps/api/.env` names your reverse proxy and that your reverse proxy forwards `X-Forwarded-Proto: https` and `Host: kost.example.com`.
+- **The reverse proxy no longer reaches Kost**: The server listens on `127.0.0.1` unless `KOST_WEB_HOST` says otherwise. See [running Kost safely on Windows](../deployment/windows-production.md).

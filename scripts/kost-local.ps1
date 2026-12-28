@@ -5,17 +5,18 @@
 .DESCRIPTION
   Manages the full local Kost v3.0.0 stack from C:\Git\Kost without
   requiring administrator privileges or multiple manually opened terminals:
-    - start          : Validate env/DB/ports, build & start backend (127.0.0.1:3001) + real-mode frontend (0.0.0.0:5173), verify health/readiness/proxy
+    - start          : Validate settings/DB/port, build the API and the web app, and run them as one production server on port 5173 (this machine only unless KOST_WEB_HOST says otherwise)
     - setup-code     : Generate a temporary single-use 6-digit first-run activation code via the shared Kost CLI
-    - stop           : Gracefully stop managed backend and frontend processes (never kills unrelated processes)
-    - restart        : Stop and restart both managed services
-    - status         : Show managed PIDs, ports, API mode, and live health/readiness/proxy checks
+    - stop           : Gracefully stop the managed server (never kills unrelated processes)
+    - restart        : Check the settings, then stop and start the server
+    - status         : Show the managed PID, address, and live health/readiness checks
     - logs           : Show backend and/or frontend log output
-    - start-mock     : Start isolated mock frontend on port 5173 (no backend/DB required)
+    - start-mock     : DEVELOPMENT: isolated mock frontend on 127.0.0.1:5173 (no backend/DB required)
     - init-env       : Create apps\api\.env (UTF-8 without BOM) and apps\web\.env.local if absent (never overwrites)
     - migrate        : Run Prisma generate + migrate deploy (non-destructive)
-    - start-api      : Run backend in foreground watch mode (tsc + node --watch)
-    - start-web-real : Run real-mode frontend in foreground
+    - start-api      : DEVELOPMENT: backend in foreground watch mode (tsc + node --watch)
+    - start-web-real : DEVELOPMENT: Vite development server against a local backend. Never put it behind a
+                       reverse proxy: a development server hands out source files to anyone who can reach it.
     - backup         : Create WAL-safe SQLite backup via CLI
     - backup-list    : List available upgrade recovery backups and verify integrity/checksums
     - upgrade        : Safe local upgrade (stop -> VACUUM INTO backup -> verify -> migrate -> start -> verify; supports -DryRun)
@@ -74,13 +75,17 @@ param(
   [string]$BackupDirOverride = "",
   [string]$ApiEnvOverride = "",
   [string]$WebEnvOverride = "",
+  # Address the server listens on; otherwise KOST_WEB_HOST from the settings, otherwise 127.0.0.1.
+  [string]$BindHost = "",
+  # Runs the application code of another checkout (used by rollback) with this script's safe start.
+  [string]$AppRootOverride = "",
   [switch]$SkipGenerate,
   [switch]$NoStart
 )
 
 $ErrorActionPreference = "Stop"
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
-$AppRoot = Join-Path $RepoRoot "app"
+$AppRoot = if ($AppRootOverride) { (Resolve-Path -LiteralPath $AppRootOverride).Path } else { Join-Path $RepoRoot "app" }
 $ApiDir = Join-Path $AppRoot "apps\api"
 $WebDir = Join-Path $AppRoot "apps\web"
 $DataDir = Join-Path $ApiDir "data"
@@ -95,13 +100,13 @@ $BackendOutLog = Join-Path $RuntimeDir "backend.stdout.log"
 $BackendErrLog = Join-Path $RuntimeDir "backend.stderr.log"
 $FrontendOutLog = Join-Path $RuntimeDir "frontend.stdout.log"
 $FrontendErrLog = Join-Path $RuntimeDir "frontend.stderr.log"
+# The web app this installation serves. Built at each start, apart from dist, which tests rebuild.
+$WebBuildDir = Join-Path $RuntimeDir "web"
 $LogRunner = Join-Path $PSScriptRoot "log-runner.mjs"
 # The log runner's own output: empty unless it fails itself; recreated at each start. Both
 # streams are redirected so that a long-running server never holds the caller's console open.
 $BackendRunnerOut = Join-Path $RuntimeDir "backend.runner.stdout.log"
 $BackendRunnerLog = Join-Path $RuntimeDir "backend.runner.stderr.log"
-$FrontendRunnerOut = Join-Path $RuntimeDir "frontend.runner.stdout.log"
-$FrontendRunnerLog = Join-Path $RuntimeDir "frontend.runner.stderr.log"
 $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
 function Invoke-PnpmInApp {
@@ -428,17 +433,6 @@ function Show-RecentLog([string]$Path, [string]$Heading, [int]$Lines = 25) {
   }
 }
 
-function Resolve-ViteBin {
-  $candidates = @(
-    (Join-Path $WebDir "node_modules\vite\bin\vite.js"),
-    (Join-Path $AppRoot "node_modules\vite\bin\vite.js")
-  )
-  foreach ($c in $candidates) {
-    if (Test-Path $c) { return (Resolve-Path $c).Path }
-  }
-  throw "Could not locate Vite binary. Run 'Push-Location app; pnpm install --frozen-lockfile; Pop-Location' first."
-}
-
 function Resolve-SqliteDbPath([string]$DbUrl) {
   if (-not $DbUrl -or -not $DbUrl.StartsWith("file:")) { return $null }
   $rel = $DbUrl.Substring(5)
@@ -511,6 +505,45 @@ function Get-LogRunnerArguments([string]$OutLog, [string]$ErrLog, [string[]]$Lim
   return @("`"$LogRunner`"", "--out", "`"$OutLog`"", "--err", "`"$ErrLog`"") + $Limits + @("--") + $Program
 }
 
+# The address to listen on: this machine only, unless the owner names another one.
+function Resolve-BindHost($EnvMap) {
+  $value = if ($BindHost) { $BindHost } elseif ($env:KOST_WEB_HOST) { $env:KOST_WEB_HOST } else { [string]$EnvMap["KOST_WEB_HOST"] }
+  if (-not $value) { return "127.0.0.1" }
+  $address = $null
+  if (-not [System.Net.IPAddress]::TryParse($value.Trim(), [ref]$address) -or $address.AddressFamily -ne "InterNetwork") {
+    throw "KOST_WEB_HOST must be an IPv4 address of this machine, such as 127.0.0.1 or 192.0.2.10 (found '$value')."
+  }
+  return $address.ToString()
+}
+
+function Get-LocalUrl([string]$HostAddress, [int]$Port) {
+  $target = if ($HostAddress -eq "0.0.0.0") { "127.0.0.1" } else { $HostAddress }
+  return "http://${target}:$Port"
+}
+
+# What a production start needs. Checked before anything is stopped, so a missing setting never takes Kost down.
+function Get-ProductionProblems($EnvMap) {
+  $problems = @()
+  $key = if ($env:APP_ENCRYPTION_KEY) { $env:APP_ENCRYPTION_KEY } else { [string]$EnvMap["APP_ENCRYPTION_KEY"] }
+  if ($key -notmatch '^[0-9a-fA-F]{64}$' -or $key -eq ("0123456789abcdef" * 4)) {
+    $problems += "APP_ENCRYPTION_KEY is missing or is the published example value."
+  }
+  $origins = if ($env:CORS_ORIGINS) { $env:CORS_ORIGINS } else { [string]$EnvMap["CORS_ORIGINS"] }
+  if (-not $origins.Trim()) {
+    $problems += "CORS_ORIGINS is missing. List every address Kost is opened from, such as http://localhost:$WebPort,https://kost.example.com"
+  }
+  try { Resolve-BindHost $EnvMap | Out-Null } catch { $problems += $_.Exception.Message }
+  return $problems
+}
+
+function Assert-ProductionSettings {
+  $problems = @(Get-ProductionProblems (Read-DotEnvMap $ApiEnvPath))
+  if ($problems.Count -eq 0) { return }
+  Write-Host "Kost cannot run in production mode. Correct $ApiEnvPath and try again; nothing was stopped or changed." -ForegroundColor Red
+  foreach ($problem in $problems) { Write-Host "  - $problem" -ForegroundColor Red }
+  exit 1
+}
+
 function Invoke-StartManaged {
   # 1. Validate local environment and dependencies (never overwrite .env or reset DB)
   if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
@@ -536,11 +569,9 @@ function Invoke-StartManaged {
     exit 1
   }
 
+  Assert-ProductionSettings
   $envMap = Read-DotEnvMap $ApiEnvPath
-  $effectiveApiPort = $ApiPort
-  if ($envMap.ContainsKey("PORT") -and $envMap["PORT"] -match '^\d+$' -and -not $PSBoundParameters.ContainsKey("ApiPort")) {
-    $effectiveApiPort = [int]$envMap["PORT"]
-  }
+  $bindAddress = Resolve-BindHost $envMap
   $effectiveDbUrl = if ($DatabaseUrl) { $DatabaseUrl } elseif ($envMap.ContainsKey("DATABASE_URL")) { $envMap["DATABASE_URL"] } else { "file:../data/kost-integration.db" }
   $resolvedDbPath = Resolve-SqliteDbPath $effectiveDbUrl
   if ($resolvedDbPath -and -not (Test-Path $resolvedDbPath)) {
@@ -557,23 +588,15 @@ function Invoke-StartManaged {
   }
   $existingState = Read-RuntimeState
   if ($null -ne $existingState) {
-    $beUp = Test-TrackedProcessRunning $existingState.backend
-    $feUp = Test-TrackedProcessRunning $existingState.frontend
-    if ($beUp -or $feUp) {
-      Write-Host "Kost is already running (Backend PID: $($existingState.backend.pid), Frontend PID: $($existingState.frontend.pid))." -ForegroundColor Yellow
+    if ((Test-TrackedProcessRunning $existingState.backend) -or (Test-TrackedProcessRunning $existingState.frontend)) {
+      Write-Host "Kost is already running (PID: $($existingState.backend.pid))." -ForegroundColor Yellow
       Write-Host "Use '.\scripts\kost-local.ps1 status', 'restart', or 'stop'." -ForegroundColor Yellow
       exit 1
     }
     Remove-RuntimeState
   }
 
-  # 3. Check for port conflicts (never terminate unrelated processes)
-  $apiOwner = Get-ListeningPortOwner $effectiveApiPort
-  if ($null -ne $apiOwner) {
-    Write-Host "Port conflict: 127.0.0.1:$effectiveApiPort is already in use by unmanaged PID $apiOwner." -ForegroundColor Red
-    Write-Host "Refusing to terminate an unrelated process. Stop PID $apiOwner manually or pass -ApiPort." -ForegroundColor Red
-    exit 1
-  }
+  # 3. Check for a port conflict (never terminate unrelated processes)
   $webOwner = Get-ListeningPortOwner $WebPort
   if ($null -ne $webOwner) {
     Write-Host "Port conflict: port $WebPort is already in use by unmanaged PID $webOwner." -ForegroundColor Red
@@ -581,36 +604,56 @@ function Invoke-StartManaged {
     exit 1
   }
 
-  # 4. Build backend with full tsc emitDecoratorMetadata
+  # Logs, process state and the web build are for this account and the system; files inside inherit the rule.
+  Protect-PrivateDirectory $RuntimeDir | Out-Null
+
+  # 4. Build the backend (full tsc, for emitDecoratorMetadata) and the web app
   Write-Host "Building @kost/api..." -ForegroundColor Cyan
   Invoke-PnpmInApp @("--filter", "@kost/api", "build")
   if ($LASTEXITCODE -ne 0) {
     Write-Host "Backend build failed. Startup aborted." -ForegroundColor Red
     exit $LASTEXITCODE
   }
-
   $mainJs = Join-Path $ApiDir "dist\main.js"
   if (-not (Test-Path $mainJs)) {
     Write-Host "Compiled backend entrypoint missing at $mainJs. Startup aborted." -ForegroundColor Red
     exit 1
   }
-  $viteBin = Resolve-ViteBin
+
+  Write-Host "Building the web app..." -ForegroundColor Cyan
+  $savedMode = $env:VITE_KOST_API_MODE
+  $savedBase = $env:VITE_KOST_API_BASE_URL
+  $env:VITE_KOST_API_MODE = "real"
+  $env:VITE_KOST_API_BASE_URL = "/api/v1"
+  try {
+    Invoke-PnpmInApp @("--filter", "@kost/web", "exec", "vite", "build", "--outDir", $WebBuildDir, "--emptyOutDir")
+    $webBuildCode = $LASTEXITCODE
+  } finally {
+    $env:VITE_KOST_API_MODE = $savedMode
+    $env:VITE_KOST_API_BASE_URL = $savedBase
+  }
+  if ($webBuildCode -ne 0 -or -not (Test-Path (Join-Path $WebBuildDir "index.html"))) {
+    Write-Host "Web app build failed. Startup aborted; no development server is started instead." -ForegroundColor Red
+    exit 1
+  }
+
+  # 5. One production process serves the API and the built web app
   $nodeExe = (Get-Command node).Source
-
-  # Logs and process state are for this account and the system; files inside inherit the rule.
-  Protect-PrivateDirectory $RuntimeDir | Out-Null
-
-  # 5. Start managed NestJS backend on 127.0.0.1:$effectiveApiPort
-  Write-Host "Starting NestJS backend on 127.0.0.1:$effectiveApiPort..." -ForegroundColor Cyan
-  $savedPort = $env:PORT
-  $savedHost = $env:HOST
-  $savedDb = $env:DATABASE_URL
-  $env:PORT = "$effectiveApiPort"
-  $env:HOST = "127.0.0.1"
-  if ($DatabaseUrl) { $env:DATABASE_URL = $DatabaseUrl }
-
-  $backendProc = $null
-  $frontendProc = $null
+  $baseUrl = Get-LocalUrl $bindAddress $WebPort
+  Write-Host "Starting Kost in production mode on ${bindAddress}:$WebPort..." -ForegroundColor Cyan
+  $overrides = @{ NODE_ENV = "production"; PORT = "$WebPort"; HOST = $bindAddress; STATIC_WEB_DIR = $WebBuildDir }
+  if ($DatabaseUrl) { $overrides["DATABASE_URL"] = $DatabaseUrl }
+  # The server uses this settings file and no other. Older versions do not know KOST_ENV_FILE, so
+  # the values are handed over as well; a variable that is already set still wins.
+  $overrides["KOST_ENV_FILE"] = $ApiEnvPath
+  foreach ($name in $envMap.Keys) {
+    if (-not $overrides.ContainsKey($name) -and -not [Environment]::GetEnvironmentVariable($name)) { $overrides[$name] = [string]$envMap[$name] }
+  }
+  $saved = @{}
+  foreach ($name in $overrides.Keys) {
+    $saved[$name] = [Environment]::GetEnvironmentVariable($name)
+    [Environment]::SetEnvironmentVariable($name, $overrides[$name])
+  }
   try {
     $backendProc = Start-Process -FilePath $nodeExe `
       -ArgumentList (Get-LogRunnerArguments $BackendOutLog $BackendErrLog $logLimits @("dist/main.js")) `
@@ -620,190 +663,134 @@ function Invoke-StartManaged {
       -WindowStyle Hidden `
       -PassThru
   } finally {
-    $env:PORT = $savedPort
-    $env:HOST = $savedHost
-    $env:DATABASE_URL = $savedDb
+    foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
   }
 
   $backendRecord = @{
     pid            = $backendProc.Id
     startTimeTicks = $backendProc.StartTime.ToUniversalTime().Ticks
-    host           = "127.0.0.1"
-    port           = $effectiveApiPort
+    host           = $bindAddress
+    port           = $WebPort
     stdoutLog      = $BackendOutLog
     stderrLog      = $BackendErrLog
   }
 
-  # 6. Wait for BOTH /api/v1/health and /api/v1/ready to return HTTP 200
-  $healthUrl = "http://127.0.0.1:$effectiveApiPort/api/v1/health"
-  $readyUrl = "http://127.0.0.1:$effectiveApiPort/api/v1/ready"
-  $healthRes = Wait-ForProbe -Url $healthUrl -Process $backendProc -TimeoutSeconds 25
+  # 6. Health, readiness, the web app itself, and that nothing but the web app is handed out
+  $healthRes = Wait-ForProbe -Url "$baseUrl/api/v1/health" -Process $backendProc -TimeoutSeconds 25
+  $readyRes = if ($healthRes.Ok) { Wait-ForProbe -Url "$baseUrl/api/v1/ready" -Process $backendProc -TimeoutSeconds 15 } else { $healthRes }
+  $failure = ""
   if (-not $healthRes.Ok -or $null -eq $healthRes.Json -or $healthRes.Json.status -ne "ok") {
-    Write-Host "Backend health check failed ($healthUrl): status=$($healthRes.StatusCode) $($healthRes.Error)" -ForegroundColor Red
-    if ($healthRes.Content) { Write-Host $healthRes.Content -ForegroundColor Red }
-    Stop-TrackedProcess -Record $backendRecord -Label "Backend" | Out-Null
-    Show-RecentLog -Path $BackendRunnerLog -Heading "Backend log runner"
-    Show-RecentLog -Path $BackendErrLog -Heading "Backend stderr"
-    Show-RecentLog -Path $BackendOutLog -Heading "Backend stdout"
+    $failure = "Health check failed: status=$($healthRes.StatusCode) $($healthRes.Error)"
+  } elseif (-not $readyRes.Ok -or $null -eq $readyRes.Json -or $readyRes.Json.status -ne "ready" -or $readyRes.Json.database -ne "ok") {
+    $failure = "Readiness check failed: status=$($readyRes.StatusCode) $($readyRes.Error) $($readyRes.Content)"
+  } elseif ((Invoke-HttpProbe -Url "$baseUrl/").Content -notmatch '<div id="root"') {
+    $failure = "The web app was not served at $baseUrl/."
+  } else {
+    foreach ($exposed in @(Get-ExposedFiles $baseUrl)) { $failure = "Files outside the web app can be read at $baseUrl$exposed." }
+  }
+  if ($failure) {
+    Write-Host $failure -ForegroundColor Red
+    Stop-TrackedProcess -Record $backendRecord -Label "Kost" | Out-Null
+    Show-RecentLog -Path $BackendRunnerLog -Heading "Log runner"
+    Show-RecentLog -Path $BackendErrLog -Heading "Server stderr"
+    Show-RecentLog -Path $BackendOutLog -Heading "Server stdout"
     exit 1
   }
 
-  $readyRes = Wait-ForProbe -Url $readyUrl -Process $backendProc -TimeoutSeconds 15
-  if (-not $readyRes.Ok -or $null -eq $readyRes.Json -or $readyRes.Json.status -ne "ready" -or $readyRes.Json.database -ne "ok") {
-    Write-Host "Backend readiness check failed ($readyUrl): status=$($readyRes.StatusCode) $($readyRes.Error)" -ForegroundColor Red
-    if ($readyRes.Content) { Write-Host $readyRes.Content -ForegroundColor Red }
-    Stop-TrackedProcess -Record $backendRecord -Label "Backend" | Out-Null
-    Show-RecentLog -Path $BackendErrLog -Heading "Backend stderr"
-    Show-RecentLog -Path $BackendOutLog -Heading "Backend stdout"
-    exit 1
-  }
-
-  # 7. Start managed Vite frontend in REAL mode on 0.0.0.0:$WebPort
-  Write-Host "Starting Vite frontend in REAL mode on 0.0.0.0:$WebPort (allowed host: $ExternalDomain)..." -ForegroundColor Cyan
-  $savedAllow = $env:__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS
-  $savedExt = $env:KOST_EXTERNAL_DOMAIN
-  $savedApiPortEnv = $env:KOST_API_PORT
-  $savedMode = $env:VITE_KOST_API_MODE
-  $savedBase = $env:VITE_KOST_API_BASE_URL
-
-  $env:__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS = $ExternalDomain
-  $env:KOST_EXTERNAL_DOMAIN = $ExternalDomain
-  $env:KOST_API_PORT = "$effectiveApiPort"
-  $env:VITE_KOST_API_MODE = "real"
-  $env:VITE_KOST_API_BASE_URL = "/api/v1"
-
-  try {
-    $frontendProc = Start-Process -FilePath $nodeExe `
-      -ArgumentList (Get-LogRunnerArguments $FrontendOutLog $FrontendErrLog $logLimits @("`"$viteBin`"", "--host", "0.0.0.0", "--port", "$WebPort", "--strictPort")) `
-      -WorkingDirectory $WebDir `
-      -RedirectStandardOutput $FrontendRunnerOut `
-      -RedirectStandardError $FrontendRunnerLog `
-      -WindowStyle Hidden `
-      -PassThru
-  } finally {
-    $env:__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS = $savedAllow
-    $env:KOST_EXTERNAL_DOMAIN = $savedExt
-    $env:KOST_API_PORT = $savedApiPortEnv
-    $env:VITE_KOST_API_MODE = $savedMode
-    $env:VITE_KOST_API_BASE_URL = $savedBase
-  }
-
-  $frontendRecord = @{
-    pid            = $frontendProc.Id
-    startTimeTicks = $frontendProc.StartTime.ToUniversalTime().Ticks
-    host           = "0.0.0.0"
-    port           = $WebPort
-    stdoutLog      = $FrontendOutLog
-    stderrLog      = $FrontendErrLog
-  }
-
-  # 8. Verify Vite frontend AND same-origin /api proxy (use 127.0.0.1 to match --host 0.0.0.0 in PS 5.1)
-  $proxyHealthUrl = "http://127.0.0.1:$WebPort/api/v1/health"
-  $proxyReadyUrl = "http://127.0.0.1:$WebPort/api/v1/ready"
-  $proxyHealth = Wait-ForProbe -Url $proxyHealthUrl -Process $frontendProc -TimeoutSeconds 25
-  $proxyReady = if ($proxyHealth.Ok) { Wait-ForProbe -Url $proxyReadyUrl -Process $frontendProc -TimeoutSeconds 15 } else { $proxyHealth }
-
-  if (-not $proxyHealth.Ok -or -not $proxyReady.Ok) {
-    Write-Host "Frontend same-origin API proxy check failed ($proxyHealthUrl / $proxyReadyUrl): $($proxyReady.Error)" -ForegroundColor Red
-    Stop-TrackedProcess -Record $frontendRecord -Label "Frontend" | Out-Null
-    Stop-TrackedProcess -Record $backendRecord -Label "Backend" | Out-Null
-    Show-RecentLog -Path $FrontendRunnerLog -Heading "Frontend log runner"
-    Show-RecentLog -Path $FrontendErrLog -Heading "Frontend stderr"
-    Show-RecentLog -Path $FrontendOutLog -Heading "Frontend stdout"
-    exit 1
-  }
-
-  # 9. Persist runtime state and print verified startup summary
+  # 7. Persist runtime state and print verified startup summary
   Save-RuntimeState @{
     startedAt      = (Get-Date).ToUniversalTime().ToString("o")
     apiMode        = "real"
+    serverMode     = "production"
     externalDomain = $ExternalDomain
     backend        = $backendRecord
-    frontend       = $frontendRecord
+    frontend       = $null
   }
 
   Write-Host ""
   Write-Host "Kost v3.0.0"
   Write-Host "----------------------------------------"
-  Write-Host "Environment : Local"
-  Write-Host "API mode    : Real"
+  Write-Host "Mode        : Production (built web app and API in one server)"
   Write-Host "Database    : Connected"
-  Write-Host "Backend     : Running (127.0.0.1:$effectiveApiPort, PID $($backendProc.Id))"
-  Write-Host "Frontend    : Running (0.0.0.0:$WebPort, PID $($frontendProc.Id))"
+  Write-Host "Server      : Running (${bindAddress}:$WebPort, PID $($backendProc.Id))"
   Write-Host "Health      : OK"
   Write-Host "Readiness   : OK"
-  Write-Host "API proxy   : OK"
+  Write-Host "Web files   : Only the built app is served"
   if ($readyRes.Json -and -not $readyRes.Json.initialized) {
     Write-Host "Setup       : Awaiting activation (run '.\scripts\kost-local.ps1 setup-code')"
   }
   Write-Host "----------------------------------------"
-  Write-Host "Local URL   : http://localhost:$WebPort"
+  Write-Host "Local URL   : $($baseUrl -replace '//127\.0\.0\.1:', '//localhost:')"
   if ($ExternalDomain) { Write-Host "External URL: https://$ExternalDomain (configured; external HTTPS not probed locally)" }
-  Write-Host "Logs        : .kost-runtime\backend.*.log, .kost-runtime\frontend.*.log"
+  Write-Host "Logs        : .kost-runtime\backend.*.log"
   Write-Host "----------------------------------------"
+  if ($bindAddress -eq "127.0.0.1" -and $ExternalDomain) {
+    Write-Host "Only this machine can reach the server. If your reverse proxy runs on another machine, set KOST_WEB_HOST and TRUST_PROXY in $ApiEnvPath and allow only the proxy in Windows Firewall (docs\deployment\windows-production.md)." -ForegroundColor Yellow
+  } elseif ($bindAddress -ne "127.0.0.1" -and @("", "true", "1") -contains ([string]$envMap["TRUST_PROXY"]).ToLowerInvariant()) {
+    Write-Host "Other machines can reach the server directly. Set TRUST_PROXY in $ApiEnvPath to your proxy's address and allow only the proxy in Windows Firewall (docs\deployment\windows-production.md)." -ForegroundColor Yellow
+  }
   Write-Host "Application started successfully." -ForegroundColor Green
+}
+
+# Asks a running server for files it must never hand out. They hold nothing secret, and nothing read is shown.
+function Get-ExposedFiles([string]$BaseUrl) {
+  $apiPath = ($ApiDir -replace '\\', '/')
+  # Older versions answer an unknown address with the app's own page; that is not a leak.
+  $shell = (Invoke-HttpProbe -Url "$BaseUrl/").Content
+  $found = @()
+  foreach ($path in @("/@fs/$apiPath/package.json", "/@fs/$apiPath/package.json?raw", "/..%2f..%2fpackage.json", "/package.json", "/src/main.tsx", "/@vite/client")) {
+    $answer = Invoke-HttpProbe -Url "$BaseUrl$path"
+    if ($answer.Ok -and $answer.Content -ne $shell) { $found += $path }
+  }
+  return $found
 }
 
 function Invoke-Status {
   $state = Read-RuntimeState
-  $beRunning = $false
-  $feRunning = $false
-  $bePid = "-"
-  $fePid = "-"
-  $bePort = $ApiPort
-  $fePort = $WebPort
-  $mode = "Unknown"
-  $extHost = $ExternalDomain
+  $record = if ($null -ne $state) { $state.backend } else { $null }
+  $processState = Get-TrackedProcessState $record
+  $running = ($processState -eq "Running" -or $processState -eq "AccessDenied")
+  # An installation started by an earlier version still has a development server in front.
+  $development = ($null -ne $state -and (Test-TrackedProcessRunning $state.frontend))
+  $port = if ($record -and $record.port) { [int]$record.port } else { $WebPort }
+  $address = if ($record -and $record.host) { [string]$record.host } else { "127.0.0.1" }
+  $extHost = if ($null -ne $state -and $state.externalDomain) { [string]$state.externalDomain } else { $ExternalDomain }
 
-  $beState = "Stopped"
-  $feState = "Stopped"
-  if ($null -ne $state) {
-    $beState = Get-TrackedProcessState $state.backend
-    $feState = Get-TrackedProcessState $state.frontend
-    $beRunning = ($beState -eq "Running" -or $beState -eq "AccessDenied")
-    $feRunning = ($feState -eq "Running" -or $feState -eq "AccessDenied")
-    if ($beRunning) { $bePid = "$($state.backend.pid)" }
-    if ($feRunning) { $fePid = "$($state.frontend.pid)" }
-    if ($state.backend.port) { $bePort = [int]$state.backend.port }
-    if ($state.frontend.port) { $fePort = [int]$state.frontend.port }
-    if ($state.apiMode) { $mode = if ($state.apiMode -eq "real") { "Real" } else { "Mock" } }
-    if ($state.externalDomain) { $extHost = [string]$state.externalDomain }
-  }
-
-  $healthRes = Invoke-HttpProbe -Url "http://127.0.0.1:$bePort/api/v1/health" -TimeoutSec 2
-  $readyRes = Invoke-HttpProbe -Url "http://127.0.0.1:$bePort/api/v1/ready" -TimeoutSec 2
-  $proxyRes = Invoke-HttpProbe -Url "http://127.0.0.1:$fePort/api/v1/ready" -TimeoutSec 2
+  $baseUrl = Get-LocalUrl $address $port
+  $healthRes = Invoke-HttpProbe -Url "$baseUrl/api/v1/health" -TimeoutSec 2
+  $readyRes = Invoke-HttpProbe -Url "$baseUrl/api/v1/ready" -TimeoutSec 2
 
   $dbLabel = if ($readyRes.Ok -and $readyRes.Json -and $readyRes.Json.database -eq "ok") {
     $initState = if ($readyRes.Json.initialized) { "initialized" } else { "awaiting setup" }
     "Connected ($initState, $($readyRes.Json.latencyMs) ms)"
-  } elseif ($beRunning) {
+  } elseif ($running) {
     "Degraded (HTTP $($readyRes.StatusCode))"
   } else {
-    "Not connected (backend stopped)"
+    "Not connected (server stopped)"
   }
-
-  $beOwner = if (-not $beRunning) { Get-ListeningPortOwner -Port $bePort } else { $null }
-  $feOwner = if (-not $feRunning) { Get-ListeningPortOwner -Port $fePort } else { $null }
-  $beStatus = if ($beState -eq "AccessDenied") { "Running (elevated, 127.0.0.1:$bePort, PID $bePid)" } elseif ($beRunning) { "Running (127.0.0.1:$bePort, PID $bePid)" } elseif ($beOwner) { "Running (unmanaged, 127.0.0.1:$bePort, PID $beOwner)" } else { "Stopped" }
-  $feStatus = if ($feState -eq "AccessDenied") { "Running (elevated, 0.0.0.0:$fePort, PID $fePid)" } elseif ($feRunning) { "Running (0.0.0.0:$fePort, PID $fePid)" } elseif ($feOwner) { "Running (unmanaged, 0.0.0.0:$fePort, PID $feOwner)" } else { "Stopped" }
-  $healthLabel = if ($healthRes.Ok) { "OK (HTTP 200)" } else { "Unavailable (HTTP $($healthRes.StatusCode))" }
-  $readyLabel = if ($readyRes.Ok) { "OK (HTTP 200)" } else { "Unavailable (HTTP $($readyRes.StatusCode))" }
-  $proxyLabel = if ($proxyRes.Ok) { "OK (HTTP 200)" } else { "Unavailable (HTTP $($proxyRes.StatusCode))" }
+  $owner = if (-not $running) { Get-ListeningPortOwner -Port $port } else { $null }
+  $serverLabel = if ($running) {
+    "Running ($(if ($processState -eq 'AccessDenied') { 'elevated, ' })${address}:$port, PID $($record.pid))"
+  } elseif ($owner) { "Running (unmanaged, port $port, PID $owner)" } else { "Stopped" }
 
   Write-Host "Kost v3.0.0 Status"
   Write-Host "----------------------------------------"
-  Write-Host "API mode    : $mode"
+  Write-Host "Mode        : $(if ($development) { 'DEVELOPMENT SERVER' } elseif ($running) { 'Production' } else { '-' })"
   Write-Host "Database    : $dbLabel"
-  Write-Host "Backend     : $beStatus"
-  Write-Host "Frontend    : $feStatus"
-  Write-Host "Health      : $healthLabel"
-  Write-Host "Readiness   : $readyLabel"
-  Write-Host "API proxy   : $proxyLabel"
+  Write-Host "Server      : $serverLabel"
+  Write-Host "Health      : $(if ($healthRes.Ok) { 'OK (HTTP 200)' } else { "Unavailable (HTTP $($healthRes.StatusCode))" })"
+  Write-Host "Readiness   : $(if ($readyRes.Ok) { 'OK (HTTP 200)' } else { "Unavailable (HTTP $($readyRes.StatusCode))" })"
+  if ($running -and $healthRes.Ok -and -not $development) {
+    $exposed = @(Get-ExposedFiles $baseUrl)
+    Write-Host "Web files   : $(if ($exposed.Count) { 'UNSAFE: files outside the web app can be read' } else { 'Only the built app is served' })" -ForegroundColor $(if ($exposed.Count) { "Red" } else { "Gray" })
+  }
   Write-Host "----------------------------------------"
-  Write-Host "Local URL   : http://localhost:$fePort"
+  Write-Host "Local URL   : $($baseUrl -replace '//127\.0\.0\.1:', '//localhost:')"
   if ($extHost) { Write-Host "External URL: https://$extHost (configured)" }
   Write-Host "Logs        : $RuntimeDir"
+  if ($development) {
+    Write-Host "WARNING: this was started by an earlier version and runs a development server, which can hand out files from this machine. Block its port from other machines and run '.\scripts\kost-local.ps1 restart'." -ForegroundColor Red
+  }
 }
 
 function Invoke-Logs {
@@ -1457,6 +1444,8 @@ function Invoke-Upgrade {
     exit 1
   }
 
+  if (-not $NoStart) { Assert-ProductionSettings }
+
   $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
   $suffixHex = New-HexSecret 2
   $backupId = "upgrade-$stamp-$suffixHex"
@@ -1618,7 +1607,7 @@ function Invoke-Upgrade {
     return
   }
 
-  # 10 & 11. Start application and verify health, readiness & frontend proxy
+  # 10 & 11. Start application and verify health, readiness & web files
   Write-Host "Starting upgraded Kost application..." -ForegroundColor Cyan
   $savedDbForStart = $DatabaseUrl
   $script:DatabaseUrl = "file:" + ($cfg.DbPath -replace '\\', '/')
@@ -1931,16 +1920,18 @@ function Invoke-Rollback {
     }
 
     if (-not $NoStart) {
-      Write-Host "Starting compatible Kost ($shortTarget) from rollback worktree..." -ForegroundColor Cyan
-      $wtScript = Join-Path $worktreePath "scripts\kost-local.ps1"
-      & $wtScript start -DatabaseUrl $restoredDbUrl -ApiPort $cfg.ApiPort -WebPort $cfg.WebPort -RuntimeDirPath $RuntimeDir
+      # Never the older start script: before this version it ran a development server on every address.
+      Write-Host "Starting compatible Kost ($shortTarget) from rollback worktree, on this machine only..." -ForegroundColor Cyan
+      & $PSCommandPath start -AppRootOverride (Join-Path $worktreePath "app") -BindHost "127.0.0.1" -DatabaseUrl $restoredDbUrl -WebPort $cfg.WebPort -RuntimeDirPath $RuntimeDir
       if ($LASTEXITCODE -ne 0) {
         Write-Host "Rollback startup failed from '$worktreePath'." -ForegroundColor Red
         exit 1
       }
     }
     Write-Host ""
-    Write-Host "Rollback complete (running compatible commit $shortTarget from '$worktreePath'; main v3.0.0 untouched)." -ForegroundColor Green
+    Write-Host "SECURITY: the older version has known access-control defects. It listens on 127.0.0.1 only. Keep it away from your reverse proxy and other users until you are back on the current version." -ForegroundColor Red
+    Write-Host ""
+    Write-Host "Rollback complete (compatible commit $shortTarget in '$worktreePath'; main v3.0.0 untouched)." -ForegroundColor Green
     Write-Host "Failed state preserved at: $failDir" -ForegroundColor Cyan
   } else {
     if (-not $NoStart) {
@@ -2029,6 +2020,7 @@ switch ($Action) {
   }
 
   "restart" {
+    Assert-ProductionSettings
     $ok = Invoke-StopManaged
     if (-not $ok) {
       Write-Host "Restart aborted because existing managed process(es) could not be stopped." -ForegroundColor Red
@@ -2059,9 +2051,13 @@ switch ($Action) {
       $backupKey = New-HexSecret 32
       $db = if ($DatabaseUrl) { $DatabaseUrl } else { "file:../data/kost-integration.db" }
       $apiEnvContent = @"
-NODE_ENV=development
+NODE_ENV=production
+# Used by start-api only. The installation listens on KOST_WEB_HOST, port $WebPort.
 PORT=$ApiPort
 HOST=127.0.0.1
+# 127.0.0.1: only this machine, such as a reverse proxy on it. See docs/deployment/windows-production.md
+# before naming another address.
+KOST_WEB_HOST=127.0.0.1
 DATABASE_URL="$db"
 DATA_DIR="./data"
 BACKUP_DIR="./data/backups"
@@ -2072,7 +2068,7 @@ KOST_SETUP_MODE="interactive"
 CORS_ORIGINS="http://localhost:$WebPort$(if ($ExternalDomain) { ',https://' + $ExternalDomain })"
 COOKIE_SECURE=false
 COOKIE_SAME_SITE="lax"
-TRUST_PROXY=true
+TRUST_PROXY=loopback
 LOG_LEVEL="info"
 SCHEDULER_ENABLED=true
 "@ + "`r`n"
@@ -2108,30 +2104,28 @@ VITE_KOST_API_BASE_URL=/api/v1
   }
 
   "start-mock" {
-    $env:__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS = $ExternalDomain
-    $env:KOST_EXTERNAL_DOMAIN = $ExternalDomain
     $env:VITE_KOST_API_MODE = "mock"
-    Write-Host "Starting Kost frontend in MOCK mode on port $WebPort (allowed host: $ExternalDomain)..." -ForegroundColor Cyan
-    Invoke-PnpmInApp @("--filter", "@kost/web", "dev")
+    Write-Host "DEVELOPMENT: starting the Kost frontend in MOCK mode on 127.0.0.1:$WebPort..." -ForegroundColor Yellow
+    Invoke-PnpmInApp @("--filter", "@kost/web", "exec", "vite", "--port", "$WebPort", "--strictPort")
     exit $LASTEXITCODE
   }
 
   "start-api" {
     if ($DatabaseUrl) { $env:DATABASE_URL = $DatabaseUrl }
     $env:PORT = "$ApiPort"
-    Write-Host "Starting Kost NestJS backend in foreground watch mode on 127.0.0.1:$ApiPort..." -ForegroundColor Cyan
+    $env:HOST = "127.0.0.1"
+    $env:NODE_ENV = "development"
+    Write-Host "DEVELOPMENT: starting Kost NestJS backend in foreground watch mode on 127.0.0.1:$ApiPort..." -ForegroundColor Cyan
     Invoke-PnpmInApp @("--filter", "@kost/api", "dev")
     exit $LASTEXITCODE
   }
 
   "start-web-real" {
-    $env:__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS = $ExternalDomain
-    $env:KOST_EXTERNAL_DOMAIN = $ExternalDomain
     $env:KOST_API_PORT = "$ApiPort"
     $env:VITE_KOST_API_MODE = "real"
     $env:VITE_KOST_API_BASE_URL = "/api/v1"
-    Write-Host "Starting Kost frontend in REAL mode on port $WebPort -> /api proxy 127.0.0.1:$ApiPort (allowed host: $ExternalDomain)..." -ForegroundColor Cyan
-    Invoke-PnpmInApp @("--filter", "@kost/web", "dev")
+    Write-Host "DEVELOPMENT: starting the Kost frontend in REAL mode on 127.0.0.1:$WebPort -> /api proxy 127.0.0.1:$ApiPort. Never put this server behind a reverse proxy." -ForegroundColor Yellow
+    Invoke-PnpmInApp @("--filter", "@kost/web", "exec", "vite", "--port", "$WebPort", "--strictPort")
     exit $LASTEXITCODE
   }
 

@@ -11,7 +11,9 @@
 - Shared `/usr/local/bin/kost` administration CLI executable available directly inside the container for both Docker Compose and Portainer consoles.
 - Persistent named volumes for SQLite (`/data`) and encrypted backups (`/backups`).
 
-External HTTPS/TLS termination should be handled by your reverse proxy (setting `X-Forwarded-Proto: https` with `TRUST_PROXY=true` and `COOKIE_SECURE=true`).
+External HTTPS/TLS termination should be handled by your reverse proxy (setting `X-Forwarded-Proto: https`, with `COOKIE_SECURE=true`).
+
+The templates publish the port on `127.0.0.1`, for a proxy on the same machine. If the proxy is on another machine, set `KOST_BIND_ADDRESS` to this machine's LAN address and `TRUST_PROXY` to the proxy's address, and let only the proxy through the firewall. If the proxy runs in Docker, put it on the same network and remove `ports`. `TRUST_PROXY=true`, the default here, believes whoever can reach the port.
 
 ---
 

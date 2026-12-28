@@ -708,6 +708,8 @@ function checkHardening(label, name) {
   const config = JSON.parse(docker(["inspect", "-f", "{{json .HostConfig}}", name]).stdout);
   check(`${label}: all capabilities are dropped`, config.CapDrop?.includes("ALL"));
   check(`${label}: no new privileges`, config.SecurityOpt?.some((option) => option.startsWith("no-new-privileges")));
+  const published = Object.values(config.PortBindings ?? {}).flat();
+  check(`${label}: the port is published on this machine only`, published.length > 0 && published.every((port) => port.HostIp === "127.0.0.1"), JSON.stringify(published));
   check(`${label}: logs are rotated`, config.LogConfig?.Config?.["max-size"] === "10m" && config.LogConfig?.Config?.["max-file"] === "3", JSON.stringify(config.LogConfig));
 }
 

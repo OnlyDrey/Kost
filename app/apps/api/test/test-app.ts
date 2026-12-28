@@ -1,5 +1,6 @@
 import { execFileSync } from "child_process";
-import { mkdtempSync, rmSync } from "fs";
+import { createHash } from "crypto";
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join, resolve } from "path";
 import { INestApplication } from "@nestjs/common";
@@ -21,27 +22,40 @@ export interface TestContext {
 
 const API_ROOT = resolve(__dirname, "..");
 
-export function createTestDatabase(): { tempDir: string; dbPath: string; dbUrl: string } {
-  const tempDir = mkdtempSync(join(tmpdir(), "kost-api-test-"));
-  const dbPath = join(tempDir, "test.db");
-  const dbUrl = `file:${dbPath.replace(/\\/g, "/")}`;
+/**
+ * An empty database with every migration applied. Applying them takes seconds, so the result is
+ * kept beside the temporary files, named after the migrations' contents, and copied for each test.
+ */
+function migratedTemplate(): string {
+  const migrations = join(API_ROOT, "prisma", "migrations");
+  const digest = createHash("sha256");
+  for (const name of readdirSync(migrations).sort()) {
+    const file = join(migrations, name, "migration.sql");
+    if (existsSync(file)) digest.update(name).update(readFileSync(file));
+  }
+  const template = join(tmpdir(), `kost-api-template-${digest.digest("hex").slice(0, 16)}.db`);
+  if (existsSync(template)) return template;
 
-  const prismaBin =
-    process.platform === "win32"
-      ? join(API_ROOT, "node_modules", ".bin", "prisma.cmd")
-      : join(API_ROOT, "node_modules", ".bin", "prisma");
-
+  const buildDir = mkdtempSync(join(tmpdir(), "kost-api-template-"));
+  const built = join(buildDir, "template.db");
+  const prismaBin = join(API_ROOT, "node_modules", ".bin", process.platform === "win32" ? "prisma.cmd" : "prisma");
   execFileSync(prismaBin, ["migrate", "deploy"], {
     cwd: API_ROOT,
-    env: {
-      ...process.env,
-      DATABASE_URL: dbUrl,
-    },
+    env: { ...process.env, DATABASE_URL: `file:${built.replace(/\\/g, "/")}` },
     stdio: "pipe",
     shell: process.platform === "win32",
   });
+  // Another test process may have finished first; its copy is just as good.
+  try { renameSync(built, template); } catch { if (!existsSync(template)) throw new Error("The test database template could not be saved."); }
+  rmSync(buildDir, { recursive: true, force: true });
+  return template;
+}
 
-  return { tempDir, dbPath, dbUrl };
+export function createTestDatabase(): { tempDir: string; dbPath: string; dbUrl: string } {
+  const tempDir = mkdtempSync(join(tmpdir(), "kost-api-test-"));
+  const dbPath = join(tempDir, "test.db");
+  copyFileSync(migratedTemplate(), dbPath);
+  return { tempDir, dbPath, dbUrl: `file:${dbPath.replace(/\\/g, "/")}` };
 }
 
 export async function createTestApp(opts?: {

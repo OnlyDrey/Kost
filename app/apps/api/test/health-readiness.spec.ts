@@ -31,9 +31,13 @@ it("keeps liveness available but reports maintenance as not ready", async () => 
 it("is not ready with a half-applied migration or without the web app it should serve", async () => {
   const webDir = mkdtempSync(join(tmpdir(), "kost-shell-"));
   process.env.STATIC_WEB_DIR = webDir;
+  // Without a build it does not start at all; one that disappears later makes it not ready.
+  await expect(createTestApp()).rejects.toThrow(/no index\.html/);
+  writeFileSync(join(webDir, "index.html"), "<!doctype html>");
   const ctx = await createTestApp();
   try {
     const server = ctx.app.getHttpServer();
+    rmSync(join(webDir, "index.html"));
     expect((await request(server).get("/api/v1/ready").expect(503)).body).toMatchObject({ status: "degraded", shell: "missing" });
     writeFileSync(join(webDir, "index.html"), "<!doctype html>");
     await request(server).get("/api/v1/ready").expect(200);

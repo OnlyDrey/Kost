@@ -51,10 +51,8 @@ export function attachSessionCookies(
   req?: Request,
 ): void {
   const env = getEnv();
-  const forwardedHttps =
-    env.TRUST_PROXY &&
-    (req?.header("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase() === "https");
-  const isSecure = env.COOKIE_SECURE || Boolean(req?.secure || forwardedHttps);
+  // `secure` counts X-Forwarded-Proto only from a trusted proxy.
+  const isSecure = env.COOKIE_SECURE || Boolean(req?.secure);
   const maxAge = Math.max(0, tokens.expiresAt.getTime() - Date.now());
   res.cookie(SESSION_COOKIE_NAME, tokens.rawSessionToken, {
     httpOnly: true,

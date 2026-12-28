@@ -4,7 +4,7 @@ import { NestFactory } from "@nestjs/core";
 import { AppModule } from "./app.module";
 import { configureApp } from "./app.factory";
 import { StructuredLogger } from "./common/logger";
-import { getEnv } from "./config/env";
+import { getEnv, startupWarnings } from "./config/env";
 import { ActivationService } from "./modules/auth/activation.service";
 import { SessionAuthGuard } from "./modules/auth/session.guard";
 
@@ -30,6 +30,7 @@ async function bootstrap(): Promise<void> {
   });
 
   configureApp(app, env);
+  for (const warning of startupWarnings(env)) logger.warn(warning);
   await app.listen(env.PORT, env.HOST);
   logger.info("Kost API listening", {
     host: env.HOST,

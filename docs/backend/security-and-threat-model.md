@@ -29,7 +29,7 @@ Disabling revokes sessions and outstanding credentials without archiving the par
 
 | Threat | Attack Vector | Mitigation in `@kost/api` | Residual Risk / Operational Requirement |
 | --- | --- | --- | --- |
-| Credential stuffing / brute force | Automated login attempts against local accounts | Rate limiter (`AUTH_RATE_LIMIT_MAX`), 5-attempt lockout, timing-equalized identical `401 INVALID_CREDENTIALS` response, optional TOTP | Recommend VPN or reverse-proxy MFA/fail2ban for internet-exposed instances |
+| Credential stuffing / brute force | Automated login attempts against local accounts | Fixed sign-in rate limit (15 a minute per address), 5-attempt lockout, timing-equalized identical `401 INVALID_CREDENTIALS` response, optional TOTP | Recommend VPN or reverse-proxy MFA/fail2ban for internet-exposed instances |
 | Session hijacking / fixation | Stealing or fixing session IDs | Fresh 256-bit random session token on login, SHA-256 hash stored in DB, `HttpOnly` + `SameSite=Lax` + `Secure` cookies, remote revoke & logout-all | Requires HTTPS in production (`COOKIE_SECURE=true`) |
 | Cross-Site Request Forgery (CSRF) | Malicious site triggering state-changing cookies | `SameSite=Lax` + mandatory `X-CSRF-Token` verified against `session.csrfTokenHash` on every non-safe cookie request | Keep `CORS_ORIGINS` strictly scoped to trusted origin(s) |
 | Horizontal / vertical privilege escalation | Member reading another user's salary, private group, or private loan | `AuthorizationService` enforces group membership and private ownership on every query, aggregate, report, export, and search | Final policy sign-off tracked in `BR-OPEN-07` |

@@ -30,6 +30,49 @@ function Assert-True([bool]$Cond, [string]$Message) {
   Write-Host "  [PASS] $Message" -ForegroundColor Green
 }
 
+# The running installation listens on this machine only, runs no development server, and hands out
+# nothing but the built web app: marked files are placed where an attacker would look for them.
+function Test-ProductionServer([string]$Who, [switch]$OlderVersion) {
+  $addresses = @(Get-NetTCPConnection -LocalPort $TestWebPort -State Listen | ForEach-Object { $_.LocalAddress } | Select-Object -Unique)
+  Assert-True ($addresses.Count -eq 1 -and $addresses[0] -eq "127.0.0.1") "$Who listens on 127.0.0.1 only"
+  Assert-True ($null -eq (Get-NetTCPConnection -LocalPort $TestApiPort -State Listen -ErrorAction SilentlyContinue)) "$Who opens no second port"
+  $servers = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -match "vite" -and $_.CommandLine -match "$TestWebPort" })
+  Assert-True ($servers.Count -eq 0) "$Who runs no development server"
+  $page = Invoke-WebRequest "http://127.0.0.1:$TestWebPort/" -UseBasicParsing
+  # The older version has neither a build ID nor a page policy, and answers unknown addresses with its page.
+  Assert-True ($page.Content -match '<div id="root"') "$Who serves the built app"
+  if (-not $OlderVersion) {
+    Assert-True ($page.Content -match "kost-build-id" -and $page.Headers["Content-Security-Policy"] -match "default-src 'self'") "$Who has a build ID and a content security policy"
+  }
+
+  $canary = "SYNTHETIC-CANARY-" + [guid]::NewGuid().ToString("N")
+  $marked = @((Join-Path $SynthData "canary.db"), (Join-Path $SynthBackups "canary-set\config\api.env"), (Join-Path $SynthUploads "canary.png"), (Join-Path $SynthRuntime "canary.json"))
+  $probes = @("/api/docs", "/api/openapi.json", "/.env", "/package.json", "/@fs/$($ApiDir -replace '\\', '/')/package.json", "/src/main.tsx", "/@vite/client")
+  foreach ($file in $marked) {
+    New-Item -ItemType Directory -Path (Split-Path -Parent $file) -Force | Out-Null
+    [System.IO.File]::WriteAllText($file, $canary)
+    $forward = $file -replace '\\', '/'
+    $relative = $forward.Substring($TestRoot.Length + 1)
+    $probes += @("/@fs/$forward", "/@fs/$forward`?raw", "/@fs/$forward`?import&raw", "/@fs/$forward`?url", "/$forward", "/..%2f..%2f$relative", "/..%5c..%5c$($relative -replace '/', '%5c')", "/%2e%2e/%2e%2e/$relative", "/$relative")
+  }
+  $leaks = @()
+  foreach ($probe in $probes) {
+    $request = [System.Net.WebRequest]::Create("http://127.0.0.1:$TestWebPort$probe")
+    try {
+      $response = $request.GetResponse()
+      $reader = New-Object System.IO.StreamReader($response.GetResponseStream())
+      $body = $reader.ReadToEnd()
+      if ($body -match $canary -or -not $OlderVersion) { $leaks += "$probe answered $([int]$response.StatusCode)$(if ($body -match $canary) { ' WITH THE FILE' })" }
+      $response.Close()
+    } catch [System.Net.WebException] {
+      if ([int]$_.Exception.Response.StatusCode -ne 404) { $leaks += "$probe answered $([int]$_.Exception.Response.StatusCode)" }
+    }
+  }
+  foreach ($file in $marked) { Remove-Item -LiteralPath $file -Force }
+  Remove-Item -LiteralPath (Join-Path $SynthBackups "canary-set") -Recurse -Force
+  Assert-True ($leaks.Count -eq 0) "$Who gives nothing away on $($probes.Count) requests for files outside the web app $($leaks -join '; ')"
+}
+
 function Invoke-ScriptCapture([string[]]$ArgsList) {
   $prevEap = $ErrorActionPreference
   $ErrorActionPreference = "Continue"
@@ -68,7 +111,7 @@ try {
   Seed-PreUpgradeDb $SynthDb
 
   $dbUrlForward = "file:" + ($SynthDb -replace '\\', '/')
-  $encKey = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  $encKey = "5e" * 32
   @"
 NODE_ENV=development
 PORT=$TestApiPort
@@ -114,10 +157,10 @@ VITE_KOST_API_BASE_URL=/api/v1
   & $ScriptPath upgrade -SkipGenerate @commonArgs
   Assert-True ($LASTEXITCODE -eq 0) "Full upgrade succeeded and started Kost on isolated ports $TestApiPort/$TestWebPort"
 
-  $h = Invoke-RestMethod "http://127.0.0.1:$TestApiPort/api/v1/health"
-  $r = Invoke-RestMethod "http://127.0.0.1:$TestApiPort/api/v1/ready"
-  $p = Invoke-RestMethod "http://127.0.0.1:$TestWebPort/api/v1/ready"
-  Assert-True ($h.status -eq "ok" -and $r.status -eq "ready" -and $r.database -eq "ok" -and $p.status -eq "ready") "Backend health, readiness and Vite API proxy all verified OK"
+  $h = Invoke-RestMethod "http://127.0.0.1:$TestWebPort/api/v1/health"
+  $r = Invoke-RestMethod "http://127.0.0.1:$TestWebPort/api/v1/ready"
+  Assert-True ($h.status -eq "ok" -and $r.status -eq "ready" -and $r.database -eq "ok") "Health and readiness verified OK"
+  Test-ProductionServer "The upgraded installation"
 
   # The running services write their logs through the log runner.
   $tracked = Get-Content -LiteralPath (Join-Path $SynthRuntime "state.json") -Raw | ConvertFrom-Json
@@ -170,6 +213,12 @@ VITE_KOST_API_BASE_URL=/api/v1
   # Stop synthetic instance cleanly
   & $ScriptPath stop @commonArgs
   Assert-True ($LASTEXITCODE -eq 0) "Synthetic upgraded instance stopped cleanly"
+
+  # A setting that production needs is checked before anything is stopped or built.
+  $noOrigins = Join-Path $TestRoot "no-origins.env"
+  [System.IO.File]::WriteAllText($noOrigins, ((Get-Content -LiteralPath $SynthApiEnv | Where-Object { $_ -notmatch "^CORS_ORIGINS" }) -join "`r`n"))
+  $rCfg = Invoke-ScriptCapture @("start", "-WebPort", "$TestWebPort", "-DatabaseUrl", $dbUrlForward, "-RuntimeDirPath", $SynthRuntime, "-ApiEnvOverride", $noOrigins)
+  Assert-True ($rCfg.ExitCode -ne 0 -and $rCfg.Output -match "CORS_ORIGINS is missing" -and $rCfg.Output -notmatch "Building") "Start refuses incomplete production settings before doing anything"
 
   # 3. Failed backup scenario (corrupt source DB -> aborts cleanly before migrate/start)
   Write-Host "`n[3/8] Testing failed backup scenario..." -ForegroundColor Cyan
@@ -265,10 +314,10 @@ VITE_KOST_API_BASE_URL=/api/v1
   # long-lived servers inherit its handles and prevent end-of-stream on Windows.
   & $ScriptPath rollback -BackupId $backupId -ConfirmRollback -RollbackWorktree $RollbackWt @commonArgs
   Assert-True ($LASTEXITCODE -eq 0) "Rollback succeeded non-destructively using validated Git worktree and started 600d23f"
-  $rbHealth = Invoke-RestMethod "http://127.0.0.1:$TestApiPort/api/v1/health"
-  $rbReady = Invoke-RestMethod "http://127.0.0.1:$TestApiPort/api/v1/ready"
-  $rbProxy = Invoke-RestMethod "http://127.0.0.1:$TestWebPort/api/v1/ready"
-  Assert-True ($rbHealth.status -eq "ok" -and $rbReady.status -eq "ready" -and $rbReady.database -eq "ok" -and $rbProxy.status -eq "ready") "Rolled-back 600d23f instance passes health, readiness and API proxy checks"
+  $rbHealth = Invoke-RestMethod "http://127.0.0.1:$TestWebPort/api/v1/health"
+  $rbReady = Invoke-RestMethod "http://127.0.0.1:$TestWebPort/api/v1/ready"
+  Assert-True ($rbHealth.status -eq "ok" -and $rbReady.status -eq "ready" -and $rbReady.database -eq "ok") "Rolled-back 600d23f instance passes health and readiness checks"
+  Test-ProductionServer "The rolled-back older version" -OlderVersion
   $failedCopies = @(Get-ChildItem $SynthBackups -Directory -Filter "failed-upgrade-*")
   Assert-True ($failedCopies.Count -ge 1) "Failed upgraded database was preserved in failed-upgrade-* before restore"
   Assert-True (-not (Test-Path -LiteralPath $hold)) "A completed rollback removes the retention hold"
@@ -327,6 +376,9 @@ VITE_KOST_API_BASE_URL=/api/v1
     if (Test-Path -LiteralPath $RollbackWt) {
       $owned = (Resolve-Path -LiteralPath $RollbackWt).Path
       if ($owned -ne (Join-Path $resolved 'wt-rollback')) {throw "Unexpected rollback path"}
+      # Also when a check failed before the branch was noted above.
+      $leftBranch = "$(& git -C $owned rev-parse --abbrev-ref HEAD 2>$null)".Trim()
+      if ($leftBranch.StartsWith("rollback/")) { $CreatedRollbackBranches += $leftBranch }
       & git -c core.longpaths=true worktree remove --force $owned
     }
     Remove-Item -LiteralPath $resolved -Recurse -Force

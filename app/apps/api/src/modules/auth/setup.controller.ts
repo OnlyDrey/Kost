@@ -25,11 +25,8 @@ function tokensMatch(expected: string, provided: string): boolean {
 }
 
 function isRequestSecure(req: Request): boolean {
-  const env = getEnv();
-  const forwardedHttps =
-    env.TRUST_PROXY &&
-    req.header("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase() === "https";
-  return env.COOKIE_SECURE || Boolean(req.secure || forwardedHttps);
+  // `secure` counts X-Forwarded-Proto only from a trusted proxy.
+  return getEnv().COOKIE_SECURE || req.secure;
 }
 
 function attachSetupSessionCookies(

@@ -1,6 +1,3 @@
-import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
-import { basename, extname, resolve, sep } from "node:path";
 import { HttpStatus, INestApplication, ValidationPipe } from "@nestjs/common";
 import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
 import cookieParser from "cookie-parser";
@@ -11,6 +8,7 @@ import { AllExceptionsFilter, DomainException } from "./common/errors";
 import { RequestCorrelationMiddleware, StructuredLogger } from "./common/logger";
 import { BigIntSerializationInterceptor } from "./common/money";
 import type { AppEnv } from "./config/env";
+import { serveWebApp } from "./common/static-web";
 import { APP_VERSION } from "./common/version";
 
 export function configureApp(app: INestApplication, env: AppEnv): void {
@@ -18,7 +16,7 @@ export function configureApp(app: INestApplication, env: AppEnv): void {
 
   const expressApp = app.getHttpAdapter().getInstance() as express.Express;
   if (env.TRUST_PROXY) {
-    expressApp.set("trust proxy", 1);
+    expressApp.set("trust proxy", env.TRUST_PROXY === true ? 1 : env.TRUST_PROXY);
   }
   expressApp.disable("x-powered-by");
 
@@ -114,49 +112,6 @@ export function configureApp(app: INestApplication, env: AppEnv): void {
     });
   }
 
-  // Optional production static frontend serving (used by single-container Docker deployment).
-  if (env.STATIC_WEB_DIR) {
-    const webDir = resolve(env.STATIC_WEB_DIR);
-    const indexHtml = resolve(webDir, "index.html");
-    if (existsSync(indexHtml)) {
-      const html = readFileSync(indexHtml, "utf8").replace(/\r\n?/g, "\n");
-      const scriptHashes = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)]
-        .filter(([, attrs]) => !/\bsrc\s*=/i.test(attrs ?? ""))
-        .map(([, , script]) => "'sha256-" + createHash("sha256").update(script ?? "").digest("base64") + "'");
-      const pagePolicy = [
-        "default-src 'self'", "script-src 'self' " + scriptHashes.join(" "),
-        "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:",
-        "font-src 'self' data:", "connect-src 'self'", "object-src 'none'",
-        "base-uri 'self'", "frame-ancestors 'none'", "form-action 'self'",
-      ].join("; ");
-      expressApp.use(
-        express.static(webDir, {
-          index: false,
-          maxAge: 0,
-          setHeaders: (res, filePath) => {
-            if (filePath === indexHtml) res.setHeader("Content-Security-Policy", pagePolicy);
-            const hashedAsset = filePath.startsWith(resolve(webDir, "assets") + sep) &&
-              /-[A-Za-z0-9_-]{8}\.[^.]+$/.test(basename(filePath));
-            res.setHeader("Cache-Control", basename(filePath) === "build.json" ? "no-store"
-              : hashedAsset ? "public, max-age=31536000, immutable" : "no-cache");
-          },
-        }),
-      );
-      expressApp.use((req: express.Request, res: express.Response, next: express.NextFunction) => {
-        if (req.method !== "GET" || req.path.startsWith("/api/") || req.path === "/api") {
-          next();
-          return;
-        }
-        // Never cache a missing bundle or serve the app shell as CSS/JavaScript.
-        if (req.path.startsWith("/assets/") || extname(req.path) || !req.accepts("html")) {
-          res.setHeader("Cache-Control", "no-store");
-          res.status(404).type("text").send("Not found");
-          return;
-        }
-        res.setHeader("Cache-Control", "no-cache");
-        res.setHeader("Content-Security-Policy", pagePolicy);
-        res.sendFile(indexHtml);
-      });
-    }
-  }
+  // The built web app, when this process serves it. A missing or unsuitable build stops the start.
+  if (env.STATIC_WEB_DIR) serveWebApp(expressApp, env.STATIC_WEB_DIR, env);
 }

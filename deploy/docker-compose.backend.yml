@@ -10,7 +10,9 @@ services:
     container_name: kost-api
     restart: unless-stopped
     ports:
-      - "${KOST_API_PORT:-3001}:3001"
+      # Reachable from this machine only, where the reverse proxy runs. If the proxy is elsewhere,
+      # set KOST_BIND_ADDRESS and let only the proxy through the firewall: see TRUST_PROXY.
+      - "${KOST_BIND_ADDRESS:-127.0.0.1}:${KOST_API_PORT:-3001}:3001"
     environment:
       NODE_ENV: production
       HOST: 0.0.0.0

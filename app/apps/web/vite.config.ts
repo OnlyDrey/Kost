@@ -4,13 +4,12 @@ import tailwind from "@tailwindcss/vite";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { MIN_API_CONTRACT, WEB_CONTRACT } from "./src/api/compatibility";
 
 const apiTarget =
   process.env.KOST_API_PROXY_TARGET ||
   `http://127.0.0.1:${process.env.KOST_API_PORT || "3001"}`;
-
-const externalDomain = process.env.KOST_EXTERNAL_DOMAIN?.trim();
 
 export default defineConfig(({ command }) => {
   const production = command === "build";
@@ -23,6 +22,9 @@ export default defineConfig(({ command }) => {
   const metadata = { version, buildId: production ? randomUUID() : "development",
     builtAt: new Date().toISOString(), revision: /^[a-f\d]{7,40}$/i.test(revision) ? revision.slice(0, 12) : null,
     apiPrefix: "/api/v1", webContract: WEB_CONTRACT, minimumApiContract: MIN_API_CONTRACT };
+  // The development server hands out source files to anyone who can reach it. Keep it to the web
+  // app and its packages, never the API folder, its settings or its data (see docs/deployment).
+  const folder = (path: string) => fileURLToPath(new URL(path, import.meta.url));
   return {
   plugins: [react(), tailwind(), {
     name: "kost-build-metadata",
@@ -41,8 +43,13 @@ export default defineConfig(({ command }) => {
     },
   }],
   server: {
+    host: "127.0.0.1",
     port: 5173,
-    allowedHosts: externalDomain ? [externalDomain] : undefined,
+    fs: {
+      strict: true,
+      allow: [folder("./"), folder("../../packages"), folder("../../node_modules")],
+      deny: [".env", ".env.*", "*.{crt,pem,key,db,sqlite,sqlite3,enc,log,kostbackup}", "*.db-*", "**/.git/**", "**/data/**", "**/backups/**", "**/uploads/**"],
+    },
     proxy: {
       "/api": {
         target: apiTarget,
@@ -52,8 +59,8 @@ export default defineConfig(({ command }) => {
     },
   },
   preview: {
+    host: "127.0.0.1",
     port: 5173,
-    allowedHosts: externalDomain ? [externalDomain] : undefined,
     proxy: {
       "/api": {
         target: apiTarget,

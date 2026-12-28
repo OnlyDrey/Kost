@@ -2,7 +2,9 @@
 
 For the operator of an installation run with `scripts\kost-local.ps1`. Run every command in Windows PowerShell 5.1 from the repository root. Nothing here has been run against a household installation; the upgrade and rollback steps are exercised against synthetic data by `scripts\test-upgrade-recovery.ps1`.
 
-**Until you have upgraded, do not restart the backend on its own.** The code in the working copy expects new database columns. A frontend dev server running from this folder already serves the new screens, which an old backend refuses.
+**Close outside access first.** Versions before this one ran the web app with a development server that is not meant to be reachable by others. If yours could be reached through a reverse proxy or from other machines, take that route offline now, and open it again only after the checks in [running Kost safely on Windows](windows-production.md#check-the-result).
+
+**Until you have upgraded, do not restart Kost.** The code in the working copy expects new database columns.
 
 ## What changes
 
@@ -12,6 +14,8 @@ For the operator of an installation run with `scripts\kost-local.ps1`. Run every
 | Dependencies | earlier lock file | changed; install again |
 | Backup encryption | none | available, off until you turn it on |
 | Two-factor codes | a code could be used again while it was valid | each code signs in once |
+| Web server | a development server on port 5173 and the API on 3001 | one production server on port 5173; nothing on 3001 |
+| Who can reach it | every machine on the network | this machine only, unless `KOST_WEB_HOST` says otherwise |
 | Debts between people | dropped out of view after a month closed | read from all records; see [after the upgrade](#after-the-upgrade) |
 
 The "before" column is what an installation from 23 December 2026 has. The dry run in step 3 shows what yours actually has.
@@ -25,9 +29,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\kost-local.ps1
 Get-NetTCPConnection -State Listen -LocalPort 3001,5173 -ErrorAction SilentlyContinue
 ```
 
-The script no longer has a built-in external host name. If you reach Kost through your own domain, keep its `https` address in `CORS_ORIGINS`, or set `KOST_EXTERNAL_DOMAIN`.
-
 `stop` ends only the processes the script started. If you started the backend or frontend yourself, press Ctrl+C in those windows. The last command must print nothing.
+
+Then check the settings in `app\apps\api\.env` against [the table](windows-production.md#settings). `CORS_ORIGINS` must hold every address you open Kost from. If your reverse proxy runs on another machine, add `KOST_WEB_HOST` and set `TRUST_PROXY` to the proxy's address; otherwise set `TRUST_PROXY=loopback`. The upgrade checks the required settings before it changes anything.
 
 ## 2. Install dependencies
 
@@ -112,8 +116,10 @@ Then, after step 7, turn encryption on under Settings, System. See [keys and rec
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\kost-local.ps1 start
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\kost-local.ps1 status
-Invoke-RestMethod http://127.0.0.1:3001/api/v1/ready
+Invoke-RestMethod http://127.0.0.1:5173/api/v1/ready
 ```
+
+`start` builds the web app first, which takes about a minute. If you set `KOST_WEB_HOST`, use that address in the last command. Complete the [checks](windows-production.md#check-the-result) before you open the reverse proxy again.
 
 Reload open browser tabs with Ctrl+F5 and sign in. The app refuses to load if the backend and frontend versions do not fit each other. Compare a closed month, the open month, loan balances and a few uploads with what you saw before.
 
@@ -136,7 +142,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\kost-local.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\kost-local.ps1 status
 ```
 
-Rollback copies the current database, configuration and uploads to a `failed-upgrade-*` folder first, then restores the recovery set, keeping your current backup keys. Because the restored database is older than the code, it creates a `Kost-rollback-<commit>` folder beside the repository and runs the application from there; this working copy is left as it is. **Anything entered after the upgrade is no longer in the live database.**
+Rollback copies the current database, configuration and uploads to a `failed-upgrade-*` folder first, then restores the recovery set, keeping your current backup keys. Because the restored database is older than the code, it creates a `Kost-rollback-<commit>` folder beside the repository and runs the application from there; this working copy is left as it is. The older version listens on this machine only: **do not open it to others**, because it lacks security fixes. **Anything entered after the upgrade is no longer in the live database.**
 
 ## Recovery copies
 
