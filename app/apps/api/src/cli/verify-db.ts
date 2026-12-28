@@ -6,6 +6,10 @@
  * Usage:
  *   pnpm --filter @kost/api cli:verify-db --file <sqlitePath> [--json]
  *   pnpm --filter @kost/api cli:verify-db --file <sqlitePath> --restorable
+ *   pnpm --filter @kost/api cli:verify-db --file <sqlitePath> --financial [--details]
+ *
+ * `--financial` prints counts only, which are safe to share. `--details` adds the records, months
+ * and amounts behind them: private figures, for the owner alone.
  *
  * `--restorable` says whether a restore would accept the database's schema and
  * content, so that a difference is found before the backup is needed.
@@ -15,6 +19,7 @@ import { existsSync, statSync } from "fs";
 import { resolve } from "path";
 import { PrismaClient } from "@prisma/client";
 import { fileMagic, filePart } from "../modules/data/backup-bundle";
+import { findBillingGaps, type BillingGaps, type GapInput } from "../domain/billing-gaps";
 import { verifyRestoreDatabase } from "../modules/data/restore-schema";
 
 const SQLITE_HEADER = "SQLite format 3\0";
@@ -137,8 +142,64 @@ export async function verifySqliteFile(filePath: string): Promise<DbVerification
   }
 }
 
-/** Aggregate diagnostics for a current-schema copy. Never infer duplicates
- * from names, dates or amounts; imported opening balances can differ. */
+type Row = Record<string, string | number | bigint | null>;
+
+/** Prisma stores times as milliseconds; older rows may hold text. */
+const time = (value: Row[string] | undefined): number | null =>
+  value === null || value === undefined ? null : typeof value === "string" ? Date.parse(value.includes("T") ? value : `${value.replace(" ", "T")}Z`) : Number(value);
+const money = (value: Row[string] | undefined): bigint => BigInt(value ?? 0);
+
+/** What the billing check needs, one household at a time. Reads only columns that every version has. */
+function readBilling(db: DatabaseSync, householdId: string): GapInput {
+  const all = (query: string): Row[] => {
+    const statement = db.prepare(query);
+    statement.setReadBigInts(true);
+    return statement.all(householdId) as Row[];
+  };
+  const installments = all(`SELECT i.*, s.loan_id FROM loan_installments i JOIN loan_schedule_versions s ON s.id=i.schedule_version_id
+    JOIN loans l ON l.id=s.loan_id WHERE l.household_id=? ORDER BY i.period_key, i.installment_number`);
+  const versions = all(`SELECT s.* FROM loan_schedule_versions s JOIN loans l ON l.id=s.loan_id WHERE l.household_id=? ORDER BY s.version_number`);
+  const interest = all(`SELECT e.loan_id, e.effective_date FROM loan_principal_events e JOIN loans l ON l.id=e.loan_id
+    WHERE l.household_id=? AND e.event_type='CAPITALIZED_INTEREST'`);
+  return {
+    periods: all(`SELECT p.*, (SELECT min(r.created_at) FROM period_revisions r WHERE r.period_id=p.id) AS first_closed FROM periods p WHERE household_id=?`)
+      .map((p) => ({ id: String(p.id), periodKey: String(p.period_key), status: String(p.status), openedAt: time(p.opened_at) ?? 0, closedAt: time(p.first_closed) ?? time(p.closed_at) })),
+    loans: all("SELECT * FROM loans WHERE household_id=?").map((l) => ({
+      id: String(l.id), groupId: String(l.group_id), status: String(l.status), repaymentModel: String(l.repayment_model),
+      balanceMinor: money(l.current_actual_balance_minor), createdAt: time(l.created_at) ?? 0, closedAt: time(l.closed_at),
+      versions: versions.filter((v) => v.loan_id === l.id).map((v) => ({
+        versionNumber: Number(v.version_number), reason: String(v.reason), createdAt: time(v.created_at) ?? 0,
+        installments: installments.filter((i) => i.schedule_version_id === v.id).map((i) => ({
+          id: String(i.id), installmentNumber: Number(i.installment_number), periodKey: String(i.period_key), dueDate: String(i.due_date),
+          openingBalanceMinor: money(i.opening_balance_minor), principalMinor: money(i.principal_minor), interestMinor: money(i.interest_minor),
+          feeMinor: money(i.fee_minor), totalMinor: money(i.total_minor), closingBalanceMinor: money(i.closing_balance_minor), status: String(i.status),
+        })),
+      })),
+      capitalizedPeriods: interest.filter((e) => e.loan_id === l.id).map((e) => String(e.effective_date).slice(0, 7)),
+    })),
+    templates: all("SELECT * FROM expense_templates WHERE household_id=?").map((t) => ({
+      id: String(t.id), groupId: String(t.group_id), name: String(t.name), status: String(t.status), version: Number(t.version),
+      createdAt: time(t.created_at) ?? 0, amountMinor: (t.amount_minor ?? t.expected_minor ?? null) === null ? null : money(t.amount_minor ?? t.expected_minor),
+      unit: String(t.recurrence_unit), interval: Number(t.recurrence_interval), anchorDay: Number(t.anchor_day),
+      startDate: String(t.start_date), endDate: t.end_date === null ? null : String(t.end_date), maxOccurrences: t.max_occurrences === null ? null : Number(t.max_occurrences),
+    })),
+    expenses: all(`SELECT e.*, coalesce((SELECT sum(p.loan_principal_minor) FROM expense_payments p WHERE p.expense_id=e.id AND p.is_reversed=0),0) AS posted
+      FROM expenses e WHERE household_id=?`).map((e) => ({
+      id: String(e.id), groupId: String(e.group_id), periodKey: String(e.period_key), name: String(e.name),
+      templateId: e.template_id === null ? null : String(e.template_id), loanInstallmentId: e.loan_installment_id === null ? null : String(e.loan_installment_id),
+      occurrenceKey: e.occurrence_key === null ? null : String(e.occurrence_key),
+      amountMinor: (e.final_amount_minor ?? e.expected_amount_minor ?? null) === null ? null : money(e.final_amount_minor ?? e.expected_amount_minor),
+      isCancelled: Number(e.is_cancelled) === 1, postedPrincipalMinor: money(e.posted),
+    })),
+  };
+}
+
+/** Diagnostics for a database copy, which is opened read-only. Never infers duplicates from
+ * names, dates or amounts; imported opening balances can differ.
+ * - violations: the records contradict each other, or a bill that should exist does not
+ * - warnings: figures that are probably wrong, or settings without the expected effect
+ * - review: the records alone cannot decide
+ */
 export function checkFinancialIntegrity(file: string) {
   const db = new DatabaseSync(resolve(file), { readOnly: true });
   try {
@@ -161,6 +222,18 @@ export function checkFinancialIntegrity(file: string) {
         AND p.loan_principal_minor IS NULL AND i.principal_minor > 0
       ORDER BY e.period_key, p.id`).all()
       .map(row => ({ ...row, reconciledSince: Boolean(row.reconciledSince) }));
+    const households = db.prepare("SELECT id FROM households").all().map((row) => String(row.id));
+    const billing: BillingGaps = { missing: [], loanIssues: [], duplicates: [], skippedPeriods: [] };
+    for (const household of households) {
+      const found = findBillingGaps(readBilling(db, household));
+      billing.missing.push(...found.missing);
+      billing.loanIssues.push(...found.loanIssues);
+      billing.duplicates.push(...found.duplicates);
+      billing.skippedPeriods.push(...found.skippedPeriods);
+    }
+    const missing = (kind: string, certainty: string) => billing.missing.filter((m) => m.kind === kind && m.certainty === certainty).length;
+    const loansWith = (...codes: string[]) => new Set(billing.loanIssues.filter((i) => codes.includes(i.code)).map((i) => i.loanId)).size;
+
     const count = (query: string) => Number(db.prepare("SELECT count(*) AS n FROM (" + query + ")").get()?.n);
     const violations = {
       foreignKeys: count("SELECT * FROM pragma_foreign_key_check"),
@@ -171,14 +244,38 @@ export function checkFinancialIntegrity(file: string) {
       unpostedAutoInstallments: affectedAutoPayments.length,
       installmentStatusMismatch: count("SELECT i.id FROM loan_installments i JOIN expenses e ON e.loan_installment_id=i.id JOIN expense_payments p ON p.expense_id=e.id AND p.is_reversed=0 WHERE i.status<>'PAID' AND e.final_amount_minor>0 GROUP BY i.id HAVING sum(p.amount_minor+coalesce((SELECT sum(c.delta_minor) FROM period_corrections c WHERE c.reference_type='PAYMENT_AMOUNT' AND c.reference_id=p.id),0))>=max(e.final_amount_minor)"),
       impossiblePrivateBalances: count("SELECT l.id FROM private_loans l LEFT JOIN private_loan_payments p ON p.private_loan_id=l.id GROUP BY l.id HAVING l.remaining_principal_minor<0 OR l.remaining_principal_minor+coalesce(sum(p.amount_minor),0)>l.initial_principal_minor"),
+      missingLoanInstallments: missing("LOAN", "CONFIRMED"),
+      missingRecurringBills: missing("RECURRING", "CONFIRMED"),
+      duplicateRecurringBills: billing.duplicates.length,
+      loansNotEndingAtZero: loansWith("ENDS_WITH_BALANCE", "PAYS_TOO_MUCH"),
+      loansWithMonthsLeftOut: loansWith("MONTHS_NOT_SCHEDULED"),
+      deferredInterestNotAdded: loansWith("INTEREST_NOT_ADDED"),
+      principalAbovePayment: count("SELECT p.id FROM expense_payments p WHERE p.is_reversed=0 AND p.loan_principal_minor>p.amount_minor+max(0,coalesce((SELECT sum(c.delta_minor) FROM period_corrections c WHERE c.reference_type='PAYMENT_AMOUNT' AND c.reference_id=p.id),0))"),
+      cancelledBillsWithPayments: count("SELECT DISTINCT e.id FROM expenses e JOIN expense_payments p ON p.expense_id=e.id AND p.is_reversed=0 WHERE e.is_cancelled=1"),
+      cancelledExtraRepayments: count("SELECT v.id FROM loan_principal_events v JOIN expenses e ON e.id=v.linked_expense_id WHERE v.event_type='EXTRA_REPAYMENT' AND v.amount_minor>0 AND e.is_cancelled=1 AND NOT EXISTS (SELECT 1 FROM loan_principal_events r WHERE r.linked_expense_id=e.id AND r.amount_minor<0)"),
+      billsAfterLoanEnded: count("SELECT e.id FROM expenses e JOIN loan_installments i ON i.id=e.loan_installment_id JOIN loan_schedule_versions s ON s.id=i.schedule_version_id JOIN loans l ON l.id=s.loan_id WHERE l.status<>'ACTIVE' AND e.is_cancelled=0 AND l.closed_at IS NOT NULL AND e.created_at>l.closed_at"),
+    };
+    const warnings = {
+      extendedLoanTerms: loansWith("TERM_EXTENDED"),
+      loansStartedBeforeRegistration: loansWith("STARTED_BEFORE_REGISTRATION"),
+      activeLoansWithoutBalance: loansWith("ACTIVE_WITHOUT_BALANCE"),
+      skippedPeriods: billing.skippedPeriods.length,
+      unsharedExtraRepayments: count("SELECT v.id FROM loan_principal_events v JOIN expenses e ON e.id=v.linked_expense_id WHERE v.event_type='EXTRA_REPAYMENT' AND e.is_cancelled=0 AND e.final_amount_minor>0 AND NOT EXISTS (SELECT 1 FROM expense_allocations a WHERE a.expense_id=e.id)"),
+      // An older month closed again after a later one: the later opening balances did not follow.
+      olderMonthsClosedAgain: count("SELECT DISTINCT p.id FROM periods p JOIN period_revisions r ON r.period_id=p.id AND r.revision_number>1 JOIN periods q ON q.household_id=p.household_id AND q.period_key>p.period_key JOIN period_revisions s ON s.period_id=q.id AND s.revision_number=1 WHERE s.created_at<r.created_at"),
+      outsidersInGroups: count("SELECT p.id FROM expense_payments p JOIN expenses e ON e.id=p.expense_id WHERE p.is_reversed=0 AND NOT EXISTS (SELECT 1 FROM group_memberships m WHERE m.group_id=e.group_id AND m.participant_id=p.payer_participant_id) UNION ALL SELECT c.id FROM contributions c WHERE c.is_reversed=0 AND NOT EXISTS (SELECT 1 FROM group_memberships m WHERE m.group_id=c.group_id AND m.participant_id=c.participant_id) UNION ALL SELECT s.id FROM settlements s WHERE s.status IN ('PENDING','CONFIRMED') AND (NOT EXISTS (SELECT 1 FROM group_memberships m WHERE m.group_id=s.group_id AND m.participant_id=s.from_participant_id) OR NOT EXISTS (SELECT 1 FROM group_memberships m WHERE m.group_id=s.group_id AND m.participant_id=s.to_participant_id))"),
+      // Access given under earlier rules that no longer opens anything, or that names everything.
+      grantsToReview: count("SELECT g.id FROM access_grants g WHERE g.revoked_at IS NULL AND (g.module='*' OR g.action='*' OR g.granted_by_user_id=g.user_id OR (g.module IN ('salaries','credit_cards','private_loans') AND g.object_id IS NULL))"),
     };
     const review = {
       // A nonzero opening adjustment or imported balance needs manual interpretation.
       privateOpeningDifferences: count("SELECT l.id FROM private_loans l LEFT JOIN private_loan_payments p ON p.private_loan_id=l.id GROUP BY l.id HAVING l.remaining_principal_minor+coalesce(sum(p.amount_minor),0)<>l.initial_principal_minor"),
       loanEventDifferences: count("SELECT l.id FROM loans l JOIN loan_principal_events e ON e.loan_id=l.id GROUP BY l.id HAVING l.current_actual_balance_minor+sum(e.amount_minor)<>l.original_principal_minor"),
       missingAllocations: count("SELECT e.id FROM expenses e WHERE is_cancelled=0 AND final_amount_minor>0 AND NOT EXISTS (SELECT 1 FROM expense_allocations a WHERE a.expense_id=e.id)"),
+      possiblyMissingLoanInstallments: missing("LOAN", "AMBIGUOUS"),
+      possiblyMissingRecurringBills: missing("RECURRING", "AMBIGUOUS"),
     };
-    return { ok: Object.values(violations).every(n => n === 0), violations, review, affectedAutoPayments };
+    return { ok: Object.values(violations).every(n => n === 0), violations, warnings, review, affectedAutoPayments, billing };
   } finally {
     db.close();
   }
@@ -206,7 +303,9 @@ async function main(): Promise<void> {
 
   if (args.includes("--financial")) {
     const result = checkFinancialIntegrity(fileArg);
-    process.stdout.write(JSON.stringify(result) + "\n");
+    const { affectedAutoPayments, billing, ...counts } = result;
+    process.stdout.write(JSON.stringify(args.includes("--details") ? { ...counts, affectedAutoPayments, billing } : counts,
+      (_key, value: unknown) => (typeof value === "bigint" ? value.toString() : value), args.includes("--details") ? 2 : 0) + "\n");
     process.exit(result.ok ? 0 : 1);
   }
   const report = await verifySqliteFile(fileArg);

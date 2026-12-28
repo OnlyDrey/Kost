@@ -41,7 +41,7 @@ The scheduled job now posts through `PaymentsService.postExpensePayment`, the sa
 Read-only. Run it against a verified backup or a stopped database copy, never as a repair. From `app/`, with an absolute path:
 
 ```powershell
-pnpm.cmd --filter '@kost/api' cli:verify-db --file 'C:\path\to\copy.sqlite' --financial
+pnpm.cmd --filter '@kost/api' cli:verify-db --file 'C:\path\to\copy.sqlite' --financial --details
 ```
 
 In a container: `node dist/cli/verify-db.js --file <copy> --financial`. `affectedAutoPayments` lists IDs, period, amount, scheduled principal and `reconciledSince`. `installmentStatusMismatch` counts installments paid in full but not marked `PAID`. A non-zero exit means at least one check found something.

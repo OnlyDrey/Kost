@@ -61,9 +61,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Upgrade failed. Do not start; see Rollback.' }
 
 This writes a verified recovery set (database, configuration and uploads), then migrates. Note the backup ID it prints. The set is **not encrypted** and holds your configuration, including `APP_ENCRYPTION_KEY`; see [recovery copies](#recovery-copies). It does not include `BACKUP_ENCRYPTION_KEY`. If the folder cannot be restricted to you, the upgrade stops before copying anything.
 
-## 5. Check earlier automatic loan payments
+## 5. Check earlier bills and loans
 
-Before this version, an automatic installment payment was recorded without reducing the loan. This read-only check lists affected records on the recovery copy:
+Earlier versions could leave out bills, plan loans wrongly and record automatic loan payments without reducing the debt. This check reads the recovery copy and changes nothing:
 
 ```powershell
 $backupId = '<backup ID from step 4>'
@@ -73,7 +73,17 @@ pnpm.cmd --silent --filter '@kost/api' cli:verify-db --file $copy --financial
 Set-Location ..
 ```
 
-If `BACKUP_DIR` in your configuration points elsewhere, use the `Backup path` printed in step 4. `unpostedAutoInstallments` above 0 means `affectedAutoPayments` lists payment, loan and month. Nothing is repaired automatically; compare each with the lender's statement and record a reconciliation for the loan where the balance is wrong.
+If `BACKUP_DIR` in your configuration points elsewhere, use the `Backup path` printed in step 4.
+
+The answer holds only counts, no names or amounts:
+
+- `violations`: the records contradict each other, or a bill that should exist does not.
+- `warnings`: figures that are probably wrong.
+- `review`: the records alone cannot decide; a person has to look.
+
+Add `--details` after `--financial` to see which month, loan or template each count is about, with the expected amount. That output is private: keep it on your machine.
+
+Nothing is repaired automatically. For a loan, compare with the lender's statement and record a reconciliation where the balance is wrong.
 
 Also confirm that this copy could be restored by the new version, which accepts only the schema its own migrations make:
 
