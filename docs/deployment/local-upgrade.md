@@ -10,7 +10,10 @@ For the operator of an installation run with `scripts\kost-local.ps1`. Run every
 
 | | Before | After |
 |---|---|---|
-| Database migrations | ends at `20261223070000_participant_names_role_pending_notifications` | adds `20261226000000_payment_accounting_period`, `20261226010000_backup_encryption_setting` and `20261226020000_totp_last_used_step` |
+| Database migrations | ends at `20261223070000_participant_names_role_pending_notifications` | [eight more](#the-new-migrations) |
+| Forgotten password | an administrator chose a new one | the person chooses it with a one-time code; see [account recovery](../backend/security-and-threat-model.md#account-recovery) |
+| Shared allocation rules | every member of a group could change them | needs a permission given for it |
+| Covers between two other people | counted at once | count when both have confirmed |
 | Dependencies | earlier lock file | changed; install again |
 | Backup encryption | none | available, off until you turn it on |
 | Two-factor codes | a code could be used again while it was valid | each code signs in once |
@@ -19,6 +22,23 @@ For the operator of an installation run with `scripts\kost-local.ps1`. Run every
 | Debts between people | dropped out of view after a month closed | read from all records; see [after the upgrade](#after-the-upgrade) |
 
 The "before" column is what an installation from 23 December 2026 has. The dry run in step 3 shows what yours actually has.
+
+### The new migrations
+
+All run in order in step 4, after the recovery set is written. None changes an amount, a share, a payment or a closed month.
+
+| Migration | What it does to existing records |
+|---|---|
+| `20261226000000_payment_accounting_period` | Adds an empty field for the month a payment is booked in; empty means the month of its bill |
+| `20261226010000_backup_encryption_setting` | Adds the setting, off |
+| `20261226020000_totp_last_used_step` | Adds an empty field |
+| `20261228100000_allocation_rule_permission` | **Removes** the right to change allocation rules from the built-in Member role. Roles you made and grants to one person stay |
+| `20261228110000_auth_throttles` | Moves failed sign-ins and locks in force to a table of their own, then drops the two old columns |
+| `20261228120000_account_recovery` | **Ends** password-reset links that are still open. Activation links stay |
+| `20261228130000_cover_proposals` | Adds an empty table. Covers already recorded stay as they are |
+| `20261228140000_recovered_bills` | Adds two empty fields for bills recorded later than their month |
+
+The migrations cannot be undone one by one. Going back means [rollback](#rollback) to the recovery set, which has the old database. An older version cannot read the upgraded database, because it expects the dropped columns.
 
 ## 1. Stop the application
 
@@ -137,6 +157,11 @@ Reload open browser tabs with Ctrl+F5 and sign in. The app refuses to load if th
 
 ## After the upgrade
 
+- Members can no longer change shared allocation rules. Give the right to those who should have it under Settings, Household and access ([who may](../backend/access-rules.md#changing-how-costs-are-shared)).
+- Password-reset links made before the upgrade no longer work. Start a recovery instead. For an account without two-factor sign-in or recovery codes the code comes after 24 hours, so ask everyone to make recovery codes on their profile page.
+- Waits after failed sign-ins now last through a restart. Restarting Kost no longer lets somebody in sooner; a completed recovery does.
+- A cover that a third person records waits under Settlements until both people have confirmed it. Closing a month warns about those still waiting.
+- A missed bill is shared as its own month would have shared it. When the records cannot tell, you are asked for the shares ([rules](../requirements/business-rules.md#the-shares-of-a-missed-bill)).
 - Backups are checked more strictly and signed. A `.kostset` downloaded from an earlier development build restores only with `cli:restore --accept-unauthenticated`, and one whose images are gone only with `--database-only` ([backup and restore](backup-and-restore.md#what-proves-a-backup-unchanged-implemented-behaviour)).
 - Saving your own name from two places now shows a conflict in the second instead of overwriting the first.
 - `BACKUP_UPLOAD_LIMIT` (default `250mb`) may be set in `apps/api/.env`; nothing needs to change.

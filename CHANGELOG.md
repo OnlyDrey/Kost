@@ -56,5 +56,7 @@ First version of the independent v3 rewrite: household expenses and income, allo
 
 - Not yet accepted on a physical iPhone, behind the real reverse proxy, with a screen reader or on a Portainer host.
 - Independent security review is outstanding.
+- An administrator can still take over an account that has neither two-factor sign-in nor recovery codes, if its owner does not use Kost during the 24-hour wait. Recovery codes close this gap.
+- A long history opens slowly, and reminders are shown only inside Kost ([later version](docs/development/future-versions.md)).
 - ARM64 is not built or verified.
 - One server process per database; no offline financial writes.

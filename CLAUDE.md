@@ -7,6 +7,14 @@
 - Targeted tests (`-Mode Quick`) before each commit, `-Mode Standard` at milestones, `-Mode Full` before release acceptance. Do not run the whole suite for every commit.
 - A missing prerequisite is BLOCKED, never PASS. Report blocked checks as blocked.
 
+## Audit remediation (until the owner lifts it)
+
+- Work only in a separate worktree on `remediation/ipa`. The owner's installation runs from the main working copy: do not edit, build, test or restart there, and never open its database.
+- Commit locally. No push, merge, tag, publication or deployment; earlier push approval is suspended.
+- Finding and decision status is in [the remediation record](docs/development/REMEDIATION_PROGRESS.md). Report it as X of 29, apart from the 44 work packages.
+- Work on [the later-version list](docs/development/future-versions.md) is deferred by the owner. Do not start it.
+- The audit report and the folder `private/` stay out of Git. Do not quote them in commits or documents.
+
 ## Progress reporting
 
 Use structured Markdown status reports with headings, bullet points and a progress bar, not single-sentence updates. Never pause or wait for approval after reporting.

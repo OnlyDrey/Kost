@@ -39,21 +39,26 @@ Validation runs locally ([how](../development/validation.md)); nothing runs on G
 | **O7.5** No upload screen | The upload is an API endpoint and the command line. The app has no restore screen. | Accept for this release |
 | **O7.6** Development sets | The unsigned `.kostset` of earlier development builds restores only with `cli:restore --accept-unauthenticated`. | Accept |
 
-- [ ] **O8 After the independent audit.** Answer D1, D2 and R1 to R6 in [the remediation record](../development/REMEDIATION_PROGRESS.md#waiting-for-the-owner) with *accept* or *change*; silence is not acceptance.
+- [ ] **O8 After the independent audit.** You decided D1, D2 and R1 to R6 on 28 December 2026 ([register](../requirements/decision-register.md#owner-decisions-on-the-independent-audit)); they are built or recorded. Two questions came out of building them. Answer each; silence is not acceptance ([what each means](../development/REMEDIATION_PROGRESS.md#open-to-the-owner)).
+
+| Item | Question | Proposed |
+|---|---|---|
+| **O8.1** Recovery without a second factor | Accept that an administrator can still take over an account that has neither two-factor sign-in nor recovery codes, if its owner does not use Kost for 24 hours? | Accept, with recovery codes made for every account in A6 |
+| **O8.2** Taking back a confirmed cover | Keep that anyone who may record contributions in the group can do it, or ask both people again? | Your choice |
 
 ## A. Your own installation
 
 If the installation could be reached from outside while it ran an earlier version, close that access first and keep it closed until A6 is done.
 
-- [ ] **A1 Recovery set.** Follow [the local upgrade](../deployment/local-upgrade.md) steps 1 to 4. Recovery copies older than 30 days are removed once the new version runs (the newest verified one of each kind stays); set `RECOVERY_RETENTION_DAYS=0` first if you want to keep all. Expected: a verified recovery set, and the dry run lists exactly the pending migrations in that document.
+- [ ] **A1 Recovery set.** Follow [the local upgrade](../deployment/local-upgrade.md) steps 1 to 4. Recovery copies older than 30 days are removed once the new version runs (the newest verified one of each kind stays); set `RECOVERY_RETENTION_DAYS=0` first if you want to keep all. Expected: a verified recovery set, and the dry run lists exactly the pending migrations in that document (eight from an installation of 23 December 2026).
 - [ ] **A2 Loan check.** Step 5. Expected: every listed payment matches the lender's statement, or you record what differs.
 - [ ] **A3 After the upgrade.** Steps 6 and 7. Expected: a closed month, the open month, loan balances, debts between people and uploads match what you saw before, apart from [the listed changes](../deployment/local-upgrade.md#after-the-upgrade). Two-factor sign-in works.
 - [ ] **A4 Key and restore.** With encryption on, store the backup key away from the backups. Download a backup and restore it on a **separate**, disposable installation that only you can reach, with the same keys ([backup and restore](../deployment/backup-and-restore.md)). Expected: sign-in, records and images are back, old sessions are refused, two-factor sign-in works. Restore it once by [uploading the file](../deployment/backup-and-restore.md#restoring-from-an-uploaded-file-implemented-behaviour) or with `cli:restore`.
 - [ ] **A5 Off-host copy.** A recent backup exists on another device, with its images: a downloaded `.kostset` file, or a backup file with its `.uploads` folder. You can say how old a copy you accept losing.
 
-- [ ] **A6 Keys and accounts.** With Kost stopped, run `rotate-keys` ([how](../deployment/backup-and-restore.md#encryption-and-keys-implemented-behaviour)). Everyone changes password and sets up two-factor sign-in again. Expected: the [access report](../deployment/windows-production.md#see-who-has-signed-in) shows `newPassword` for every active account, and an older encrypted backup still opens.
+- [ ] **A6 Keys and accounts.** With Kost stopped, run `rotate-keys` ([how](../deployment/backup-and-restore.md#encryption-and-keys-implemented-behaviour)). Everyone changes password, sets up two-factor sign-in again and saves new recovery codes; those without two-factor sign-in make recovery codes on the profile page. Expected: the [access report](../deployment/windows-production.md#see-who-has-signed-in) shows `newPassword` for every active account, and an older encrypted backup still opens.
 - [ ] **A7 From outside.** [Settings, firewall and the outside check](../deployment/windows-production.md#check-the-result). Expected: 404 for every path listed, nothing on port 3001.
-- [ ] **A8 Earlier records.** Go through "Earlier records to review" in the app. Expected: every correction you approve gives the result shown beforehand, once; closed months are unchanged.
+- [ ] **A8 Earlier records.** Go through "Earlier records to review" in the app. Expected: every correction you approve gives the result shown beforehand, once; closed months are unchanged. A missed bill names the rule of its own month, or asks you for the shares.
 
 ## B. Docker host
 
@@ -67,7 +72,7 @@ If the installation could be reached from outside while it ran an earlier versio
 ## D. Reverse proxy and TLS
 
 - [ ] **D1 HTTPS.** Open the app only through your proxy, with `CORS_ORIGINS` set to that exact address. Expected: valid certificate, sign-in works, the session cookie is `Secure` and `HttpOnly`, no content-security-policy errors in the console.
-- [ ] **D2 One proxy hop.** Kost trusts exactly one proxy. Make 16 wrong sign-ins within a minute from one device, then sign in from a second device on another network. Expected: the first is refused as too many requests; the second works. If you chain two proxies, record it as a finding.
+- [ ] **D2 One proxy hop.** Kost trusts exactly one proxy. Make 16 sign-ins within a minute with a made-up user name from one device, then sign in from a second device on another network. Expected: the first is refused as too many requests; the second works. If you chain two proxies, record it as a finding.
 - [ ] **D3 Refusals.** Send a request with another `Origin`, and try the API port from outside the proxy. Expected: not allowed, and not reachable.
 - [ ] **D4 Caching.** In the browser's network view through the proxy, expected: `index.html` is revalidated, `build.json` and API responses are not stored, hashed assets may be.
 
@@ -85,6 +90,12 @@ If the installation could be reached from outside while it ran an earlier versio
 - [ ] **F2 Conflicts and double submit.** Edit one record in two windows and save both. Expected: the second shows a comparison and overwrites nothing. Double-click save: one record.
 - [ ] **F3 Interrupted save.** Stop the server, save, start it, save again from the same form: one record. Repeat, but close the browser instead: on the next sign-in Kost says whether it was recorded, and sends nothing by itself.
 
+- [ ] **F4 What you decided after the audit.** With an administrator, two members and made-up entries. Expected:
+  - a member cannot change a shared rule until you give them the right, and can afterwards (R1);
+  - a recovery you start for a member without recovery codes shows a waiting time and no code, the member sees a notice and can stop it, and you never see a password (R2);
+  - a cover you record between the two others changes no balance until both have confirmed (R3);
+  - after five wrong passwords and a restart, a new browser still has to wait (R6).
+
 ## G. Accessibility
 
 - [ ] **G1 Keyboard.** Close a period without a mouse. Expected: focus always visible and returned after the dialog. (Sign-in and a new expense are automated.)
@@ -93,11 +104,11 @@ If the installation could be reached from outside while it ran an earlier versio
 
 ## V. Full validation
 
-- [ ] **V1 The candidate commit.** Every step of Full validation passes on one commit with no uncommitted file. Either run [`validate.ps1 -Mode Full -DisposableDockerHost`](../development/validation.md) in a fresh clone on a machine with Docker and no Kost installation, or combine `validate.ps1 -Mode Full` on Windows with [the container part on Linux](linux-docker-validation.md). Expected: no step is FAIL, and each step BLOCKED in one run is PASS in the other. The Compose and Portainer deployments need a throwaway machine. So far: the Windows run passed on `c6551ca` (2026-12-26, 20 steps PASS, 7 container steps BLOCKED).
+- [ ] **V1 The candidate commit.** Every step of Full validation passes on one commit with no uncommitted file. Either run [`validate.ps1 -Mode Full -DisposableDockerHost`](../development/validation.md) in a fresh clone on a machine with Docker and no Kost installation, or combine `validate.ps1 -Mode Full` on Windows with [the container part on Linux](linux-docker-validation.md). Expected: no step is FAIL, and each step BLOCKED in one run is PASS in the other. The Compose and Portainer deployments need a throwaway machine. So far: the Windows run passed on `c6551ca` (2026-12-26, 20 steps PASS, 7 container steps BLOCKED). That was before the audit remediation, so both halves must be run on the new candidate.
 
 ## S. Independent security review
 
-- [ ] **S1 Review.** Someone who did not write the code performs [the review pack](security-review.md) (its checks S1 to S10) and judges its open points. Expected: each check has a recorded pass, fail or accepted risk, and no material finding is open.
+- [ ] **S1 Review.** Someone who did not write the code performs [the review pack](security-review.md): first its [focus after the audit](security-review.md#focus-after-the-audit) (F1 to F12), then its checks S1 to S10, and judges its open points. Expected: each check has a recorded pass, fail or accepted risk, and no material finding is open.
 
 ## H. Fresh operator
 

@@ -1,53 +1,53 @@
 # Remediation of the independent pre-release audit
 
-Plan and progress for the 29 findings (IPA-01 to IPA-29) of the audit of 28 December 2026. The audit report itself is kept outside the repository. This page says what was changed and how it is checked; it leaves out how a finding could be used against an installation that is not upgraded.
+Status of the 29 findings (IPA-01 to IPA-29) of the audit of 28 December 2026, and of the eight decisions the owner made on them. The audit report itself is kept outside the repository. This page says what was changed and how it is checked; it leaves out how a finding could be used against an installation that is not upgraded.
 
 **Release remains NOT READY.** All commits are on the local branch `remediation/ipa` and not published.
 
 | | Findings |
 |---|---|
 | Verified | 25 |
+| Verified, with the rest left for a later version by approval | 2 (IPA-26, IPA-29) |
 | Implemented, awaiting validation | 2 (IPA-01, IPA-25) |
-| Deferred in part, awaiting owner approval | 2 (IPA-26, IPA-29) |
 | In progress, pending or blocked | 0 |
 
-**Verified** means that the regression named here fails on the earlier behaviour or covers it, passes on synthetic data, and that the neighbouring suites pass. It does not mean that Full validation, the container checks or the owner's acceptance have been done. These counts are separate from the [technical readiness plan](TECHNICAL_IMPLEMENTATION_PLAN.md), whose 44 work packages are unchanged.
+**Verified** means that the regression named here covers the earlier behaviour and passes on synthetic data, and that the neighbouring suites pass. It does not mean that Full validation, the container checks, the independent review or the owner's acceptance have been done. These counts are separate from the [technical readiness plan](TECHNICAL_IMPLEMENTATION_PLAN.md), whose 44 work packages are unchanged.
 
 ## Findings
 
-Tests are in [`app/apps/api/test`](../../app/apps/api/test) unless another place is given.
+Tests are in [`app/apps/api/test`](../../app/apps/api/test) unless another place is given. A1 to A8, S1 and V1 are items in the [acceptance checklist](../testing/manual-acceptance.md). "Fixed; V1 and S1 remain" means that the finding blocked release and is fixed, and that release still waits for Full validation and the independent review of the fix.
 
-| ID | Severity, confidence | Blocks release | Change | Status | Evidence | Commit | Left |
-|---|---|---|---|---|---|---|---|
-| IPA-01 | Critical, confirmed | Yes | The Windows installation runs one production server, on the machine itself by default, that serves only the built web app and the API | **Implemented, awaiting validation** | `static-delivery`, `dev-server.test.ts` (web), [upgrade rehearsal](../../scripts/test-upgrade-recovery.ps1) | `e3c4374` | The owner's upgrade, key and password replacement, and the check from outside |
-| IPA-02 | Critical, confirmed | Yes | A grant names one area of a shared group, never private data, and nobody approves their own request | Verified | `access-misuse` | `c01bba1` | Independent review |
-| IPA-03 | High, confirmed | Yes | Administrators reach private data only through temporary access; access changes need a renewed sign-in | Verified | `access-misuse` | `c01bba1` | Independent review |
-| IPA-04 | High, confirmed | Yes | New loans, templates and subscriptions are billed in the open month or from a chosen later one | Verified | `recurring-billing`, `loan-lifecycle`, `accounting-rules.test.tsx` (web) | `eac5615`, `ef0694a` | — |
-| IPA-05 | High, confirmed | Yes | A loan change continues after the last billed month; no month disappears | Verified | `loan-lifecycle` | `eac5615` | — |
-| IPA-06 | High, confirmed | Yes | A loan change keeps the remaining term unless told otherwise | Verified | `loan-lifecycle`, `recurring-billing` | `eac5615` | — |
-| IPA-07 | High, confirmed | Yes | A change in a billed month takes effect after it | Verified | `loan-lifecycle` | `eac5615` | — |
-| IPA-08 | High, confirmed | Yes | Only the latest closed month can be reopened, and its changes reach the open one | Verified | `group-accounting`, `accounting-rules.test.tsx` (web) | `f0b750f`, `ef0694a` | — |
-| IPA-09 | High, confirmed | Yes | A cover counts once, when it is recorded | Verified | `group-accounting` | `f0b750f` | — |
-| IPA-10 | High, confirmed | Yes | A bill with payments cannot be cancelled | Verified | `recurring-billing` | `eac5615` | — |
-| IPA-11 | Medium, confirmed | No | A loan bill is changed by principal, interest and fee together | Verified | `loan-lifecycle`, `accounting-rules.test.tsx` (web) | `eac5615`, `ef0694a` | — |
-| IPA-12 | Medium, confirmed | No | A template edit leaves an amount that was set on the bill | Verified | `recurring-billing`, `accounting-rules.test.tsx` (web) | `eac5615`, `ef0694a` | — |
-| IPA-13 | Medium, confirmed | No | Reconciling to zero ends the loan; an ended loan takes no changes | Verified | `loan-lifecycle` | `eac5615` | — |
-| IPA-14 | Medium, confirmed | No | An extra repayment is shared by the loan's rule and can be taken back | Verified | `loan-lifecycle` | `eac5615` | — |
-| IPA-15 | Medium, confirmed | No | A correction follows the shares stored with the record, to the last minor unit | Verified | `correction-shares` | `f19157c` | — |
-| IPA-16 | Medium, confirmed | No | A correction belongs to the group and month of its record | Verified | `access-misuse` | `f19157c` | — |
-| IPA-17 | Medium, confirmed | Yes | History shows an event only when a rule says that the reader may see it | Verified | `access-misuse` | `c01bba1` | Independent review |
-| IPA-18 | Medium, confirmed | No | Money in a group concerns its members only; paying too much gives a credit | Verified | `group-accounting`, `accounting-rules.test.tsx` (web) | `f0b750f`, `ef0694a` | — |
-| IPA-19 | Medium, confirmed | No | The read-only integrity check finds the loan, billing and balance defects above | Verified | `verify-financial` | `8f23495` | The owner runs it on the recovery copy |
-| IPA-20 | Medium, confirmed | No | A price applies from its date | Verified | `recurring-billing` | `eac5615` | — |
-| IPA-21 | Low, confirmed | No | One bill per template and month, also after the due day changes | Verified | `recurring-billing` | `eac5615` | — |
-| IPA-22 | Low, confirmed | No | Months open in order | Verified | `recurring-billing` | `eac5615` | — |
-| IPA-23 | Low, confirmed | No | Longer waits per address, one answer to every refused sign-in, all password checks counted | Verified | `sign-in-protection`, `auth` | `ef075cc` | See R6 |
-| IPA-24 | Low, confirmed | No | The renewal date moves on, so every renewal is announced | Verified | `dates-and-cleanup` | `ef075cc` | — |
-| IPA-25 | Low, confirmed | No | Unused settings removed, templates publish on the host itself, start-up warnings | **Implemented, awaiting validation** | `foundation`, `static-delivery` | `e3c4374` | Container checks on Linux |
-| IPA-26 | Low, probable | No | Notifications, spent links and job runs are cleaned up | **Deferred in part, awaiting owner approval** | `dates-and-cleanup` | `ef075cc` | D1 below |
-| IPA-27 | Low, probable | No | Default dates follow the household's time zone | Verified | `dates-and-cleanup` | `ef075cc` | — |
-| IPA-28 | Low, confirmed | No | A very large salary change is saved without a percentage | Verified | `dates-and-cleanup` | `ef075cc` | — |
-| IPA-29 | Informational, unverified | No | Costlier password and recovery-code hashes; "shorten the term" works for every repayment model; no loan starts in a past month | **Deferred in part, awaiting owner approval** | `sign-in-protection`, `loan-lifecycle` | `ef075cc`, `eac5615` | D2 below |
+| ID | Severity, confidence | Change | Status | Evidence | Commits | Owner validation left | Residual risk or deferral | Blocks release |
+|---|---|---|---|---|---|---|---|---|
+| IPA-01 | Critical, confirmed | The Windows installation runs one production server, on the machine itself by default, that serves only the built web app and the API | **Implemented, awaiting validation** | `static-delivery`, `dev-server.test.ts` (web), [upgrade rehearsal](../../scripts/test-upgrade-recovery.ps1) | `e3c4374` | The private runbook, then [A1 to A7](../testing/manual-acceptance.md#a-your-own-installation) | What may have been read before containment cannot be taken back | **Yes** |
+| IPA-02 | Critical, confirmed | A grant names one area of a shared group, never private data, and nobody approves their own request. Changing shared rules needs a given permission (R1) | Verified | `access-misuse`, `allocation-permission` | `c01bba1`, `2287d52` | S1; give the rule permission to those who need it | None known | Fixed; V1 and S1 remain |
+| IPA-03 | High, confirmed | Administrators reach private data only through temporary access; access changes need a renewed sign-in. An administrator no longer sets passwords (R2) | Verified | `access-misuse`, `account-recovery` | `c01bba1`, `2f3ad3b` | S1; everyone makes recovery codes | [Recovery without a second factor](#open-to-the-owner) | Fixed; V1 and S1 remain |
+| IPA-04 | High, confirmed | New loans, templates and subscriptions are billed in the open month or from a chosen later one. A bill missed earlier is shared as its own month would have shared it (R4) | Verified | `recurring-billing`, `loan-lifecycle`, `historical-shares`, `accounting-rules.test.tsx` (web) | `eac5615`, `ef0694a`, `1893385` | A8 | Some earlier bills need a person to choose the shares | Fixed; V1 and S1 remain |
+| IPA-05 | High, confirmed | A loan change continues after the last billed month; no month disappears | Verified | `loan-lifecycle` | `eac5615` | A8 | — | Fixed; V1 and S1 remain |
+| IPA-06 | High, confirmed | A loan change keeps the remaining term unless told otherwise | Verified | `loan-lifecycle`, `recurring-billing` | `eac5615` | A8, against the lender's statement | — | Fixed; V1 and S1 remain |
+| IPA-07 | High, confirmed | A change in a billed month takes effect after it | Verified | `loan-lifecycle` | `eac5615` | — | — | Fixed; V1 and S1 remain |
+| IPA-08 | High, confirmed | Only the latest closed month can be reopened, and its changes reach the open one | Verified | `group-accounting`, `accounting-rules.test.tsx` (web) | `f0b750f`, `ef0694a` | — | — | Fixed; V1 and S1 remain |
+| IPA-09 | High, confirmed | A cover counts once, when it is recorded. One that a third person records counts when both have confirmed it (R3) | Verified | `group-accounting`, `cover-proposals`, `accounting-rules.test.tsx` (web) | `f0b750f`, `4c23635` | A8 | [Taking back a confirmed cover](#open-to-the-owner) | Fixed; V1 and S1 remain |
+| IPA-10 | High, confirmed | A bill with payments cannot be cancelled | Verified | `recurring-billing` | `eac5615` | — | — | Fixed; V1 and S1 remain |
+| IPA-11 | Medium, confirmed | A loan bill is changed by principal, interest and fee together | Verified | `loan-lifecycle`, `accounting-rules.test.tsx` (web) | `eac5615`, `ef0694a` | — | — | No |
+| IPA-12 | Medium, confirmed | A template edit leaves an amount that was set on the bill | Verified | `recurring-billing`, `accounting-rules.test.tsx` (web) | `eac5615`, `ef0694a` | — | — | No |
+| IPA-13 | Medium, confirmed | Reconciling to zero ends the loan; an ended loan takes no changes | Verified | `loan-lifecycle` | `eac5615` | — | — | No |
+| IPA-14 | Medium, confirmed | An extra repayment is shared by the loan's rule and can be taken back | Verified | `loan-lifecycle` | `eac5615` | — | — | No |
+| IPA-15 | Medium, confirmed | A correction follows the shares stored with the record, to the last minor unit | Verified | `correction-shares` | `f19157c` | — | — | No |
+| IPA-16 | Medium, confirmed | A correction belongs to the group and month of its record | Verified | `access-misuse` | `f19157c` | S1 | — | No |
+| IPA-17 | Medium, confirmed | History shows an event only when a rule says that the reader may see it | Verified | `access-misuse`, `history-pages` | `c01bba1`, `7b866d9` | S1 | — | Fixed; V1 and S1 remain |
+| IPA-18 | Medium, confirmed | Money in a group concerns its members only; paying too much gives a credit | Verified | `group-accounting`, `accounting-rules.test.tsx` (web) | `f0b750f`, `ef0694a` | — | — | No |
+| IPA-19 | Medium, confirmed | The read-only integrity check finds the loan, billing and balance defects above, and covers and missed bills without a valid basis | Verified | `verify-financial`, `cover-proposals`, `historical-shares` | `8f23495`, `4c23635`, `1893385` | A2, on the recovery copy | It finds what the records contradict, not what was entered wrongly | No |
+| IPA-20 | Medium, confirmed | A price applies from its date | Verified | `recurring-billing` | `eac5615` | — | — | No |
+| IPA-21 | Low, confirmed | One bill per template and month, also after the due day changes | Verified | `recurring-billing` | `eac5615` | — | — | No |
+| IPA-22 | Low, confirmed | Months open in order | Verified | `recurring-billing` | `eac5615` | — | — | No |
+| IPA-23 | Low, confirmed | One answer and the same work for every refused sign-in (R5); waits are stored and survive a restart (R6); all password checks counted | Verified | `sign-in-protection`, `auth`, `restore-uploads` | `ef075cc`, `ec082b2` | S1 | Somebody who changes address can make an account wait 15 minutes at a time on devices it has not been used on | No |
+| IPA-24 | Low, confirmed | The renewal date moves on, so every renewal is announced | Verified | `dates-and-cleanup` | `ef075cc` | — | — | No |
+| IPA-25 | Low, confirmed | Unused settings removed, templates publish on the host itself, start-up warnings | **Implemented, awaiting validation** | `foundation`, `static-delivery` | `e3c4374` | [Container part on Linux](../testing/linux-docker-validation.md) | The changed templates have never been started | No, but V1 is |
+| IPA-26 | Low, probable | Notifications, spent links and job runs are cleaned up; the history is read in parts, so memory use has a limit | **Verified; the rest deferred with approval** | `dates-and-cleanup`, `history-pages` | `ef075cc`, `7b866d9` | — | [D1](future-versions.md#faster-opening-of-a-long-history-d1-pd-ipa-13-part-of-ipa-26): a long history opens more slowly | No |
+| IPA-27 | Low, probable | Default dates follow the household's time zone | Verified | `dates-and-cleanup` | `ef075cc` | — | — | No |
+| IPA-28 | Low, confirmed | A very large salary change is saved without a percentage | Verified | `dates-and-cleanup` | `ef075cc` | — | — | No |
+| IPA-29 | Informational, unverified | Costlier password and recovery-code hashes; "shorten the term" works for every repayment model; no loan starts in a past month | **Verified; the rest deferred with approval** | `sign-in-protection`, `loan-lifecycle` | `ef075cc`, `eac5615` | — | [D2](future-versions.md#push-messages-d2-pd-ipa-14-part-of-ipa-29): reminders only inside Kost | No |
 
 ## Found while fixing
 
@@ -56,43 +56,50 @@ Tests are in [`app/apps/api/test`](../../app/apps/api/test) unless another place
 | "Edit" on a contribution recorded a second one in the real app | It can be taken back while its month is open, and entered again | `group-accounting`, `accounting-rules.test.tsx` (web) | `ef0694a` |
 | Replacing the application key would have locked out everyone with two-factor sign-in | Earlier keys are kept for reading; `rotate-keys` and `kost reseal-secrets` replace it | `key-rotation` | `b7cc4c1` |
 | Nothing showed who had signed in from where, or what access was in force | A read-only report | `access-report` | `567cb0e` |
+| Every page of the history loaded the whole history with its contents | It is read 500 events at a time; same rule, order and totals | `history-pages` | `7b866d9` |
+| That report counted a recovery that was only started as a new password | It counts completed ones | `access-report` | `78adc31` |
 
 ## Owner decisions
 
 Given on 28 December 2026 and recorded in the [decision register](../requirements/decision-register.md#owner-decisions-on-the-independent-audit). Earlier records are never repaired by themselves: the app lists them, shows the result of a correction first, and records it only after approval ([rules](../requirements/business-rules.md#earlier-records-to-review), `record-review`).
 
-## Waiting for the owner
+| Decision | Status | Behaviour | Evidence | Commit |
+|---|---|---|---|---|
+| D1, history speed | Deferral approved and recorded | [Later version](future-versions.md). Limits on size and memory are in place | `history-pages` | `7b866d9` |
+| D2, push messages | Deferral approved and recorded | [Later version](future-versions.md). Reminders inside Kost are unchanged | `dates-and-cleanup`, `pd-financial-regression` | `7b866d9` |
+| R1, shared rules | Verified | [Who may change them](../backend/access-rules.md#changing-how-costs-are-shared) | `allocation-permission` | `2287d52` |
+| R2, account recovery | Verified; one risk [open](#open-to-the-owner) | [Account recovery](../backend/security-and-threat-model.md#account-recovery) | `account-recovery` | `2f3ad3b` |
+| R3, covers by a third person | Verified; one question [open](#open-to-the-owner) | [Confirmation by both](../backend/group-accounting.md#a-cover-recorded-by-somebody-else) | `cover-proposals` | `4c23635` |
+| R4, shares of a missed bill | Verified | [Rules](../requirements/business-rules.md#the-shares-of-a-missed-bill) | `historical-shares` | `1893385` |
+| R5, whether an account exists | Verified | [Same answer, same work](../backend/security-and-threat-model.md#failed-sign-ins) | `sign-in-protection` | `ec082b2` |
+| R6, waits after failed sign-ins | Verified | [Stored waits](../backend/security-and-threat-model.md#failed-sign-ins) | `sign-in-protection`, `restore-uploads` | `ec082b2` |
 
-**Proposed deferrals.** Neither is accepted until the owner says so.
+R1 to R4 and R6 add five database migrations ([what each does](../deployment/local-upgrade.md#the-new-migrations)).
 
-| ID | What is left | Consequence of waiting |
-|---|---|---|
-| D1 (IPA-26) | History pages are cut from the full list in memory. Cutting them in the database needs the visibility rules rewritten as queries, which is a risk to privacy so close to release. | A long history opens more slowly. No wrong or private data. |
-| D2 (IPA-29) | Push subscriptions can be stored, but nothing sends push messages. | Reminders appear only inside Kost. |
+## Open to the owner
 
-**Residual risks.** Each needs *accept* or *change* in the [acceptance checklist](../testing/manual-acceptance.md#o-decisions).
+Neither is accepted until the owner says so in [O8](../testing/manual-acceptance.md#o-decisions).
 
-| ID | Risk |
-|---|---|
-| R1 | Any member can add a version to an allocation rule that belongs to the whole household and is used by several groups. |
-| R2 | An administrator can take over an account by resetting its password. The person is signed out and it is in their security history. |
-| R3 | Anyone who may record contributions in a group can record that one member covered another, without either confirming, and with more than the shortfall. It can be taken back. |
-| R4 | A bill that is recorded after having been missed is shared by the rule in force in the open month, not the one of the month it belongs to. The preview shows the shares. |
-| R5 | Until their next sign-in, accounts with an older password hash are checked slightly faster than unknown names, which can reveal that they exist. |
-| R6 | Longer waits are kept in memory. A restart clears them, and somebody who changes address can still lock an account for 15 minutes at a time. |
+| ID | Question | What it means | Proposed |
+|---|---|---|---|
+| Q1 (R2) | Accept what remains of the risk that an administrator takes over an account? | It takes an account with neither two-factor sign-in nor recovery codes, and a member who does not use Kost for the 24 hours of the wait. The administrator can then complete the recovery and sign in as the member. The member's own password stops working and the log shows it, but nothing prevents it. The only complete remedy is a second factor on every account. An administrator who also controls the server can read the data regardless. | Accept, with recovery codes made for every account during the upgrade |
+| Q2 (R3) | Should taking back a cover that both have confirmed also need both? | Today anyone who may record contributions in the group can take it back, as for any other cover. It is in the history, and the balances change at once. | Decide; leaving it is safe if everyone in the group trusts each other with entries |
 
 ## Validation
 
-On `567cb0e`, 28 December 2026, on Windows with synthetic data only:
+On 28 December 2026, on Windows with synthetic data only. The whole API suite ran on `1893385`; the three small commits after it (`4ad5fa2`, `78adc31`, `7b866d9`) were checked with the suites they touch.
 
 | Check | Result |
 |---|---|
-| Web and shared suite, in one run | 312 passed. Split over three processes at once, one test missed its one-second limit for the first drawing; it passed alone and in the whole run |
-| API suite | 423 passed; 10 browser tests skipped here and run in the next row |
-| Browser and accessibility tests | 10 passed in Chromium, 10 in WebKit |
-| Upgrade, failure and rollback rehearsal | All 8 scenarios passed (on `b7cc4c1`; the script is the same) |
-| Type checks, lint, web and API build, committed API description | Passed |
+| API suite, without the files in the rows below | 427 passed on `1893385`, as three processes |
+| After it: history, access report, access, sign-in, periods, public routes, API contract, audit | All passed. The migration test missed its 30-second limit while the web suite ran beside it, and passed alone in 12 seconds |
+| API unit tests | 34 passed on `1893385` |
+| Web and shared suite | 318 passed |
+| Browser and accessibility tests | 10 passed in Chromium, 10 in WebKit, on `7b866d9` |
+| Performance checks | 2 passed |
+| Upgrade, failure and rollback rehearsal, with the five new migrations | All 8 scenarios passed |
+| Type checks, lint, API description, schema against migrations | Passed |
 | Full validation | **Not run.** The owner runs it |
-| Log rotation rehearsal, dependency audits, version rules, two-build comparison | **Not run** on this branch |
+| Log rotation rehearsal, dependency audits, version rules, two-build comparison | **Not run** on this branch; part of Full validation |
 | Container image, Compose, Portainer, scan | **BLOCKED**: Docker is not installed. The changed templates have never been started |
 | An actual installation, a real proxy, a physical device | **Not checked** |

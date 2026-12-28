@@ -101,7 +101,7 @@ Given on 28 December 2026. Progress is in [the remediation record](../developmen
 | **PD-IPA-05** | Bills missed by earlier versions are found and proposed, sure and doubtful ones apart. Each correction needs approval after its result is shown; it is booked in the open month, once, with a trace ([rules](business-rules.md#earlier-records-to-review)). |
 | **PD-IPA-06** | A settlement may exceed the debt. The rest becomes a credit for the payer, shown apart from debts and before the settlement is confirmed; suggestions take it into account. |
 
-Given later the same day, on the deferrals and residual risks of the first remediation round.
+Given later the same day, on the deferrals and residual risks of the first remediation round. All are built or recorded; [status and evidence](../development/REMEDIATION_PROGRESS.md#owner-decisions). Two questions that came up while building them are [open](../development/REMEDIATION_PROGRESS.md#open-to-the-owner).
 
 | Decision | Approved behavior |
 |---|---|
@@ -111,8 +111,8 @@ Given later the same day, on the deferrals and residual risks of the first remed
 | **PD-IPA-10** (R4) | A bill that was left out is shared by the rule that applied in its own month when that is known. Otherwise a person must choose, and the choice is marked as such. |
 | **PD-IPA-11** (R5) | Sign-in, activation and recovery do not reveal through answers or work done whether an account exists. |
 | **PD-IPA-12** (R6) | Waits after failed sign-ins survive a restart. |
-| **PD-IPA-13** (D1) | Faster opening of a very long history is left for a later version. Limits on page size and resource use stay. |
-| **PD-IPA-14** (D2) | Push messages are left for a later version. Reminders are shown inside Kost. |
+| **PD-IPA-13** (D1) | Faster opening of a very long history is left for a [later version](../development/future-versions.md). Limits on page size and resource use stay. |
+| **PD-IPA-14** (D2) | Push messages are left for a [later version](../development/future-versions.md). Reminders are shown inside Kost. |
 
 ## Remaining open validation gates
 

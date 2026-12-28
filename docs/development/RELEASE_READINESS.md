@@ -1,6 +1,19 @@
 # Kost v3.0.0 release readiness
 
-**28 December 2026: NOT READY.** An independent audit found 29 defects, 11 of them blocking release. All 11 are changed in code, 10 are verified on synthetic data, and the last needs the owner's own installation to be upgraded and checked ([record](REMEDIATION_PROGRESS.md)). Still open before release: Full validation and the container checks on the remediated code, the owner's upgrade and [acceptance](../testing/manual-acceptance.md), answers to the proposed deferrals and residual risks, and a new independent security review. The assessment below is from before the audit.
+**28 December 2026: NOT READY.** An independent audit found 29 defects, 11 of them blocking release. All 11 are fixed in code. Ten are verified on synthetic data; the last (IPA-01) needs the owner's own installation to be upgraded and checked. The owner's eight decisions on deferrals and residual risks are built or recorded. [Status of each finding](REMEDIATION_PROGRESS.md).
+
+What still blocks release:
+
+| Blocker | Who | Where |
+|---|---|---|
+| Full validation of the new candidate on Windows | Owner | [V1](../testing/manual-acceptance.md#v-full-validation) |
+| Container checks on Linux, also for IPA-25. They have not run since `4eda59d` | Owner | [Procedure](../testing/linux-docker-validation.md) |
+| Recovery of the installation that was reachable: upgrade, keys, passwords, check from outside (IPA-01) | Owner | [A1 to A8](../testing/manual-acceptance.md#a-your-own-installation) |
+| New independent review of the changed code | Somebody who did not write it | [F1 to F12](../testing/security-review.md#focus-after-the-audit) |
+| Two open questions, the remaining image findings and the choices in O7 | Owner | [O1, O7, O8](../testing/manual-acceptance.md#o-decisions) |
+| 11 work packages that need a person, a device, a host or permission | Owner | [List](../testing/manual-acceptance.md#unfinished-work-packages) |
+
+The assessment below is from before the audit.
 
 **26 December 2026: NOT READY.** 33 of 44 work packages are verified. One technical step is open: the container checks have not run on the current code, and the image hardening decided in O1 is not built or scanned, because the development machine has no Docker. The rest needs the owner or something only the owner can provide. All of it is listed with procedures in the [manual acceptance checklist](../testing/manual-acceptance.md). No image is approved, published or deployed. The checkboxes below are unticked because each needs the exact released candidate.
 

@@ -1,6 +1,6 @@
 # Kost v3.0.0 technical backlog and implementation roadmap
 
-The original audit statuses below are retained. The [implementation task register](TECHNICAL_IMPLEMENTATION_PLAN.md) records current dispositions by finding.
+Work approved for a later version after the independent audit is on [its own page](future-versions.md). The original audit statuses below are retained. The [implementation task register](TECHNICAL_IMPLEMENTATION_PLAN.md) records current dispositions by finding.
 
 **Planning only · 2026-12-24 · NOT READY** · [Evidence and reproduction notes](TECHNICAL_READINESS_AUDIT.md) · [Release checklist](RELEASE_READINESS.md)
 
