@@ -204,7 +204,10 @@ Reload open browser tabs with Ctrl+F5 and sign in. The app refuses to load if th
 - Members can no longer change shared allocation rules. Give the right to those who should have it under Settings, Household and access ([who may](../backend/access-rules.md#changing-how-costs-are-shared)).
 - Password-reset links made before the upgrade no longer work. Start a recovery instead.
 - **Everyone must make new recovery codes** on the profile page, with or without two-factor sign-in. Codes from before the upgrade no longer recover an account, and an account without codes or two-factor sign-in cannot be recovered in the app ([why](../backend/security-and-threat-model.md#account-recovery)). The overview reminds each person until it is done.
-- A restore in the app keeps the present passwords and codes, and refuses a backup that lacks an account in use ([accounts and restores](backup-and-restore.md#accounts-and-restores)).
+- A restore in the app keeps the present passwords, codes, roles and access, and refuses a backup that lacks an account in use ([accounts and restores](backup-and-restore.md#accounts-and-restores)). A file sent to the app must be sealed or signed with a key of this server; others take `cli:restore`.
+- **Only encrypted backups can be downloaded.** Until you turn encryption on (step 6), copies for another device must be fetched from the backup folder on the server. Earlier unencrypted backups stay there, unchanged ([what can be downloaded](backup-and-restore.md#what-can-be-downloaded-implemented-behaviour)).
+- Private shares from somebody whose account is deactivated count for nothing, and end for good when the account is activated again. Look through who shares what, once ([what ends with an account](../backend/access-rules.md#when-an-account-is-closed)).
+- An activation link lasts 72 hours at most. One made to last longer by an earlier version keeps its time: replace it. [How to deliver a link](../backend/security-and-threat-model.md#activation-links).
 - Waits after failed sign-ins now last through a restart. Restarting Kost no longer lets somebody in sooner; a completed recovery does.
 - A cover that a third person records, and taking any cover back, waits under Settlements until both people have confirmed it. So does a cover against an existing debt between the two. Closing a month warns about those still waiting.
 - A missed bill is shared as its own month would have shared it. When the records cannot tell, you are asked for the shares ([rules](../requirements/business-rules.md#the-shares-of-a-missed-bill)).
@@ -225,7 +228,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\kost-local.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\kost-local.ps1 status
 ```
 
-Rollback copies the current database, configuration and uploads to a `failed-upgrade-*` folder first, then restores the recovery set, keeping your current backup keys. Because the restored database is older than the code, it creates a `Kost-rollback-<commit>` folder beside the repository and runs the application from there; this working copy is left as it is. The older version listens on this machine only: **do not open it to others**, because it lacks security fixes. **Anything entered after the upgrade is no longer in the live database.**
+Rollback copies the current database, configuration and uploads to a `failed-upgrade-*` folder first, then restores the recovery set, keeping your current backup keys. Because the restored database is older than the code, it creates a `Kost-rollback-<commit>` folder beside the repository and runs the application from there; this working copy is left as it is. The older version listens on this machine only: **do not open it to others**, because it lacks security fixes. Private shares, roles and links that ended after the upgrade count again there, and backups can be downloaded readable: let nobody but yourself use it. **Anything entered after the upgrade is no longer in the live database.**
 
 ## Recovery copies
 

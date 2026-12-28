@@ -25,9 +25,9 @@ Who may read and change what. The server enforces every rule here; the screens o
 | Way | Who gives it | What it opens | Ends |
 |---|---|---|---|
 | Grant in a shared group | an administrator, or that group's manager | one named area (read or write) in that group | on expiry, or when the giver or an administrator removes it |
-| Grant in one's own private group | the owner | reading one named area of it | on expiry, or when the owner removes it |
+| Grant in one's own private group | the owner | reading one named area of it | on expiry, when the owner removes it, or when the owner's account is deactivated |
 | Household-wide grant | an administrator | participants, registers or months | on expiry or removal |
-| Private share (PD-07) | the owner | **reading** a salary, card, private debt or private group | on expiry, or when the owner removes it |
+| Private share (PD-07) | the owner | **reading** a salary, card, private debt or private group | on expiry, when the owner removes it, or [when the owner's account is deactivated](#when-an-account-is-closed) |
 | [Temporary access](#temporary-access) | the person themselves, when an administrator asks. For somebody who has **never** had an account: an administrator, with a reason | the named areas of one person's private data, for reading, or for reading and changing | after the set time, when the person or an administrator ends it, or when an account changes |
 | Access request | the requester asks; someone else with authority over the group decides | the same as a grant from the person who decides | as a grant |
 
@@ -61,11 +61,41 @@ An administrator can ask to see, or to see and change, one person's private fina
 - **Whether somebody has had an account** is stored on the person when they are registered and changes once, for good, when an account is made or an invitation accepted, together with ending what was open. It is never worked out from names or addresses. An account cannot be deleted while the person has records, and access counts as a record.
 - Everything is in the history and the security events: asked, approved, rejected, opened by exception, ended and why, run out, an account that came, and attempts that were refused. They hold the reason and areas, never amounts. The notice to the person says who asks, and nothing more.
 
-A person's own [private share](#ways-to-open-more) is something else. They chose to show it, for reading only, and it stays when their account is deactivated until it runs out. They can end it while they have the account.
+A person's own [private share](#ways-to-open-more) is something else. They chose to show it, for reading only, and can end it at any time.
 
-**What this cannot stop.** Kost cannot tell whether one human controls two accounts. That no longer matters for private finances, since a second administrator cannot approve. It does matter who receives the activation link of a new account, because that person answers for it. Somebody with access to the server, the database file and the keys can read and change everything, also who approved what ([threat model](security-and-threat-model.md#2-lightweight-threat-model)).
+**What this cannot stop.** Kost cannot tell whether one human controls two accounts. That no longer matters for private finances, since a second administrator cannot approve. It does matter who receives the activation link of a new account, because that person answers for it. Whoever runs the server can read and change everything, also who approved what ([administrator and server operator](security-and-threat-model.md#administrator-and-server-operator)).
 
-**Backups are a way around it.** A backup holds the whole household. An administrator can make one in the app with a password of their own, or turn encryption off, download it and read everybody's private finances in it with other tools. It needs a renewed sign-in and is in the history, but the affected person is neither asked nor told. Whether that should remain possible is an [open question to the owner](../requirements/decision-register.md#open-question-backups-and-private-finances).
+## When an account is closed
+
+Deactivating an account, archiving its person or deleting it ends, in the same transaction (`PD-IPA-20`, `PD-IPA-27`):
+
+- all temporary access to its owner's private finances;
+- every private share its owner has given: salary, cards, private debts, private history and private groups, also through a grant in the private group;
+- requests that only the owner could have answered.
+
+The records stay in the history as ended, with the reason. Nothing comes back with the account: after a reactivation, also one with the server command, the owner shares anew. While an account is not in use, its shares count for nothing, whatever the database says. That also covers shares left open by earlier versions.
+
+Memberships of shared groups, shares of bills, debts and grants in shared groups are ordinary records and are not touched.
+
+## Exports, reports and search
+
+An export is another way of reading, with the same rules (`PD-IPA-25`). There is no wider export for administrators.
+
+| Way out | Takes | Holds |
+|---|---|---|
+| Data export, `GET /data/export` | the right to export data | each kind of record (groups, bills, templates, loans, registers) only when the person may read that kind, and only from groups they may read it in. A group whose export is refused is left out |
+| Report file, `GET /reports/export.csv` | the right to export reports | bills in the groups the person may both export reports from and read bills in |
+| Search and forecasts | sign-in; for forecasts the right to read reports or loans | the kinds and groups the person may read |
+
+- Rights are read when the export is made. Temporary access counts for the areas it names and only until it ends; for the report file it must cover both reports and bills, and allow changes, since that file was never part of access for reading.
+- Records are never handed out with a field missing. Where a field is refused, the record is.
+- Salaries, cards and private debts are in no export.
+- An export is made for the one who asks and is not kept on the server. A file that has been downloaded cannot be called back.
+- `cli:backup` and other server commands are not exports. They are for [whoever runs the server](security-and-threat-model.md#administrator-and-server-operator).
+
+## Backups
+
+A backup holds the whole household, so an administrator cannot get one they can read out of Kost (`PD-IPA-22` to `PD-IPA-24`): only files that a key of the server has sealed are handed out ([what can be downloaded](../deployment/backup-and-restore.md#what-can-be-downloaded-implemented-behaviour)). A restore cannot bring back access that has ended ([access and restores](../deployment/backup-and-restore.md#access-and-restores)).
 
 ## Changing how costs are shared
 
@@ -97,6 +127,7 @@ A correction belongs to the group and month of the record it corrects. Naming an
 
 ## Tests
 
+- [export-privacy.spec.ts](../../app/apps/api/test/export-privacy.spec.ts) covers every export, report and search for each kind of reader; [private-share-lifecycle.spec.ts](../../app/apps/api/test/private-share-lifecycle.spec.ts) what ends with an account; [backup-privacy.spec.ts](../../app/apps/api/test/backup-privacy.spec.ts) what can be downloaded; [restore-access-rights.spec.ts](../../app/apps/api/test/restore-access-rights.spec.ts) what a restore cannot bring back; [activation-links.spec.ts](../../app/apps/api/test/activation-links.spec.ts) activation links.
 - [access-misuse.spec.ts](../../app/apps/api/test/access-misuse.spec.ts) tries every shape of grant, request, role and correction as each role, including grants left by earlier versions.
 - [temporary-access-policy.spec.ts](../../app/apps/api/test/temporary-access-policy.spec.ts) covers temporary access for each kind of account, changes of accounts, and approval or access at the same moment as such a change. [temporary-access-migration.spec.ts](../../app/apps/api/test/temporary-access-migration.spec.ts) covers what the upgrade ends and whom it treats as never having had an account; [access-self-approval.spec.ts](../../app/apps/api/test/access-self-approval.spec.ts) covers approving one's own request.
 - [allocation-permission.spec.ts](../../app/apps/api/test/allocation-permission.spec.ts) covers who may change allocation rules, and the ways around it.

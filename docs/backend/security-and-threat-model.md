@@ -33,8 +33,40 @@ An administrator can start and cancel recovery of another member's account. That
 ### What cannot be promised
 
 - **No factor left means no recovery.** There is no override, no waiting period and no approval in its place. A member in that position needs a new account under a new person. The records stay, but the old account's private groups stay closed.
-- **The first activation trusts the administrator.** Whoever opens an activation link chooses the first password. Members should open it themselves and then make their codes. An administrator who does it for them holds the account from the start.
-- **Privacy inside the application is not privacy from whoever runs the server.** Kost keeps an administrator out of other members' accounts and private groups. Somebody who controls the computer, the database file and the encryption keys can read everything and change anything, passwords included, because data is not encrypted per member. The same goes for reading a backup: an administrator may download one, and it holds the whole household. Give the administrator role, the server account and the keys only to people trusted with that.
+- **The first activation trusts how the link is delivered.** Whoever opens an [activation link](#activation-links) chooses the first password. Members should open it themselves and then make their codes. An administrator who does it for them holds the account from the start.
+- **Privacy inside the application is not privacy from whoever runs the server.** Kost keeps an administrator out of other members' accounts and private groups. Somebody who controls the computer, the database file and the encryption keys can read everything and change anything, passwords included, because data is not encrypted per member. Give the server account and the keys only to people trusted with that ([administrator and server operator](#administrator-and-server-operator)).
+
+### Activation links
+
+A new account starts with a link that an administrator makes and passes on (`PD-IPA-28`). An invitation works the same way.
+
+- The token has 256 random bits. Only its SHA-256 hash is stored, and the link is shown once, to the administrator who made it. It is in no log, history, event or later answer.
+- It lasts 72 hours, which is also the most that can be asked for, works once, and belongs to one account. Used by several at once, it opens for one.
+- A new link ends the earlier one. Withdrawing it, deactivating or archiving the person, and every restore end it too.
+- Making, replacing and withdrawing one takes an administrator who has just signed in again; withdrawing an invitation takes an administrator. No administrator sets the password. A link does nothing for an account that is in use, and is not a [recovery](#account-recovery).
+
+**Treat the link as a password.** Anyone who gets hold of it before it is used can take the account, and with it what the person later records or shares.
+
+- Give it privately and directly to the person it is for: in person, or in a message only they read. Not in a group chat, a shared mailbox or a ticket.
+- Do not open it for them, and do not keep a copy.
+- If it may have gone astray, or the person says it has been used already, withdraw it and make a new one, or deactivate the account.
+- The person should open it soon, choose their own password and make recovery codes or set up two-factor sign-in.
+
+Kost sees that the link was used, not by whom. Using it does not prove who somebody is. Everything that later depends on "the person themselves" rests on this first delivery.
+
+### Administrator and server operator
+
+Two different kinds of trust (`PD-IPA-29`). In a household they are often the same human.
+
+| | Administrator in Kost | Whoever runs the server |
+|---|---|---|
+| Works through | the app and its API | the operating system, the database file, the backup folder, the keys and the server commands |
+| Other people's private finances | closed, unless the person opens them | can read and change everything |
+| Backups | makes them, sees the list, downloads the sealed ones, restores | reads any file with the key; makes plain or password-protected copies with `cli:backup` |
+| Encryption of backups | turns it on and off for new files. Never sees, gets or replaces the key | sets, keeps and replaces the keys |
+| Restores in the app | the household's data, not accounts or access | anything, with `cli:restore` |
+
+The protections in Kost restrict users and administrators. They do not restrict the operator, and Kost does not claim otherwise: data is not encrypted per member, and the approvals and the history are rows in the same database. If an administrator should not be able to read private finances, do not also give them the server account, the data and backup folders or the keys. An administrator who has the server's key can open the sealed backups they download.
 
 ## 1. Control Ownership Matrix
 
@@ -44,13 +76,13 @@ An administrator can start and cancel recovery of another member's account. That
 | Session management | Server-side opaque sessions (`sessions` table, SHA-256 hashed tokens, configurable expiry & remember-me, remote revocation, logout-all) | TLS termination (`HTTPS`) required for `COOKIE_SECURE=true` |
 | CSRF protection | Double-submit token (`kost_csrf` + `X-CSRF-Token` timing-safe check on all cookie-authenticated mutations) | Same-origin reverse proxy routing |
 | Two-factor authentication | RFC 6238 TOTP (SHA-1, 6 digits, 30s), AES-256-GCM encrypted at rest via `APP_ENCRYPTION_KEY`, which can be replaced with `rotate-keys` or `kost reseal-secrets`; 10 single-use recovery codes, hashed with `scrypt` (codes from before this change still work at sign-in, but not in a [recovery](#account-recovery)) | Secure secret injection for `APP_ENCRYPTION_KEY` |
-| Backups (PD-16) | AES-256-GCM with a separate `BACKUP_ENCRYPTION_KEY`, on for new installations, fail-closed without a key, previous keys for rotation | Keep a copy of the key apart from the backups; the live database and local upgrade recovery sets are not encrypted |
+| Backups (PD-16) | AES-256-GCM with a separate `BACKUP_ENCRYPTION_KEY`, on for new installations, fail-closed without a key, previous keys for rotation. Only files that such a key has sealed can be downloaded, whatever the setting | Keep a copy of the key apart from the backups; the live database and local upgrade recovery sets are not encrypted |
 | Brute-force & abuse mitigation | Per-route `@nestjs/throttler` rate limiting + [stored waits after failed sign-ins](#failed-sign-ins) per account, address and known device + one identical answer for an unknown account, a wrong password, a waiting account and an account that cannot sign in. Failed password confirmations inside a session count too, and end the session when the attempts are used up | Optional edge WAF / IP rate limiting |
 | Re-authentication | Fresh password (+ TOTP) verification within configurable window (default 10 min) required for sensitive actions (`REAUTH_REQUIRED`) | N/A |
 | Two-factor codes | A code is accepted once: the last accepted 30-second step is stored and only a later one is accepted (RFC 6238 §5.2), so a second sign-in or re-authentication within the same half minute needs the next code | Server and phone clocks must agree within 30 seconds |
 | Authorization & privacy | Deny-by-default global guards, explicit `DENY` precedence, resource/group/ownership checks, strict private isolation (no automatic admin private access), reasoned time-limited temporary admin access that [only the affected person approves](access-rules.md#temporary-access) | N/A |
 | HTTP & payload hardening | Helmet headers, restrictive `CORS_ORIGINS`, JSON body size cap (`2mb`), strict DTO `whitelist` + `forbidNonWhitelisted`, magic-byte artwork image validation (PNG/JPEG/WebP only) | External TLS/HSTS, VPN/reverse-proxy access policy |
-| Backup & storage protection | Consistent `VACUUM INTO` snapshots, SHA-256 integrity checksums, optional AES-256-GCM password encryption (`scrypt` key derivation), pre-restore safety backup & rollback | Protected persistent volumes (`/data`, `/backups`), host filesystem permissions |
+| Backup & storage protection | Consistent `VACUUM INTO` snapshots, SHA-256 integrity checksums, signed sets, downloads judged from the files themselves, uploads accepted only when a server key proves them, access rights kept from the installation at a restore, pre-restore safety backup & rollback. Password-protected copies (`scrypt` key derivation) with the server command only | Protected persistent volumes (`/data`, `/backups`), host filesystem permissions |
 | Logging & audit | Structured JSON logs with recursive secret redaction; separate immutable financial `audit_events` and `security_events`; no amounts in notification payloads | Log aggregation / disk quota |
 
 ## 2. Lightweight Threat Model
@@ -61,11 +93,12 @@ An administrator can start and cancel recovery of another member's account. That
 | Session hijacking / fixation | Stealing or fixing session IDs | Fresh 256-bit random session token on login, SHA-256 hash stored in DB, `HttpOnly` + `SameSite=Lax` + `Secure` cookies, remote revoke & logout-all | Requires HTTPS in production (`COOKIE_SECURE=true`) |
 | Cross-Site Request Forgery (CSRF) | Malicious site triggering state-changing cookies | `SameSite=Lax` + mandatory `X-CSRF-Token` verified against `session.csrfTokenHash` on every non-safe cookie request | Keep `CORS_ORIGINS` strictly scoped to trusted origin(s) |
 | Horizontal / vertical privilege escalation | Member reading another user's salary, private group, or private loan | `AuthorizationService` enforces group membership and private ownership on every query, aggregate, report, export, and search | Final policy sign-off tracked in `BR-OPEN-07` |
-| Curious / compromised administrator | Admin silently browsing private household members' finances | Admin role grants ZERO default access to private groups, salaries, credit cards, or private loans; needs a [temporary access](access-rules.md#temporary-access) that the affected person approves, whichever other accounts the administrator controls. Only for a person known never to have had an account does a reason and an end suffice. Recovery of an account needs a factor that only its owner has | An administrator can [download a backup they can read](access-rules.md#temporary-access), which goes around the approval ([open question](../requirements/decision-register.md#open-question-backups-and-private-finances)). A host operator with access to the database file and the keys remains outside the app-layer boundary (`NFR-05`) and can read everything and change approvals and history. Kost does not detect that two accounts belong to one human. Whoever receives the activation link of a new account answers for it |
+| Curious / compromised administrator | Admin silently browsing private household members' finances | Admin role grants ZERO default access to private groups, salaries, credit cards, or private loans; needs a [temporary access](access-rules.md#temporary-access) that the affected person approves, whichever other accounts the administrator controls. Only for a person known never to have had an account does a reason and an end suffice. Recovery of an account needs a factor that only its owner has | [Whoever runs the server](#administrator-and-server-operator) is outside the app-layer boundary (`NFR-05`) and can read everything and change approvals and history. Kost does not detect that two accounts belong to one human. Whoever receives the activation link of a new account answers for it |
 | Duplicate financial mutations | Retried HTTP requests double-posting payments/contributions/settlements | `Idempotency-Key` unique DB constraints on payments, contributions, settlements; unique `occurrence_key` & `loan_installment_id` on generated expenses; unique `source_payment_id` on loan principal events | Clients should supply `Idempotency-Key` on financial POST commands. The web app keeps unanswered identities (no payload) across restarts and asks the server, scoped to the account, instead of resending (PD-21) |
 | CSV formula injection | Malicious expense/vendor name (`=CMD(...)`) executed in Excel | `escapeCsvCell` prefixes dangerous leading characters (`=`, `+`, `-`, `@`) | None |
 | Malicious artwork upload | Uploading SVG with XSS or oversized file | Magic-byte check restricting uploads to PNG, JPEG, WebP (<=1MB), stored with UUID filename outside executable paths | Serve uploads with `Content-Disposition` / `X-Content-Type-Options: nosniff` |
-| Backup corruption or disclosure | Copying live SQLite WAL file or leaking unencrypted backup | Consistent `VACUUM INTO` + SQLite header & SHA-256 verification + optional AES-256-GCM encryption + re-auth required for download/restore | Operators must safeguard backup encryption passwords offline |
+| Backup corruption or disclosure | Copying live SQLite WAL file or leaking unencrypted backup | Consistent `VACUUM INTO` + SQLite header & SHA-256 verification + optional AES-256-GCM encryption + re-auth required for download/restore. A file that is not sealed with a server key is never handed out | With encryption off, the files are readable to anybody who reaches the backup folder. Operators must keep the key apart from the backups |
+| Restoring old access | An administrator restores a backup from before a share, role or account ended, or a file they changed | Accounts, roles, memberships, grants, shares and the record of them come from the installed database, not the file. Uploaded files must be proven with a server key | The household's figures are those of the backup. `cli:restore` takes accounts from the file, for the operator |
 
 ### Failed sign-ins
 

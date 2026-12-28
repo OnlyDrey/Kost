@@ -11,12 +11,30 @@ See [Docker](docker.md) and [test strategy](../testing/test-strategy.md).
 
 Every ordinary backup holds the database and the uploaded images: manual (in the app and `cli:backup`), scheduled, and the safety copy taken before a restore.
 
-- On the server it is the database file, `<file>.uploads/` with the images, and `<file>.uploads.sha256.json`, a signed manifest of all of them. Database and images are sealed the same way: with the backup key, with the password of a password backup, or not at all. A database-only copy (`cli:backup --database-only`, and the upgrade recovery sets) is the database file alone.
-- A download is one file when the backup has images: `<file>.kostset`, holding the manifest, the database and the images as they are kept on the server, so an encrypted backup stays encrypted. A backup without images downloads as the database file alone.
+- On the server it is the database file, `<file>.uploads/` with the images, and `<file>.uploads.sha256.json`, a signed manifest of all of them. Database and images are sealed the same way: with the backup key, with the password of a password backup (`cli:backup --password`), or not at all. A database-only copy (`cli:backup --database-only`, and the upgrade recovery sets) is the database file alone.
+- A download is one file when the backup has images: `<file>.kostset`, holding the manifest, the database and the images as they are kept on the server, so an encrypted backup stays encrypted. A backup without images downloads as the database file alone. [Only encrypted ones can be downloaded](#what-can-be-downloaded-implemented-behaviour).
 - Each backup carries its own copy of the images, so the backup volume grows with them. Manual and pre-restore backups are not removed automatically.
 - Backups made before this hold what they held then: scheduled ones their `.uploads/` folder, manual and pre-restore ones the database only. They restore as before.
 - Not part of a backup: the deployment configuration and keys, which the operator keeps separately.
 - Upgrade recovery copies (`kost-local.ps1 upgrade`, the container's pre-migration set) are separate. They keep their own database and `uploads` copy and follow [their own retention](local-upgrade.md#automatic-cleanup).
+
+## What can be downloaded (implemented behaviour)
+
+Two questions are kept apart (`PD-IPA-22` to `PD-IPA-24`): how a backup is stored on the server, and whether Kost hands it out.
+
+- **Download:** only a backup whose database and every saved image are sealed with a key the server holds, now or as a previous key. Kost opens every part each time to find out. The setting, the file name and the record are not trusted.
+- **Everything else stays on the server** and answers `BACKUP_SERVER_ONLY`: unencrypted files, files sealed with a password, and sets where one part is readable. The attempt is in the security events. The app marks them "on the server only".
+- **Turning encryption off** never makes a file downloadable. New backups are then stored readable on the server, and only whoever runs it can fetch them.
+- **Earlier unencrypted backups** are left as they are, with their usual retention. They can still be restored in the app by choosing them from the list. Kost does not convert them. To have a copy that can be downloaded, turn encryption on and make a new backup.
+- **Password-protected copies** are made with `cli:backup --password` on the server. The app no longer makes them, because the administrator who chose the password could open the file.
+
+| Need | Way |
+|---|---|
+| An encrypted copy on another device | Download it in Kost (through the API; the app has no button for it yet), or copy the file and its `.uploads` folder from the server |
+| A readable copy | `cli:backup --plaintext` or `cli:decrypt-backup`, on the server |
+| An earlier unencrypted backup | Copy it from the backup folder on the server |
+
+An administrator who also has the server's key can open what they download. The key is therefore for whoever runs the server only ([administrator and server operator](../backend/security-and-threat-model.md#administrator-and-server-operator)).
 
 ## What proves a backup unchanged (implemented behaviour)
 
@@ -24,8 +42,8 @@ The manifest names every part in order with its size and checksum, and carries a
 
 - **Another installation.** A `.kostset` can only be proven with the key that signed it. Set the same keys on the new server. Without them it answers `BACKUP_KEY_UNKNOWN` for a backup key, or `BACKUP_UNAUTHENTICATED` for the application key; `cli:restore --accept-unauthenticated` restores it anyway, on your judgement. A manifest that can be checked and does not match is never accepted.
 - **Saved images lost on the server.** A restore refuses a backup whose manifest lists images that are gone. `cli:restore --database-only` restores the data without them.
-- **A database file on its own** (no `.kostset`) is proven by its seal when encrypted. An unencrypted one cannot be proven unchanged; it is still accepted, as before, and nothing shows that images once belonged with it.
-- **Earlier backups.** Sets on the server from before signed manifests are checked against their checksums only and restore as before; downloading one signs it as it is then. The unsigned `.kostset` of development builds before this one restores only with `cli:restore --accept-unauthenticated`.
+- **A database file on its own** (no `.kostset`) is proven by its seal when encrypted. An unencrypted one cannot be proven unchanged. It is accepted from the backup folder on the server and by `cli:restore`, but not when it is [sent to the app](#restoring-from-an-uploaded-file-implemented-behaviour).
+- **Earlier backups.** Sets on the server from before signed manifests are checked against their checksums only and restore as before; downloading an encrypted one signs it as it is then. The unsigned `.kostset` of development builds before this one restores only with `cli:restore --accept-unauthenticated`.
 
 ## What a restore accepts (implemented behaviour)
 
@@ -58,8 +76,27 @@ An administrator can restore a file they have changed themselves, so an in-app r
 
 - Every account in use keeps the password, status, two-factor secret and recovery codes it has now. An older backup therefore no longer brings back an old password or a used code, or opens a closed account.
 - Open recovery links in the file end. Only the session that started the restore goes on.
-- A file that lacks an account in use, or ties it to another person, is refused with `RESTORE_ACCOUNTS_DIFFER`. This also happens with an honest backup from before a member got an account. A file that would leave nobody with the administrator role able to sign in is refused with `RESTORE_WITHOUT_ADMIN`. Nothing changes in either case.
+- An account that only the file knows, for example one that has been deleted since, comes back closed.
+- A file that lacks an account in use, or ties it to another person, is refused with `RESTORE_ACCOUNTS_DIFFER`. This also happens with an honest backup from before a member got an account. A file that would leave nobody with the administrator role able to sign in, which can happen on a new installation, is refused with `RESTORE_WITHOUT_ADMIN`. Nothing changes in either case.
 - On a new installation, where only the person who set it up has an account, the accounts come from the file. That is how a household is moved or rebuilt.
+
+### Access and restores
+
+An older backup does not know what has ended since. Who may see and do what is therefore decided by the installation as it is now, read from its own database, which no file can replace (`PD-IPA-26`):
+
+| | Restore in the app | `cli:restore` over an existing database |
+|---|---|---|
+| Roles, grants, members of shared groups | as they are now; a grant only the file knows is ended | as in the file |
+| Private shares | open only if open now, and the owner's account is in use | the same |
+| Temporary access | ended | ended |
+| Requests that wait for an answer | cancelled; ask again | the same |
+| Activation links, invitations, recovery links | ended; make new ones | the same |
+| History of access and accounts, security events | that of now is kept and joined with the file's | that of the file |
+
+- On another installation, such as a new server, every private share ends, since nothing there shows that it is still wanted. The owners share again.
+- The household's figures are those of the backup. A record that has been moved to a private group since is back where it was, and is then seen by the members of that group.
+- Going back to a recovery set with `kost-local.ps1 rollback` is not a restore: it puts the old database back whole, with the access of that time, under the older version. See [after a rollback](local-upgrade.md#rollback).
+- What the installation has now is only as right as it was before this version. Look through the access once after the upgrade.
 
 Temporary access to private finances always ends at a restore, in the app and with `cli:restore`. A file cannot make somebody a person who [never had an account](../backend/access-rules.md#temporary-access): the installation being replaced must know it too. After a restore to a new server that is therefore true of nobody, and people without an account need one before their private finances can be opened.
 
@@ -67,7 +104,9 @@ Temporary access to private finances always ends at a restore, in the app and wi
 
 ## Restoring from an uploaded file (implemented behaviour)
 
-`POST /api/v1/backups/restore/upload` takes `multipart/form-data` with the file in `backup`, `confirmRestore=true` and, for a password backup, `password`. It needs an administrator who has recently confirmed their password, and accepts a `.kostset` or a database file. There is no screen for it in the app yet.
+`POST /api/v1/backups/restore/upload` takes `multipart/form-data` with the file in `backup` and `confirmRestore=true`. It needs an administrator who has recently confirmed their password. There is no screen for it in the app yet.
+
+A sent file is accepted only when a key of this server proves it: a file sealed with the backup key, or a `.kostset` signed with the backup or application key, also an unencrypted one downloaded from an earlier version. Anything an administrator could have put together, that is a plain database file or anything sealed or signed with a password, answers `BACKUP_NOT_FROM_SERVER` and is in the security events. Whoever runs the server restores those with `cli:restore`.
 
 - The file is written to the data volume as it arrives and is never held in memory whole.
 - `BACKUP_UPLOAD_LIMIT` (default `250mb`) is its largest size. Ordinary requests keep `JSON_BODY_LIMIT` (default 2 MB), which also bounds the older `archiveBase64` form of `/backups/restore`.
@@ -90,9 +129,10 @@ Temporary access to private finances always ends at a restore, in the app and wi
 | Installation upgraded from an earlier version | Stays off. An administrator turns it on under Settings, System. Existing files are not changed. |
 | On, key configured | Scheduled, manual, pre-restore, pre-migration and `cli:backup` output is `KOSTENC2` (`*.kostenc`): AES-256-GCM from Node's crypto library. |
 | On, key missing or invalid | No backup is written. Manual backup answers `BACKUP_ENCRYPTION_KEY_MISSING`, the scheduled job records a failure and notifies administrators, and a container upgrade stops before migrating. |
-| Manual backup with a password | Sealed with the password (`KOSTENC1`), whatever the setting. |
+| `cli:backup --password` | Sealed with the password (`KOSTENC1`), whatever the setting. Stays [on the server](#what-can-be-downloaded-implemented-behaviour). |
+| Off | New files are readable to whoever reaches the backup folder. They cannot be downloaded in Kost. Earlier files are not changed. |
 
-Turning encryption off needs an administrator, a recent password confirmation and an explicit acknowledgement, and is audited. A restore keeps the current setting, not the one stored in the restored data.
+Turning encryption off needs an administrator, a recent password confirmation and an explicit acknowledgement, and is audited. The app never shows the key itself, and cannot set, replace or export it. A restore keeps the current setting, not the one stored in the restored data.
 
 **Key setup.** `BACKUP_ENCRYPTION_KEY` is 64 hex characters, different from `APP_ENCRYPTION_KEY`, supplied through the environment (`apps/api/.env` locally, the stack or Compose environment in containers). `kost-local.ps1 init-env` generates one for a new local installation. To make one in Windows PowerShell 5.1:
 
@@ -114,7 +154,7 @@ $bytes = New-Object byte[] 32
 - A rollback to a copy from before the change brings back the old key, and the sessions of that time. The command warns; rotate again before Kost can be reached from outside.
 - Keep the old application key as a previous key while a backup without a backup key, or a database from before the change, may still be restored.
 
-**Recovery on a new server.** Install the same application version, set both keys (`APP_ENCRYPTION_KEY` for two-factor secrets, the backup key for the files), stop the application, then from `app/`:
+**Recovery on a new server.** The operator moves two things, kept and sent apart from each other: the encrypted backup, and the keys. Install the same application version, set both keys (`APP_ENCRYPTION_KEY` for two-factor secrets, the backup key for the files), stop the application, then from `app/`:
 
 ```powershell
 $env:DATABASE_URL = 'file:C:/path/to/kost.db'

@@ -54,7 +54,7 @@ The owner's instruction numbered these PD-01 to PD-04. They are recorded as PD-1
 | Decision ID | Instruction ID | Approved behavior |
 |---|---|---|
 | **PD-15** | PD-01 | When a session expires during editing, keep the unsaved draft in memory only, ask the same person to sign in again and restore the editor. Clear it on sign-out, account switch or identity mismatch. Revalidate before saving; never replay a financial mutation automatically. |
-| **PD-16** | PD-02 | Optional authenticated encryption of backups, on by default for new installations. An administrator may turn it off after being told the consequence. Keys are kept apart from backups and can be rotated. No silent fallback to unencrypted output; existing settings and backups are not changed. |
+| **PD-16** | PD-02 | Optional authenticated encryption of backups, on by default for new installations. What may be downloaded is decided by `PD-IPA-22` to `PD-IPA-24`. An administrator may turn it off after being told the consequence. Keys are kept apart from backups and can be rotated. No silent fallback to unencrypted output; existing settings and backups are not changed. |
 | **PD-17** | PD-03 | A payment for a closed period is registered in the active period without reopening, keeps its actual date and a reference to the obligation and its period, and leaves the closed statement unchanged. |
 | **PD-18** | PD-04 | Push is deferred until local implementation and security checks are complete, and needs explicit final approval. No merge, tag, release or deployment. |
 | **PD-19** | — | ARM64 is outside the mandatory scope of v3.0.0. AMD64 is the required container platform; ARM64 is not a release gate and is not advertised until really verified. |
@@ -76,7 +76,7 @@ Given by the owner after the choices were presented in the [acceptance checklist
 | **O5.1** PD-06 | A correction to a payment in a closed month that was not credited as a contribution is added to the open month's paid total. It moves the group's unmatched funding and no personal balance. Where the payment was credited as a contribution, the payer's contributions move too. |
 | **O5.2** Corrections (25 December) | A settlement correction changes the debt between the two people by the difference, in the open month, and only someone who may confirm the settlement may make it. A payment in the open month is corrected by reversing it and recording it again. A corrected payment can no longer be reversed, only corrected again. A correction is refused if the amount changed after you reviewed it. Original records and closed statements are never edited. |
 | **O5.3** PD-15 session expiry | The draft comes back only if the user, participant and household are the same and no role, administrator right or group has been lost; otherwise it is discarded with a notice. It lives only in that tab's memory, so closing or reloading the tab loses it. Signing out in another tab discards it. |
-| **O5.4** PD-16 encryption | An upgraded installation stays unencrypted until you turn encryption on. The local upgrade's recovery set stays unencrypted, so that a rollback works with the older code; it sits beside the database, which is not encrypted either. The container's pre-migration set follows the setting. A restore keeps the current setting, not the one in the restored data. A password backup is sealed with its password whatever the setting. JSON exports and `cli:backup --plaintext` are readable. |
+| **O5.4** PD-16 encryption | An upgraded installation stays unencrypted until you turn encryption on. The local upgrade's recovery set stays unencrypted, so that a rollback works with the older code; it sits beside the database, which is not encrypted either. The container's pre-migration set follows the setting. A restore keeps the current setting, not the one in the restored data. A password backup is sealed with its password whatever the setting; since `PD-IPA-22` only the server command makes one. JSON exports and `cli:backup --plaintext` are readable. |
 | **O5.5** PD-17 closed-month payments | At most what is still owed can be paid, so a bill cannot be paid twice. It takes the right to correct a closed month (writing periods in that group) as well as the right to record payments. A settlement still pending when a month closes is booked in the month it is confirmed in. A debt between two people is one running balance, so a later settlement does not point at one closed month. |
 | **O5.6** Debts across months | Debts are worked out from all records up to the month shown. After upgrading, a debt that was never recorded as settled reappears in the open month; where money was handed over, record a settlement. |
 | **O5.7** PD-20 recovery copies | Thirty days by default (`RECOVERY_RETENTION_DAYS`, 0 turns it off; needs the scheduler). The newest verified copy of **each kind** stays, and any newer than it. Nothing is removed while an upgrade or rollback is unfinished, and only recognised Kost folders are touched. Recorded backups are not recovery copies: scheduled ones keep their own retention, and manual and pre-restore ones are never removed automatically, although they now hold images too. |
@@ -133,18 +133,20 @@ Given on 2026-12-28, on the question the independent verification left open (IVR
 
 [How it works, and what it cannot stop](../backend/access-rules.md#temporary-access).
 
-## Open question: backups and private finances
+Given later on 2026-12-28, on the last question: the ways around those decisions, through backups, exports, restores and accounts (B1 to B8). They limit PD-16 and PD-07 where they differ. [What was built](../development/REMEDIATION_PROGRESS.md#backup-and-privacy-decisions-b1-to-b8).
 
-Not decided. Found on 2026-12-28 while building `PD-IPA-17` to `PD-IPA-21`; the possibility itself is older and was a known limit.
-
-**May an administrator download a backup that they can read?** They can choose its password, or turn encryption off, and the file holds everybody's private finances. That does not fit `PD-IPA-21`, which says that administrative privileges alone never open them. Backups were left as they are, because changing them touches `PD-16` and how a household is moved to a new server.
-
-| Option | Effect |
+| Decision | Approved behavior |
 |---|---|
-| Keep it | Whoever is an administrator must be trusted with the whole household, as with the server. The approval then governs what Kost shows, not what an administrator can obtain |
-| Only backups sealed with the server's key can be downloaded, and encryption is turned off on the server only | An administrator without access to the server cannot read the file. Moving a household needs the key from the server. Installations without a key must set one first |
+| **PD-IPA-22** (B1) | Kost hands out only backups encrypted with a key that the server holds, never one that the person downloading can open by their own means. |
+| **PD-IPA-23** (B2) | An administrator may turn encryption of backups on and off in the app. That decides how new files are stored on the server, never what may be downloaded. |
+| **PD-IPA-24** (B3) | Existing unencrypted backups are kept as they are. They cannot be downloaded through Kost. |
+| **PD-IPA-25** (B4) | An export follows the same rules as ordinary access: what the person may read at that moment, and nothing else. |
+| **PD-IPA-26** (B5) | Restoring in the app stays, with renewed sign-in and validation, and never brings back access that has ended. |
+| **PD-IPA-27** (B6) | Deactivating an account ends every private share its owner has given. Reactivating it brings none back; the owner decides anew. |
+| **PD-IPA-28** (B7) | Activation links stay: short-lived, for one use and one account. They must be delivered privately to the person they are for. |
+| **PD-IPA-29** (B8) | Somebody who runs the server, with the operating system, the database and the keys, can read and change everything. That limit is accepted and documented. Kost restricts users and administrators, not the operator. |
 
-The second option is recommended when somebody other than whoever runs the server is an administrator. When it is the same person, it changes little.
+Choices made within them: a password-protected backup is made with the server command only, since an administrator who sets the password can open the file; a file sent to the app for a restore must be sealed or signed with a key of the server, so plain and password-protected files take the server command; an activation link lasts at most 72 hours.
 
 ## Remaining open validation gates
 

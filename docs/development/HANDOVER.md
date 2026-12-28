@@ -6,7 +6,8 @@ Branch `remediation/ipa`, local only, on top of `v3.0.0` at `23fea3c`. Its tip i
 
 - **Audit:** of 29 findings, 25 are verified, 2 are verified with the rest left for a later version by approval, and 2 await validation. [Each finding](REMEDIATION_PROGRESS.md), with evidence, commits and what is left.
 - **Independent verification:** it failed `57e5290` with five findings (IVR-1 to IVR-5). They are corrected in `57e5290..HEAD` and covered by regression tests, but **not yet verified by anybody else** ([status](REMEDIATION_PROGRESS.md#findings-of-the-independent-verification)). They are not counted among the 29.
-- **IVR-5 is decided and built:** only the affected person opens their private finances to an administrator (`PD-IPA-17` to `PD-IPA-21`, [rules](../backend/access-rules.md#temporary-access)). The upgrade ends all temporary access that is open. A new question is open: [an administrator can download a backup they can read](../requirements/decision-register.md#open-question-backups-and-private-finances), which goes around that approval.
+- **IVR-5 is decided and built:** only the affected person opens their private finances to an administrator (`PD-IPA-17` to `PD-IPA-21`, [rules](../backend/access-rules.md#temporary-access)). The upgrade ends all temporary access that is open.
+- **The ways around IVR-5 are decided and closed (B1 to B8, `PD-IPA-22` to `PD-IPA-29`):** only backups sealed with a server key can be downloaded, exports follow ordinary access, a restore brings no access back, and private shares end with the account ([status](REMEDIATION_PROGRESS.md#backup-and-privacy-decisions-b1-to-b8)). Also **not yet verified by anybody else**. No migration, no change to stored backups. No question to the owner is open.
 - **Owner decisions:** D1 and D2 are recorded as [left for a later version](future-versions.md). R1 to R6 are built. The two last questions are answered and built: recovery of an account needs a factor its owner holds (`PD-IPA-15`), and taking back a cover needs both people (`PD-IPA-16`). [What that means](REMEDIATION_PROGRESS.md#what-the-two-last-decisions-mean). No earlier question from the audit is open.
 - **Work packages:** unchanged at 33 verified, 10 implemented, 1 blocked and 5 deferred.
 
@@ -19,7 +20,7 @@ Branch `remediation/ipa`, local only, on top of `v3.0.0` at `23fea3c`. Its tip i
 **Order for the owner**
 
 1. Steps 1 to 3 of the private notes: contain, keep the evidence, read the logs.
-2. Independent verification of the five corrections, by somebody who did not write them ([what to try](../testing/security-review.md#the-five-corrections-ivr-1-to-ivr-5)). Then Full validation on `remediation/ipa` ([how](validation.md)), and the [container part on Linux](../testing/linux-docker-validation.md) on the same commit.
+2. Independent verification of the five corrections and the eight decisions, in one review by somebody who did not write them ([corrections](../testing/security-review.md#the-five-corrections-ivr-1-to-ivr-5), [decisions](../testing/security-review.md#the-eight-decisions-b1-to-b8)). Then Full validation on `remediation/ipa` ([how](validation.md)), and the [container part on Linux](../testing/linux-docker-validation.md) on the same commit.
 3. [Upgrade](../deployment/local-upgrade.md), replace keys and passwords, make recovery codes, and check from outside ([A1 to A8](../testing/manual-acceptance.md#a-your-own-installation)).
 4. Answer [O1 and O7](../testing/manual-acceptance.md#o-decisions).
 5. A new independent review of the changed code, in a fresh session ([F1 to F13](../testing/security-review.md#focus-after-the-audit)).
@@ -28,6 +29,8 @@ Branch `remediation/ipa`, local only, on top of `v3.0.0` at `23fea3c`. Its tip i
 
 - An upgrade from an installation of 23 December 2026 now runs eleven migrations, eight of them from this work ([what each does](../deployment/local-upgrade.md#the-new-migrations)). A later migration needs the same treatment: a synthetic older record in `migration-acceptance.spec.ts` and `scripts/test-upgrade-recovery.ps1`, and a row in that table.
 - Every path that gives, closes or takes away an account must call `TemporaryAccessService.accountCreated` or `accountClosed` in the same transaction. Tests that touch the salary of somebody without an account open it with `openFinances` from `test-app.ts`.
+- Whatever gathers several kinds of records (an export, a search, a report) asks `AuthorizationService.getReadableGroupIds` once per kind. `getAccessibleGroupIds` alone does not say whether the person may read that kind.
+- A new way to share private records ends in `endPrivateShares`, and a new table that says who may see what is kept from the installation in `restore-access.ts`. A new way to hand out a backup goes through `sealedBackup`.
 - `POST /users` takes no password. Tests make an active account with `activateAccount` from `test-app.ts`.
 - `HistoricalAllocationService.associations` decides whom a correction can concern, `assertNotPayer` who may confirm a settlement, `assertReviewedByAnother` who may approve an ordinary request, and `accessPolicy` and `isInForce` who opens private finances and whether an access counts. Use them; do not write the rule again.
 - A new rule about records gets a check in `src/cli/record-checks.ts`, dated by its migration, with a damaged copy in `verify-records.spec.ts` ([what each check proves](financial-verification.md)).

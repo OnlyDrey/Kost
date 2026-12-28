@@ -11,7 +11,7 @@ Status of the 29 findings (IPA-01 to IPA-29) of the audit of 28 December 2026, a
 | Implemented, awaiting validation | 2 (IPA-01, IPA-25) |
 | In progress, pending or blocked | 0 |
 
-An independent verification of `57e5290` on 28 December 2026 failed that candidate and reopened IPA-09. Its [five findings](#findings-of-the-independent-verification) are corrected, which puts IPA-09 back to verified. **The corrections have not been independently verified.** They are tracked apart and are not part of the 29.
+An independent verification of `57e5290` on 28 December 2026 failed that candidate and reopened IPA-09. Its [five findings](#findings-of-the-independent-verification) are corrected, which puts IPA-09 back to verified. **The corrections have not been independently verified.** They are tracked apart and are not part of the 29. Neither are the eight [backup and privacy decisions](#backup-and-privacy-decisions-b1-to-b8) that followed.
 
 **Verified** means that the regression named here covers the earlier behaviour and passes on synthetic data, and that the neighbouring suites pass. It does not mean that Full validation, the container checks, the independent review or the owner's acceptance have been done. These counts are separate from the [technical readiness plan](TECHNICAL_IMPLEMENTATION_PLAN.md), whose 44 work packages are unchanged.
 
@@ -67,8 +67,31 @@ IVR-1 to IVR-5, found on `57e5290`. The columns keep apart what is easily mixed 
 - For IVR-1, 2, 3 and 5 the tests of the refused actions failed on the code before each correction. The rest guard what must still work. The former integrity check reported nothing on any of the 18 damaged copies that the new one names.
 - **IVR-5 was first corrected only in part:** a second person that the administrator had registered could still approve. The owner then decided that nobody but the affected person can. On the code before that decision, a new test account made for the purpose approved writing; a request that waited could already read; access continued after the owner's account was deactivated; and an administrator changed the salary of somebody without an account with no reason given. All are refused now.
 - The stricter rule has a price. Administrators no longer have standing access to the salaries of people without an account, and must open it each time. Where the history does not show whether somebody had an account, they need one first.
-- **A way around it remains:** an administrator can download a backup that they can read. It was a known limit before, and does not fit the new decision. It is an [open question to the owner](../requirements/decision-register.md#open-question-backups-and-private-finances), not a finding that has been fixed.
+- **The ways around it** that were left, through backups, exports, restores and closed accounts, are decided and closed as [B1 to B8](#backup-and-privacy-decisions-b1-to-b8).
 - No finding is deferred with approval.
+
+## Backup and privacy decisions (B1 to B8)
+
+Eight decisions of the owner on 28 December 2026 (`PD-IPA-22` to `PD-IPA-29` in the [decision register](../requirements/decision-register.md)), on ways around the decision on IVR-5. They are counted apart, neither among the 29 findings nor among the 44 work packages. **None has been verified by anybody but their author.**
+
+| ID | Change | Implementation | Regression | Failed before the change | Independently verified | Commits |
+|---|---|---|---|---|---|---|
+| B1 | Only a backup sealed in every part with a key of the server can be downloaded, judged from the files. The app makes no password-protected backups | Complete | `backup-privacy`, `complete-backup`, `backup-import-ops` | 6 of 8 | **No** | `d1847f9` |
+| B2 | The setting stays with administrators and decides only how new files are stored. The app says what turning it off means | Complete | `backup-privacy`, `backup-encryption`, `real-integration.test.tsx` (web) | with B1 | **No** | `d1847f9`, `5366380` |
+| B3 | Unencrypted backups are kept, restored from the server's list, marked in the app and never downloaded | Complete | `backup-privacy` | with B1 | **No** | `d1847f9`, `5366380` |
+| B4 | Export, report file, search and forecast hold each kind of record by the right to read that kind | Complete | `export-privacy` | 4 of 8 | **No** | `6b39dcb` |
+| B5 | A sent file must be proven by a key of the server. Accounts, roles, memberships, grants, shares and their history come from the installed database | Complete | `restore-access-rights`, `restore-accounts`, `restore-untrusted`, `backup-upload` | 6 of 9 | **No** | `074851a` |
+| B6 | Closing an account ends every private share its owner gave, in the same transaction. Reactivation brings none back | Complete | `private-share-lifecycle` | 7 of 7, one partly from a mistake in the test, and 1 added later | **No** | `c010c38`, `2f3ed38` |
+| B7 | The links were sound. Their longest life is now 72 hours instead of 30 days; how to deliver them is documented and shown | Complete | `activation-links`, `user-account-lifecycle.test.tsx` (web) | the time limit only | **No** | `a5bea2c`, `5366380` |
+| B8 | The limit is documented the same way in the app and the [threat model](../backend/security-and-threat-model.md#administrator-and-server-operator) | Complete | Text only | — | **No** | `5366380` |
+
+No migration was added, and no stored backup or setting is changed by the upgrade. What has a price:
+
+- Without encryption, copies for another device must be fetched from the server.
+- Plain and password-protected files can no longer be sent to the app for a restore; the server command takes them.
+- After a restore, waiting requests, activation links and invitations must be made again, and on a new server private shares too.
+- The figures in a restored backup are those of its day, so a record made private since is back in its earlier group.
+- The app still has no button for downloading a backup or sending one in; both go through the API, as before.
 
 ## Found while fixing
 
@@ -104,7 +127,7 @@ The owner answered both remaining questions on 28 December 2026 (`PD-IPA-15`, `P
 
 | Decision | What is no longer possible | What remains |
 |---|---|---|
-| R2 | An administrator opening an account whose owner has no two-factor sign-in and no recovery codes. That account is lost, and everyone must make new codes after the upgrade | The first activation trusts the administrator. Whoever controls the server, the database file and the keys can read and change everything. A backup holds the whole household. `cli:recover-admin` works for administrators only, on the server |
+| R2 | An administrator opening an account whose owner has no two-factor sign-in and no recovery codes. That account is lost, and everyone must make new codes after the upgrade | The first activation trusts the administrator. Whoever controls the server, the database file and the keys can read and change everything. `cli:recover-admin` works for administrators only, on the server |
 | R3 | One person taking back a cover, also one they recorded by mistake. If one of the two has no login or has left the group, the cover stays | One of the two still records a **new** cover alone when there is no debt the other way. A balance adjustment changes one person's group balance, with a reason. A settlement to somebody without an active login can be confirmed for them by an administrator or group manager who is not the one paying |
 
 ## Validation
@@ -125,8 +148,12 @@ On 28 December 2026, on Windows with synthetic data only. The two last decisions
 | Web suite, type check, lint and API description after them | 305 passed; the rest passed (`18e5b0d`) |
 | Owner decision on IVR-5: policy 17, migration 3, one's own approval 8, restore of accounts 5, and 36 neighbouring API suites | All passed (`de85903`) |
 | Web and shared suite, type check, lint, API description and both builds after it | 327 passed; the rest passed (`e7beda4`) |
+| The system page with an unencrypted backup, in Chromium at 1280 and 320 pixels, light and dark, after B1 to B8 | Passed on synthetic data |
 | Asking, approving, setting a salary and ending, in Chromium at 1280 and 320 pixels, light and dark | Passed on synthetic data |
 | Upgrade, failure and rollback rehearsal with the eighth new migration and an open access from before | All 8 scenarios passed (`e7beda4`) |
+| Decisions B1 to B8: `backup-privacy` 8, `private-share-lifecycle` 8, `restore-access-rights` 9, `export-privacy` 8, `activation-links` 7, and the neighbouring suites for backups, restores, keys, accounts, access, migrations, covers, corrections and history | All passed (`5366380`) |
+| Web and shared suite, type checks, lint, API description and both builds after them | 327 passed; the rest passed (`5366380`) |
+| Upgrade, failure and rollback rehearsal after them | All 8 scenarios passed (`5366380`) |
 | Browser and accessibility suite, WebKit, and the whole API suite after them | **Not run**; part of Full validation |
 | Whole API suite | Last run on `1893385`, before these two decisions: 427 passed. **Not run again**; Full validation does that |
 | Full validation | **Not run.** The owner runs it on this candidate |

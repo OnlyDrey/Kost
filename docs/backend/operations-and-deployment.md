@@ -75,7 +75,7 @@ Production implications for single-household Docker/Portainer deployments:
 ## 4. Backup, Restore, Upgrade & Rollback Procedures
 
 ### Backup (UI/API or CLI)
-- **API**: `POST /api/v1/backups` (optional `password` for AES-256-GCM encryption), `GET /api/v1/backups/:id/download` (admin + re-auth).
+- **API**: `POST /api/v1/backups` (sealed with the server key when encryption is on), `GET /api/v1/backups/:id/download` (admin + re-auth; [sealed ones only](../deployment/backup-and-restore.md#what-can-be-downloaded-implemented-behaviour)).
 - **CLI**:
   ```sh
   pnpm --filter @kost/api cli:backup --out /backups/manual.sqlite --password "<pass>"
@@ -83,7 +83,7 @@ Production implications for single-household Docker/Portainer deployments:
 - Uses SQLite `VACUUM INTO` for transactionally consistent WAL-safe snapshots with SHA-256 verification.
 
 ### Restore (UI/API or CLI)
-- **API**: `POST /api/v1/backups/restore` (admin + re-auth + `confirmRestore: true`). Automatically takes a `PRE_RESTORE` safety backup, enters maintenance mode, verifies `PRAGMA integrity_check`, revokes stale sessions, and automatically rolls back on any failure.
+- **API**: `POST /api/v1/backups/restore` of a stored backup, or an upload that a [server key proves](../deployment/backup-and-restore.md#restoring-from-an-uploaded-file-implemented-behaviour) (admin + re-auth + `confirmRestore: true`). Automatically takes a `PRE_RESTORE` safety backup, enters maintenance mode, verifies `PRAGMA integrity_check`, revokes stale sessions, and automatically rolls back on any failure.
 - **CLI**:
   ```sh
   pnpm --filter @kost/api cli:restore --confirm-stopped --file /backups/manual.sqlite.kostenc --password "<pass>"
