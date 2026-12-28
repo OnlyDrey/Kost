@@ -860,7 +860,8 @@ export class PeriodsService {
       allowNegative: true,
       allowZero: false,
     });
-    let resolvedGroupId: string | null = dto.groupId ?? null;
+    let resolvedGroupId: string | null = dto.reversesCorrectionId ? null
+      : await this.correctionGroup(auth, sourcePeriod, dto);
     let resolvedParticipantId: string | null = dto.participantId ?? null;
     let allocatedShares: Array<{
       participantId: string;
@@ -928,24 +929,9 @@ export class PeriodsService {
           "Sum of explicitShares must equal deltaMinor.",
         );
       }
-      if (!resolvedGroupId && dto.referenceType === "EXPENSE") {
-        const origExp = await this.prisma.expense.findUnique({
-          where: { id: dto.referenceId },
-          select: { groupId: true, householdId: true },
-        });
-        if (origExp && origExp.householdId === auth.householdId) {
-          resolvedGroupId = origExp.groupId;
-        }
-      }
+      await this.assertHouseholdParticipants(auth, allocatedShares.map((share) => share.participantId));
     } else if (resolvedParticipantId) {
-      const p = await this.prisma.participant.findUnique({ where: { id: resolvedParticipantId } });
-      if (!p || p.householdId !== auth.householdId) {
-        throw new DomainException(
-          HttpStatus.BAD_REQUEST,
-          "PARTICIPANT_NOT_FOUND",
-          "Correction participant not found.",
-        );
-      }
+      await this.assertHouseholdParticipants(auth, [resolvedParticipantId]);
       allocatedShares = [
         { participantId: resolvedParticipantId, deltaMinor: deltaMinor.toString(), sharePercentBps: 10000 },
       ];
@@ -963,7 +949,6 @@ export class PeriodsService {
           "Original expense was not found in the specified closed period. Supply explicitShares or participantId to attribute this correction (PD-06).",
         );
       }
-      resolvedGroupId = resolvedGroupId ?? origExp.groupId;
       if (origExp.allocations.length === 0) {
         throw new DomainException(
           HttpStatus.UNPROCESSABLE_ENTITY,
@@ -972,23 +957,24 @@ export class PeriodsService {
         );
       }
 
-      const histPctSum = origExp.allocations.reduce((s, a) => s + a.sharePercentBps, 0);
-      if (histPctSum !== 10000) {
+      // The stored amounts are what each participant really carried. Stored percentages are rounded
+      // for display: three equal shares add up to 99.99 %.
+      const useAmounts = origExp.allocations.some((a) => a.shareMinor !== 0n);
+      if (!useAmounts && origExp.allocations.every((a) => a.sharePercentBps === 0)) {
         throw new DomainException(
           HttpStatus.UNPROCESSABLE_ENTITY,
           "HISTORICAL_ALLOCATION_UNAVAILABLE",
-          "Historical allocation percentages do not reconcile to 100%. Supply explicitShares explicitly (PD-06).",
+          "Original expense has no usable shares. Supply explicitShares or participantId explicitly (PD-06).",
         );
       }
-
       const computed = computeAllocation({
         totalMinor: deltaMinor,
         participantIds: origExp.allocations.map((a) => a.participantId),
         rule: {
-          method: "PERCENT",
+          method: "WEIGHT",
           members: origExp.allocations.map((a) => ({
             participantId: a.participantId,
-            percentBps: a.sharePercentBps,
+            weight: useAmounts ? (a.shareMinor < 0n ? -a.shareMinor : a.shareMinor).toString() : String(a.sharePercentBps),
           })),
         },
         salariesByParticipant: {},
@@ -1006,7 +992,7 @@ export class PeriodsService {
       );
     }
 
-    if (resolvedGroupId) {
+    if (resolvedGroupId && dto.reversesCorrectionId) {
       await this.authz.assertGroupAccess(auth, resolvedGroupId, "periods", "write");
     }
 
@@ -1057,5 +1043,53 @@ export class PeriodsService {
       propagatedToPeriodKey: activePeriod.periodKey,
       allocatedShares,
     };
+  }
+
+  private async assertHouseholdParticipants(auth: AuthContext, participantIds: string[]): Promise<void> {
+    const ids = [...new Set(participantIds)];
+    const known = await this.prisma.participant.count({ where: { id: { in: ids }, householdId: auth.householdId } });
+    if (known !== ids.length) {
+      throw new DomainException(HttpStatus.BAD_REQUEST, "PARTICIPANT_NOT_FOUND", "Correction participant not found.");
+    }
+  }
+
+  /**
+   * A correction belongs to the group and month of the record it corrects, never to one the caller
+   * picks instead. A bill that was never recorded has no record; the caller then names a group.
+   */
+  private async correctionGroup(
+    auth: AuthContext,
+    source: { id: string; periodKey: string },
+    dto: CreatePeriodCorrectionDto,
+  ): Promise<string | null> {
+    const where = { id: dto.referenceId, householdId: auth.householdId };
+    const select = { groupId: true, periodId: true };
+    let record: { groupId: string; periodId: string } | null = null;
+    if (dto.referenceType === "EXPENSE") {
+      record = await this.prisma.expense.findFirst({ where, select });
+    } else if (dto.referenceType === "PAYMENT") {
+      const payment = await this.prisma.expensePayment.findFirst({
+        where, select: { accountingPeriodKey: true, expense: { select } },
+      });
+      record = payment && (payment.accountingPeriodKey === source.periodKey
+        ? { ...payment.expense, periodId: source.id } : payment.expense);
+    } else if (dto.referenceType === "CONTRIBUTION") {
+      record = await this.prisma.contribution.findFirst({ where, select });
+    } else if (dto.referenceType === "SETTLEMENT") {
+      record = await this.prisma.settlement.findFirst({ where, select });
+    }
+    const groupId = record?.groupId ?? dto.groupId ?? null;
+    if (groupId) await this.authz.assertGroupAccess(auth, groupId, "periods", "write");
+    if (record && dto.groupId && dto.groupId !== record.groupId) {
+      throw new DomainException(HttpStatus.BAD_REQUEST, "CORRECTION_GROUP_MISMATCH", "The corrected record belongs to another group.");
+    }
+    if (record && record.periodId !== source.id) {
+      throw new DomainException(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        "HISTORICAL_ALLOCATION_UNAVAILABLE",
+        "The record to correct does not belong to the specified closed period (PD-06).",
+      );
+    }
+    return groupId;
   }
 }
