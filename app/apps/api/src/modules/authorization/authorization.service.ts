@@ -419,7 +419,8 @@ export class AuthorizationService {
     ]);
 
     const memberGroupIds = new Set(memberships.map((m) => m.groupId));
-    const limited = grants.filter((g) => g.groupId && !g.fieldName && this.matchesPattern(g.module, module) && this.matchesPattern(g.action, action));
+    // Records are never handed out with a field missing, so a refused field refuses the group's records.
+    const limited = grants.filter((g) => g.groupId && (!g.fieldName || g.effect === "DENY") && this.matchesPattern(g.module, module) && this.matchesPattern(g.action, action));
     const deniedGroupIds = new Set(auth.isAdmin ? [] : limited.filter((g) => g.effect === "DENY").map((g) => g.groupId!));
     const allowing = limited.filter((g) => g.effect === "ALLOW");
     const explicitlyAllowedGroupIds = new Set(allowing.map((g) => g.groupId!));
@@ -454,6 +455,20 @@ export class AuthorizationService {
       }
     }
     return accessible;
+  }
+
+  /**
+   * The groups whose records of this kind may be in something that gathers several kinds, such as an export
+   * or a search: none without the right to read them at all, and none where `way` out is refused (B4).
+   */
+  async getReadableGroupIds(auth: AuthContext, module: string, way?: { module: string; action: string }): Promise<string[]> {
+    if (!(await this.hasPermission(auth, { module, action: "read" }))) return [];
+    const readable = await this.getAccessibleGroupIds(auth, module, "read");
+    if (!way || auth.isAdmin) return readable;
+    const refused = new Set((await this.activeGrants(auth))
+      .filter((g) => g.effect === "DENY" && this.matchesPattern(g.module, way.module) && this.matchesPattern(g.action, way.action))
+      .map((g) => g.groupId));
+    return readable.filter((id) => !refused.has(id));
   }
 
   async assertGroupAccess(

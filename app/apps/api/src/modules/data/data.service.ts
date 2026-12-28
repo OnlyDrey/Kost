@@ -114,31 +114,27 @@ export class DataManagementService implements OnModuleInit {
 
   async exportOwnFormat(auth: AuthContext) {
     await this.authz.assertPermission(auth, { module: "data", action: "export" });
-    const [accessibleGroups, loanGroups, templateGroups] = await Promise.all([
-      this.authz.getAccessibleGroupIds(auth, "expenses", "read"),
-      this.authz.getAccessibleGroupIds(auth, "loans", "read"),
-      this.authz.getAccessibleGroupIds(auth, "templates", "read"),
+    // Each kind of record by the right to read that kind, as its own list does (B4).
+    const exportable = (module: string) => this.authz.getReadableGroupIds(auth, module, { module: "data", action: "export" });
+    const [readableGroups, expenseGroups, loanGroups, templateGroups, registers] = await Promise.all([
+      exportable("groups"), exportable("expenses"), exportable("loans"), exportable("templates"),
+      this.authz.hasPermission(auth, { module: "registers", action: "read" }),
     ]);
+    const register = { where: { householdId: auth.householdId, isArchived: false, ...(registers ? {} : { id: { in: [] } }) } };
 
     const [categories, vendors, methods, groups, templates, expenses, loans] =
       await Promise.all([
-        this.prisma.category.findMany({
-          where: { householdId: auth.householdId, isArchived: false },
-        }),
-        this.prisma.vendor.findMany({
-          where: { householdId: auth.householdId, isArchived: false },
-        }),
-        this.prisma.paymentMethod.findMany({
-          where: { householdId: auth.householdId, isArchived: false },
-        }),
+        this.prisma.category.findMany(register),
+        this.prisma.vendor.findMany(register),
+        this.prisma.paymentMethod.findMany(register),
         this.prisma.financialGroup.findMany({
-          where: { householdId: auth.householdId, id: { in: accessibleGroups } },
+          where: { householdId: auth.householdId, id: { in: readableGroups } },
         }),
         this.prisma.expenseTemplate.findMany({
           where: { householdId: auth.householdId, groupId: { in: templateGroups } },
         }),
         this.prisma.expense.findMany({
-          where: { householdId: auth.householdId, groupId: { in: accessibleGroups } },
+          where: { householdId: auth.householdId, groupId: { in: expenseGroups } },
           include: { lines: true, allocations: true, payments: true },
         }),
         this.prisma.loan.findMany({

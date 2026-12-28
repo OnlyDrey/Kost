@@ -416,7 +416,9 @@ export class ReportsService {
     query: { fromPeriod?: string; toPeriod?: string; groupId?: string },
   ): Promise<string> {
     await this.authz.assertPermission(auth, { module: "reports", action: "export" });
-    const accessible = await this.authz.getAccessibleGroupIds(auth, "reports", "export");
+    // The file lists bills, so it takes the right to read those too (B4).
+    const bills = new Set(await this.authz.getReadableGroupIds(auth, "expenses"));
+    const accessible = (await this.authz.getAccessibleGroupIds(auth, "reports", "export")).filter((id) => bills.has(id));
     if (query.groupId && !accessible.includes(query.groupId)) {
       throw new DomainException(HttpStatus.FORBIDDEN, "GROUP_ACCESS_DENIED", "Group not accessible.");
     }
@@ -529,7 +531,7 @@ export class ReportsService {
   async getExpenseForecast(auth: AuthContext, monthsRaw?: string, startPeriodRaw?: string) {
     await this.authz.assertPermission(auth, { module: "reports", action: "read" });
     const months = Math.min(60, Math.max(1, Number(monthsRaw ?? 12) || 12));
-    const accessible = await this.authz.getAccessibleGroupIds(auth, "expenses", "read");
+    const accessible = await this.authz.getReadableGroupIds(auth, "templates");
 
     const active = await this.prisma.period.findFirst({
       where: { householdId: auth.householdId, status: "OPEN" },
@@ -677,8 +679,10 @@ export class ReportsService {
     if (query.length < 1) {
       return { query, expenses: [], templates: [], loans: [], categories: [], vendors: [] };
     }
-    const accessibleGroups = await this.authz.getAccessibleGroupIds(auth, "expenses", "read");
-    const accessibleLoanGroups = await this.authz.getAccessibleGroupIds(auth, "loans", "read");
+    const accessibleGroups = await this.authz.getReadableGroupIds(auth, "expenses");
+    const accessibleTemplateGroups = await this.authz.getReadableGroupIds(auth, "templates");
+    const accessibleLoanGroups = await this.authz.getReadableGroupIds(auth, "loans");
+    const registers = (await this.authz.hasPermission(auth, { module: "registers", action: "read" })) ? {} : { id: { in: [] } };
 
     const [expenses, templates, loans, categories, vendors] = await Promise.all([
       this.prisma.expense.findMany({
@@ -694,7 +698,7 @@ export class ReportsService {
       this.prisma.expenseTemplate.findMany({
         where: {
           householdId: auth.householdId,
-          groupId: { in: accessibleGroups },
+          groupId: { in: accessibleTemplateGroups },
           name: { contains: query },
         },
         take: 10,
@@ -710,12 +714,12 @@ export class ReportsService {
         select: { id: true, name: true, groupId: true, currentActualBalanceMinor: true, status: true },
       }),
       this.prisma.category.findMany({
-        where: { householdId: auth.householdId, name: { contains: query } },
+        where: { householdId: auth.householdId, name: { contains: query }, ...registers },
         take: 10,
         select: { id: true, name: true },
       }),
       this.prisma.vendor.findMany({
-        where: { householdId: auth.householdId, name: { contains: query } },
+        where: { householdId: auth.householdId, name: { contains: query }, ...registers },
         take: 10,
         select: { id: true, name: true },
       }),
