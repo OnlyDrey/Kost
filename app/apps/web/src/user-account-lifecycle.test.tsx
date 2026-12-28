@@ -178,6 +178,8 @@ describe("User & Account Lifecycle Frontend (18.6)", () => {
       expect(screen.getByText("Engangslenke for kontoaktivering")).toBeTruthy(),
     );
     expect(screen.getByText("act-token-once-123456")).toBeTruthy();
+    // The administrator is told what the link is worth, and not to use or keep it.
+    expect(screen.getByText(/Alle som får tak i den, kan ta over kontoen\. Ikke åpne den selv, og ikke ta vare på den\./)).toBeTruthy();
     expect(screen.getAllByText("Venter på aktivering").length).toBeGreaterThanOrEqual(1);
     expect(onRefreshWorkspace).toHaveBeenCalledTimes(1);
   });

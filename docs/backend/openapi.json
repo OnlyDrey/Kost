@@ -4703,7 +4703,7 @@
             "description": ""
           }
         },
-        "summary": "List recorded SQLite database backups (admin)",
+        "summary": "List recorded SQLite database backups, and which can be downloaded (admin)",
         "tags": [
           "data-backup-system"
         ]
@@ -4726,7 +4726,7 @@
             "description": ""
           }
         },
-        "summary": "Create a consistent WAL-safe SQLite backup with optional AES-256-GCM encryption (admin)",
+        "summary": "Create a consistent WAL-safe SQLite backup, sealed with the server key when encryption is on (admin)",
         "tags": [
           "data-backup-system"
         ]
@@ -4775,7 +4775,7 @@
             "description": ""
           }
         },
-        "summary": "Download a verified database backup (admin + re-authentication required)",
+        "summary": "Download a backup that is sealed with the server key; any other stays on the server (admin + re-authentication required)",
         "tags": [
           "data-backup-system"
         ]
@@ -4825,9 +4825,6 @@
                     "type": "string",
                     "format": "binary"
                   },
-                  "password": {
-                    "type": "string"
-                  },
                   "confirmRestore": {
                     "type": "string",
                     "enum": [
@@ -4844,7 +4841,7 @@
             "description": ""
           }
         },
-        "summary": "Restore from an uploaded backup file up to BACKUP_UPLOAD_LIMIT (admin + re-auth)",
+        "summary": "Restore from an uploaded backup file, sealed or signed with a key of this server, up to BACKUP_UPLOAD_LIMIT (admin + re-auth)",
         "tags": [
           "data-backup-system"
         ]
@@ -5189,7 +5186,8 @@
           },
           "expiresInHours": {
             "type": "number",
-            "default": 72
+            "default": 72,
+            "maximum": 72
           }
         },
         "required": [
@@ -5484,7 +5482,8 @@
           "expiresInHours": {
             "type": "number",
             "default": 72,
-            "description": "Hours until the one-time activation link expires (1..720)"
+            "maximum": 72,
+            "description": "Hours until the one-time activation link expires (1..72)"
           }
         },
         "required": [
@@ -5549,7 +5548,8 @@
           "expiresInHours": {
             "type": "number",
             "default": 72,
-            "description": "Hours until the reissued one-time activation link expires (1..720)"
+            "maximum": 72,
+            "description": "Hours until the reissued one-time activation link expires (1..72)"
           }
         }
       },
@@ -8065,10 +8065,6 @@
       "CreateBackupDto": {
         "type": "object",
         "properties": {
-          "password": {
-            "type": "string",
-            "description": "Optional password to encrypt the backup archive with AES-256-GCM"
-          },
           "trigger": {
             "type": "string",
             "enum": [
@@ -8106,11 +8102,11 @@
           },
           "archiveBase64": {
             "type": "string",
-            "description": "Or base64-encoded backup file payload"
+            "description": "Or a base64-encoded backup file that a key of this server has sealed or signed"
           },
           "password": {
             "type": "string",
-            "description": "Password if archive is encrypted"
+            "description": "Password of a backup kept on the server that was sealed with one"
           },
           "confirmRestore": {
             "type": "boolean",

@@ -6450,8 +6450,8 @@ function AppWorkspace({
                 {head(t("Data og sikkerhetskopi", "Data & backups"))}
                 <p className="muted system-card-desc">
                   {t(
-                    "Eksporter husholdningsdata eller opprett en sikkerhetskopi.",
-                    "Export household data or create a backup.",
+                    "Eksporter data du selv har tilgang til, eller opprett en sikkerhetskopi på serveren.",
+                    "Export the data you have access to yourself, or create a backup on the server.",
                   )}
                 </p>
                 <div className="system-data-actions">
@@ -6513,9 +6513,17 @@ function AppWorkspace({
                       <Line
                         key={b.id}
                         label={b.fileName}
-                        value={`${Math.max(1, Math.round(b.sizeBytes / 1024))} KB · ${b.isEncrypted ? t("kryptert", "encrypted") : t("ikke kryptert", "not encrypted")}`}
+                        value={`${Math.max(1, Math.round(b.sizeBytes / 1024))} KB · ${b.isEncrypted ? t("kryptert", "encrypted") : t("ikke kryptert", "not encrypted")}${b.availability === "SERVER_ONLY" ? t(" · bare på serveren", " · on the server only") : b.availability === "MISSING" ? t(" · filen mangler", " · file missing") : ""}`}
                       />
                     ))}
+                    {realMeta.backups.slice(0, 5).some((b) => b.availability === "SERVER_ONLY") && (
+                      <p className="muted">
+                        {t(
+                          "Kopier merket «bare på serveren» er ikke kryptert med serverens nøkkel og kan ikke lastes ned gjennom Kost. Bare den som drifter serveren, kan hente dem.",
+                          "Copies marked “on the server only” are not encrypted with the server's key and cannot be downloaded through Kost. Only whoever runs the server can fetch them.",
+                        )}
+                      </p>
+                    )}
                   </div>
                 )}
               </>

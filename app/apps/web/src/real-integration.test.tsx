@@ -2213,14 +2213,25 @@ describe("real mode backup encryption", () => {
       if (url.includes("/system/status")) {
         return jsonResponse({ version: "3.0.0-alpha.1", database: { ok: true, latencyMs: 2 }, backupEncryption: { ...state } });
       }
+      if (/\/backups(\?|$)/.test(url)) {
+        const backup = { sizeBytes: 2048, createdAt: "2026-12-01T03:00:00.000Z", status: "VERIFIED" };
+        return jsonResponse({ items: [
+          { ...backup, id: "sealed", fileName: "fixture-sealed.sqlite.kostenc", isEncrypted: true, availability: "DOWNLOAD" },
+          { ...backup, id: "plain", fileName: "fixture-plain.sqlite", isEncrypted: false, availability: "SERVER_ONLY" },
+        ] });
+      }
       return base(input, init);
     }));
     render(<App mode="real" baseUrl="/api/v1" />);
     await waitFor(() => expect(screen.getByRole("heading", { name: /Oversikt/ })).toBeTruthy());
     location.hash = "#/settings/system";
     fireEvent(window, new HashChangeEvent("hashchange"));
+    // What the app may hand out is told apart from what only the server's operator can fetch.
+    expect((await screen.findByText("fixture-sealed.sqlite.kostenc")).parentElement!.textContent).not.toContain("bare på serveren");
+    expect(screen.getByText("fixture-plain.sqlite").parentElement!.textContent).toContain("ikke kryptert · bare på serveren");
+    expect(screen.getByText(/Bare den som drifter serveren, kan hente dem/)).toBeTruthy();
     fireEvent.click(await screen.findByRole("button", { name: "Slå av kryptering" }));
-    expect(screen.getByText(/hvem som helst med filen lese alt/)).toBeTruthy();
+    expect(screen.getByText(/hvem som helst med tilgang til filen på serveren lese alt/)).toBeTruthy();
     const confirm = screen.getByRole("button", { name: "Bekreft: slå av" }) as HTMLButtonElement;
     expect(confirm.disabled).toBe(true);
     expect(sent).toEqual([]);

@@ -38,16 +38,16 @@ export function BackupEncryption({ state, t, onChange }: {
       {!state.enabled && (
         <p className="muted">
           {t(
-            "Nye sikkerhetskopier kan leses av alle som får tak i filene.",
-            "New backups can be read by anyone who gets hold of the files.",
+            "Nye sikkerhetskopier lagres ukryptert. De kan ikke lastes ned gjennom Kost, men alle som får tak i filene på serveren, kan lese dem.",
+            "New backups are stored unencrypted. They cannot be downloaded through Kost, but anyone who gets hold of the files on the server can read them.",
           )}
         </p>
       )}
       {state.enabled && state.keyConfigured && (
         <p className="muted">
           {t(
-            `Oppbevar en kopi av nøkkelen (${state.keyId}) et annet sted enn sikkerhetskopiene. Uten den kan de ikke gjenopprettes.`,
-            `Keep a copy of the key (${state.keyId}) somewhere else than the backups. Without it they cannot be restored.`,
+            `Den som drifter serveren, må oppbevare en kopi av nøkkelen (${state.keyId}) et annet sted enn sikkerhetskopiene. Uten den kan de ikke gjenopprettes.`,
+            `Whoever runs the server must keep a copy of the key (${state.keyId}) somewhere else than the backups. Without it they cannot be restored.`,
           )}
         </p>
       )}
@@ -64,8 +64,8 @@ export function BackupEncryption({ state, t, onChange }: {
         <div className="stack" role="group" aria-label={t("Bekreft ukrypterte sikkerhetskopier", "Confirm unencrypted backups")}>
           <p className="muted">
             {t(
-              "Sikkerhetskopiene inneholder hele husholdningens data, også lønn og private grupper. Uten kryptering kan hvem som helst med filen lese alt. Tidligere krypterte kopier forblir kryptert.",
-              "Backups hold all of the household's data, including salaries and private groups. Without encryption anyone with the file can read everything. Earlier encrypted copies stay encrypted.",
+              "Sikkerhetskopiene inneholder hele husholdningens data, også lønn og private grupper. Uten kryptering kan hvem som helst med tilgang til filen på serveren lese alt. Kopiene kan ikke lastes ned gjennom Kost. Tidligere kopier endres ikke.",
+              "Backups hold all of the household's data, including salaries and private groups. Without encryption anyone who can reach the file on the server can read everything. The copies cannot be downloaded through Kost. Earlier copies are not changed.",
             )}
           </p>
           <label className="check-row">

@@ -94,6 +94,8 @@ export interface RealBackupSummary {
   fileName: string;
   sizeBytes: number;
   isEncrypted: boolean;
+  /** Only what is sealed with the server's key can be downloaded through Kost. */
+  availability: "DOWNLOAD" | "SERVER_ONLY" | "MISSING";
   createdAt: string;
   status: string;
 }
@@ -915,10 +917,8 @@ export class RealBackendClient {
     return this.http.request("POST", "/invitations", { body: payload });
   }
 
-  async createBackup(password?: string): Promise<RealBackupSummary> {
-    return this.http.request("POST", "/backups", {
-      body: password ? { password } : {},
-    });
+  async createBackup(): Promise<RealBackupSummary> {
+    return this.http.request("POST", "/backups", { body: {} });
   }
 
   async setBackupEncryption(enabled: boolean): Promise<void> {

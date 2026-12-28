@@ -9,6 +9,8 @@ const messages: Record<string, [nb: string, en: string]> = {
   INVALID_RESPONSE: ["Serveren ga et ugyldig svar. Prøv igjen om litt.", "The server returned an invalid response. Try again shortly."],
   BACKUP_ENCRYPTION_KEY_MISSING: ["Serveren mangler krypteringsnøkkelen. Sett BACKUP_ENCRYPTION_KEY, eller slå av kryptering.", "The server has no encryption key. Set BACKUP_ENCRYPTION_KEY, or turn encryption off."],
   BACKUP_KEY_UNKNOWN: ["Ingen av de oppsatte nøklene kan åpne denne sikkerhetskopien.", "None of the configured keys can open this backup."],
+  BACKUP_SERVER_ONLY: ["Denne sikkerhetskopien er ikke kryptert med serverens nøkkel og kan ikke lastes ned gjennom Kost. Bare den som drifter serveren, kan hente den.", "This backup is not encrypted with the server's key and cannot be downloaded through Kost. Only whoever runs the server can fetch it."],
+  BACKUP_NOT_FROM_SERVER: ["Filen er ikke laget med denne serverens nøkkel. Bare den som drifter serveren, kan gjenopprette den, med serverkommandoen.", "The file was not made with this server's key. Only whoever runs the server can restore it, with the server command."],
   BACKUP_ARCHIVE_DAMAGED: ["Sikkerhetskopien er skadet eller endret.", "The backup is damaged or has been changed."],
   VERSION_CONFLICT: ["Noen andre har endret dette. Se siste versjon før du lagrer.", "Someone else changed this. Review the latest version before saving."],
   UNIQUE_CONFLICT: ["Det finnes allerede en oppføring med samme verdi.", "An entry with the same value already exists."],

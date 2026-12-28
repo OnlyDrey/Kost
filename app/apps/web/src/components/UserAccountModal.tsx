@@ -722,8 +722,8 @@ export function UserAccountModal({
               <p className="muted">
                 {credentialNotice.kind === "activation"
                   ? t(
-                      `Del denne lenken sikkert med @${credentialNotice.username}. Lenken kan kun brukes én gang og vises bare nå.`,
-                      `Share this link securely with @${credentialNotice.username}. It is single-use and shown only once.`,
+                      `Gi lenken privat og direkte til personen som skal bruke @${credentialNotice.username}. Alle som får tak i den, kan ta over kontoen. Ikke åpne den selv, og ikke ta vare på den. Den gjelder i høyst tre døgn, kan brukes én gang og vises bare nå.`,
+                      `Give the link privately and directly to the person who will use @${credentialNotice.username}. Anyone who gets hold of it can take over the account. Do not open it yourself, and do not keep it. It is valid for at most three days, works once and is shown only now.`,
                     )
                   : t(
                       `Gi lenken til @${credentialNotice.username}. Den gjelder i 30 minutter, kan brukes én gang og vises bare nå.`,
@@ -1029,13 +1029,13 @@ export function UserAccountModal({
                   <p className="muted">
                     {confirmAction === "disable"
                       ? t(
-                          "Brukeren vil ikke lenger kunne logge inn og alle aktive økter avsluttes umiddelbart. Deltakeren og all økonomisk historikk bevares.",
-                          "The user will no longer be able to sign in and all active sessions will be revoked immediately. The participant and all financial history are preserved.",
+                          "Brukeren vil ikke lenger kunne logge inn og alle aktive økter avsluttes umiddelbart. Det brukeren har delt av privatøkonomien sin, slutter å være delt og må deles på nytt hvis kontoen aktiveres igjen. Deltakeren og all økonomisk historikk bevares.",
+                          "The user will no longer be able to sign in and all active sessions will be revoked immediately. Whatever they share of their private finances stops being shared, and must be shared anew if the account is enabled again. The participant and all financial history are preserved.",
                         )
                       : confirmAction === "enable"
                         ? t(
-                            "Brukeren vil igjen kunne logge inn med sin eksisterende konto. Tidligere avsluttede økter gjenopprettes ikke.",
-                            "The user will be able to sign in again with their existing account. Previously revoked sessions are not restored.",
+                            "Brukeren vil igjen kunne logge inn med sin eksisterende konto. Tidligere avsluttede økter og delinger gjenopprettes ikke.",
+                            "The user will be able to sign in again with their existing account. Previously revoked sessions and shares are not restored.",
                           )
                             : t(
                                 "Den utstedte aktiveringslenken vil slutte å fungere umiddelbart. Du kan utstede en ny lenke senere.",
