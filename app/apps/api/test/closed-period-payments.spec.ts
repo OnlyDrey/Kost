@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
 import { checkFinancialIntegrity } from "../src/cli/verify-db";
-import { createTestApp, issueTestSetupHeaders, type TestContext } from "./test-app";
+import { activateAccount, createTestApp, issueTestSetupHeaders, type TestContext } from "./test-app";
 
 interface Reconciliation {
   totalExpensesPaidMinor: string;
@@ -54,7 +54,9 @@ describe("payments for closed months", () => {
     admin.id = init.body.user.participantId;
     group = init.body.sharedGroupId;
     for (const [who, username, role] of [[member, "membertwo", "member"], [viewer, "viewerthree", "viewer"]] as const) {
-      who.id = (await ok("users", { displayName: username, username, password: "MemberPassword!2026", roleKeyOrId: role })).participantId;
+      const made = await ok("users", { displayName: username, username, roleKeyOrId: role });
+      await activateAccount(ctx, { body: made }, "MemberPassword!2026");
+      who.id = made.participantId;
       who.token = (await ok("auth/login", { identifier: username, password: "MemberPassword!2026" }, 200)).accessToken;
       await ok(`groups/${group}/members`, { participantId: who.id });
     }

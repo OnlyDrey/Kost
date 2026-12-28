@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
-import { createTestApp, issueTestSetupHeaders, type TestContext } from "./test-app";
+import { activateAccount, createTestApp, issueTestSetupHeaders, type TestContext } from "./test-app";
 
 interface Balance {
   participantId: string; openingBalanceMinor: string; periodShareMinor: string; contributionsMinor: string;
@@ -48,7 +48,9 @@ describe("settlement reconciliation matrix", () => {
     admin.token = init.body.accessToken;
     admin.id = init.body.user.participantId;
     group = init.body.sharedGroupId;
-    second.id = (await post("users", { displayName: "Second", username: "second", password: "MemberPassword!2026", roleKeyOrId: "member" })).participantId;
+    const made = await post("users", { displayName: "Second", username: "second", roleKeyOrId: "member" });
+    await activateAccount(ctx, { body: made }, "MemberPassword!2026");
+    second.id = made.participantId;
     second.token = (await post("auth/login", { identifier: "second", password: "MemberPassword!2026" }, admin, 200)).accessToken;
     absent = (await post("participants", { displayName: "Without login" })).id;
     await http().patch(`/api/v1/groups/${group}`).set("Authorization", `Bearer ${admin.token}`)

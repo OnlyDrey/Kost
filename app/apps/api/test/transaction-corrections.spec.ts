@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
 import { checkFinancialIntegrity } from "../src/cli/verify-db";
-import { createTestApp, issueTestSetupHeaders, type TestContext } from "./test-app";
+import { activateAccount, createTestApp, issueTestSetupHeaders, type TestContext } from "./test-app";
 
 interface Reconciliation {
   totalExpensesPaidMinor: string;
@@ -52,8 +52,9 @@ describe("payment and settlement corrections", () => {
     admin.id = init.body.user.participantId;
     group = init.body.sharedGroupId;
     const created = await post("users", {
-      displayName: "Member Two", username: "membertwo", password: "MemberPassword!2026", roleKeyOrId: "member",
+      displayName: "Member Two", username: "membertwo", roleKeyOrId: "member",
     }).expect(201);
+    await activateAccount(ctx, created, "MemberPassword!2026");
     member.id = created.body.participantId;
     member.token = (await http().post("/api/v1/auth/login")
       .send({ identifier: "membertwo", password: "MemberPassword!2026" }).expect(200)).body.accessToken;

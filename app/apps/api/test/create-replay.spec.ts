@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
-import { createTestApp, createTestAppOnExistingDb, issueTestSetupHeaders, type TestContext } from "./test-app";
+import { activateAccount, createTestApp, createTestAppOnExistingDb, issueTestSetupHeaders, type TestContext } from "./test-app";
 
 interface Command { name: string; path: string; body: Record<string, unknown>; changed: Record<string, unknown>; count: () => Promise<number> }
 
@@ -113,7 +113,8 @@ describe("replay of create commands", () => {
 
   it("does not answer a repeat for someone who has since lost access", async () => {
     const http = () => request(ctx.app.getHttpServer());
-    const user = await post("users", { displayName: "Member", username: "member", password: "MemberPassword!2026", roleKeyOrId: "member" }).expect(201);
+    const user = await post("users", { displayName: "Member", username: "member", roleKeyOrId: "member" }).expect(201);
+    await activateAccount(ctx, user, "MemberPassword!2026");
     const login = await http().post("/api/v1/auth/login").send({ identifier: "member", password: "MemberPassword!2026" }).expect(200);
     const memberId = user.body.participantId as string;
     const current = async () => (await http().get("/api/v1/groups").set("Authorization", `Bearer ${token}`).expect(200))

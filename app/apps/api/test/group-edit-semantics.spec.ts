@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
-import { createTestApp, issueTestSetupHeaders, type TestContext } from "./test-app";
+import { activateAccount, createTestApp, issueTestSetupHeaders, type TestContext } from "./test-app";
 
 interface Member { participantId: string; status: string; validFrom: string; validTo: string | null }
 interface Group { id: string; version: number; memberships: Member[] }
@@ -27,8 +27,9 @@ describe("group edit semantics", () => {
       .map((row) => [row.participantId, row.shareMinor]);
   const addUser = async (name: string) => {
     const created = await post("users", {
-      displayName: name, username: name.toLowerCase(), password: "MemberPassword!2026", roleKeyOrId: "member",
+      displayName: name, username: name.toLowerCase(), roleKeyOrId: "member",
     }).expect(201);
+    await activateAccount(ctx, created, "MemberPassword!2026");
     const login = await http().post("/api/v1/auth/login")
       .send({ identifier: name.toLowerCase(), password: "MemberPassword!2026" }).expect(200);
     return { id: created.body.participantId as string, token: login.body.accessToken as string };
