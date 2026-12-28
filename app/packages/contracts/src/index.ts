@@ -28,6 +28,10 @@ export interface Person {
   lastName?: string;
   hasAccount?: boolean;
   accountStatus?: AccountStatus;
+  /** Who can open this person's private finances to an administrator. Only administrators are told. */
+  accessPolicy?: "OWNER_APPROVAL" | "NO_ACCOUNT" | "DEACTIVATED" | "NOT_ACTIVATED" | "UNKNOWN";
+  /** Whether the signed-in administrator can set this person's salary now. */
+  canSetSalary?: boolean;
   role: string;
   username: string;
   email?: string;

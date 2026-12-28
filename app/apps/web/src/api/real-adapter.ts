@@ -969,6 +969,35 @@ export class RealBackendClient {
     await this.http.request("DELETE", `/access/grants/${encodeURIComponent(id)}`);
   }
 
+  /** Administrators' time-limited access to private finances: one's own, and for an administrator the household's. */
+  async getTemporaryAccess(signal?: AbortSignal) {
+    const raw = await this.http.request<unknown>("GET", "/access/temporary-admin", { signal });
+    return safeArray<Record<string, unknown>>(raw).map((row) => {
+      const administrator = row.administrator as { userId: string; displayName: string };
+      const person = row.person as { id: string; displayName: string };
+      const text = (value: unknown) => (value ? String(value) : null);
+      return {
+        id: String(row.id), state: String(row.state) as "PENDING" | "ACTIVE" | "REJECTED" | "ENDED" | "EXPIRED",
+        accessLevel: row.accessLevel === "WRITE" ? "WRITE" as const : "READ" as const, scopeModules: safeArray<string>(row.scopeModules),
+        reason: String(row.reason ?? ""), durationMinutes: Number(row.durationMinutes), isException: row.isException === true,
+        createdAt: String(row.createdAt), expiresAt: String(row.expiresAt), answeredAt: text(row.answeredAt), answerReason: text(row.answerReason),
+        endedAt: text(row.endedAt), endedReason: text(row.endedReason), administrator, person,
+      };
+    });
+  }
+
+  async requestTemporaryAccess(body: { targetParticipantId: string; reason: string; durationMinutes: number; accessLevel: "READ" | "WRITE"; scopeModules: string[] }): Promise<void> {
+    await this.http.request("POST", "/access/temporary-admin", { body });
+  }
+
+  async answerTemporaryAccess(id: string, decision: "APPROVED" | "REJECTED"): Promise<void> {
+    await this.http.request("POST", `/access/temporary-admin/${encodeURIComponent(id)}/review`, { body: { decision } });
+  }
+
+  async endTemporaryAccess(id: string): Promise<void> {
+    await this.http.request("DELETE", `/access/temporary-admin/${encodeURIComponent(id)}`);
+  }
+
   async getCovers(groupId: string, period: string, signal?: AbortSignal) {
     const raw = await this.http.request<unknown>("GET",
       `/contributions/coverage?groupId=${encodeURIComponent(groupId)}&periodKey=${encodeURIComponent(period)}`, { signal });
@@ -1239,16 +1268,14 @@ export class RealBackendClient {
 
     const participantList = safeArray<Record<string, unknown>>(participantsRaw);
     const managedSalaryByParticipant = new Map<string, Record<string, unknown>>();
+    const canSetSalary = new Set<string>();
     if (me.isAdmin) {
-      const preAccountIds = participantList
-        .filter((p) => {
-          const id = String(p.id);
-          const embeddedUser = p.user as Record<string, unknown> | null | undefined;
-          return id !== me.participantId && !embeddedUser && !usersByParticipant.has(id);
-        })
-        .map((p) => String(p.id));
+      // An administrator sees another person's salary only while a temporary access to it is open.
+      const open = (await panel("salary", () => this.getTemporaryAccess(signal), []))
+        .filter((access) => access.state === "ACTIVE" && access.administrator.userId === me.userId && access.scopeModules.includes("salaries"));
+      for (const access of open) if (access.accessLevel === "WRITE") canSetSalary.add(access.person.id);
       await Promise.all(
-        preAccountIds.map(async (pid) => {
+        [...new Set(open.map((access) => access.person.id))].map(async (pid) => {
           const salRaw = await panel("salary",
             () =>
               read<Record<string, unknown>>(
@@ -1350,6 +1377,8 @@ export class RealBackendClient {
         lastName,
         hasAccount,
         accountStatus,
+        accessPolicy: isMe ? undefined : (p.accessPolicy as Person["accessPolicy"]),
+        canSetSalary: canSetSalary.has(id),
         role: roleDisplayFromKeys(roleKeys),
         username: (isMe ? me.username : String(user?.username ?? ""))
           .trim()

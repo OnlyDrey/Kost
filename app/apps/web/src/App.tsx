@@ -143,6 +143,7 @@ import {
 import { incompatibleWith, WEB_VERSION } from "./api/compatibility";
 import { MakeRecoveryCodes, RecoveryEnrolment } from "./components/AccountRecovery";
 import { ReauthDialog } from "./components/ReauthDialog";
+import { TemporaryAccess } from "./components/TemporaryAccess";
 import { FeatureBoundary, PageContent } from "./components/FeatureBoundary";
 import type { FormField } from "./components/formField";
 import { cardAction, coverProposalAction, loanAction as loanOperation, reverseContributionAction, reverseCoverAction, settlementAction, type ActionContext, type ActionRequest, type FinancialAction } from "./components/financialActions";
@@ -2861,6 +2862,30 @@ function AppWorkspace({
       ),
     });
   }
+  /** With a person: what an administrator can ask of them. Without: requests and access that concern oneself. */
+  function openPrivateAccess(person?: Person) {
+    if (!realClient || !realMeta) return;
+    setModal({
+      size: "md",
+      title: person
+        ? `${t("Tilgang til privatøkonomien til", "Access to the private finances of")} ${composeFullName(person)}`
+        : t("Tilgang til privatøkonomi", "Access to private finances"),
+      body: (
+        <TemporaryAccess client={realClient} me={realMeta.me} person={person} onFail={fail} t={t}
+          date={(iso) => displayTimestamp(iso, data.systemSettings.timeZone)}
+          onChanged={(message) => {
+            setSaveError("");
+            setToast(message);
+            void onReloadWorkspace?.(period).catch(fail);
+          }}
+          onSetSalary={(id) => void onReloadWorkspace?.(period).then((loaded) => {
+            const current = loaded.data.people.find((entry) => entry.id === id);
+            if (current?.canSetSalary) editSalary(current);
+            else openPrivateAccess(current);
+          }).catch(fail)} />
+      ),
+    });
+  }
   function editGroup(g?: Group) {
     const a = g ?? { id: uid(), name: "", members: [], private: false };
     setModal({
@@ -5413,6 +5438,19 @@ function AppWorkspace({
                     <Button
                       tone="ghost"
                       className="profile-link profile-security-row"
+                      onClick={() => openPrivateAccess()}
+                    >
+                      <span className="profile-security-row-inner">
+                        <Shield size={17} className="profile-security-leading-icon" aria-hidden="true" />
+                        <span className="profile-security-row-copy">
+                          <span className="profile-security-row-label">{t("Tilgang til privatøkonomien din", "Access to your private finances")}</span>
+                        </span>
+                        <ChevronRight size={16} className="profile-security-chevron" aria-hidden="true" />
+                      </span>
+                    </Button>
+                    <Button
+                      tone="ghost"
+                      className="profile-link profile-security-row"
                       onClick={() =>
                         setModal({
                           title: t("Aktive økter", "Active sessions"),
@@ -6306,7 +6344,7 @@ function AppWorkspace({
               const canAdminSetSalary =
                 isAdmin &&
                 p.id !== currentParticipantId &&
-                (isRealMode ? !p.hasAccount : !p.username);
+                (isRealMode ? p.canSetSalary === true : !p.username);
               const fullName = composeFullName(p);
               return (
                 <div className="list-row" key={p.id}>
@@ -6341,6 +6379,17 @@ function AppWorkspace({
                           onClick={() => editSalary(p)}
                         >
                           <Wallet size={17} />
+                        </Button>
+                      )}
+                      {isRealMode && p.id !== currentParticipantId && (
+                        <Button
+                          tone="ghost"
+                          className="icon-btn"
+                          aria-label={t(`Tilgang til privatøkonomien til ${fullName}`, `Access to the private finances of ${fullName}`)}
+                          title={t("Tilgang til privatøkonomi", "Access to private finances")}
+                          onClick={() => openPrivateAccess(p)}
+                        >
+                          <Shield size={17} />
                         </Button>
                       )}
                       {editButton(() => editPerson(p))}
@@ -7472,11 +7521,13 @@ function AppWorkspace({
                       navigate("income", "salary");
                     } else if (n.deepLink === "/settlements") {
                       navigate("settlements", "settlement");
+                    } else if (n.deepLink === "/access") {
+                      openPrivateAccess();
                     }
                   }}
                 >
                   <div className="tile">
-                    <Wallet size={17} />
+                    {n.type === "PRIVATE_ACCESS" ? <Shield size={17} /> : <Wallet size={17} />}
                   </div>
                   <div className="grow">
                     <strong>{title}</strong>

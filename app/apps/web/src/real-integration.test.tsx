@@ -809,10 +809,22 @@ describe("dual-mode real backend & redesigned auth/onboarding experience", () =>
     };
     const capturedSalaryPosts: Array<{ url: string; body: Record<string, unknown> }> = [];
     const capturedParticipantPosts: Array<Record<string, unknown>> = [];
+    const accesses: Array<Record<string, unknown>> = [];
 
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input.toString();
       const method = (init?.method ?? "GET").toUpperCase();
+      if (url.includes("/access/temporary-admin")) {
+        if (method === "POST") {
+          accesses.push({
+            ...(JSON.parse(String(init?.body)) as Record<string, unknown>), id: "ta-1", state: "ACTIVE", isException: true,
+            createdAt: "2026-12-23T06:00:00Z", expiresAt: "2026-12-23T06:30:00Z",
+            administrator: { userId: "u-nora", displayName: "Nora" }, person: { id: "p-kari", displayName: "Kari" },
+          });
+          return jsonResponse(accesses[0], 201);
+        }
+        return jsonResponse({ items: accesses });
+      }
       if (url.includes("/setup/status")) {
         return jsonResponse({ initialized: true, state: "INITIALIZED" });
       }
@@ -853,6 +865,7 @@ describe("dual-mode real backend & redesigned auth/onboarding experience", () =>
           isArchived: false,
           version: 1,
           user: null,
+          accessPolicy: "NO_ACCOUNT",
         };
         participants.push(created);
         return jsonResponse(created, 201);
@@ -988,15 +1001,23 @@ describe("dual-mode real backend & redesigned auth/onboarding experience", () =>
     expect(capturedParticipantPosts[0]?.displayName).toBe("Kari");
     expect(capturedParticipantPosts[0]?.designatedRoleKey).toBe("member");
 
-    // Kari renders as "Medlem" (NOT "Deltaker") and has the admin "Definer lønn" button
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Definer lønn for Kari" })).toBeTruthy(),
-    );
+    // Kari renders as "Medlem" (NOT "Deltaker"). Her salary is neither asked for nor offered before the
+    // administrator has opened it with a reason (PD-IPA-19).
+    const ask = await screen.findByRole("button", { name: "Tilgang til privatøkonomien til Kari" });
     expect(screen.getByText("Medlem")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Definer lønn for Kari" })).toBeNull();
+    expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/salaries/p-kari"))).toBe(false);
+    fireEvent.click(ask);
+    expect(screen.getByText(/Kari har aldri hatt en brukerkonto/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/^Begrunnelse/), { target: { value: "Syntetisk registrering" } });
+    fireEvent.click(screen.getByRole("combobox", { name: "Tilgang" }));
+    fireEvent.click(screen.getByRole("option", { name: "Lese og endre" }));
+    fireEvent.click(screen.getByRole("button", { name: "Åpne tilgang" }));
+    await waitFor(() => expect(accesses).toMatchObject([{ targetParticipantId: "p-kari", reason: "Syntetisk registrering", accessLevel: "WRITE", scopeModules: ["salaries"], durationMinutes: 30 }]));
 
     // 4. Setting salary for Member opens explicit confirmation modal before posting adminConfirmed: true
-    fireEvent.click(screen.getByRole("button", { name: "Definer lønn for Kari" }));
-    fireEvent.change(screen.getByLabelText("Brutto årslønn"), {
+    fireEvent.click(await within(await screen.findByRole("article", { name: /Nora → Kari: Åpen/ })).findByRole("button", { name: "Definer lønn for Kari" }));
+    fireEvent.change(await screen.findByLabelText("Brutto årslønn"), {
       target: { value: "500000" },
     });
     fireEvent.change(screen.getByLabelText("Skatteprosent"), {

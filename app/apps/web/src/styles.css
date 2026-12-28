@@ -7308,6 +7308,13 @@ th {
 .repayment-plans small {
   display: block;
 }
+.temporary-access-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-bottom: 4px;
+}
 
 .auth-notice {
   margin: 0 0 12px;

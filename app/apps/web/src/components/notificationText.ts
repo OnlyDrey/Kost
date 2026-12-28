@@ -5,7 +5,7 @@ export function notificationTitle(
   notice: { type: string; titleKey: string; params: Record<string, string> },
   t: Translate,
 ): string {
-  const { expenseName = "", subscriptionName = "", actorName = "", adminName = t("En administrator", "An administrator") } = notice.params;
+  const { expenseName = "", subscriptionName = "", actorName = "", personName = "", adminName = t("En administrator", "An administrator") } = notice.params;
   switch (notice.titleKey) {
     case "notifications.salaryChangedByAdmin":
       return t(`${actorName || "Administrator"} endret lønnen din`, `${actorName || "Administrator"} updated your salary`);
@@ -49,6 +49,14 @@ export function notificationTitle(
       return t(`${actorName} trakk et forslag om å ta tilbake en dekning`, `${actorName} withdrew a proposal to take back a cover`);
     case "notifications.coverReversalInvalid":
       return t("Et forslag om å ta tilbake en dekning gjelder ikke lenger", "A proposal to take back a cover is no longer valid");
+    case "notifications.accessRequested":
+      return t(`${actorName} ber om tilgang til privatøkonomien din`, `${actorName} asks for access to your private finances`);
+    case "notifications.accessApproved":
+      return t(`${personName} godkjente tilgangen du ba om`, `${personName} approved the access you asked for`);
+    case "notifications.accessRejected":
+      return t(`${personName} avviste tilgangen du ba om`, `${personName} rejected the access you asked for`);
+    case "notifications.accessEnded":
+      return t(`Tilgangen din til privatøkonomien til ${personName} er avsluttet`, `Your access to the private finances of ${personName} has ended`);
     default:
       return notice.type;
   }
