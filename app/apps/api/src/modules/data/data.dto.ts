@@ -27,11 +27,6 @@ export class BackupEncryptionDto {
 
 /** Text fields of the multipart restore upload, beside the file field `backup`. */
 export class RestoreUploadDto {
-  @ApiPropertyOptional({ description: "Password if the backup is sealed with one" })
-  @IsOptional()
-  @IsString()
-  password?: string;
-
   @ApiProperty({ enum: ["true"], description: "Explicit confirmation required before restoring the database" })
   @IsIn(["true"])
   confirmRestore!: "true";
@@ -43,12 +38,12 @@ export class RestoreBackupDto {
   @IsString()
   backupId?: string;
 
-  @ApiPropertyOptional({ description: "Or base64-encoded backup file payload" })
+  @ApiPropertyOptional({ description: "Or a base64-encoded backup file that a key of this server has sealed or signed" })
   @IsOptional()
   @IsString()
   archiveBase64?: string;
 
-  @ApiPropertyOptional({ description: "Password if archive is encrypted" })
+  @ApiPropertyOptional({ description: "Password of a backup kept on the server that was sealed with one" })
   @IsOptional()
   @IsString()
   password?: string;

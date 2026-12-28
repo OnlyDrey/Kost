@@ -210,7 +210,7 @@ describe("backup encryption (PD-16)", () => {
     const db = new DatabaseSync(older);
     db.exec("DELETE FROM _prisma_migrations WHERE migration_name LIKE '20261226010000%'");
     db.close();
-    const response = await restore({ archiveBase64: readFileSync(older).toString("base64") }).expect(400);
+    const response = await restore({ archiveBase64: encryptBackup(readFileSync(older), configuredBackupKeys().active!).toString("base64") }).expect(400);
     expect(response.body.code).toBe("INVALID_BACKUP_ARCHIVE");
   });
 

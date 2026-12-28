@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { hashPassword, recoveryCodeHash, sha256Hex } from "../src/modules/auth/crypto.util";
+import { configuredBackupKeys, encryptBackup } from "../src/modules/data/backup-crypto";
 import { prepareRestoreCandidate } from "../src/modules/data/restore-candidate";
 import { activateAccount, createTestApp, giveRecoveryCode, issueTestSetupHeaders, type TestContext } from "./test-app";
 
@@ -11,7 +12,7 @@ const ADMIN = "Synthetic-admin-password";
 const MEMBER = "Synthetic-member-password";
 const PLANTED = "Planted-by-administrator";
 
-/** An administrator may restore a file of their own making. It must not open another account (PD-IPA-15). */
+/** What a file says about accounts opens none, also when this server has sealed it (PD-IPA-15, B5). */
 describe("accounts through a restore", () => {
   let ctx: TestContext; let adminId = ""; let token = ""; let memberId = ""; let serial = 0;
   const http = () => request(ctx.app.getHttpServer());
@@ -25,7 +26,7 @@ describe("accounts through a restore", () => {
     try { change(db); } finally { db.close(); }
     return file;
   };
-  const upload = (file: string) => http().post("/api/v1/backups/restore/upload").set(as(token)).field("confirmRestore", "true").attach("backup", readFileSync(file), "backup.sqlite");
+  const upload = (file: string) => http().post("/api/v1/backups/restore/upload").set(as(token)).field("confirmRestore", "true").attach("backup", encryptBackup(readFileSync(file), configuredBackupKeys().active!), "backup.sqlite");
   const secrets = async (userId: string) => ({
     user: await ctx.prisma.user.findUnique({ where: { id: userId }, select: { passwordHash: true, isActive: true, participantId: true } }),
     totp: await ctx.prisma.totpSecret.findUnique({ where: { userId }, select: { encryptedSecret: true, isEnabled: true } }),
@@ -85,7 +86,7 @@ describe("accounts through a restore", () => {
     await login("a_member", next).expect(200);
   });
 
-  it("refuses a file that leaves an account out, gives it to somebody else, or leaves no administrator", async () => {
+  it("refuses a file that leaves an account out or gives it to somebody else, and never loses the administrator", async () => {
     const before = await secrets(memberId);
     const files: Array<[string, (db: DatabaseSync) => void]> = [
       ["RESTORE_ACCOUNTS_DIFFER", (db) => {
@@ -100,7 +101,6 @@ describe("accounts through a restore", () => {
         db.prepare("UPDATE users SET participant_id = ? WHERE id = ?").run(a!.participant_id, b!.id);
         db.prepare("UPDATE users SET participant_id = ? WHERE id = ?").run(b!.participant_id, a!.id);
       }],
-      ["RESTORE_WITHOUT_ADMIN", (db) => { db.prepare("DELETE FROM user_roles WHERE user_id = ?").run(adminId); }],
     ];
     for (const [code, change] of files) {
       const refused = await upload(await altered(change));
@@ -108,6 +108,14 @@ describe("accounts through a restore", () => {
     }
     expect(await secrets(memberId)).toEqual(before);
     await http().get("/api/v1/auth/me").set(as(token)).expect(200);
+    // Who is an administrator is decided here, not by the file.
+    const demoted = (db: DatabaseSync) => { db.prepare("DELETE FROM user_roles WHERE user_id = ?").run(adminId); };
+    await upload(await altered(demoted)).expect(200);
+    await http().get("/api/v1/users").set(as(token)).expect(200);
+    // On a new installation the accounts come from the file, and one of them must be able to administer.
+    const administrator = await ctx.prisma.user.findUniqueOrThrow({ where: { id: adminId }, include: { totpSecret: true, recoveryCodes: true } });
+    await expect(prepareRestoreCandidate(await altered(demoted), { accounts: { users: [{ ...administrator, id: "new-admin", participantId: "new-person" }], restoredByUserId: "new-admin", session: null } }))
+      .rejects.toMatchObject({ code: "RESTORE_WITHOUT_ADMIN" });
   });
 
   it("opens nobody's finances: access in the file has ended, and only somebody known here never to have had an account is one", async () => {

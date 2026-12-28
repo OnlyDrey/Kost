@@ -5,13 +5,13 @@ import { join, resolve } from "path";
 import { DatabaseSync } from "node:sqlite";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { configuredBackupKeys, decryptBackup } from "../src/modules/data/backup-crypto";
+import { configuredBackupKeys, decryptBackup, encryptBackup } from "../src/modules/data/backup-crypto";
 import { RestoreSchemaError, verifyRestoreDatabase } from "../src/modules/data/restore-schema";
 import { createTestApp, issueTestSetupHeaders, type TestContext } from "./test-app";
 
 const root = resolve(__dirname, "..");
 
-/** An uploaded database is untrusted: only the schema Kost's own migrations make is accepted. */
+/** Also a database that this server has sealed is untrusted: only the schema Kost's own migrations make is accepted. */
 describe("restore schema validation", () => {
   let ctx: TestContext;
   let auth: { Authorization: string };
@@ -20,6 +20,8 @@ describe("restore schema validation", () => {
   const api = () => request(ctx.app.getHttpServer());
   const restore = (body: object) => api().post("/api/v1/backups/restore").set(auth).send({ confirmRestore: true, ...body });
   const marks = () => ctx.prisma.category.count({ where: { name: "Fixture marker" } });
+
+  const sealed = (file: string) => encryptBackup(readFileSync(file), configuredBackupKeys().active!).toString("base64");
 
   /** A copy of a genuine backup, changed by `sql`. */
   function variant(sql: string): string {
@@ -84,7 +86,7 @@ describe("restore schema validation", () => {
     const before = createHash("sha256").update(readFileSync(file)).digest("hex");
     expect(() => verifyRestoreDatabase(file)).toThrow(RestoreSchemaError);
     expect(createHash("sha256").update(readFileSync(file)).digest("hex")).toBe(before);
-    const refused = await restore({ archiveBase64: readFileSync(file).toString("base64") });
+    const refused = await restore({ archiveBase64: sealed(file) });
     expect([refused.status, refused.body.code]).toEqual([400, "INVALID_BACKUP_ARCHIVE"]);
     expect(await marks()).toBe(1);
   });
@@ -122,7 +124,7 @@ describe("restore schema validation", () => {
       ["migrate", "deploy", "--schema", join(earlier, "schema.prisma")],
       { cwd: root, stdio: "pipe", shell: windows, env: { ...process.env, DATABASE_URL: `file:${older.replace(/\\/g, "/")}` } });
     expect(verifyRestoreDatabase(older)).toEqual(migrations.slice(0, 4));
-    const refused = await restore({ archiveBase64: readFileSync(older).toString("base64") });
+    const refused = await restore({ archiveBase64: sealed(older) });
     expect([refused.status, refused.body.code]).toEqual([400, "INVALID_BACKUP_ARCHIVE"]);
   });
 });

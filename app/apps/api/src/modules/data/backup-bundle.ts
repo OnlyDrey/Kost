@@ -25,7 +25,7 @@ const MAC_BYTES = 32;
 const MAX_MANIFEST_BYTES = 4 * 1024 * 1024;
 const CHUNK_BYTES = 1024 * 1024;
 
-export type BackupSetErrorCode = "BACKUP_KEY_UNKNOWN" | "INVALID_BACKUP_ARCHIVE" | "BACKUP_UNAUTHENTICATED" | "BACKUP_PASSWORD_REQUIRED" | "BACKUP_DECRYPT_FAILED";
+export type BackupSetErrorCode = "BACKUP_KEY_UNKNOWN" | "INVALID_BACKUP_ARCHIVE" | "BACKUP_UNAUTHENTICATED" | "BACKUP_PASSWORD_REQUIRED" | "BACKUP_DECRYPT_FAILED" | "BACKUP_NOT_FROM_SERVER";
 
 /** Messages name no key, path or content, so they are safe to log and to return. */
 export class BackupSetError extends Error {
@@ -36,6 +36,9 @@ export class BackupSetError extends Error {
 }
 
 const damaged = () => new BackupSetError("The backup file is damaged or incomplete.");
+export const notFromServer = () => new BackupSetError(
+  "No key of this server proves this file, so it may have been made or changed by whoever sends it. The server operator can restore it with the server command.",
+  "BACKUP_NOT_FROM_SERVER");
 
 export interface Part { size: number; sha256: string }
 export interface FilePart extends Part { path: string }
@@ -225,7 +228,7 @@ export async function* bundleChunks(signed: SignedManifest, sources: string[]): 
 export function unpackBackupBundle(
   bundle: string,
   target: (index: number) => string,
-  options: { password?: string; acceptUnauthenticated?: boolean } = {},
+  options: { password?: string; acceptUnauthenticated?: boolean; fromServerOnly?: boolean } = {},
 ): { database: string; files: Array<{ path: string; source: string }> } {
   const fd = openSync(bundle, "r");
   try {
@@ -256,6 +259,7 @@ export function unpackBackupBundle(
       }
     } else {
       const signed = { manifest: text, mac: take(MAC_BYTES).toString("hex") };
+      if (options.fromServerOnly && parseManifest(text).key.kind === "password") throw notFromServer();
       parts = trustedManifest(signed, options);
     }
     const write = (part: Part, path: string) => {

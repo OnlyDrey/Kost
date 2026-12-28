@@ -16,6 +16,7 @@ import {
 } from "./backup-bundle";
 import { proveSealedFile, sealedKind } from "./backup-crypto";
 
+export const SQLITE_HEADER = "SQLite format 3\0";
 const STAGING_PREFIX = ".kost-backup-staging-";
 const STALE_MS = 60 * 60 * 1000;
 const sha256 = (data: Buffer) => createHash("sha256").update(data).digest("hex");
@@ -79,7 +80,7 @@ export async function writeSnapshot(
   try {
     await db.$executeRawUnsafe(`VACUUM INTO '${plain.replace(/'/g, "''")}';`);
     const content = readFileSync(plain);
-    if (content.subarray(0, 16).toString("ascii") !== "SQLite format 3\0") {
+    if (content.subarray(0, 16).toString("latin1") !== SQLITE_HEADER) {
       throw new Error("Generated backup failed SQLite header validation.");
     }
     await options.verify?.(plain);
@@ -204,8 +205,6 @@ export function readStoredSet(
   }
   return { files: files(stored) };
 }
-
-const SQLITE_HEADER = "SQLite format 3\0";
 
 /**
  * DOWNLOAD     sealed with a key only the server holds, so it may leave through the application (B1)

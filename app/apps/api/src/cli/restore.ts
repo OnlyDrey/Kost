@@ -95,6 +95,8 @@ async function restore(
   // Restoring old data does not change whether this installation encrypts its backups.
   await prepareRestoreCandidate(staged, {
     backupEncryptionEnabled: existsSync(dbPath) ? storedEncryptionEnabled(dbPath) : undefined,
+    // It also tells which private shares are still open; without it, all of them end.
+    installed: existsSync(dbPath) ? dbPath : undefined,
     // Without a database to read from, waits after failed sign-ins start afresh, and nobody is known never to have had an account.
     ...(existsSync(dbPath) ? await storedKnowledge(dbPath) : { throttles: [] }),
   });

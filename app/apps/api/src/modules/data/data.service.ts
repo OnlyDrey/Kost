@@ -517,7 +517,7 @@ export class DataManagementService implements OnModuleInit {
 
   /** `file` is the upload as received; its interceptor removes it afterwards. */
   async restoreUploadedBackup(auth: AuthContext, file: string | undefined, dto: RestoreUploadDto) {
-    return this.restoreFrom(auth, file ? { archive: () => file } : undefined, dto.confirmRestore === "true", dto.password);
+    return this.restoreFrom(auth, file ? { archive: () => file } : undefined, dto.confirmRestore === "true", undefined);
   }
 
   private async restoreFrom(
@@ -573,7 +573,8 @@ export class DataManagementService implements OnModuleInit {
     }
 
     try {
-      const incoming = openBackupForRestore({ file, set, password }, workDirectory);
+      // What lies on the server was written there by Kost or its operator; a file that is sent must be proven.
+      const incoming = openBackupForRestore({ file, set, password, fromServerOnly: !("backupId" in source) }, workDirectory);
       const applied = verifyRestoreDatabase(incoming.database);
       const active = await this.prisma.$queryRawUnsafe<Array<{ migration_name: string }>>(
         `SELECT migration_name FROM _prisma_migrations
@@ -586,6 +587,12 @@ export class DataManagementService implements OnModuleInit {
     } catch (err) {
       if (err instanceof DomainException) throw err;
       if (err instanceof BackupKeyError) return this.withBackupKey(() => { throw err; });
+      if (err instanceof BackupSetError && err.code === "BACKUP_NOT_FROM_SERVER") {
+        await this.securityEvents.record({
+          householdId: auth.householdId, actorUserId: auth.userId, actorName: auth.displayName,
+          eventType: "BACKUP_RESTORE_DENIED", severity: "WARN", metadata: { because: err.code },
+        });
+      }
       if (err instanceof BackupSetError) throw new DomainException(HttpStatus.BAD_REQUEST, err.code, err.message);
       this.logger.warn("Restore refused", { reason: err instanceof RestoreSchemaError ? err.message : "unreadable" });
       throw new DomainException(HttpStatus.BAD_REQUEST, "INVALID_BACKUP_ARCHIVE",
@@ -622,6 +629,7 @@ export class DataManagementService implements OnModuleInit {
           restoredByUserId: auth.userId,
           session: await this.prisma.session.findUnique({ where: { id: auth.sessionId } }),
         },
+        installed: dbPath,
         backupEncryptionEnabled: current?.backupEncryptionEnabled,
         throttles: await this.prisma.authThrottle.findMany({ where: { expiresAt: { gt: new Date() } } }),
         neverHadAccount: (await this.prisma.participant.findMany({ where: { neverHadAccount: true, user: null }, select: { id: true } })).map((row) => row.id),

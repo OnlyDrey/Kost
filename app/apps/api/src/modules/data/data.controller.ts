@@ -111,10 +111,9 @@ export class DataController {
   @ApiConsumes("multipart/form-data")
   @ApiBody({ schema: { type: "object", required: [BACKUP_UPLOAD_FIELD, "confirmRestore"], properties: {
     [BACKUP_UPLOAD_FIELD]: { type: "string", format: "binary" },
-    password: { type: "string" },
     confirmRestore: { type: "string", enum: ["true"] },
   } } })
-  @ApiOperation({ summary: "Restore from an uploaded backup file up to BACKUP_UPLOAD_LIMIT (admin + re-auth)" })
+  @ApiOperation({ summary: "Restore from an uploaded backup file, sealed or signed with a key of this server, up to BACKUP_UPLOAD_LIMIT (admin + re-auth)" })
   restoreUpload(
     @CurrentAuth() auth: AuthContext,
     @UploadedFile() file: { path: string } | undefined,

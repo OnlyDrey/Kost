@@ -6,11 +6,11 @@
  */
 import { copyFileSync, existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { isBackupBundle, unpackBackupBundle, fileMagic, BackupSetError } from "./backup-bundle";
+import { isBackupBundle, unpackBackupBundle, fileMagic, notFromServer, BackupSetError } from "./backup-bundle";
 import { configuredBackupKeys, openSealedFile, sealedKind } from "./backup-crypto";
-import { openStoredFiles, readStoredSet, uploadManifestFor, type UploadFile } from "./backup-files";
+import { openStoredFiles, readStoredSet, SQLITE_HEADER, uploadManifestFor, type UploadFile } from "./backup-files";
 
-const SQLITE_HEADER = "SQLite format 3\0";
+const isDatabase = (file: string) => fileMagic(file).toString("latin1") === SQLITE_HEADER;
 /** Readable copies of an incoming backup, and the upload being received. */
 const WORK_PREFIXES = [".kost-restore-incoming-", ".kost-restore-upload-"] as const;
 
@@ -41,6 +41,8 @@ export function openBackupForRestore(
     password?: string;
     acceptUnauthenticated?: boolean;
     databaseOnly?: boolean;
+    /** For a file somebody uploads: take only what a key of this server proves, so that they cannot have made or changed it (B5). */
+    fromServerOnly?: boolean;
   },
   workDirectory: string,
 ): IncomingBackup {
@@ -53,10 +55,12 @@ export function openBackupForRestore(
   let files: UploadFile[] = [];
   if (isBackupBundle(backup.file)) {
     const parts = unpackBackupBundle(backup.file, (index) => join(workDirectory, `part-${index}`), {
-      password, acceptUnauthenticated,
+      password, acceptUnauthenticated, fromServerOnly: backup.fromServerOnly,
     });
     database = parts.database;
     files = parts.files;
+  } else if (backup.fromServerOnly && (sealedKind(fileMagic(backup.file)) === "password" || isDatabase(backup.file))) {
+    throw notFromServer();
   } else if (backup.set && !backup.databaseOnly
     && (existsSync(backup.set) || existsSync(uploadManifestFor(backup.set)))) {
     // The password is asked for before anything else about a password backup is judged.
@@ -78,7 +82,7 @@ export function openBackupForRestore(
   const readable = join(workDirectory, "database.sqlite");
   if (sealed) open(database, readable);
   else copyFileSync(database, readable);
-  if (fileMagic(readable).toString("ascii") !== SQLITE_HEADER) {
+  if (!isDatabase(readable)) {
     throw new BackupSetError("Archive is not a valid SQLite database backup.");
   }
   return { database: readable, files: openStoredFiles(files, workDirectory, open) };

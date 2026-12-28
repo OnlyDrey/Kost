@@ -158,17 +158,16 @@ describe("backup upload and restore", () => {
     }
   });
 
-  it("asks for the password of a password backup and uses it for the whole set", async () => {
+  it("does not take a set that only a password proves, with or without the password", async () => {
     const { manifest, database, files } = split(await download((await create()).id));
     const file = join_(signManifest(manifest, "Synthetic-archive-password"), database, ...files);
     await mark();
     loseImages();
-    expect((await upload(file).expect(400)).body.code).toBe("BACKUP_PASSWORD_REQUIRED");
-    expect((await upload(file, { confirmRestore: "true", password: "not-the-password" }).expect(400)).body.code)
-      .toBe("BACKUP_DECRYPT_FAILED");
+    expect((await upload(file).expect(400)).body.code).toBe("BACKUP_NOT_FROM_SERVER");
+    await upload(file, { confirmRestore: "true", password: "Synthetic-archive-password" }).expect(400);
     expect(await marks()).toBe(1);
-    const response = await upload(file, { confirmRestore: "true", password: "Synthetic-archive-password" }).expect(200);
-    expect(response.body.uploads).toEqual({ restored: 1, missing: 0 });
+    expect(readdirSync(avatars())).toEqual([]);
+    await upload(await download((await create()).id)).expect(200);
   });
 
   it("refuses a server backup whose saved files were added to, removed or re-listed", async () => {

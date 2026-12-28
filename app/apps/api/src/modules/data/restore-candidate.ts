@@ -2,6 +2,7 @@ import { HttpStatus } from "@nestjs/common";
 import { Prisma, PrismaClient, type AuthThrottle, type Session } from "@prisma/client";
 import { DomainException } from "../../common/errors";
 import { deriveAccountStatus } from "../../common/username";
+import { INSTALLED, keepAccessRights } from "./restore-access";
 
 /** The accounts of the running installation, for a restore that somebody starts in the application. */
 export interface LiveAccounts {
@@ -32,6 +33,10 @@ async function keepLiveAccounts(db: Prisma.TransactionClient, live: LiveAccounts
     await db.recoveryCode.deleteMany({ where: { userId: user.id } });
     await db.recoveryCode.createMany({ data: user.recoveryCodes });
   }
+}
+
+/** Once roles are settled: somebody must still be able to administer, and whoever restores stays signed in. */
+async function keepAdministrator(db: Prisma.TransactionClient, live: LiveAccounts): Promise<void> {
   const administrators = await db.user.count({ where: { isActive: true, participant: { isArchived: false }, userRoles: { some: { role: { key: "admin" } } } } });
   if (!administrators) throw new DomainException(HttpStatus.CONFLICT, "RESTORE_WITHOUT_ADMIN", "No administrator could sign in after this restore.");
   if (live.session) {
@@ -49,6 +54,8 @@ export async function prepareRestoreCandidate(
   options: {
     /** Given by the application. The server command takes the accounts as they are in the file. */
     accounts?: LiveAccounts;
+    /** The database that is being replaced, which knows what has been withdrawn since the backup. */
+    installed?: string;
     /** The installation's current choice; restoring old data does not change it. */
     backupEncryptionEnabled?: boolean;
     /** Waits after failed sign-ins that are in force now. Restoring old data must not lift them. */
@@ -67,17 +74,19 @@ export async function prepareRestoreCandidate(
   try {
     // A rollback journal leaves no sidecar files behind for the rename to miss.
     await prisma.$queryRawUnsafe("PRAGMA journal_mode=DELETE");
+    if (options.installed) await prisma.$executeRawUnsafe(`ATTACH DATABASE '${options.installed.replace(/'/g, "''")}' AS ${INSTALLED}`);
     const now = new Date();
     await prisma.$transaction(async (db) => {
       await db.session.updateMany({
         where: { revokedAt: null },
         data: { revokedAt: now },
       });
-      await db.passwordResetToken.updateMany({
-        where: { usedAt: null, purpose: { not: "ACTIVATION" } },
-        data: { usedAt: now, outcome: "SUPERSEDED" },
-      });
+      // Links of that time may have been used, replaced or withdrawn since. New ones can be issued.
+      await db.passwordResetToken.updateMany({ where: { usedAt: null }, data: { usedAt: now, outcome: "SUPERSEDED" } });
+      await db.invitation.updateMany({ where: { acceptedAt: null, revokedAt: null }, data: { revokedAt: now } });
       if (options.accounts) await keepLiveAccounts(db, options.accounts);
+      await keepAccessRights(db, { by: options.accounts ? "application" : "operator", hasInstalled: Boolean(options.installed), now });
+      if (options.accounts) await keepAdministrator(db, options.accounts);
       // What somebody approved before the backup may have been withdrawn since.
       await db.temporaryAdminAccess.updateMany({ where: { revokedAt: null, endedReason: null }, data: { revokedAt: now, endedReason: "RESTORED" } });
       await db.participant.updateMany({ where: { id: { notIn: options.neverHadAccount ?? [] } }, data: { neverHadAccount: false } });
