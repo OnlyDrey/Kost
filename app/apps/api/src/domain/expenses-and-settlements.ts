@@ -116,6 +116,7 @@ export interface ParticipantPeriodBalance {
   correctionsMinor: bigint; // signed net post-close corrections applied to this period (PD-06)
   contributionsMinor: bigint;
   adjustmentsMinor: bigint;
+  coversMinor: bigint; // positive = others covered this person; negative = this person covered others
   settlementsNetMinor: bigint; // positive = paid out to settle deficit / negative = received
   groupShortfallMinor: bigint; // positive amount still missing to fund own share + carried deficit
   carryForwardCreditMinor: bigint; // positive surplus after own deficit is extinguished (PD-02)
@@ -128,6 +129,15 @@ export interface DirectionalPeerDebt {
   toParticipantId: string;
   amountMinor: bigint;
   source: "EXPLICIT_COVERAGE";
+}
+
+/** What somebody has paid another beyond the debt between them (PD-IPA-06). */
+export interface SettlementCredit {
+  /** Who has the credit. */
+  participantId: string;
+  /** Who owes it back, or whose next cover it pays for. */
+  withParticipantId: string;
+  amountMinor: bigint;
 }
 
 export interface SettlementSuggestion {
@@ -154,6 +164,7 @@ export interface GroupReconciliationResult {
   unmatchedFundingMinor: bigint;
   participantBalances: ParticipantPeriodBalance[];
   peerDebts: DirectionalPeerDebt[];
+  settlementCredits: SettlementCredit[];
   /**
    * Non-mutating settlement suggestions when a participant has both individual group credit
    * and outstanding directional peer debt (PD-02). Never auto-creates settlements or reduces credit.
@@ -172,6 +183,10 @@ export interface GroupReconciliationResult {
  * 4. Group-first priority (PD-02): contribution extinguishes own carried deficit first, then
  *    covers current period share (+ active corrections), preserving surplus as individual credit.
  * 5. Informational settlement suggestions are surfaced when group credit and peer debt coexist.
+ * 6. A cover moves the amount between the two group balances when it is recorded, and a settlement
+ *    never touches them: the obligation is either the group's or the two persons', not both (PD-IPA-03).
+ * 7. What is settled beyond the debt is the payer's credit with that person in that group (PD-IPA-06).
+ * Worked examples: docs/backend/group-accounting.md.
  */
 export function computeGroupPeriodReconciliation(input: {
   participantIds: string[];
@@ -186,6 +201,8 @@ export function computeGroupPeriodReconciliation(input: {
     coveredByParticipantId: string;
     coveredForParticipantId: string;
     amountMinor: bigint;
+    /** False when the balances already account for this cover, or never did (see group-accounting.md). */
+    movesBalance?: boolean;
   }>;
   confirmedSettlements: Array<{
     fromParticipantId: string;
@@ -197,6 +214,7 @@ export function computeGroupPeriodReconciliation(input: {
     fromParticipantId: string;
     toParticipantId: string;
     amountMinor: bigint;
+    kind: "COVER" | "SETTLEMENT";
   }>;
 }): GroupReconciliationResult {
   const uniqueIds = [...new Set(input.participantIds)].sort((a, b) =>
@@ -207,60 +225,50 @@ export function computeGroupPeriodReconciliation(input: {
   let totalCorrectionsMinor = 0n;
   let totalContributionsMinor = 0n;
 
-  // Net directional peer obligations ONLY from explicit coverage minus confirmed settlements
-  const pairNet = new Map<string, bigint>(); // key = "a|b" where a < b; positive means a owes b
-  const addPairDelta = (debtor: string, creditor: string, amount: bigint) => {
-    if (debtor === creditor || amount === 0n) return;
-    if (debtor < creditor) {
-      const k = `${debtor}|${creditor}`;
-      pairNet.set(k, (pairNet.get(k) ?? 0n) + amount);
-    } else {
-      const k = `${creditor}|${debtor}`;
-      pairNet.set(k, (pairNet.get(k) ?? 0n) - amount);
-    }
+  // Per pair "a|b" with a < b: what a owes b from covers, and what a has paid b.
+  const pairs = new Map<string, { covered: bigint; settled: bigint }>();
+  const addToPair = (kind: "covered" | "settled", from: string, to: string, amount: bigint) => {
+    if (from === to || amount === 0n) return;
+    const key = from < to ? `${from}|${to}` : `${to}|${from}`;
+    const pair = pairs.get(key) ?? { covered: 0n, settled: 0n };
+    pair[kind] += from < to ? amount : -amount;
+    pairs.set(key, pair);
   };
 
-  for (const debt of input.carriedPeerDebts ?? []) {
-    addPairDelta(debt.fromParticipantId, debt.toParticipantId, debt.amountMinor);
+  for (const entry of input.carriedPeerDebts ?? []) {
+    if (entry.kind === "COVER") addToPair("covered", entry.fromParticipantId, entry.toParticipantId, entry.amountMinor);
+    else addToPair("settled", entry.fromParticipantId, entry.toParticipantId, entry.amountMinor);
   }
 
+  const coversByParticipant = new Map<string, bigint>();
+  const move = (map: Map<string, bigint>, id: string, amount: bigint) => map.set(id, (map.get(id) ?? 0n) + amount);
   for (const cov of input.coverageAttributions) {
-    // coveredFor owes coveredBy
-    addPairDelta(cov.coveredForParticipantId, cov.coveredByParticipantId, cov.amountMinor);
+    addToPair("covered", cov.coveredForParticipantId, cov.coveredByParticipantId, cov.amountMinor);
+    if (cov.movesBalance === false) continue;
+    move(coversByParticipant, cov.coveredForParticipantId, cov.amountMinor);
+    move(coversByParticipant, cov.coveredByParticipantId, -cov.amountMinor);
   }
 
   const settlementsNetByParticipant = new Map<string, bigint>();
   for (const s of input.confirmedSettlements) {
-    // Settlement from debtor -> creditor reduces debtor's debt to creditor
-    addPairDelta(s.fromParticipantId, s.toParticipantId, -s.amountMinor);
-    settlementsNetByParticipant.set(
-      s.fromParticipantId,
-      (settlementsNetByParticipant.get(s.fromParticipantId) ?? 0n) + s.amountMinor,
-    );
-    settlementsNetByParticipant.set(
-      s.toParticipantId,
-      (settlementsNetByParticipant.get(s.toParticipantId) ?? 0n) - s.amountMinor,
-    );
+    addToPair("settled", s.fromParticipantId, s.toParticipantId, s.amountMinor);
+    move(settlementsNetByParticipant, s.fromParticipantId, s.amountMinor);
+    move(settlementsNetByParticipant, s.toParticipantId, -s.amountMinor);
   }
 
   const peerDebts: DirectionalPeerDebt[] = [];
-  for (const [key, val] of [...pairNet.entries()].sort(([a], [b]) => (a < b ? -1 : 1))) {
+  const settlementCredits: SettlementCredit[] = [];
+  for (const [key, { covered, settled }] of [...pairs.entries()].sort(([a], [b]) => (a < b ? -1 : 1))) {
     const [a, b] = key.split("|") as [string, string];
-    if (val > 0n) {
-      peerDebts.push({
-        fromParticipantId: a,
-        toParticipantId: b,
-        amountMinor: val,
-        source: "EXPLICIT_COVERAGE",
-      });
-    } else if (val < 0n) {
-      peerDebts.push({
-        fromParticipantId: b,
-        toParticipantId: a,
-        amountMinor: -val,
-        source: "EXPLICIT_COVERAGE",
-      });
-    }
+    const position = covered - settled; // positive: a owes b
+    if (position === 0n) continue;
+    const [debtor, creditor] = position > 0n ? [a, b] : [b, a];
+    const owed = position > 0n ? position : -position;
+    // The part that comes from covers is debt; anything beyond it was paid without being owed.
+    const fromCovers = position > 0n ? covered : -covered;
+    const debt = fromCovers <= 0n ? 0n : fromCovers < owed ? fromCovers : owed;
+    if (debt > 0n) peerDebts.push({ fromParticipantId: debtor, toParticipantId: creditor, amountMinor: debt, source: "EXPLICIT_COVERAGE" });
+    if (owed > debt) settlementCredits.push({ participantId: creditor, withParticipantId: debtor, amountMinor: owed - debt });
   }
 
   const participantBalances: ParticipantPeriodBalance[] = uniqueIds.map((pid) => {
@@ -269,6 +277,7 @@ export function computeGroupPeriodReconciliation(input: {
     const corr = input.correctionsByParticipant?.[pid] ?? 0n;
     const contrib = input.contributionsByParticipant[pid] ?? 0n;
     const adj = input.adjustmentsByParticipant[pid] ?? 0n;
+    const covers = coversByParticipant.get(pid) ?? 0n;
     const settledNet = settlementsNetByParticipant.get(pid) ?? 0n;
 
     totalAllocatedExpensesMinor += share;
@@ -278,13 +287,11 @@ export function computeGroupPeriodReconciliation(input: {
     // PD-02 & PD-06: Positive contribution extinguishes carried deficit (negative opening) first,
     // then covers current period share + attributed closed-period corrections; surplus is credit.
     const effectiveResponsibility = share + corr;
-    const closing = opening + contrib + adj - effectiveResponsibility;
+    const closing = opening + contrib + adj + covers - effectiveResponsibility;
     const groupShortfallMinor = closing < 0n ? -closing : 0n;
     const carryForwardCreditMinor = closing > 0n ? closing : 0n;
 
-    // Recommended contribution = max(0, effective responsibility - opening - adjustments - contributed)
-    const recommended = effectiveResponsibility - opening - adj - contrib;
-    const recommendedContributionMinor = recommended > 0n ? recommended : 0n;
+    const recommendedContributionMinor = groupShortfallMinor;
 
     return {
       participantId: pid,
@@ -293,6 +300,7 @@ export function computeGroupPeriodReconciliation(input: {
       correctionsMinor: corr,
       contributionsMinor: contrib,
       adjustmentsMinor: adj,
+      coversMinor: covers,
       settlementsNetMinor: settledNet,
       groupShortfallMinor,
       carryForwardCreditMinor,
@@ -343,6 +351,7 @@ export function computeGroupPeriodReconciliation(input: {
     unmatchedFundingMinor,
     participantBalances,
     peerDebts,
+    settlementCredits,
     settlementSuggestions,
   };
 }

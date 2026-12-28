@@ -172,7 +172,8 @@ describe("QA-08 Performance, 36-Month Multi-Year History, Concurrency & Stabilit
         .set("Authorization", `Bearer ${token}`)
         .expect(200);
       dashLatencies.push(performance.now() - t0);
-      expect(dash.body.metrics.totalExpensesMinor).toBe("5500000");
+      // Ten bills and the first installment of the mortgage (23,584.55 + fee 50.00).
+      expect(dash.body.metrics.totalExpensesMinor).toBe("7863455");
     }
 
     // 36-month multi-year summary report (360 expenses)
@@ -182,7 +183,7 @@ describe("QA-08 Performance, 36-Month Multi-Year History, Concurrency & Stabilit
       .set("Authorization", `Bearer ${token}`)
       .expect(200);
     const repMs = Math.round((performance.now() - tRep) * 100) / 100;
-    expect(rep.body.primary.expenseCount).toBe(360);
+    expect(rep.body.primary.expenseCount).toBe(361);
 
     // 60-month expense forecast + 240-month debt forecast
     const tFore = performance.now();

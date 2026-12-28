@@ -3506,6 +3506,70 @@
         "tags": [
           "payments-contributions-settlements"
         ]
+      },
+      "get": {
+        "operationId": "PaymentsController_listCoverage",
+        "parameters": [
+          {
+            "name": "groupId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "periodKey",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List covers, including those that took an earlier one back",
+        "tags": [
+          "payments-contributions-settlements"
+        ]
+      }
+    },
+    "/api/v1/contributions/coverage/{id}/reverse": {
+      "post": {
+        "operationId": "PaymentsController_reverseCoverage",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReversePaymentDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Take a cover back with an opposite one in the open month",
+        "tags": [
+          "payments-contributions-settlements"
+        ]
       }
     },
     "/api/v1/settlements": {

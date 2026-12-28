@@ -648,9 +648,9 @@ describe("QA-04 Independent Financial Engine Verification & Branch Invariants", 
         contributionsByParticipant: { jon: 1_300_000n, emma: 1_000_000n }, // Jon contributes NOK 13,000
         adjustmentsByParticipant: {},
         totalExpensesPaidMinor: 2_000_000n,
-        coverageAttributions: [
-          { coveredByParticipantId: "emma", coveredForParticipantId: "jon", amountMinor: 150_000n }, // Jon owes Emma NOK 1,500
-        ],
+        // Emma covered NOK 1,500 for Jon in an earlier month, whose balances already moved.
+        carriedPeerDebts: [{ kind: "COVER", fromParticipantId: "jon", toParticipantId: "emma", amountMinor: 150_000n }],
+        coverageAttributions: [],
         confirmedSettlements: [],
       });
 

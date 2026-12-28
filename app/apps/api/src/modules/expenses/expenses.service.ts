@@ -553,6 +553,7 @@ export class ExpensesService {
     } else if (nextFinalMinor !== null && dto.amountState === undefined) {
       nextAmountState = "CONFIRMED";
     }
+    if (nextFinalMinor !== existing.finalAmountMinor) await this.assertNotCorrected(expenseId);
     const loanParts = await this.loanBillChange(existing, dto, nextFinalMinor);
 
     // FR-024: If final amount was unknown and confirmed AFTER due date while autoMarkPaid is on,
@@ -687,6 +688,16 @@ export class ExpensesService {
     return this.decorateExpense(effective!, todayDate, true);
   }
 
+  /** In a reopened month: a correction already carries the difference in a later month. */
+  private async assertNotCorrected(expenseId: string) {
+    const corrections = await this.prisma.periodCorrection.findMany({ where: { referenceType: "EXPENSE", referenceId: expenseId }, select: { id: true } });
+    const reversals = await this.prisma.periodCorrection.count({ where: { reversesCorrectionId: { in: corrections.map((correction) => correction.id) } } });
+    if (corrections.length > reversals) {
+      throw new DomainException(HttpStatus.CONFLICT, "EXPENSE_HAS_CORRECTIONS",
+        "A correction of this bill is already booked in a later month. Record a further correction instead of changing the bill.");
+    }
+  }
+
   /**
    * The amount of a loan bill consists of principal, interest and fee, and the principal is what
    * reduces the debt. A new amount therefore needs all three (IPA-11).
@@ -732,6 +743,7 @@ export class ExpensesService {
     if (existing.isCancelled) {
       throw new DomainException(HttpStatus.CONFLICT, "EXPENSE_CANCELLED", "The bill is already cancelled.");
     }
+    await this.assertNotCorrected(expenseId);
     // A cancelled bill counts for nobody; money already paid on it would have no counterpart.
     const [current] = await expensesWithCorrections(this.prisma, [existing]);
     if (paidTotal(current!.payments) > 0n) {

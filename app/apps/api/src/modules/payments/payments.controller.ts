@@ -105,6 +105,19 @@ export class PaymentsController {
     return this.service.createCoverageAttribution(auth, dto, key);
   }
 
+  @Get("contributions/coverage")
+  @ApiOperation({ summary: "List covers, including those that took an earlier one back" })
+  listCoverage(@CurrentAuth() auth: AuthContext, @Query("groupId") groupId?: string, @Query("periodKey") periodKey?: string) {
+    return this.service.listCoverage(auth, { groupId, periodKey });
+  }
+
+  @Post("contributions/coverage/:id/reverse")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "Take a cover back with an opposite one in the open month" })
+  reverseCoverage(@CurrentAuth() auth: AuthContext, @Param("id") id: string, @Body() dto: ReversePaymentDto) {
+    return this.service.reverseCoverage(auth, id, dto);
+  }
+
   @Get("settlements")
   @ApiOperation({ summary: "List direct peer settlements" })
   listSettlements(

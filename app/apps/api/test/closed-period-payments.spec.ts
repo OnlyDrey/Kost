@@ -188,12 +188,12 @@ describe("payments for closed months", () => {
   });
 
   it("books nothing for another closed month while one is reopened", async () => {
-    await ok("periods/2026-10/reopen", { reason: "Synthetic reopen" }, 200);
-    const res = await pay(bills.refused!, 500, { accountingPeriodKey: "2026-10" });
+    await ok("periods/2026-11/reopen", { reason: "Synthetic reopen" }, 200);
+    const own = await ctx.prisma.expense.findFirstOrThrow({ where: { periodKey: "2026-11", loanInstallmentId: { not: null } } });
+    const res = await pay(own.id, 100, { accountingPeriodKey: "2026-11", loanPrincipalMinor: "0" });
     // The reopened month itself takes the payment as an ordinary one; another closed month takes none.
     expect(res.status, JSON.stringify(res.body)).toBe(201);
     expect(res.body.accountingPeriodKey).toBeNull();
-    const other = await ctx.prisma.expense.findFirstOrThrow({ where: { periodKey: "2026-11", loanInstallmentId: { not: null } } });
-    expect((await pay(other.id, 100, { accountingPeriodKey: "2026-10", loanPrincipalMinor: "0" }).expect(409)).body.code).toBe("PERIOD_NOT_OPEN");
+    expect((await pay(bills.refused!, 500, { accountingPeriodKey: "2026-11" }).expect(409)).body.code).toBe("PERIOD_NOT_OPEN");
   });
 });

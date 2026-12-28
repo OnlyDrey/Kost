@@ -175,13 +175,13 @@ describe("payment and settlement corrections", () => {
   });
 
   it("does not let a corrected payment be reversed after its month is reopened", async () => {
-    await post("periods/2026-11/close", { acknowledgeWarnings: true }).expect(200);
-    await post("periods/open", { periodKey: "2026-12" }).expect(201);
     await post("periods/2026-10/reopen", { reason: "Synthetic reopen" }).expect(200);
     const row = await ctx.prisma.expensePayment.findUniqueOrThrow({ where: { id: plainPayment } });
     const refused = await post(`expenses/${row.expenseId}/payments/${plainPayment}/reverse`, { reason: "Synthetic" }).expect(409);
     expect(refused.body.code).toBe("PAYMENT_HAS_CORRECTIONS");
     await post("periods/2026-10/close", { acknowledgeWarnings: true }).expect(200);
+    await post("periods/2026-11/close", { acknowledgeWarnings: true }).expect(200);
+    await post("periods/open", { periodKey: "2026-12" }).expect(201);
   });
 
   it("keeps principal, installment status and the loan balance consistent for a closed installment", async () => {

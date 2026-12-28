@@ -10,6 +10,7 @@ interface Balance {
 interface Reconciliation {
   unmatchedFundingMinor: string;
   peerDebts: Array<{ fromParticipantId: string; toParticipantId: string; amountMinor: string }>;
+  settlementCredits: Array<{ participantId: string; withParticipantId: string; amountMinor: string }>;
   participantBalances: Balance[];
 }
 
@@ -97,11 +98,20 @@ describe("settlement reconciliation matrix", () => {
   });
 
   it("lets an administrator confirm for a receiver without sign-in, with a reason on record", async () => {
+    // Somebody outside the group cannot be paid in it.
+    expect((await post("settlements", { groupId: group, periodKey: "2026-10", fromParticipantId: second.id, toParticipantId: absent,
+      amountMinor: "50", settlementDate: "2026-10-20" }, second, 400)).code).toBe("PARTICIPANT_NOT_IN_GROUP");
+    await post(`groups/${group}/members`, { participantId: absent });
     const pending = await settle(second.id, absent, "50", second);
     await post(`settlements/${pending.id}/approve`, {}, admin, 400);
     await post(`settlements/${pending.id}/approve`, { reason: "Handed over in cash" }, admin, 200);
     const entry = await ctx.prisma.auditEvent.findFirstOrThrow({ where: { entityId: pending.id, action: "APPROVE" } });
     expect(JSON.stringify(entry)).toContain("Handed over in cash");
+    // Paid without a debt: a credit, not a debt the other way.
+    const result = await figures("2026-10");
+    expect(result.settlementCredits).toEqual([{ participantId: second.id, withParticipantId: absent, amountMinor: "50" }]);
+    expect(debts(result)).toEqual([[second.id, admin.id, "300"]]);
+    await ctx.prisma.groupMembership.updateMany({ where: { groupId: group, participantId: absent }, data: { status: "INACTIVE", validTo: "2026-10-31" } });
   });
 
   it("carries a shortfall and a credit into the next month and applies them there", async () => {
@@ -110,8 +120,8 @@ describe("settlement reconciliation matrix", () => {
     const closing = await figures("2026-10");
     const short = BigInt(of(closing, admin.id).closingBalanceMinor);
     const credit = BigInt(of(closing, second.id).closingBalanceMinor);
-    expect(short).toBe(100n - BigInt(of(closing, admin.id).periodShareMinor));
-    expect(credit).toBe(900n - BigInt(of(closing, second.id).periodShareMinor));
+    expect(short).toBe(100n - 500n - BigInt(of(closing, admin.id).periodShareMinor)); // covered 500 for the other
+    expect(credit).toBe(900n + 500n - BigInt(of(closing, second.id).periodShareMinor));
     expect(short < 0n && credit > 0n).toBe(true);
 
     await post("periods/2026-10/close", { acknowledgeWarnings: true }, admin, 200);

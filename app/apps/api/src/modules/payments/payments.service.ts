@@ -57,6 +57,22 @@ export interface ExpensePaymentPosting {
   bookedIn?: { id: string; periodKey: string };
 }
 
+/** A cover that takes another one back carries that one's id. */
+const REVERSED = ":reversed";
+const reversalId = (coverId: string) => coverId + REVERSED;
+export const reversedCoverId = (id: string) => (id.endsWith(REVERSED) ? id.slice(0, -REVERSED.length) : null);
+/** The approved adjustment that stands for a cover from before covers moved the balances. */
+export const coverAdjustmentId = (coverId: string, side: "by" | "for") => `cover:${coverId}:${side}`;
+
+/** Whether a closing statement was made after covers began to move the balances. */
+export function includesCovers(snapshotJson: string | undefined): boolean {
+  try {
+    return (JSON.parse(snapshotJson ?? "{}") as { coversInBalances?: unknown }).coversInBalances === true;
+  } catch {
+    return false;
+  }
+}
+
 @Injectable()
 export class PaymentsService {
   private get prisma() {
@@ -176,6 +192,7 @@ export class PaymentsService {
     if (!payer || payer.householdId !== auth.householdId) {
       throw new DomainException(HttpStatus.BAD_REQUEST, "PAYER_NOT_FOUND", "Payer participant not found.");
     }
+    if (!replacing) await this.assertGroupParticipants(expense.groupId, [payerId], dto.paymentDate);
 
     const explicitPrincipal = dto.loanPrincipalMinor
       ? parseMinorUnits(dto.loanPrincipalMinor, "loanPrincipalMinor")
@@ -737,6 +754,7 @@ export class PaymentsService {
     if (!participant || participant.householdId !== auth.householdId) {
       throw new DomainException(HttpStatus.BAD_REQUEST, "PARTICIPANT_NOT_FOUND", "Participant not found.");
     }
+    await this.assertGroupParticipants(dto.groupId, [participantId], dto.contributionDate);
 
     const amountMinor = parseMinorUnits(dto.amountMinor, "amountMinor", { allowZero: false });
     const created = await this.prisma.contribution.create({
@@ -825,6 +843,82 @@ export class PaymentsService {
     return created;
   }
 
+  async listCoverage(auth: AuthContext, query: { groupId?: string; periodKey?: string }) {
+    await this.authz.assertPermission(auth, { module: "contributions", action: "read" });
+    const groupIds = await this.authz.getAccessibleGroupIds(auth, "contributions", "read");
+    if (query.groupId && !groupIds.includes(query.groupId)) {
+      throw new DomainException(HttpStatus.FORBIDDEN, "GROUP_ACCESS_DENIED", "Group not accessible.");
+    }
+    const rows = await this.prisma.coverageAttribution.findMany({
+      where: { householdId: auth.householdId, groupId: query.groupId ?? { in: groupIds }, ...(query.periodKey ? { periodKey: query.periodKey } : {}) },
+      orderBy: { createdAt: "desc" },
+    });
+    const reversals = await this.prisma.coverageAttribution.findMany({ where: { id: { in: rows.map((row) => reversalId(row.id)) } }, select: { id: true } });
+    const reversed = new Set(reversals.map((row) => row.id));
+    return { items: rows.map((row) => ({ ...row, reversesId: reversedCoverId(row.id), isReversed: reversed.has(reversalId(row.id)) })) };
+  }
+
+  /**
+   * Takes a cover back with an opposite one in the open month, so that a closed month keeps its
+   * statement. What has been repaid already becomes a credit for the one who paid it.
+   */
+  @Atomic
+  async reverseCoverage(auth: AuthContext, coverId: string, dto: ReversePaymentDto) {
+    const cover = await this.prisma.coverageAttribution.findUnique({ where: { id: coverId }, include: { period: true } });
+    if (!cover || cover.householdId !== auth.householdId || reversedCoverId(coverId)) {
+      throw new DomainException(HttpStatus.NOT_FOUND, "COVER_NOT_FOUND", "Cover not found.");
+    }
+    await this.authz.assertGroupAccess(auth, cover.groupId, "contributions", "write");
+    if (cover.period.status !== "OPEN") await this.authz.assertGroupAccess(auth, cover.groupId, "periods", "write");
+    const open = await this.prisma.period.findFirst({ where: { householdId: auth.householdId, status: "OPEN" } });
+    if (!open) throw new DomainException(HttpStatus.CONFLICT, "NO_OPEN_PERIOD", "Open a month before taking a cover back.");
+    // The id follows from the cover, so that the same cover cannot be taken back twice.
+    if (await this.prisma.coverageAttribution.findUnique({ where: { id: reversalId(coverId) }, select: { id: true } })) {
+      throw new DomainException(HttpStatus.CONFLICT, "COVER_ALREADY_REVERSED", "The cover has already been taken back.");
+    }
+    const reversal = await this.prisma.coverageAttribution.create({
+      data: {
+        id: reversalId(coverId), householdId: cover.householdId, groupId: cover.groupId, periodId: open.id, periodKey: open.periodKey,
+        expenseId: cover.expenseId, coveredByParticipantId: cover.coveredForParticipantId, coveredForParticipantId: cover.coveredByParticipantId,
+        amountMinor: cover.amountMinor, reason: dto.reason.trim(), createdByUserId: auth.userId,
+      },
+    });
+    await this.audit.record({
+      householdId: auth.householdId, actorUserId: auth.userId, actorName: auth.displayName,
+      module: "contributions", entityType: "coverage_attribution", entityId: coverId, action: "REVERSE",
+      subject: `Funding coverage attribution (${cover.periodKey})`, reason: dto.reason.trim(),
+      after: { amountMinor: cover.amountMinor, bookedInPeriodKey: open.periodKey }, metadata: { groupId: cover.groupId },
+    });
+    return reversal;
+  }
+
+  /**
+   * Which covers a month's balances account for. Months closed by earlier versions did not move
+   * covers between the balances; their statements stay as they were, and an approved balance
+   * adjustment takes the place of the move. See docs/backend/group-accounting.md.
+   */
+  async coversMovingBalance(covers: Array<{ id: string; periodKey: string; householdId: string }>): Promise<Set<string>> {
+    if (!covers.length) return new Set();
+    const originals = await this.prisma.coverageAttribution.findMany({
+      where: { id: { in: covers.map((cover) => reversedCoverId(cover.id)).filter((id): id is string => id !== null) } },
+    });
+    const all = [...covers, ...originals];
+    const periods = await this.prisma.period.findMany({
+      where: { householdId: covers[0]!.householdId, periodKey: { in: [...new Set(all.map((cover) => cover.periodKey))] } },
+      include: { revisions: { orderBy: { revisionNumber: "desc" }, take: 1, select: { snapshotJson: true } } },
+    });
+    const included = new Set(periods.filter((period) => period.status !== "CLOSED" || includesCovers(period.revisions[0]?.snapshotJson)).map((period) => period.periodKey));
+    const adjusted = new Set((await this.prisma.balanceAdjustment.findMany({
+      where: { id: { in: all.map((cover) => coverAdjustmentId(cover.id, "for")) } }, select: { id: true },
+    })).map((row) => row.id));
+    const isAdjusted = (id: string) => adjusted.has(coverAdjustmentId(id, "for"));
+    return new Set(covers.filter((cover) => {
+      const original = originals.find((row) => row.id === reversedCoverId(cover.id));
+      if (original) return included.has(cover.periodKey) && (isAdjusted(original.id) || included.has(original.periodKey));
+      return included.has(cover.periodKey) && !isAdjusted(cover.id);
+    }).map((cover) => cover.id));
+  }
+
   // ---- SETTLEMENTS (FR-042) ----
 
   async listSettlements(
@@ -910,6 +1004,8 @@ export class PaymentsService {
     if (!fromP || !toP || fromP.householdId !== auth.householdId || toP.householdId !== auth.householdId) {
       throw new DomainException(HttpStatus.BAD_REQUEST, "PARTICIPANT_NOT_FOUND", "Participant not found.");
     }
+
+    await this.assertGroupParticipants(dto.groupId, [fromP.id, toP.id]);
 
     // FR-042: Receiver-initiated settlements auto-confirm; sender-initiated remain PENDING until receiver confirms.
     const isReceiverInitiated = dto.toParticipantId === auth.participantId;
@@ -1066,13 +1162,17 @@ export class PaymentsService {
 
   // ---- BALANCE ADJUSTMENTS & REPAYMENT PLANS ----
 
-  /** A balance, cover or plan may only name people who belong, or have belonged, to the group. */
-  private async assertGroupParticipants(groupId: string, participantIds: string[]) {
+  /**
+   * Money in a group concerns only people who belong, or have belonged, to it. With a date, they
+   * must still have belonged to it then: whoever left pays old debts, but not new bills (IPA-18).
+   */
+  private async assertGroupParticipants(groupId: string, participantIds: string[], onDate?: string) {
     const [group, memberships] = await Promise.all([
       this.prisma.financialGroup.findUniqueOrThrow({ where: { id: groupId }, select: { ownerParticipantId: true } }),
-      this.prisma.groupMembership.findMany({ where: { groupId, participantId: { in: participantIds } }, select: { participantId: true } }),
+      this.prisma.groupMembership.findMany({ where: { groupId, participantId: { in: participantIds } }, select: { participantId: true, status: true, validTo: true } }),
     ]);
-    const known = new Set([group.ownerParticipantId, ...memberships.map((m) => m.participantId)]);
+    const known = new Set([group.ownerParticipantId, ...memberships
+      .filter((m) => !onDate || m.status === "ACTIVE" || (m.validTo !== null && onDate <= m.validTo)).map((m) => m.participantId)]);
     if (participantIds.some((id) => !known.has(id))) {
       throw new DomainException(HttpStatus.BAD_REQUEST, "PARTICIPANT_NOT_IN_GROUP", "Every participant must belong to the group.");
     }
@@ -1217,21 +1317,24 @@ export class PaymentsService {
     ]);
     return [
       ...coverages.map((c) => ({
+        kind: "COVER" as const,
         fromParticipantId: c.coveredForParticipantId,
         toParticipantId: c.coveredByParticipantId,
         amountMinor: c.amountMinor,
       })),
       ...settlements.map((s) => ({
+        kind: "SETTLEMENT" as const,
         fromParticipantId: s.fromParticipantId,
         toParticipantId: s.toParticipantId,
-        amountMinor: -s.amountMinor,
+        amountMinor: s.amountMinor,
       })),
       ...corrections.map((c) => {
         const details = transactionCorrectionDetails(c);
         return {
+          kind: "SETTLEMENT" as const,
           fromParticipantId: details.fromParticipantId!,
           toParticipantId: details.toParticipantId!,
-          amountMinor: -c.deltaMinor,
+          amountMinor: c.deltaMinor,
         };
       }),
     ];
@@ -1416,6 +1519,7 @@ export class PaymentsService {
         (adjustmentsByParticipant[a.participantId] ?? 0n) + a.adjustmentMinor;
     }
 
+    const moving = await this.coversMovingBalance(coverages);
     return computeGroupPeriodReconciliation({
       carriedPeerDebts: await this.peerDebtsBefore(householdId, groupId, periodKey),
       participantIds: [...participantSet],
@@ -1427,6 +1531,7 @@ export class PaymentsService {
       totalExpensesPaidMinor,
       totalOverpaymentsMinor,
       coverageAttributions: coverages.map((c) => ({
+        movesBalance: moving.has(c.id),
         coveredByParticipantId: c.coveredByParticipantId,
         coveredForParticipantId: c.coveredForParticipantId,
         amountMinor: c.amountMinor,

@@ -388,6 +388,7 @@ export class PeriodsService {
         shares: Record<string, string>;
         contributions: Record<string, string>;
         peerDebts: Array<{ fromParticipantId: string; toParticipantId: string; amountMinor: string }>;
+        settlementCredits: Array<{ participantId: string; withParticipantId: string; amountMinor: string }>;
       }
     > = {};
 
@@ -417,6 +418,7 @@ export class PeriodsService {
           toParticipantId: d.toParticipantId,
           amountMinor: d.amountMinor.toString(),
         })),
+        settlementCredits: recon.settlementCredits.map((c) => ({ ...c, amountMinor: c.amountMinor.toString() })),
       };
     }
 
@@ -426,6 +428,7 @@ export class PeriodsService {
       revisionNumber: nextRevisionNumber,
       closedAt: new Date().toISOString(),
       closedBy: auth.displayName,
+      coversInBalances: true,
       groups: groupSnapshots,
     };
 
@@ -525,6 +528,19 @@ export class PeriodsService {
         HttpStatus.CONFLICT,
         "PERIOD_NOT_CLOSED",
         `Period ${periodKey} is currently ${target.status} and cannot be reopened.`,
+      );
+    }
+
+    // Later months build on the balances of this one, and closed statements are not rewritten.
+    const later = await this.prisma.period.findFirst({
+      where: { householdId: auth.householdId, status: "CLOSED", periodKey: { gt: periodKey } }, orderBy: { periodKey: "desc" }, select: { periodKey: true },
+    });
+    if (later) {
+      throw new DomainException(
+        HttpStatus.CONFLICT,
+        "ONLY_LATEST_PERIOD_REOPENS",
+        `Only the latest closed month (${later.periodKey}) can be reopened. Record a correction for ${periodKey} instead.`,
+        { details: { latestClosedPeriodKey: later.periodKey } },
       );
     }
 

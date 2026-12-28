@@ -345,7 +345,8 @@ describe("WP-04 Pure Financial Domain Engines & Invariants", () => {
         participantIds: ["emma", "jon"],
         openingBalancesByParticipant: { jon: -20000n }, // Jon carries deficit from prior month
         sharesByParticipant: { emma: 100000n, jon: 100000n },
-        contributionsByParticipant: { emma: 100000n, jon: 130000n }, // Jon pays 130k: 20k extinguishes deficit, 100k share, 10k credit
+        // Jon owes 120k and pays 90k; Emma pays 40k more than her share and covers 40k of his.
+        contributionsByParticipant: { emma: 140000n, jon: 90000n },
         adjustmentsByParticipant: {},
         totalExpensesPaidMinor: 200000n,
         coverageAttributions: [
@@ -361,6 +362,7 @@ describe("WP-04 Pure Financial Domain Engines & Invariants", () => {
       const jonBal = withCoverage.participantBalances.find((p) => p.participantId === "jon");
       expect(jonBal?.carryForwardCreditMinor).toBe(10000n);
       expect(jonBal?.groupShortfallMinor).toBe(0n);
+      expect(withCoverage.participantBalances.find((p) => p.participantId === "emma")?.closingBalanceMinor).toBe(0n);
     });
   });
 });
