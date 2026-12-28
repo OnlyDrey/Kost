@@ -141,6 +141,23 @@ describe("group accounting", () => {
     expect(await state()).toEqual({ balances: [-500, -500], bOwes: 0, bCredit: 0 });
   });
 
+  it("takes a contribution back once, in its open month, and leaves one that belongs to a payment", async () => {
+    await contribute("a", 1000);
+    const made = (await call("a", "get", `/contributions?groupId=${group}`).expect(200)).body.items[0];
+    const reverse = (as: "a" | "c", id: string) => call(as, "post", `/contributions/${id}/reverse`, { reason: "Recorded twice" });
+    await reverse("c", made.id).expect(403);
+    expect((await Promise.all([reverse("a", made.id), reverse("a", made.id)])).map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(await state()).toEqual({ balances: [0, 0], bOwes: 0, bCredit: 0 });
+    const expense = await bill(1000);
+    await call("a", "post", `/expenses/${expense.id}/payments`, { amountMinor: "1000", paymentDate: `${period}-10`, payerParticipantId: who.a, creditAsContribution: true }).expect(201);
+    const linked = (await call("a", "get", `/contributions?groupId=${group}`).expect(200)).body.items[0];
+    expect((await reverse("a", linked.id)).body.code).toBe("CONTRIBUTION_FROM_PAYMENT");
+    await contribute("b", 300);
+    const old = (await call("a", "get", `/contributions?groupId=${group}`).expect(200)).body.items.find((c: { amountMinor: string }) => c.amountMinor === "300");
+    await next();
+    expect((await reverse("a", old.id)).body.code).toBe("PERIOD_NOT_OPEN");
+  });
+
   it("leaves balances from before covers moved them alone", async () => {
     await bill(1000); await contribute("a", 1000); await cover(500); await settle("b", 500);
     await next();

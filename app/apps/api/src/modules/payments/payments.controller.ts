@@ -105,6 +105,13 @@ export class PaymentsController {
     return this.service.createCoverageAttribution(auth, dto, key);
   }
 
+  @Post("contributions/:id/reverse")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "Take back a contribution recorded by mistake in the open month" })
+  reverseContribution(@CurrentAuth() auth: AuthContext, @Param("id") id: string, @Body() dto: ReversePaymentDto) {
+    return this.service.reverseContribution(auth, id, dto);
+  }
+
   @Get("contributions/coverage")
   @ApiOperation({ summary: "List covers, including those that took an earlier one back" })
   listCoverage(@CurrentAuth() auth: AuthContext, @Query("groupId") groupId?: string, @Query("periodKey") periodKey?: string) {

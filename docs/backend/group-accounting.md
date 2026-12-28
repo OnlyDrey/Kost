@@ -59,6 +59,7 @@ If A pays the 200 back instead, that is a settlement from A to B, and the credit
 
 - **A cover** is taken back with an opposite cover in the open month. The amount returns to the two group balances and the debt disappears. If B had already repaid it, B has a credit with A.
 - **A settlement** is corrected in amount, down to zero. If 1,200 is corrected to 900, B owes 100 again and has no credit.
+- **A contribution** is taken back while its month is open. A contribution that belongs to a payment follows that payment. After the month is closed, the balance is corrected with an adjustment.
 
 ### Both have paid too little
 

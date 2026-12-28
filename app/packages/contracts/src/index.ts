@@ -99,6 +99,8 @@ export interface Expense {
   payments: Payment[];
   lines: { name: string; amount: Money }[];
   template?: Id;
+  /** What a loan bill consists of. A changed amount needs all three parts. */
+  loanParts?: { principal: Money; interest: Money; fee: Money };
   frozenShares?: Record<string, Money>;
 }
 export interface Template {
@@ -116,6 +118,8 @@ export interface Template {
   description: string;
   subscription: boolean;
   renewal: string;
+  /** Only when creating: the first month it is billed. */
+  start?: string;
 }
 export interface Contribution {
   id: Id;
@@ -156,6 +160,8 @@ export interface Loan {
   debtRule: Id;
   type: "annuity" | "serial" | "interest-free" | "interest-only" | "standalone";
   active: boolean;
+  /** Only when creating: the month of the first installment. */
+  start?: string;
 }
 export interface PrivateLoan {
   id: Id;

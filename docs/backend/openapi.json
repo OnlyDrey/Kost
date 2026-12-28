@@ -3538,6 +3538,40 @@
         ]
       }
     },
+    "/api/v1/contributions/{id}/reverse": {
+      "post": {
+        "operationId": "PaymentsController_reverseContribution",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReversePaymentDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Take back a contribution recorded by mistake in the open month",
+        "tags": [
+          "payments-contributions-settlements"
+        ]
+      }
+    },
     "/api/v1/contributions/coverage/{id}/reverse": {
       "post": {
         "operationId": "PaymentsController_reverseCoverage",

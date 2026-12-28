@@ -257,6 +257,7 @@ export class ExpensesService {
         lines: { orderBy: { sortOrder: "asc" } },
         allocations: true,
         payments: { orderBy: { paymentDate: "asc" }, include: { reversal: true } },
+        loanInstallment: { select: { principalMinor: true, interestMinor: true, feeMinor: true } },
       },
     });
 

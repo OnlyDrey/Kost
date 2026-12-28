@@ -90,6 +90,47 @@ export interface RealJobStatus {
   lastFailureAt: string | null;
 }
 
+export type ReviewAction = "RECORD" | "REPLAN" | "REPLAN_FORMER_END" | "ADJUST" | "DISMISS";
+
+/** An earlier record that looks wrong, and what can be done about it. */
+export interface ReviewItem {
+  id: string;
+  kind: "MISSING_BILL" | "LOAN_SCHEDULE" | "DUPLICATE_BILLS" | "COVER";
+  groupId: string;
+  name: string;
+  periodKey: string | null;
+  expectedMinor: number | null;
+  certainty: "CONFIRMED" | "AMBIGUOUS";
+  doubts: string[];
+  issues: Array<{ code: string; periodKey: string | null; amountMinor: number | null; months: number | null }>;
+  count: number | null;
+  formerLastPeriodKey: string | null;
+  coveredByParticipantId: string | null;
+  coveredForParticipantId: string | null;
+  actions: ReviewAction[];
+}
+
+export interface ReviewLoanFigures {
+  status: string;
+  balanceMinor: number;
+  installmentsAhead: number;
+  lastPeriodKey: string | null;
+  nextInstallmentMinor: number | null;
+  plannedTotalMinor: number;
+}
+
+export interface ReviewPreview {
+  itemId: string;
+  action: ReviewAction;
+  fingerprint: string;
+  outcome: {
+    bookedInPeriodKey?: string;
+    bill?: { name: string; dueDate: string; amountMinor: number; isEstimate: boolean; shares: Array<{ participantId: string; shareMinor: number }> };
+    loan?: { before: ReviewLoanFigures; after: ReviewLoanFigures };
+    adjustments?: Array<{ participantId: string; previousBalanceMinor: number; newBalanceMinor: number }>;
+  };
+}
+
 export interface RealWorkspaceMeta {
   canCreateVendor?: boolean;
   unavailable?: WorkspacePart[];
@@ -101,6 +142,8 @@ export interface RealWorkspaceMeta {
     string,
     {
       peerDebts?: { from: string; to: string; amount: number }[];
+      /** What `person` has paid `with` beyond what was owed. */
+      credits: { person: string; with: string; amount: number }[];
       unmatchedFundingMinor: number;
       settlementSuggestions: {
         fromParticipantId: string;
@@ -153,6 +196,16 @@ export function householdDate(timeZone: string, date = new Date()): string {
 }
 
 const numToMinor = (v: number): string => String(minorToNum(v));
+
+const loanParts = (raw: Record<string, unknown>) => ({
+  principal: minorToNum(raw.principalMinor as string),
+  interest: minorToNum(raw.interestMinor as string),
+  fee: minorToNum(raw.feeMinor as string),
+});
+
+/** Only the fields the user changed, so that a save never writes over what somebody else changed. */
+const changedOnly = (body: Record<string, unknown>, before: Record<string, unknown>) =>
+  Object.fromEntries(Object.entries(body).filter(([key, value]) => value !== before[key]));
 
 const endOfPeriodIso = (periodKey: string): string => {
   const [yStr, mStr] = periodKey.split("-");
@@ -883,6 +936,49 @@ export class RealBackendClient {
     }));
   }
 
+  async getCovers(groupId: string, period: string, signal?: AbortSignal) {
+    const raw = await this.http.request<unknown>("GET",
+      `/contributions/coverage?groupId=${encodeURIComponent(groupId)}&periodKey=${encodeURIComponent(period)}`, { signal });
+    return safeArray<Record<string, unknown>>(raw).map((cover) => ({
+      id: String(cover.id), by: String(cover.coveredByParticipantId), for: String(cover.coveredForParticipantId),
+      amount: minorToNum(cover.amountMinor as string), reason: String(cover.reason ?? ""),
+      isReversal: Boolean(cover.reversesId), isReversed: cover.isReversed === true,
+    }));
+  }
+
+  async getRecordReview(signal?: AbortSignal): Promise<ReviewItem[]> {
+    const raw = await this.http.request<unknown>("GET", "/record-review", { signal });
+    const optional = (value: unknown) => value === null || value === undefined ? null : minorToNum(value as string);
+    return safeArray<ReviewItem>(raw).map((item) => ({
+      ...item, expectedMinor: optional(item.expectedMinor),
+      issues: item.issues.map((issue) => ({ ...issue, amountMinor: optional(issue.amountMinor) })),
+    }));
+  }
+
+  async previewRecordReview(itemId: string, action: ReviewAction): Promise<ReviewPreview> {
+    const raw = await this.http.request<ReviewPreview>("POST", "/record-review/preview", { body: { itemId, action } });
+    const { bill, loan, adjustments } = raw.outcome;
+    const figures = (row: ReviewLoanFigures) => ({
+      ...row, balanceMinor: minorToNum(row.balanceMinor), plannedTotalMinor: minorToNum(row.plannedTotalMinor),
+      nextInstallmentMinor: row.nextInstallmentMinor === null ? null : minorToNum(row.nextInstallmentMinor),
+    });
+    return {
+      ...raw,
+      outcome: {
+        ...raw.outcome,
+        ...(bill ? { bill: { ...bill, amountMinor: minorToNum(bill.amountMinor ?? 0), shares: bill.shares.map((s) => ({ ...s, shareMinor: minorToNum(s.shareMinor) })) } } : {}),
+        ...(loan ? { loan: { before: figures(loan.before), after: figures(loan.after) } } : {}),
+        ...(adjustments ? { adjustments: adjustments.map((a) => ({
+          participantId: a.participantId, previousBalanceMinor: minorToNum(a.previousBalanceMinor), newBalanceMinor: minorToNum(a.newBalanceMinor),
+        })) } : {}),
+      },
+    };
+  }
+
+  async decideRecordReview(decision: { itemId: string; action: ReviewAction; fingerprint: string; reason: string }): Promise<void> {
+    await this.http.request("POST", "/record-review/decisions", { body: decision });
+  }
+
   async createVendor(name: string): Promise<RegistryItem> {
     const raw = await this.http.request<Record<string, unknown>>("POST", "/registers/vendors", { body: { name } });
     return mapRegistry(raw);
@@ -1258,6 +1354,10 @@ export class RealBackendClient {
                 from: String(debt.fromParticipantId), to: String(debt.toParticipantId),
                 amount: minorToNum(debt.amountMinor as string),
               })),
+              credits: safeArray<Record<string, unknown>>(rec.settlementCredits).map((credit) => ({
+                person: String(credit.participantId), with: String(credit.withParticipantId),
+                amount: minorToNum(credit.amountMinor as string),
+              })),
               unmatchedFundingMinor: minorToNum(rec.unmatchedFundingMinor as string),
               settlementSuggestions: safeArray<Record<string, unknown>>(
                 rec.settlementSuggestions,
@@ -1338,6 +1438,7 @@ export class RealBackendClient {
         id,
         name: String(e.name ?? ""),
         loanLinked: Boolean(e.loanInstallmentId),
+        ...(e.loanInstallment ? { loanParts: loanParts(e.loanInstallment as Record<string, unknown>) } : {}),
         group: String(e.groupId ?? ""),
         category: e.categoryId ? String(e.categoryId) : null,
         vendor: e.vendorId ? String(e.vendorId) : "",
@@ -1378,6 +1479,7 @@ export class RealBackendClient {
       if (s.templateId) {
         subsByTemplateId.set(String(s.templateId), s);
         templateToSubscriptionId[String(s.templateId)] = String(s.id);
+        recordVersion("subscription", String(s.id), s.version);
       }
     }
 
@@ -1778,6 +1880,11 @@ export class RealBackendClient {
           amountState: item.amount === null ? (item.expected > 0 ? "ESTIMATED" : "UNKNOWN") : "CONFIRMED",
           finalAmountMinor: item.amount === null ? null : numToMinor(item.amount),
           expectedAmountMinor: numToMinor(item.expected),
+          ...(item.loanParts && item.amount !== existing.amount ? {
+            loanPrincipalMinor: numToMinor(item.loanParts.principal),
+            loanInterestMinor: numToMinor(item.loanParts.interest),
+            loanFeeMinor: numToMinor(item.loanParts.fee),
+          } : {}),
           autoMarkPaid: item.auto,
           responsiblePayerId: item.auto ? item.responsiblePayerId ?? null : null,
           version: meta.versions[`expense:${item.id}`] ?? 1,
@@ -1803,8 +1910,9 @@ export class RealBackendClient {
               recurrenceUnit: "MONTH",
               recurrenceInterval: item.interval,
               anchorDay: item.day,
-              startDate: item.renewal || `${activePeriod}-01`,
-              nextRenewalDate: item.renewal || `${activePeriod}-01`,
+              // The month decides which bill is the first; the renewal date is only a reminder.
+              startDate: `${item.start ?? activePeriod}-01`,
+              nextRenewalDate: item.renewal || undefined,
             },
             headers: replayHeaders,
             idempotent: !replayHeaders,
@@ -1822,7 +1930,7 @@ export class RealBackendClient {
               recurrenceUnit: "MONTH",
               recurrenceInterval: item.interval,
               anchorDay: item.day,
-              startDate: `${activePeriod}-01`,
+              startDate: `${item.start ?? activePeriod}-01`,
               description: item.description || undefined,
             },
             headers: replayHeaders,
@@ -1831,23 +1939,31 @@ export class RealBackendClient {
         }
         return;
       }
-      await this.http.request(
-        "PATCH",
-        `/recurring-templates/${encodeURIComponent(item.id)}`,
-        {
-          body: {
-            name: item.name,
-            categoryId: item.category || null,
-            vendorId: item.vendor || null,
-            paymentMethodId: item.method || null,
-            allocationRuleId: item.rule || null,
-            amountMinor: numToMinor(item.amount),
-            anchorDay: item.day,
-            description: item.description,
-            version: meta.versions[`template:${item.id}`] ?? 1,
-          },
-        },
-      );
+      const fields = (template: Template) => ({
+        name: template.name,
+        categoryId: template.category || null,
+        vendorId: template.vendor || null,
+        paymentMethodId: template.method || null,
+        allocationRuleId: template.rule || null,
+        amountMinor: numToMinor(template.amount),
+        anchorDay: template.day,
+        description: template.description,
+      });
+      if (item.group !== existing.group || item.interval !== existing.interval) {
+        throw new ApiError({ status: 400, code: "TEMPLATE_FIELD_FIXED", message: "The group and the interval cannot be changed." });
+      }
+      const changes = changedOnly(fields(item), fields(existing));
+      if (Object.keys(changes).length) {
+        await this.http.request("PATCH", `/recurring-templates/${encodeURIComponent(item.id)}`, {
+          body: { ...changes, version: meta.versions[`template:${item.id}`] ?? 1 },
+        });
+      }
+      const subscriptionId = meta.templateToSubscriptionId[item.id];
+      if (subscriptionId && item.renewal !== existing.renewal) {
+        await this.http.request("PATCH", `/subscriptions/${encodeURIComponent(subscriptionId)}`, {
+          body: { nextRenewalDate: item.renewal || null, version: meta.versions[`subscription:${subscriptionId}`] ?? 1 },
+        });
+      }
       if (item.active !== existing.active) {
         await this.http.request(
           "POST",
@@ -1859,6 +1975,9 @@ export class RealBackendClient {
 
     if (command.collection === "contributions") {
       const item = command.item;
+      if (currentData.contributions.some((c) => c.id === item.id)) {
+        throw new ApiError({ status: 400, code: "UNSUPPORTED_EDIT", message: "Take the contribution back and record it again." });
+      }
       await this.http.request("POST", "/contributions", {
         body: {
           groupId: item.group,
@@ -1933,7 +2052,7 @@ export class RealBackendClient {
           scheduledTermMinor: item.term > 0 ? numToMinor(item.term) : undefined,
           termFeeMinor: numToMinor(item.fee),
           dueDay: item.day,
-          startDate: `${activePeriod}-01`,
+          startDate: `${item.start ?? activePeriod}-01`,
           remainingMonths: item.months,
           termAllocationRuleId: item.rule || undefined,
           debtAllocationRuleId: item.debtRule || undefined,

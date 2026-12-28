@@ -26,6 +26,8 @@ First version of the independent v3 rewrite: household expenses and income, allo
 - New recurring expenses, subscriptions and loans are billed in the open month. Loan changes no longer leave out months or restart the term, and announced rates and prices wait for their date. See [the billing rules](docs/requirements/business-rules.md#billing-recurring-expenses-and-loans).
 - Months open in order. A bill with payments cannot be cancelled, and a new amount on a loan bill needs its principal, interest and fee.
 - A cover moves the amount between the two group balances when it is recorded, so a repaid cover is not asked for again. Paying somebody more than is owed gives a credit with that person. Covers can be taken back. See [group accounting](docs/backend/group-accounting.md).
+- A recorded contribution can be taken back while its month is open. "Edit" on a contribution used to record a second one.
+- New recurring expenses and loans ask for their first month. A template edit saves only what was changed, and a loan bill is changed by principal, interest and fee.
 - Only the latest closed month can be reopened. Payers, contributors and settling parties must belong to the group.
 - Missed bills, wrong loan plans and old covers are listed for review. Nothing is corrected until a person has seen the result and approved it. See [earlier records](docs/requirements/business-rules.md#earlier-records-to-review).
 - The integrity check finds missing and double bills, loan plans that do not match the debt, and more. It changes nothing.

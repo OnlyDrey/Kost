@@ -143,8 +143,10 @@ import { incompatibleWith, WEB_VERSION } from "./api/compatibility";
 import { ReauthDialog } from "./components/ReauthDialog";
 import { FeatureBoundary, PageContent } from "./components/FeatureBoundary";
 import type { FormField } from "./components/formField";
-import { cardAction, loanAction as loanOperation, settlementAction, type ActionContext, type ActionRequest, type FinancialAction } from "./components/financialActions";
+import { cardAction, loanAction as loanOperation, reverseContributionAction, reverseCoverAction, settlementAction, type ActionContext, type ActionRequest, type FinancialAction } from "./components/financialActions";
 import { RepaymentPlans } from "./components/RepaymentPlans";
+import { GroupCovers } from "./components/GroupCovers";
+import { RecordReview } from "./components/RecordReview";
 import { UnavailableParts } from "./components/UnavailableParts";
 import { UnconfirmedSaves } from "./components/UnconfirmedSaves";
 import { notificationTitle } from "./components/notificationText";
@@ -1491,6 +1493,23 @@ function AppWorkspace({
     .filter((d) => d.amount > 0);
   const opts = (list: { id: string; name: string }[]) =>
     list.map((x) => ({ value: x.id, label: x.name }));
+  const openMonth = data.periods.find((p) => p.status === "open")?.id;
+  /** A later month waits, read-only, while the one before it is reopened. */
+  const waiting = isRealMode && openMonth !== undefined && period > openMonth;
+  const reopened = openMonth !== undefined && data.periods.some((p) => p.id > openMonth);
+  const lastClosedMonth = data.periods.filter((p) => p.status === "closed" && !(openMonth && p.id > openMonth)).map((p) => p.id).sort().at(-1);
+  const canReopen = !reopened && period === lastClosedMonth;
+  const latestMonth = data.periods.map((p) => p.id).sort().at(-1) ?? period;
+  /** Something new is billed from the open month, or from one that is still to come. */
+  const startMonths = Array.from({ length: 13 }).reduce<string[]>(
+    (months) => [...months, months.length ? nextPeriod(months.at(-1)!) : openMonth ?? nextPeriod(latestMonth)], [])
+    .map((value) => ({ value, label: formatPeriodLabel(value, en, "long") }));
+  /** People money in the group can concern; `also` adds a former member with an old debt. */
+  const groupPeople = (groupId: string, ...also: string[]) => {
+    const members = data.groups.find((g) => g.id === groupId)?.members ?? [];
+    const known = data.people.filter((p) => also.includes(p.id) || (p.active && members.includes(p.id)));
+    return opts(isRealMode ? known : data.people.filter((p) => p.active));
+  };
   const options = {
     group: opts(data.groups.filter((g) => groups.includes(g.id))),
     category: [
@@ -1626,12 +1645,17 @@ function AppWorkspace({
       payments: [],
       lines: [],
     };
+    // The principal of a loan bill reduces the debt, so its amount is stated in parts.
+    const splitBill = def.loanParts;
     edit(
       t(e ? "Rediger utgift" : "Ny utgift", e ? "Edit expense" : "New expense"),
       [
         commonFields[0]!,
         ...pair("registers", commonFields[2]!, commonFields[3]!),
-        ...pair(
+        ...(splitBill ? [
+          ...pair("parts", field("loanPrincipal", t("Avdrag", "Principal"), "amount"), field("loanInterest", t("Renter", "Interest"), "amount")),
+          field("loanFee", t("Gebyr", "Fee"), "amount"),
+        ] : pair(
           "amounts",
           {
             ...field("amount", t("Endelig beløp", "Final amount"), "amount"),
@@ -1645,7 +1669,7 @@ function AppWorkspace({
               "The expected amount is used until the final amount is recorded.",
             ),
           },
-        ),
+        )),
         field("due", t("Forfall", "Due date"), "date"),
         commonFields[1]!,
         commonFields[5]!,
@@ -1665,6 +1689,9 @@ function AppWorkspace({
         ...def,
         amount: moneyInput(def.amount),
         expected: moneyInput(def.expected),
+        ...(splitBill ? {
+          loanPrincipal: moneyInput(splitBill.principal), loanInterest: moneyInput(splitBill.interest), loanFee: moneyInput(splitBill.fee),
+        } : {}),
       },
       (f) => {
         const due = val(f, "due");
@@ -1677,19 +1704,26 @@ function AppWorkspace({
           );
           return;
         }
+        const loanParts = splitBill && { principal: cent(f, "loanPrincipal"), interest: cent(f, "loanInterest"), fee: cent(f, "loanFee") };
+        const total = loanParts && loanParts.principal + loanParts.interest + loanParts.fee;
+        if (loanParts && !Object.values(loanParts).every((part) => Number.isSafeInteger(part) && part >= 0)) {
+          setSaveError(t("Oppgi gyldige beløp.", "Enter valid amounts."));
+          return;
+        }
         run({
           type: "save",
           collection: "expenses",
           item: {
             ...def,
+            loanParts,
             name: val(f, "name"),
             group: val(f, "group"),
             category: val(f, "category") || null,
             vendor: val(f, "vendor"),
             method: val(f, "method"),
             rule: val(f, "rule"),
-            amount: val(f, "amount") === "" ? null : cent(f, "amount"),
-            expected: cent(f, "expected"),
+            amount: total ?? (val(f, "amount") === "" ? null : cent(f, "amount")),
+            expected: total === undefined ? cent(f, "expected") : def.expected,
             due,
             description: val(f, "description"),
             auto: Boolean(f.auto),
@@ -1741,7 +1775,7 @@ function AppWorkspace({
       [
         field("amount", t("Beløp", "Amount"), "amount"),
         field("date", t("Betalingsdato", "Payment date"), "date"),
-        field("payer", t("Betaler", "Payer"), "select", options.person),
+        field("payer", t("Betaler", "Payer"), "select", groupPeople(e.group)),
         ...(isRealMode ? [
           field("creditAsContribution", t("Registrer også som innbetaling", "Also record as a contribution"), "checkbox"),
           ...(e.loanLinked ? [field("loanPrincipal", t("Avdragsdel ved delbetaling", "Principal for a partial payment"), "amount")] : []),
@@ -1973,6 +2007,8 @@ function AppWorkspace({
                       name: e.name + " – " + t("kopi", "copy"),
                       payments: [],
                       cancelled: false,
+                      loanLinked: undefined,
+                      loanParts: undefined,
                       frozenShares: undefined,
                     })
                   }
@@ -2043,6 +2079,11 @@ function AppWorkspace({
       </Chip>
     );
   }
+  const startField = (label: string): FormField => ({
+    ...field("start", label, "select", startMonths),
+    helper: t("Den åpne måneden får regningen med en gang. Avsluttede måneder endres ikke.",
+      "The open month gets its bill at once. Closed months are not changed."),
+  });
   function editTemplate(existing?: Template, subscription = false) {
     const a = existing ?? {
       id: uid(),
@@ -2060,12 +2101,16 @@ function AppWorkspace({
       subscription,
       renewal: today,
     };
+    const creating = !data.templates.some((row) => row.id === a.id);
+    // The server keeps the group and the interval of a template it has billed from.
+    const fixed = isRealMode && !creating;
     edit(
       t("Utgiftsmal", "Expense template"),
       [
-        ...commonFields,
+        ...(fixed ? commonFields.filter((entry) => entry.key !== "group") : commonFields),
         field("amount", t("Beløp", "Amount"), "amount"),
-        ...pair(
+        ...(creating ? [startField(t("Første måned", "First month"))] : []),
+        ...(fixed ? [field("day", t("Forfallsdag", "Due day"), "number")] : pair(
           "recurrence",
           field("day", t("Forfallsdag", "Due day"), "number"),
           field(
@@ -2073,8 +2118,8 @@ function AppWorkspace({
             t("Intervall i måneder", "Interval in months"),
             "number",
           ),
-        ),
-        field("renewal", t("Fornyelse", "Renewal"), "date"),
+        )),
+        ...(a.subscription || !isRealMode ? [field("renewal", t("Fornyelse", "Renewal"), "date")] : []),
         field("description", t("Beskrivelse", "Description"), "textarea"),
         field("active", t("Aktiv", "Active"), "checkbox"),
       ],
@@ -2083,10 +2128,11 @@ function AppWorkspace({
         amount: moneyInput(a.amount),
         day: String(a.day),
         interval: String(a.interval),
+        start: startMonths[0]!.value,
       },
       (f) => {
         const day = Number(f.day),
-          interval = Number(f.interval);
+          interval = fixed ? a.interval : Number(f.interval);
         if (
           !Number.isInteger(day) ||
           !Number.isInteger(interval) ||
@@ -2103,7 +2149,7 @@ function AppWorkspace({
           item: {
             ...a,
             name: val(f, "name"),
-            group: val(f, "group"),
+            group: fixed ? a.group : val(f, "group"),
             category: val(f, "category") || null,
             vendor: val(f, "vendor"),
             method: val(f, "method"),
@@ -2111,7 +2157,8 @@ function AppWorkspace({
             amount: cent(f, "amount"),
             day,
             interval,
-            renewal: val(f, "renewal"),
+            start: creating ? val(f, "start") : undefined,
+            renewal: "renewal" in f ? val(f, "renewal") : a.renewal,
             description: val(f, "description"),
             active: Boolean(f.active),
           },
@@ -2167,6 +2214,22 @@ function AppWorkspace({
       },
     );
   }
+  const credits = isRealMode ? serverRec?.credits ?? [] : [];
+  const creditLines = credits.map((c) => (
+    <Line key={c.person + c.with} label={`${person(c.person)} ${t("har til gode hos", "has a credit with")} ${person(c.with)}`} value={money(c.amount)} />
+  ));
+  /** Paying more than is owed is allowed, but only after seeing the credit it leaves (PD-IPA-06). */
+  const acceptCredit = (from: string, to: string, amount: number) => {
+    if (reconciliationUnavailable || !isRealMode) return true;
+    const owed = debts.filter((d) => d.from === from && d.to === to).reduce((sum, d) => sum + d.amount, 0) +
+      credits.filter((c) => c.person === to && c.with === from).reduce((sum, c) => sum + c.amount, 0);
+    const before = credits.filter((c) => c.person === from && c.with === to).reduce((sum, c) => sum + c.amount, 0);
+    if (amount <= owed) return true;
+    return confirm(t(
+      `${person(from)} skylder ${person(to)} ${money(owed)}. Med ${money(amount)} blir gjelden 0, og ${person(from)} får ${money(before + amount - owed)} til gode hos ${person(to)}. Registrere oppgjøret?`,
+      `${person(from)} owes ${person(to)} ${money(owed)}. With ${money(amount)} the debt becomes 0, and ${person(from)} has a credit of ${money(before + amount - owed)} with ${person(to)}. Record the settlement?`,
+    ));
+  };
   function addSettlement(
     from = data.people.find((p) => p.id !== currentParticipantId)?.id ??
       currentParticipantId,
@@ -2174,13 +2237,14 @@ function AppWorkspace({
     amount = 0,
   ) {
     if (!open) return;
+    const people = groupPeople(activeSharedGroupId, from, to, ...debts.flatMap((d) => [d.from, d.to]), ...credits.flatMap((c) => [c.person, c.with]));
     edit(
       t("Registrer oppgjør", "Record settlement"),
       [
         ...pair(
           "people",
-          field("from", t("Fra", "From"), "select", options.person),
-          field("to", t("Til", "To"), "select", options.person),
+          field("from", t("Fra", "From"), "select", people),
+          field("to", t("Til", "To"), "select", people),
         ),
         field("amount", t("Beløp", "Amount"), "amount"),
         field("date", t("Dato", "Date"), "date"),
@@ -2190,6 +2254,7 @@ function AppWorkspace({
       (f) => {
         if (f.from === f.to || cent(f, "amount") <= 0)
           return setToast(t("Ugyldig oppgjør", "Invalid settlement"));
+        if (!acceptCredit(val(f, "from"), val(f, "to"), cent(f, "amount"))) return;
         run({
           type: "save",
           collection: "settlements",
@@ -2206,6 +2271,12 @@ function AppWorkspace({
           },
         });
       },
+      isRealMode && (debts.length > 0 || credits.length > 0) ? (
+        <div>
+          {debts.map((d) => <Line key={d.from + d.to} label={`${person(d.from)} ${t("skylder", "owes")} ${person(d.to)}`} value={money(d.amount)} />)}
+          {creditLines}
+        </div>
+      ) : undefined,
     );
   }
   function editSalary(p: Person) {
@@ -2456,6 +2527,7 @@ function AppWorkspace({
           max: 31,
           integerOnly: true,
         },
+        ...(creating ? [startField(t("Første termin", "First installment"))] : []),
         field(
           "rule",
           t("Terminfordeling", "Installment rule"),
@@ -2481,6 +2553,7 @@ function AppWorkspace({
         }),
         months: String(a.months),
         day: String(a.day),
+        start: startMonths[0]!.value,
       },
       (f) =>
         run({
@@ -2499,6 +2572,7 @@ function AppWorkspace({
             rate: parseDecimalInput(val(f, "rate"), uiLocale),
             months: Math.round(parseDecimalInput(val(f, "months"), uiLocale)),
             day: Math.round(parseDecimalInput(val(f, "day"), uiLocale)),
+            start: creating ? val(f, "start") : undefined,
             rule: val(f, "rule"),
             debtRule: val(f, "debtRule"),
           },
@@ -3644,7 +3718,10 @@ function AppWorkspace({
               groupName(c.group) + (c.description ? " · " + c.description : "")
             }
             meta={<span className="date-value">{displayDate(c.date)}</span>}
-            actions={open ? editButton(() => addContribution(c)) : undefined}
+            actions={!open ? undefined : isRealMode
+              // A recorded contribution is taken back, not rewritten.
+              ? <Button onClick={() => openAction(reverseContributionAction(c.id, actionContext))}>{t("Ta tilbake", "Take back")}</Button>
+              : editButton(() => addContribution(c))}
           />
         ))}
         {!items.length && empty(t("Ingen innbetalinger", "No contributions"))}
@@ -3694,6 +3771,7 @@ function AppWorkspace({
             "No calculated participant debt",
           ),
         )}
+      {creditLines}
       {(isRealMode
         ? (serverRec?.participants ?? []).map((p) => [p.participantId, p.closingBalanceMinor] as const)
         : Object.entries(shared.balances)
@@ -3728,6 +3806,8 @@ function AppWorkspace({
                 ))}
               </div>
             )}
+            <GroupCovers client={realClient} groupId={group.id} period={period} revision={data} person={person} money={money} t={t}
+              onReverse={openMonth ? (cover) => openAction(reverseCoverAction(cover.id, actionContext)) : undefined} />
             <RepaymentPlans client={realClient} groupId={group.id} revision={data} person={person} money={money} t={t} />
           </>
         );
@@ -3776,7 +3856,7 @@ function AppWorkspace({
             {!s.approved && (open || (isRealMode && data.periods.some((p) => p.status === "open"))) && (
               <Button
                 onClick={() =>
-                  run({
+                  s.group === activeSharedGroupId && !acceptCredit(s.from, s.to, s.amount) ? undefined : run({
                     type: "save",
                     collection: "settlements",
                     item: {
@@ -4412,6 +4492,7 @@ function AppWorkspace({
               empty(reconciliationUnavailable
                 ? t("Serverberegningen er ikke tilgjengelig", "The server calculation is not available")
                 : t("Ingen beregnet gjeld", "No calculated debt"))}
+            {creditLines}
           </Card>
           <Card className="dashboard-upcoming">
             {head(t("Kommende betalinger", "Upcoming payments"))}
@@ -7090,7 +7171,20 @@ function AppWorkspace({
                   </Button>
                 ) : (
                   <div className="period-closed-actions">
-                    {isRealMode && isAdmin && realClient && (
+                    {isRealMode && isAdmin && realClient && !canReopen && !waiting && (
+                      <small className="muted">
+                        {reopened
+                          ? t("Avslutt den gjenåpnede måneden før du gjenåpner en annen.", "Close the reopened month before reopening another.")
+                          : t("Bare den siste avsluttede måneden kan gjenåpnes. Rett eldre måneder i den åpne måneden.",
+                              "Only the latest closed month can be reopened. Correct older months in the open month.")}
+                      </small>
+                    )}
+                    {waiting && (
+                      <small className="muted">
+                        {t("Måneden venter til den gjenåpnede måneden er avsluttet.", "This month waits until the reopened month is closed.")}
+                      </small>
+                    )}
+                    {isRealMode && isAdmin && realClient && canReopen && (
                       <Button
                         tone="secondary"
                         className="period-lifecycle-btn"
@@ -7100,8 +7194,8 @@ function AppWorkspace({
                         {t("Gjenåpne periode", "Reopen period")}
                       </Button>
                     )}
-                    {newButton(t("Neste måned", "Next month"), () => {
-                      const next = nextPeriod(period);
+                    {(!isRealMode || !openMonth) && newButton(t("Neste måned", "Next month"), () => {
+                      const next = nextPeriod(isRealMode ? latestMonth : period);
                       if (run({ type: "open", period: next })) setPeriod(next);
                     })}
                   </div>
@@ -7114,6 +7208,19 @@ function AppWorkspace({
               parts={realMeta?.unavailable}
               t={t}
               onRetry={() => void onReloadWorkspace?.(period).catch((err: unknown) => setToast(errorMessage(err, t)))}
+            />
+          )}
+          {realClient && !suspended && (route.page === "home" || route.page === "month") && (
+            <RecordReview
+              client={realClient}
+              revision={data}
+              t={t}
+              locale={uiLocale}
+              money={(minor) => money(minor)}
+              personName={personFullName}
+              groupName={groupName}
+              periodLabel={(key) => formatPeriodLabel(key, en, "long")}
+              onDecided={() => void onReloadWorkspace?.(period).then((loaded) => setData(loaded.data)).catch(fail)}
             />
           )}
           {realClient && !suspended && (

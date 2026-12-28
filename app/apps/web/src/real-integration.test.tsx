@@ -197,7 +197,10 @@ function makeWorkspaceFetch(opts: {
         items: [{ id: "p-nora", displayName: "Nora Nord", status: "ACTIVE", version: 1 }],
       });
     }
-    if (url.includes("/reconciliation")) return jsonResponse({ unmatchedFundingMinor: "0", participantBalances: [], peerDebts: [] });    if (url.includes("/groups")) {
+    // Settlements in these tests stay within this debt, so that none of them leaves a credit.
+    if (url.includes("/reconciliation")) return jsonResponse({ unmatchedFundingMinor: "0", participantBalances: [],
+      peerDebts: [{ fromParticipantId: "p-ola", toParticipantId: "p-nora", amountMinor: "100000" }] });
+    if (url.includes("/groups")) {
       return jsonResponse([
         {
           id: "g-shared",

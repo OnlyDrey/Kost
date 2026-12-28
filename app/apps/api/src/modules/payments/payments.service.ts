@@ -843,6 +843,31 @@ export class PaymentsService {
     return created;
   }
 
+  /** Takes back a contribution of the open month. A closed month's balance is corrected with an adjustment. */
+  @Atomic
+  async reverseContribution(auth: AuthContext, id: string, dto: ReversePaymentDto) {
+    const existing = await this.prisma.contribution.findUnique({ where: { id }, include: { period: true } });
+    if (!existing || existing.householdId !== auth.householdId) {
+      throw new DomainException(HttpStatus.NOT_FOUND, "CONTRIBUTION_NOT_FOUND", "Contribution not found.");
+    }
+    await this.authz.assertGroupAccess(auth, existing.groupId, "contributions", "write");
+    if (existing.isReversed) throw new DomainException(HttpStatus.CONFLICT, "CONTRIBUTION_ALREADY_REVERSED", "The contribution has already been taken back.");
+    if (existing.sourceExpensePaymentId) {
+      throw new DomainException(HttpStatus.CONFLICT, "CONTRIBUTION_FROM_PAYMENT", "The contribution belongs to a payment. Reverse the payment instead.");
+    }
+    if (existing.period.status !== "OPEN") throw new DomainException(HttpStatus.CONFLICT, "PERIOD_NOT_OPEN", "Period is not open.");
+    const reversed = await this.prisma.contribution.update({
+      where: { id }, data: { isReversed: true, reversedAt: new Date(), version: { increment: 1 } },
+    });
+    await this.audit.record({
+      householdId: auth.householdId, actorUserId: auth.userId, actorName: auth.displayName,
+      module: "contributions", entityType: "contribution", entityId: id, action: "REVERSE",
+      subject: `Contribution (${existing.periodKey})`, reason: dto.reason.trim(),
+      before: { amountMinor: existing.amountMinor }, metadata: { groupId: existing.groupId },
+    });
+    return reversed;
+  }
+
   async listCoverage(auth: AuthContext, query: { groupId?: string; periodKey?: string }) {
     await this.authz.assertPermission(auth, { module: "contributions", action: "read" });
     const groupIds = await this.authz.getAccessibleGroupIds(auth, "contributions", "read");

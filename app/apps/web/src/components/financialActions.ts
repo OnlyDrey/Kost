@@ -260,3 +260,16 @@ export function settlementAction(kind: SettlementActionKind, scope: {
     },
   };
 }
+
+/** Takes something back that was recorded by mistake. The original stays in the history. */
+const takeBack = (title: string, path: string, context: ActionContext): FinancialAction => {
+  const { reason, reasonNeeded } = helpers(context);
+  return {
+    title, submit: context.t("Ta tilbake", "Take back"), fields: [reason], initial: { reason: "" },
+    build: (form) => text(form, "reason").length < 3 ? reasonNeeded : { path, body: { reason: text(form, "reason") } },
+  };
+};
+export const reverseCoverAction = (id: string, context: ActionContext) =>
+  takeBack(context.t("Ta tilbake dekning", "Take back cover"), `/contributions/coverage/${encodeURIComponent(id)}/reverse`, context);
+export const reverseContributionAction = (id: string, context: ActionContext) =>
+  takeBack(context.t("Ta tilbake innbetaling", "Take back contribution"), `/contributions/${encodeURIComponent(id)}/reverse`, context);

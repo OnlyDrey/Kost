@@ -1,0 +1,213 @@
+// @vitest-environment jsdom
+/** The approved billing, reopening and settlement rules as the web app shows them. Synthetic data. */
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { App } from "./App";
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+type Sent = { method: string; path: string; body: Record<string, unknown> };
+type Answer = (path: string, init?: RequestInit) => unknown;
+
+/** A small server: `answer` may replace any reply; every change is kept in `sent`. */
+async function start(answer: Answer = () => undefined) {
+  const sent: Sent[] = [];
+  const replies: Array<[RegExp, unknown]> = [
+    [/\/setup\/status/, { initialized: true, version: "3.0.0-alpha.1", state: "COMPLETE" }],
+    [/\/auth\/me/, { user: { id: "u-1", participantId: "p-nora", householdId: "h-1", username: "nora", displayName: "Nora Nord" }, isAdmin: true, roleKeys: ["admin"] }],
+    [/\/household\/settings/, { currencySymbol: "kr", timeZone: "Europe/Oslo", version: 1 }],
+    [/\/household/, { id: "h-1", name: "Synthetic household" }],
+    [/\/me\/preferences/, { language: "nb", theme: "light", accentColor: "#356953" }],
+    [/\/participants/, { items: ["nora:Nora Nord", "ola:Ola Nord", "kim:Kim Nord"].map((row) => ({ id: "p-" + row.split(":")[0], displayName: row.split(":")[1], status: "ACTIVE", version: 1 })) }],
+    [/\/reconciliation/, {
+      unmatchedFundingMinor: "0",
+      participantBalances: [{ participantId: "p-nora", closingBalanceMinor: "0", contributionsMinor: "0", periodShareMinor: "0" }],
+      peerDebts: [{ fromParticipantId: "p-ola", toParticipantId: "p-nora", amountMinor: "100000" }],
+      settlementCredits: [{ participantId: "p-nora", withParticipantId: "p-ola", amountMinor: "7000" }],
+    }],
+    [/\/groups/, [{ id: "g-1", name: "Felles", type: "SHARED", version: 1, memberships: ["p-nora", "p-ola"].map((participantId) => ({ participantId, status: "ACTIVE" })) }]],
+    [/\/periods$/, [{ periodKey: "2026-10", status: "CLOSED" }, { periodKey: "2026-11", status: "CLOSED" }, { periodKey: "2026-12", status: "OPEN" }]],
+    [/\/registers\//, []],
+  ];
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input).replace(/^.*\/api\/v1/, "");
+    const method = init?.method ?? "GET";
+    if (method !== "GET" && !path.startsWith("/record-review/preview")) sent.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {} });
+    const special = answer(path, init);
+    if (special instanceof Response) return special;
+    if (special !== undefined) return json(special);
+    return json(replies.find(([pattern]) => pattern.test(path.split("?")[0]!))?.[1] ?? []);
+  }));
+  location.hash = "#/home";
+  render(<App mode="real" baseUrl="/api/v1" />);
+  await screen.findByRole("heading", { name: /Oversikt/ });
+  return { sent, changes: () => sent.filter((call) => !call.path.startsWith("/auth") && !call.path.startsWith("/operations")) };
+}
+const go = (hash: string) => { location.hash = hash; fireEvent(window, new HashChangeEvent("hashchange")); };
+const type = (scope: HTMLElement, name: RegExp, value: string) => fireEvent.change(within(scope).getByRole("textbox", { name }), { target: { value } });
+const pick = (scope: HTMLElement, name: RegExp | string, option: RegExp | string) => {
+  fireEvent.click(within(scope).getByRole("combobox", { name }));
+  fireEvent.click(screen.getByRole("option", { name: option }));
+};
+const plain = (element: HTMLElement) => element.textContent!.replace(/\s/g, " ");
+
+describe("the accounting rules in the web app", { timeout: 20_000 }, () => {
+  beforeEach(() => {
+    localStorage.clear(); sessionStorage.clear();
+    window.scrollTo = vi.fn();
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: false, media: query, addEventListener: () => undefined, removeEventListener: () => undefined }));
+  });
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+  it("shows debt and credit apart, and asks before a settlement leaves a credit", async () => {
+    const server = await start();
+    go("#/settlements/settlement");
+    const card = (await screen.findByRole("heading", { name: "Oppgjørssaldo" })).closest(".card") as HTMLElement;
+    expect(plain(card)).toMatch(/Ola.* → Nora.*1 000,00 kr/);
+    expect(plain(card)).toMatch(/Nora.* har til gode hos Ola.*70,00 kr/);
+
+    fireEvent.click(screen.getByRole("button", { name: "Registrer oppgjør" }));
+    const dialog = screen.getByRole("dialog", { name: "Registrer oppgjør" });
+    fireEvent.click(within(dialog).getByRole("combobox", { name: /Fra/ }));
+    expect(screen.queryByRole("option", { name: /Kim/ })).toBeNull();
+    fireEvent.click(screen.getByRole("option", { name: /Ola/ }));
+    type(dialog, /Beløp/, "1200");
+    const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
+    fireEvent.submit(dialog.querySelector("form")!);
+    // 1,000 is owed and Nora's own credit of 70 is used first.
+    expect(ask.mock.calls[0]![0]!.replace(/\s/g, " ")).toContain("får 130,00 kr til gode hos");
+    expect(server.changes()).toEqual([]);
+    type(dialog, /Beløp/, "1070");
+    fireEvent.submit(dialog.querySelector("form")!);
+    await waitFor(() => expect(server.changes()).toMatchObject([{ path: "/settlements", body: { amountMinor: "107000" } }]));
+    expect(ask).toHaveBeenCalledTimes(1);
+  });
+
+  it("bills a new template and loan from the open month unless a later one is chosen", async () => {
+    const server = await start();
+    go("#/expenses/templates");
+    fireEvent.click(await screen.findByRole("button", { name: /Ny mal/ }));
+    let dialog = await screen.findByRole("dialog", { name: "Utgiftsmal" });
+    expect(within(dialog).getByRole("combobox", { name: /Første måned/ }).textContent).toMatch(/desember 2026/i);
+    type(dialog, /Navn/, "Synthetic rent"); type(dialog, /Beløp/, "900");
+    fireEvent.submit(dialog.querySelector("form")!);
+    await waitFor(() => expect(server.changes()).toMatchObject([{ path: "/recurring-templates", body: { startDate: "2026-12-01" } }]));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    go("#/loans/loans");
+    fireEvent.click((await screen.findAllByRole("button", { name: /Nytt lån/ }))[0]!);
+    dialog = await screen.findByRole("dialog", { name: "Lån" });
+    fireEvent.click(within(dialog).getByRole("combobox", { name: /Første termin/ }));
+    expect(screen.queryByRole("option", { name: /november 2026/i })).toBeNull();
+    fireEvent.click(screen.getByRole("option", { name: /februar 2027/i }));
+    type(dialog, /Navn/, "Synthetic loan"); type(dialog, /Opprinnelig gjeld/, "1000"); type(dialog, /Restgjeld/, "1000");
+    fireEvent.submit(dialog.querySelector("form")!);
+    await waitFor(() => expect(server.changes()[1]).toMatchObject({ path: "/loans", body: { startDate: "2027-02-01" } }));
+  });
+
+  it("sends only what was changed on a template", async () => {
+    const server = await start((path) => path === "/recurring-templates" ? [{ id: "t-1", name: "Synthetic rent", groupId: "g-1", amountMinor: "90000", anchorDay: 5, recurrenceInterval: 1, status: "ACTIVE", version: 3 }] : undefined);
+    go("#/expenses/templates");
+    fireEvent.click((await screen.findAllByRole("button", { name: /Rediger/ }))[0]!);
+    const dialog = await screen.findByRole("dialog", { name: "Utgiftsmal" });
+    expect(within(dialog).queryByRole("combobox", { name: /Gruppe|Første måned/ })).toBeNull();
+    type(dialog, /Beløp/, "950");
+    fireEvent.submit(dialog.querySelector("form")!);
+    await waitFor(() => expect(server.changes()).toEqual([{ method: "PATCH", path: "/recurring-templates/t-1", body: { amountMinor: "95000", version: 3 } }]));
+  });
+
+  it("changes a loan bill by its parts", async () => {
+    const server = await start((path) => path.startsWith("/expenses?") ? { items: [{
+      id: "e-1", name: "Synthetic term", groupId: "g-1", periodKey: "2026-12", dueDate: "2026-12-15", finalAmountMinor: "110000", expectedAmountMinor: "110000",
+      version: 2, allocations: [], payments: [], loanInstallmentId: "i-1", loanInstallment: { principalMinor: "100000", interestMinor: "9000", feeMinor: "1000" },
+    }] } : undefined);
+    go("#/month/expenses");
+    fireEvent.click((await screen.findAllByText("Synthetic term"))[0]!);
+    fireEvent.click(await screen.findByRole("button", { name: "Rediger" }));
+    const dialog = await screen.findByRole("dialog", { name: "Rediger utgift" });
+    expect(within(dialog).queryByRole("textbox", { name: /Endelig beløp/ })).toBeNull();
+    type(dialog, /Renter/, "85");
+    fireEvent.submit(dialog.querySelector("form")!);
+    await waitFor(() => expect(server.changes()[0]).toMatchObject({ method: "PATCH", body: {
+      finalAmountMinor: "109500", loanPrincipalMinor: "100000", loanInterestMinor: "8500", loanFeeMinor: "1000",
+    } }));
+  });
+
+  it("takes a contribution or a cover back instead of recording it twice", async () => {
+    const server = await start((path, init) => {
+      if (init?.method === "POST") return undefined;
+      if (path.startsWith("/contributions/coverage")) return { items: [{ id: "c-1", coveredByParticipantId: "p-nora", coveredForParticipantId: "p-ola", amountMinor: "5000", reason: "Synthetic", reversesId: null, isReversed: false }] };
+      if (path.startsWith("/contributions")) return { items: [{ id: "k-1", participantId: "p-nora", groupId: "g-1", periodKey: "2026-12", amountMinor: "4000", contributionDate: "2026-12-02" }] };
+      return undefined;
+    });
+    go("#/settlements");
+    for (const [region, title, path] of [
+      ["Innbetalinger", "Ta tilbake innbetaling", "/contributions/k-1/reverse"], ["Dekninger", "Ta tilbake dekning", "/contributions/coverage/c-1/reverse"],
+    ] as const) {
+      const heading = await screen.findByRole("heading", { name: region });
+      fireEvent.click(within(heading.closest(region === "Dekninger" ? "section" : ".card") as HTMLElement).getByRole("button", { name: "Ta tilbake" }));
+      const dialog = await screen.findByRole("dialog", { name: title });
+      type(dialog, /Begrunnelse/, "Recorded twice");
+      fireEvent.submit(dialog.querySelector("form")!);
+      await waitFor(() => expect(server.changes().at(-1)).toMatchObject({ path, body: { reason: "Recorded twice" } }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    }
+  });
+
+  it.each([
+    ["only the latest closed month", "2026-10", "OPEN", /Bare den siste avsluttede måneden/, false],
+    ["the latest closed month", "2026-11", "OPEN", null, true],
+    ["one month at a time", "2026-10", "FROZEN", /Avslutt den gjenåpnede måneden/, false],
+  ] as const)("offers reopening for %s", async (_, month, december, explanation, offered) => {
+    await start((path) => path === "/periods" ? [
+      { periodKey: "2026-10", status: "CLOSED" }, { periodKey: "2026-11", status: december === "FROZEN" ? "OPEN" : "CLOSED" }, { periodKey: "2026-12", status: december },
+    ] : undefined);
+    go("#/month/overview");
+    const label = { "2026-10": /oktober 2026/i, "2026-11": /november 2026/i }[month];
+    fireEvent.click((await screen.findAllByRole("combobox", { name: /Periode/ }))[0]!);
+    fireEvent.click(await screen.findByRole("option", { name: label }));
+    await screen.findByText("Lukket periode");
+    if (explanation) await screen.findByText(explanation);
+    expect(Boolean(screen.queryByRole("button", { name: "Gjenåpne periode" }))).toBe(offered);
+    expect(screen.queryByRole("button", { name: /Neste måned/ })).toBeNull();
+  });
+
+  it("corrects an earlier record only after its result was shown and approved with a reason", async () => {
+    let items: unknown[] = [{ id: "bill:x", kind: "MISSING_BILL", groupId: "g-1", name: "Synthetic loan", periodKey: "2026-11", expectedMinor: "100000",
+      certainty: "CONFIRMED", doubts: ["IN_LATER_SCHEDULE"], issues: [], count: null, formerLastPeriodKey: null, coveredByParticipantId: null, coveredForParticipantId: null, actions: ["RECORD", "DISMISS"] }];
+    const figures = { status: "ACTIVE", balanceMinor: "500000", installmentsAhead: 5, lastPeriodKey: "2027-05", nextInstallmentMinor: "100000", plannedTotalMinor: "500000" };
+    let refuse = true;
+    const server = await start((path) => {
+      if (path === "/record-review") return { items };
+      if (path === "/record-review/preview") return { itemId: "bill:x", action: "RECORD", fingerprint: "f".repeat(64), outcome: { bookedInPeriodKey: "2026-12",
+        bill: { name: "Synthetic loan – term 2", dueDate: "2026-12-15", amountMinor: "100000", isEstimate: false, shares: [{ participantId: "p-ola", shareMinor: "50000" }] },
+        loan: { before: figures, after: { ...figures, nextInstallmentMinor: "80000", plannedTotalMinor: "400000" } } } };
+      if (path === "/record-review/decisions") {
+        if (refuse) { refuse = false; return json({ code: "REVIEW_ITEM_CHANGED", message: "Changed." }, 409); }
+        items = [];
+        return {};
+      }
+      return undefined;
+    });
+    expect(plain((await screen.findByText(/Tidligere registreringer som bør kontrolleres/)))).toContain("Ingenting er endret.");
+    fireEvent.click(screen.getByRole("button", { name: "Se gjennom" }));
+    const dialog = screen.getByRole("dialog", { name: "Tidligere registreringer" });
+    pick(dialog, "Registrering", /Manglende regning: Synthetic loan · november 2026/i);
+    expect(plain(within(dialog).getByRole("region", { name: "Funn" }))).toMatch(/Sikker feil.*1 000,00 kr.*0,00 kr/);
+    pick(dialog, "Hva skal gjøres?", /Registrer regningen/);
+    for (const round of [1, 2]) {
+      expect(within(dialog).queryByRole("button", { name: "Godkjenn" })).toBeNull();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Kontroller" }));
+      const review = plain(await within(dialog).findByRole("region", { name: "Kontroll før lagring" }));
+      expect(review).toMatch(/desember 2026.*Synthetic loan – term 2.*1 000,00 kr.*Ola Nord500,00 kr/i);
+      expect(review).toMatch(/Neste termin1 000,00 kr → 800,00 kr/);
+      type(dialog, /Begrunnelse/, "");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Godkjenn" }));
+      expect(within(dialog).getByRole("alert").textContent).toContain("begrunnelse");
+      type(dialog, /Begrunnelse/, "Checked with the lender");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Godkjenn" }));
+      if (round === 1) await within(dialog).findByText(/Registreringene er endret siden kontrollen/);
+    }
+    await within(dialog).findByText("Alt er gjennomgått.");
+    expect(server.changes().map((call) => call.body)).toEqual([1, 2].map(() => ({ itemId: "bill:x", action: "RECORD", fingerprint: "f".repeat(64), reason: "Checked with the lender" })));
+  });
+});
