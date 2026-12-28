@@ -84,6 +84,20 @@ foreach ($path in '/@vite/client', '/src/main.tsx', '/package.json', '/.env', '/
 
 If any line prints 200, take the proxy route offline and run `status` on the machine itself.
 
+## See who has signed in
+
+Reads a database file and changes nothing. It lists accounts, sign-ins by address, access given, temporary access and account changes. The output is private.
+
+```powershell
+Set-Location .\app
+pnpm.cmd --silent --filter '@kost/api' cli:access-report --file '<path to the database>' --since 2026-12-01
+Set-Location ..
+```
+
+`newPassword` and `newTwoFactor` show who has replaced theirs since that date. It cannot show requests that never reached the API; for those, read the proxy's log.
+
+If you think somebody has been in, close outside access, keep the logs, [replace the keys](backup-and-restore.md#encryption-and-keys-implemented-behaviour), and have everyone change password and set up two-factor sign-in again before you open it.
+
 ## Rollback
 
 A rollback starts the older application code with the current start script, on `127.0.0.1` only. **Do not connect a reverse proxy to it.** Older versions lack security fixes. Use it to read or export your data, or until a corrected version is ready.

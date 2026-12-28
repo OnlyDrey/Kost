@@ -33,6 +33,7 @@ First version of the independent v3 rewrite: household expenses and income, allo
 - Repeated wrong sign-ins from one address wait longer each time, and a locked account gets the same answer as a wrong password. Wrong passwords when confirming a change count too.
 - Passwords and recovery codes are stored with a costlier hash. Existing passwords move over at the next sign-in; nobody needs to change anything.
 - A renewal reminder comes back at every renewal, not only the first. "Today" follows the household's time zone everywhere.
+- `cli:access-report` lists sign-ins by address, access given and account changes from a database file, without changing it.
 - `kost-local.ps1 rotate-keys` replaces the application key and the backup key, keeps older backups readable and signs everybody out.
 - Old notifications, expired reset links and old job runs are cleaned up daily.
 - The integrity check finds missing and double bills, loan plans that do not match the debt, and more. It changes nothing.

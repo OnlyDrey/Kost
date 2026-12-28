@@ -178,6 +178,24 @@ describe("financial integrity check", () => {
     expect(extra(1)).toEqual({ cancelledExtraRepayments: 1 });
   });
 
+  it("reads a database from before the upgrade, and leaves the file exactly as it was", () => {
+    const copy = join(ctx.tempDir, "before-upgrade.db");
+    copyFileSync(sound, copy);
+    const db = new DatabaseSync(copy);
+    // Back to the layout that ends at 20261223070000.
+    db.exec(`PRAGMA foreign_keys=OFF;
+      DROP INDEX expense_payments_household_id_accounting_period_key_idx;
+      ALTER TABLE expense_payments DROP COLUMN accounting_period_key;
+      ALTER TABLE household_settings DROP COLUMN backup_encryption_enabled;
+      ALTER TABLE totp_secrets DROP COLUMN last_used_step;`);
+    drop((query, ...values) => { db.prepare(query).run(...values); }, id.febRent);
+    db.close();
+    const hash = () => createHash("sha256").update(readFileSync(copy)).digest("hex");
+    const before = hash();
+    expect(checkFinancialIntegrity(copy).violations.missingRecurringBills).toBe(1);
+    expect(hash()).toBe(before);
+  });
+
   it("shows month, amount and doubts for each missing bill", () => {
     const { report } = after((sql) => { drop(sql, id.febBill); drop(sql, id.febRent); });
     expect(report.billing.missing).toEqual([
