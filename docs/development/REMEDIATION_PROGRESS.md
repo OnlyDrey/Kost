@@ -11,6 +11,8 @@ Status of the 29 findings (IPA-01 to IPA-29) of the audit of 28 December 2026, a
 | Implemented, awaiting validation | 2 (IPA-01, IPA-25) |
 | In progress, pending or blocked | 0 |
 
+An independent verification of `57e5290` on 28 December 2026 failed that candidate and reopened IPA-09. Its [five findings](#findings-of-the-independent-verification) are corrected, which puts IPA-09 back to verified. **The corrections have not been independently verified.** They are tracked apart and are not part of the 29.
+
 **Verified** means that the regression named here covers the earlier behaviour and passes on synthetic data, and that the neighbouring suites pass. It does not mean that Full validation, the container checks, the independent review or the owner's acceptance have been done. These counts are separate from the [technical readiness plan](TECHNICAL_IMPLEMENTATION_PLAN.md), whose 44 work packages are unchanged.
 
 ## Findings
@@ -27,7 +29,7 @@ Tests are in [`app/apps/api/test`](../../app/apps/api/test) unless another place
 | IPA-06 | High, confirmed | A loan change keeps the remaining term unless told otherwise | Verified | `loan-lifecycle`, `recurring-billing` | `eac5615` | A8, against the lender's statement | — | Fixed; V1 and S1 remain |
 | IPA-07 | High, confirmed | A change in a billed month takes effect after it | Verified | `loan-lifecycle` | `eac5615` | — | — | Fixed; V1 and S1 remain |
 | IPA-08 | High, confirmed | Only the latest closed month can be reopened, and its changes reach the open one | Verified | `group-accounting`, `accounting-rules.test.tsx` (web) | `f0b750f`, `ef0694a` | — | — | Fixed; V1 and S1 remain |
-| IPA-09 | High, confirmed | A cover counts once, when it is recorded. One that a third person records counts when both have confirmed it, and taking one back needs both (R3) | Verified | `group-accounting`, `cover-proposals`, `cover-reversals`, `accounting-rules.test.tsx` (web) | `f0b750f`, `4c23635`, `41837a9` | A8 | [No way back without both](#what-the-two-last-decisions-mean) | Fixed; V1 and S1 remain |
+| IPA-09 | High, confirmed | A cover counts once, when it is recorded. One that a third person records counts when both have confirmed it, and taking one back needs both (R3), also through a reopened month (IVR-1) | Verified; reopened and corrected after `57e5290`, independent verification pending | `group-accounting`, `cover-proposals`, `cover-reversals`, `cover-obligations`, `accounting-rules.test.tsx` (web) | `f0b750f`, `4c23635`, `41837a9`, `9219ccf` | A8 | [No way back without both](#what-the-two-last-decisions-mean) | Fixed; V1 and S1 remain |
 | IPA-10 | High, confirmed | A bill with payments cannot be cancelled | Verified | `recurring-billing` | `eac5615` | — | — | Fixed; V1 and S1 remain |
 | IPA-11 | Medium, confirmed | A loan bill is changed by principal, interest and fee together | Verified | `loan-lifecycle`, `accounting-rules.test.tsx` (web) | `eac5615`, `ef0694a` | — | — | No |
 | IPA-12 | Medium, confirmed | A template edit leaves an amount that was set on the bill | Verified | `recurring-billing`, `accounting-rules.test.tsx` (web) | `eac5615`, `ef0694a` | — | — | No |
@@ -48,6 +50,23 @@ Tests are in [`app/apps/api/test`](../../app/apps/api/test) unless another place
 | IPA-27 | Low, probable | Default dates follow the household's time zone | Verified | `dates-and-cleanup` | `ef075cc` | — | — | No |
 | IPA-28 | Low, confirmed | A very large salary change is saved without a percentage | Verified | `dates-and-cleanup` | `ef075cc` | — | — | No |
 | IPA-29 | Informational, unverified | Costlier password and recovery-code hashes; "shorten the term" works for every repayment model; no loan starts in a past month | **Verified; the rest deferred with approval** | `sign-in-protection`, `loan-lifecycle` | `ef075cc`, `eac5615` | — | [D2](future-versions.md#push-messages-d2-pd-ipa-14-part-of-ipa-29): reminders only inside Kost | No |
+
+## Findings of the independent verification
+
+IVR-1 to IVR-5, found on `57e5290`. The columns keep apart what is easily mixed up: a correction that is built, one that its own regression tests cover, and one that somebody else has verified.
+
+| ID | Severity | Change | Implementation | Regression | Independently verified | Owner validation | Blocks release | Commits |
+|---|---|---|---|---|---|---|---|---|
+| IVR-1 | High | A cover that would reduce a debt the other way needs both people, whether the debt lies in its month or a later one. Their answers rest on those debts and are asked again if they change | Complete | `cover-obligations` | **No** | Pending | **Yes**, until verified | `9219ccf` |
+| IVR-2 | Medium | Whoever pays never confirms a settlement, or corrects its amount, for the receiver. Somebody else still can, with a reason, when the receiver cannot sign in | Complete | `settlement-self-confirmation`, `accounting-rules.test.tsx` (web) | **No** | Pending | Until verified | `1f9fa46`, `18e5b0d` |
+| IVR-3 | Low | A correction concerns only people the records connect to the corrected record or month. An unclear history refuses it | Complete | `correction-eligibility` | **No** | Pending | Until verified | `971fc7a` |
+| IVR-5 | Low | Whoever asks for access never approves it: the people are compared, read when it is decided | Complete for what the register can show; [one question is open](../requirements/decision-register.md#open-question-from-the-independent-verification) | `access-self-approval` | **No** | Decision pending | Until verified and decided | `e20b24a` |
+| IVR-4 | Low | The integrity check finds the inconsistencies that were named, and breaches of IVR-1 to IVR-3 that the records can show | Complete | `verify-records` | **No** | Pending | Until verified | `a2964c2` |
+
+- No migration was added. Proposals that wait when this version is installed are kept; one that would reduce a debt the other way asks both again.
+- For IVR-1, 2, 3 and 5 the tests of the refused actions failed on the code before each correction. The rest guard what must still work. The former integrity check reported nothing on any of the 18 damaged copies that the new one names.
+- **IVR-5 is not closed in full.** The verification approved with a second person that the administrator had registered. Kost still allows that, because it cannot know that two people in its register are one in reality.
+- No finding is deferred with approval.
 
 ## Found while fixing
 
@@ -84,7 +103,7 @@ The owner answered both remaining questions on 28 December 2026 (`PD-IPA-15`, `P
 | Decision | What is no longer possible | What remains |
 |---|---|---|
 | R2 | An administrator opening an account whose owner has no two-factor sign-in and no recovery codes. That account is lost, and everyone must make new codes after the upgrade | The first activation trusts the administrator. Whoever controls the server, the database file and the keys can read and change everything. A backup holds the whole household. `cli:recover-admin` works for administrators only, on the server |
-| R3 | One person taking back a cover, also one they recorded by mistake. If one of the two has no login or has left the group, the cover stays | One of the two still records a **new** cover alone when there is no debt the other way. A balance adjustment changes one person's group balance, with a reason. A settlement to somebody without an active login can be confirmed for them by an administrator or group manager |
+| R3 | One person taking back a cover, also one they recorded by mistake. If one of the two has no login or has left the group, the cover stays | One of the two still records a **new** cover alone when there is no debt the other way. A balance adjustment changes one person's group balance, with a reason. A settlement to somebody without an active login can be confirmed for them by an administrator or group manager who is not the one paying |
 
 ## Validation
 
@@ -100,6 +119,9 @@ On 28 December 2026, on Windows with synthetic data only. The two last decisions
 | Upgrade, failure and rollback rehearsal, with the seven new migrations and a cover from before | All 8 scenarios passed |
 | A copy of a database that another process was writing to, made with the owner's commands | Complete, passed both checks; made-up data, Windows PowerShell 5.1 |
 | Type checks, lint, API description, schema against migrations | Passed |
+| Corrections of IVR-1 to IVR-5: new suites (obligations 7, self-confirmation 9, eligibility 6, access 8, records 23) and 29 neighbouring API suites, each run on the correction it neighbours | All passed (`18e5b0d`) |
+| Web suite, type check, lint and API description after them | 305 passed; the rest passed |
+| Browser tests, upgrade rehearsal and whole API suite after them | **Not run**; part of Full validation |
 | Whole API suite | Last run on `1893385`, before these two decisions: 427 passed. **Not run again**; Full validation does that |
 | Full validation | **Not run.** The owner runs it on this candidate |
 | Log rotation rehearsal, dependency audits, version rules, two-build comparison | **Not run** on this branch; part of Full validation |

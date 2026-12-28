@@ -2,9 +2,11 @@
 
 ## Audit remediation and owner decisions, 2026-12-28 (latest)
 
-Branch `remediation/ipa`, local only, on top of `v3.0.0` at `23fea3c`. Its tip is the new validation candidate. Nothing is pushed, merged, tagged, published or deployed. Release is **NOT READY** ([blockers](RELEASE_READINESS.md)).
+Branch `remediation/ipa`, local only, on top of `v3.0.0` at `23fea3c`. Its tip is the new candidate for independent verification. Nothing is pushed, merged, tagged, published or deployed. Release is **NOT READY** ([blockers](RELEASE_READINESS.md)).
 
 - **Audit:** of 29 findings, 25 are verified, 2 are verified with the rest left for a later version by approval, and 2 await validation. [Each finding](REMEDIATION_PROGRESS.md), with evidence, commits and what is left.
+- **Independent verification:** it failed `57e5290` with five findings (IVR-1 to IVR-5). They are corrected in `57e5290..HEAD` and covered by regression tests, but **not yet verified by anybody else** ([status](REMEDIATION_PROGRESS.md#findings-of-the-independent-verification)). They are not counted among the 29.
+- **Open decision:** [who approves temporary write access](../requirements/decision-register.md#open-question-from-the-independent-verification) (IVR-5).
 - **Owner decisions:** D1 and D2 are recorded as [left for a later version](future-versions.md). R1 to R6 are built. The two last questions are answered and built: recovery of an account needs a factor its owner holds (`PD-IPA-15`), and taking back a cover needs both people (`PD-IPA-16`). [What that means](REMEDIATION_PROGRESS.md#what-the-two-last-decisions-mean). No question from the audit is open.
 - **Work packages:** unchanged at 33 verified, 10 implemented, 1 blocked and 5 deferred.
 
@@ -17,7 +19,7 @@ Branch `remediation/ipa`, local only, on top of `v3.0.0` at `23fea3c`. Its tip i
 **Order for the owner**
 
 1. Steps 1 to 3 of the private notes: contain, keep the evidence, read the logs.
-2. Full validation on `remediation/ipa` ([how](validation.md)), and the [container part on Linux](../testing/linux-docker-validation.md) on the same commit.
+2. Independent verification of the five corrections, by somebody who did not write them ([what to try](../testing/security-review.md#the-five-corrections-ivr-1-to-ivr-5)). Then Full validation on `remediation/ipa` ([how](validation.md)), and the [container part on Linux](../testing/linux-docker-validation.md) on the same commit.
 3. [Upgrade](../deployment/local-upgrade.md), replace keys and passwords, make recovery codes, and check from outside ([A1 to A8](../testing/manual-acceptance.md#a-your-own-installation)).
 4. Answer [O1 and O7](../testing/manual-acceptance.md#o-decisions).
 5. A new independent review of the changed code, in a fresh session ([F1 to F13](../testing/security-review.md#focus-after-the-audit)).
@@ -26,6 +28,8 @@ Branch `remediation/ipa`, local only, on top of `v3.0.0` at `23fea3c`. Its tip i
 
 - An upgrade from an installation of 23 December 2026 now runs ten migrations, seven of them from this work ([what each does](../deployment/local-upgrade.md#the-new-migrations)). A later migration needs the same treatment: a synthetic older record in `migration-acceptance.spec.ts` and `scripts/test-upgrade-recovery.ps1`, and a row in that table.
 - `POST /users` takes no password. Tests make an active account with `activateAccount` from `test-app.ts`.
+- `HistoricalAllocationService.associations` decides whom a correction can concern, `assertNotPayer` who may confirm a settlement, and `assertReviewedByAnother` who may approve access. Use them; do not write the rule again.
+- A new rule about records gets a check in `src/cli/record-checks.ts`, dated by its migration, with a damaged copy in `verify-records.spec.ts` ([what each check proves](financial-verification.md)).
 - `migration-acceptance.spec.ts` takes about 12 of its 30 seconds. It can miss the limit when several suites run at once; run it alone before looking for a fault.
 - **Next:** fix what the validation runs and the review find. Do not start work from the later-version list.
 

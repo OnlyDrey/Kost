@@ -38,6 +38,16 @@ The [remediation](../development/REMEDIATION_PROGRESS.md) changed code that the 
 - Test only a disposable installation with synthetic data. Keep raw findings private.
 - Record commit, pass, fail or accepted risk, and what you did, for each area. Only the owner accepts a risk.
 
+### The five corrections (IVR-1 to IVR-5)
+
+An independent verification of `57e5290` found these. The corrections are in `57e5290..HEAD` and **have not been verified by anybody but their author**. Verify them first. Tick a line only as the reviewer, with the commit and what was done.
+
+- [ ] **IVR-1, opposite covers.** Rules: [`debtsReduced`](../../app/apps/api/src/modules/payments/cover-proposals.service.ts#L329). Tests: [cover-obligations](../../app/apps/api/test/cover-obligations.spec.ts). Try to reduce your own debt alone: in a reopened month, in small parts, through a change or move of a proposal, through a repayment that is still waiting, and against a credit instead of a debt.
+- [ ] **IVR-2, confirming one's own repayment.** Rule: [`assertNotPayer`](../../app/apps/api/src/modules/payments/settlement-rules.ts#L9). Tests: [settlement-self-confirmation](../../app/apps/api/test/settlement-self-confirmation.spec.ts). Try every change of the receiver's login, a settlement recorded by somebody else, one from a closed month, and a correction of a confirmed amount.
+- [ ] **IVR-3, whom a correction concerns.** Rule: [`associations`](../../app/apps/api/src/modules/allocation/historical-allocation.service.ts#L83). Tests: [correction-eligibility](../../app/apps/api/test/correction-eligibility.spec.ts). Try people who came or left while the month was open, reopened or closed late, references to records that do not exist, and a history with gaps. Judge whether a balance adjustment is the right way out when the history cannot tell.
+- [ ] **IVR-5, approving one's own access.** Rule: [`assertReviewedByAnother`](../../app/apps/api/src/modules/household/household.service.ts#L2245). Tests: [access-self-approval](../../app/apps/api/test/access-self-approval.spec.ts). A second *person* registered by the same administrator can still approve; that is a [question to the owner](../requirements/decision-register.md#open-question-from-the-independent-verification). Look for other routes to write access without a second person.
+- [ ] **IVR-4, the integrity check.** Checks: [`checkRecords`](../../app/apps/api/src/cli/record-checks.ts#L23). Tests: [verify-records](../../app/apps/api/test/verify-records.spec.ts). Damage a copy in ways the tests do not, and look for false alarms on a sound household with a long history ([what each check proves](../development/financial-verification.md)).
+
 ### F1 Production files
 
 - **Must hold:** Only files listed when the server started are ever served. No source, setting, log or database is reachable, whatever the path looks like.
@@ -52,7 +62,7 @@ The [remediation](../development/REMEDIATION_PROGRESS.md) changed code that the 
 ### F2 Permissions and raising one's own rights
 
 - **Must hold:** Nobody can give themselves, or be given by somebody who lacks it, a right they do not hold. Private groups open only through their owner. An unknown kind of history event is hidden.
-- **Read:** [`grantCovers`](../../app/apps/api/src/modules/authorization/authorization.service.ts#L196), [`hasPermission`](../../app/apps/api/src/modules/authorization/authorization.service.ts#L351), [`mayChangeAllocation`](../../app/apps/api/src/modules/authorization/authorization.service.ts#L573), [`createAccessGrant`](../../app/apps/api/src/modules/household/household.service.ts#L2313), [`reviewAccessRequest`](../../app/apps/api/src/modules/household/household.service.ts#L2431), [`createRole`](../../app/apps/api/src/modules/household/household.service.ts#L2206), [`mayReadAuditEvent`](../../app/apps/api/src/modules/audit/audit.controller.ts#L51)
+- **Read:** [`grantCovers`](../../app/apps/api/src/modules/authorization/authorization.service.ts#L196), [`hasPermission`](../../app/apps/api/src/modules/authorization/authorization.service.ts#L351), [`mayChangeAllocation`](../../app/apps/api/src/modules/authorization/authorization.service.ts#L573), [`createAccessGrant`](../../app/apps/api/src/modules/household/household.service.ts#L2332), [`reviewAccessRequest`](../../app/apps/api/src/modules/household/household.service.ts#L2450), [`createRole`](../../app/apps/api/src/modules/household/household.service.ts#L2206), [`mayReadAuditEvent`](../../app/apps/api/src/modules/audit/audit.controller.ts#L51)
 - **Existing tests:** [access-misuse:85](../../app/apps/api/test/access-misuse.spec.ts#L85), [access-misuse:144](../../app/apps/api/test/access-misuse.spec.ts#L144), [allocation-permission:93](../../app/apps/api/test/allocation-permission.spec.ts#L93), [allocation-permission:113](../../app/apps/api/test/allocation-permission.spec.ts#L113), [access-misuse:261](../../app/apps/api/test/access-misuse.spec.ts#L261), [history-pages:36](../../app/apps/api/test/history-pages.spec.ts#L36)
 - **Known limits:** An administrator can download a backup, which holds the whole household.
 - **Check independently:**
@@ -96,7 +106,7 @@ The [remediation](../development/REMEDIATION_PROGRESS.md) changed code that the 
 ### F6 Covers recorded by a third person
 
 - **Must hold:** No balance, debt, credit or report moves before both people have confirmed the same version. It is posted once.
-- **Read:** [`record`](../../app/apps/api/src/modules/payments/cover-proposals.service.ts#L43), [`confirm`](../../app/apps/api/src/modules/payments/cover-proposals.service.ts#L110), [`change`](../../app/apps/api/src/modules/payments/cover-proposals.service.ts#L171), [`postCover`](../../app/apps/api/src/modules/payments/payments.service.ts#L820)
+- **Read:** [`record`](../../app/apps/api/src/modules/payments/cover-proposals.service.ts#L43), [`confirm`](../../app/apps/api/src/modules/payments/cover-proposals.service.ts#L109), [`change`](../../app/apps/api/src/modules/payments/cover-proposals.service.ts#L173), [`postCover`](../../app/apps/api/src/modules/payments/payments.service.ts#L821)
 - **Existing tests:** [cover-proposals:56](../../app/apps/api/test/cover-proposals.spec.ts#L56), [cover-proposals:94](../../app/apps/api/test/cover-proposals.spec.ts#L94), [cover-proposals:119](../../app/apps/api/test/cover-proposals.spec.ts#L119), [cover-proposals:150](../../app/apps/api/test/cover-proposals.spec.ts#L150), [cover-proposals:210](../../app/apps/api/test/cover-proposals.spec.ts#L210)
 - **Known limits:** One of the two still records a cover alone when there is no debt the other way, as before.
 - **Check independently:**
@@ -107,9 +117,9 @@ The [remediation](../development/REMEDIATION_PROGRESS.md) changed code that the 
 ### F7 Taking back a cover
 
 - **Must hold:** A cover stands until both have confirmed. What was shown to them is what is posted, whole and once, in the open month. Closed statements do not change. No other route has the same effect for one person ([rules](../backend/group-accounting.md#taking-back-a-cover)).
-- **Read:** [`proposeReversal`](../../app/apps/api/src/modules/payments/cover-proposals.service.ts#L74), [`confirm`](../../app/apps/api/src/modules/payments/cover-proposals.service.ts#L110), [`changeReversal`](../../app/apps/api/src/modules/payments/cover-proposals.service.ts#L199), [`reversalLost`](../../app/apps/api/src/modules/payments/cover-proposals.service.ts#L271), [`positionState`](../../app/apps/api/src/modules/payments/cover-proposals.service.ts#L310), [`postCoverReversal`](../../app/apps/api/src/modules/payments/payments.service.ts#L928), [`GroupCovers.tsx`](../../app/apps/web/src/components/GroupCovers.tsx)
+- **Read:** [`proposeReversal`](../../app/apps/api/src/modules/payments/cover-proposals.service.ts#L73), [`confirm`](../../app/apps/api/src/modules/payments/cover-proposals.service.ts#L109), [`changeReversal`](../../app/apps/api/src/modules/payments/cover-proposals.service.ts#L201), [`reversalLost`](../../app/apps/api/src/modules/payments/cover-proposals.service.ts#L273), [`positionState`](../../app/apps/api/src/modules/payments/cover-proposals.service.ts#L312), [`postCoverReversal`](../../app/apps/api/src/modules/payments/payments.service.ts#L929), [`GroupCovers.tsx`](../../app/apps/web/src/components/GroupCovers.tsx)
 - **Existing tests:** [cover-reversals:69](../../app/apps/api/test/cover-reversals.spec.ts#L69), [cover-reversals:119](../../app/apps/api/test/cover-reversals.spec.ts#L119), [cover-reversals:177](../../app/apps/api/test/cover-reversals.spec.ts#L177), [cover-reversals:213](../../app/apps/api/test/cover-reversals.spec.ts#L213), [cover-reversals:263](../../app/apps/api/test/cover-reversals.spec.ts#L263), [cover-reversals:292](../../app/apps/api/test/cover-reversals.spec.ts#L292), [cover-reversals:327](../../app/apps/api/test/cover-reversals.spec.ts#L327)
-- **Known limits:** One of the two still records a new cover alone when there is no debt the other way, also right after an earlier one was repaid; it then takes both to remove it. Without a login for both, a cover cannot be taken back. A balance adjustment still changes one person's group balance alone, with a reason. A settlement to somebody without an active login can be confirmed for them by an administrator or group manager.
+- **Known limits:** One of the two still records a new cover alone when there is no debt the other way, also right after an earlier one was repaid; it then takes both to remove it. Without a login for both, a cover cannot be taken back. A balance adjustment still changes one person's group balance alone, with a reason. A settlement to somebody without an active login can be confirmed for them by an administrator or group manager who is not the one paying.
 - **Check independently:**
   - Reach the same result alone: opposite covers in small amounts or another month, adjustments, a settlement, a closed login followed by a confirmation on the person's behalf.
   - Record, repay, reverse and settle in every order, also at the same time, and compare group balances with debts and credits.
@@ -119,8 +129,8 @@ The [remediation](../development/REMEDIATION_PROGRESS.md) changed code that the 
 ### F8 Shares and corrections of earlier months
 
 - **Must hold:** A missed bill is shared as its own month would have shared it. When the records cannot tell, a person decides and the bill says so. Nothing is corrected without a preview and approval.
-- **Read:** [`resolve`](../../app/apps/api/src/modules/allocation/historical-allocation.service.ts#L61), [`ruleAt`](../../app/apps/api/src/modules/allocation/historical-allocation.service.ts#L179), [`membersAt`](../../app/apps/api/src/modules/allocation/historical-allocation.service.ts#L206), [`decide`](../../app/apps/api/src/modules/corrections/record-review.service.ts#L100)
-- **Existing tests:** [historical-shares:83](../../app/apps/api/test/historical-shares.spec.ts#L83), [historical-shares:129](../../app/apps/api/test/historical-shares.spec.ts#L129), [historical-shares:148](../../app/apps/api/test/historical-shares.spec.ts#L148), [historical-shares:214](../../app/apps/api/test/historical-shares.spec.ts#L214), [record-review:94](../../app/apps/api/test/record-review.spec.ts#L94)
+- **Read:** [`resolve`](../../app/apps/api/src/modules/allocation/historical-allocation.service.ts#L68), [`ruleAt`](../../app/apps/api/src/modules/allocation/historical-allocation.service.ts#L260), [`membersAt`](../../app/apps/api/src/modules/allocation/historical-allocation.service.ts#L287), [`decide`](../../app/apps/api/src/modules/corrections/record-review.service.ts#L100)
+- **Existing tests:** [historical-shares:84](../../app/apps/api/test/historical-shares.spec.ts#L84), [historical-shares:130](../../app/apps/api/test/historical-shares.spec.ts#L130), [historical-shares:149](../../app/apps/api/test/historical-shares.spec.ts#L149), [historical-shares:215](../../app/apps/api/test/historical-shares.spec.ts#L215), [record-review:95](../../app/apps/api/test/record-review.spec.ts#L95)
 - **Known limits:** It relies on the history of rules and members.
 - **Check independently:**
   - Find a case where today's rule, salary or members are used without saying so.
@@ -139,7 +149,7 @@ The [remediation](../development/REMEDIATION_PROGRESS.md) changed code that the 
 ### F10 Credits and carried balances
 
 - **Must hold:** Covers and settlements leave a group's total unchanged. Each event counts once. Debt never becomes negative; paying more gives a credit with that person.
-- **Read:** [`computeGroupPeriodReconciliation`](../../app/apps/api/src/domain/expenses-and-settlements.ts#L191), [`coversMovingBalance`](../../app/apps/api/src/modules/payments/payments.service.ts#L950), [`positionBetween`](../../app/apps/api/src/modules/payments/payments.service.ts#L914), [`reopenPeriod`](../../app/apps/api/src/modules/periods/periods.service.ts#L524)
+- **Read:** [`computeGroupPeriodReconciliation`](../../app/apps/api/src/domain/expenses-and-settlements.ts#L191), [`coversMovingBalance`](../../app/apps/api/src/modules/payments/payments.service.ts#L951), [`positionBetween`](../../app/apps/api/src/modules/payments/payments.service.ts#L915), [`reopenPeriod`](../../app/apps/api/src/modules/periods/periods.service.ts#L526)
 - **Existing tests:** [group-accounting:67](../../app/apps/api/test/group-accounting.spec.ts#L67), [group-accounting:82](../../app/apps/api/test/group-accounting.spec.ts#L82), [group-accounting:110](../../app/apps/api/test/group-accounting.spec.ts#L110), [group-accounting:184](../../app/apps/api/test/group-accounting.spec.ts#L184), [`reconciliation matrix`](../../app/apps/api/test/reconciliation-matrix.spec.ts)
 - **Known limits:** Months closed by earlier versions keep their statements, also where those counted a cover differently.
 - **Check independently:**
@@ -149,8 +159,8 @@ The [remediation](../development/REMEDIATION_PROGRESS.md) changed code that the 
 ### F11 What the integrity check finds
 
 - **Must hold:** It reads a file without changing it, reports what breaks the rules above, and prints nothing private without `--details`.
-- **Read:** [`checkFinancialIntegrity`](../../app/apps/api/src/cli/verify-db.ts#L203), [`findBillingGaps`](../../app/apps/api/src/domain/billing-gaps.ts#L167)
-- **Existing tests:** [verify-financial:160](../../app/apps/api/test/verify-financial.spec.ts#L160), [verify-financial:181](../../app/apps/api/test/verify-financial.spec.ts#L181), [cover-reversals:327](../../app/apps/api/test/cover-reversals.spec.ts#L327), [historical-shares:242](../../app/apps/api/test/historical-shares.spec.ts#L242)
+- **Read:** [`checkFinancialIntegrity`](../../app/apps/api/src/cli/verify-db.ts#L199), [`findBillingGaps`](../../app/apps/api/src/domain/billing-gaps.ts#L167)
+- **Existing tests:** [verify-financial:161](../../app/apps/api/test/verify-financial.spec.ts#L161), [verify-financial:182](../../app/apps/api/test/verify-financial.spec.ts#L182), [cover-reversals:327](../../app/apps/api/test/cover-reversals.spec.ts#L327), [historical-shares:243](../../app/apps/api/test/historical-shares.spec.ts#L243)
 - **Known limits:** It cannot know what never was recorded, or whether a recorded amount is right. A clean result is not proof of correct figures.
 - **Check independently:**
   - Damage a synthetic database in the ways areas 6 to 10 suggest, and list what it misses.

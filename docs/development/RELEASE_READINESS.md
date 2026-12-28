@@ -2,11 +2,15 @@
 
 **28 December 2026: NOT READY.** An independent audit found 29 defects, 11 of them blocking release. All 11 are fixed in code. Ten are verified on synthetic data; the last (IPA-01) needs the owner's own installation to be upgraded and checked. The owner's decisions on deferrals and residual risks are built or recorded, including the two last ones: account recovery needs a factor its owner holds, and taking back a cover needs both people. [Status of each finding](REMEDIATION_PROGRESS.md).
 
+An independent verification failed the candidate `57e5290` with five findings, one of them blocking. They are corrected and covered by regression tests; nobody else has verified the corrections.
+
 What still blocks release:
 
 | Blocker | Who | Where |
 |---|---|---|
-| Full validation of the new candidate on Windows | Owner | [V1](../testing/manual-acceptance.md#v-full-validation) |
+| Independent verification of the corrections of IVR-1 to IVR-5 | Somebody who did not write them, in a fresh session | [What to try](../testing/security-review.md#the-five-corrections-ivr-1-to-ivr-5) |
+| Decision on who approves temporary write access (IVR-5) | Owner | [Question](../requirements/decision-register.md#open-question-from-the-independent-verification) |
+| Full validation of the new candidate on Windows, after that verification | Owner | [V1](../testing/manual-acceptance.md#v-full-validation) |
 | Container checks on Linux, also for IPA-25. They have not run since `4eda59d` | Owner | [Procedure](../testing/linux-docker-validation.md) |
 | Recovery of the installation that was reachable: upgrade, keys, passwords, check from outside (IPA-01) | Owner | [A1 to A8](../testing/manual-acceptance.md#a-your-own-installation) |
 | New independent review of the changed code | Somebody who did not write it, in a fresh session | [F1 to F13](../testing/security-review.md#focus-after-the-audit) |
