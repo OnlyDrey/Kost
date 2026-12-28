@@ -139,6 +139,22 @@ describe("Migration acceptance: 20261223070000_participant_names_role_pending_no
         INSERT INTO expense_allocations (id, expense_id, participant_id, participant_name_snapshot, share_minor, share_percent_bps, is_frozen) VALUES
           ('ea-1', 'exp-nov-1', 'p-aksel', 'Aksel BN', 90000, 6000, 1),
           ('ea-2', 'exp-nov-1', 'p-mina', 'Mina Solberg', 60000, 4000, 1);
+
+        -- What the security migrations change: a shared-rule permission nobody gave, a lock in force and an open reset link.
+        INSERT INTO roles (id, household_id, key, name, description, is_system, version, created_at, updated_at)
+        VALUES ('role-own', 'hh-1', 'steward', 'Steward', 'Made by an administrator', 0, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+        INSERT INTO role_grants (id, role_id, module, action, scope_type, effect) VALUES
+          ('rg-m5', 'role-member', 'allocation_rules', 'write', 'GROUP', 'ALLOW'),
+          ('rg-o1', 'role-own', 'allocation_rules', 'write', 'GROUP', 'ALLOW');
+        INSERT INTO participants (id, household_id, display_name, is_archived, version, created_at, updated_at)
+        VALUES ('p-kari', 'hh-1', 'Kari', 0, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+        INSERT INTO users (id, participant_id, username, username_norm, password_hash, password_meets_password_only_policy, is_active, failed_login_count, locked_until, version, created_at, updated_at)
+        VALUES ('u-kari', 'p-kari', 'kari', 'kari', '${memberHash}', 1, 1, 5, ${Date.now() + 600_000}, 1, ${Date.now()}, ${Date.now()});
+        INSERT INTO user_roles (id, user_id, role_id, created_at) VALUES ('ur-3', 'u-kari', 'role-own', CURRENT_TIMESTAMP);
+        INSERT INTO password_reset_tokens (id, user_id, token_hash, expires_at, created_at)
+        VALUES ('open-link', 'u-mina', 'synthetic-hash', ${Date.now() + 3_600_000}, ${Date.now()});
+        INSERT INTO coverage_attributions (id, household_id, group_id, period_id, period_key, covered_by_participant_id, covered_for_participant_id, amount_minor, created_by_user_id, created_at)
+        VALUES ('cover-1', 'hh-1', 'grp-shared', 'per-dec', '2026-12', 'p-aksel', 'p-mina', 5000, 'u-aksel', ${Date.now()});
       `;
       execFileSync(
         prismaBinPath(),
@@ -222,6 +238,18 @@ describe("Migration acceptance: 20261223070000_participant_names_role_pending_no
       });
       expect(novAlloc.map((a) => a.shareMinor.toString())).toEqual(["90000", "60000"]);
 
+      // Membership alone no longer lets anybody change shared rules; a role made for it still does.
+      expect((await ctx.prisma.roleGrant.findMany({ where: { module: "allocation_rules" } })).map((grant) => grant.id)).toEqual(["rg-o1"]);
+      // The lock in force moved along, and the link from before the new safeguards has ended.
+      await request(ctx.app.getHttpServer()).post("/api/v1/auth/login").send({ identifier: "kari", password: "MinaLongPassphrase2026" }).expect(401);
+      expect((await ctx.prisma.authThrottle.findUniqueOrThrow({ where: { key: "account:u-kari" } })).blockedUntil!.getTime()).toBeGreaterThan(Date.now());
+      expect(await ctx.prisma.passwordResetToken.findUniqueOrThrow({ where: { id: "open-link" } })).toMatchObject({ purpose: "PASSWORD", outcome: "SUPERSEDED", usedAt: expect.any(Date) });
+      // A cover from before stands as it was recorded, and nobody is asked to confirm it.
+      expect(await ctx.prisma.coverageAttribution.count()).toBe(1);
+      expect(await ctx.prisma.coverProposal.count()).toBe(0);
+      // Nothing is claimed about how earlier bills were shared.
+      expect(await ctx.prisma.expense.findUniqueOrThrow({ where: { id: "exp-nov-1" } })).toMatchObject({ originalPeriodKey: null, allocationBasis: null });
+
       // Backup & restore compatibility on the upgraded schema
       const backupRes = await request(ctx.app.getHttpServer())
         .post("/api/v1/backups")
@@ -236,7 +264,7 @@ describe("Migration acceptance: 20261223070000_participant_names_role_pending_no
         .set("Authorization", `Bearer ${adminToken}`)
         .send({ firstName: "TempAfterBackup", designatedRoleKey: "participant" })
         .expect(201);
-      expect(await ctx.prisma.participant.count()).toBe(4);
+      expect(await ctx.prisma.participant.count()).toBe(5);
 
       await request(ctx.app.getHttpServer())
         .post("/api/v1/auth/reauthenticate")
@@ -250,7 +278,7 @@ describe("Migration acceptance: 20261223070000_participant_names_role_pending_no
         .send({ backupId: backupRes.body.id, confirmRestore: true })
         .expect(200);
 
-      expect(await ctx.prisma.participant.count()).toBe(3);
+      expect(await ctx.prisma.participant.count()).toBe(4);
       const restoredNora = await ctx.prisma.participant.findUniqueOrThrow({
         where: { id: "p-nora" },
       });

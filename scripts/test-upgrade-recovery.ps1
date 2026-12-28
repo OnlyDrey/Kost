@@ -104,11 +104,45 @@ function Seed-PreUpgradeDb([string]$TargetDb) {
   }
 }
 
+# Records the security migrations change: a permission nobody gave, a lock in force and an open reset link.
+function Add-PreUpgradeRecords([string]$TargetDb) {
+  $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+  $sql = @"
+INSERT INTO households (id, name, updated_at) VALUES ('h', 'Synthetic', $now);
+INSERT INTO installation_state (id, household_id, initialized_at) VALUES ('singleton', 'h', $now);
+INSERT INTO household_settings (id, household_id, setup_completed_at, updated_at) VALUES ('s', 'h', $now, $now);
+INSERT INTO roles (id, household_id, key, name, is_system, updated_at) VALUES ('r', 'h', 'member', 'Member', 1, $now);
+INSERT INTO role_grants (id, role_id, module, action, scope_type, effect) VALUES ('g', 'r', 'allocation_rules', 'write', 'GROUP', 'ALLOW');
+INSERT INTO participants (id, household_id, display_name, updated_at) VALUES ('p', 'h', 'Synthetic', $now);
+INSERT INTO users (id, participant_id, username, username_norm, password_hash, failed_login_count, locked_until, updated_at) VALUES ('u', 'p', 'synthetic', 'synthetic', 'none', 5, $($now + 86400000), $now);
+INSERT INTO password_reset_tokens (id, user_id, token_hash, expires_at, created_at) VALUES ('t', 'u', 'synthetic', $($now + 86400000), $now);
+"@
+  $savedDb = $env:DATABASE_URL
+  $env:DATABASE_URL = "file:" + ($TargetDb -replace '\\', '/')
+  try {
+    $sql | & $PrismaBin db execute --stdin --schema (Join-Path $ApiDir "prisma\schema.prisma") | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Failed to add synthetic records" }
+  } finally {
+    $env:DATABASE_URL = $savedDb
+  }
+}
+
+function Get-SynthCount([string]$Sql) {
+  $reader = Join-Path $TestRoot "count.cjs"
+  if (-not (Test-Path -LiteralPath $reader)) {
+    [System.IO.File]::WriteAllText($reader, "const { DatabaseSync } = require('node:sqlite'); const db = new DatabaseSync(process.env.KOST_CHECK_DB, { readOnly: true }); console.log(db.prepare(process.env.KOST_CHECK_SQL).all().length);")
+  }
+  $env:KOST_CHECK_DB = $SynthDb
+  $env:KOST_CHECK_SQL = $Sql
+  try { return [int](& node --no-warnings $reader) } finally { Remove-Item Env:KOST_CHECK_DB, Env:KOST_CHECK_SQL }
+}
+
 try {
   New-Item -ItemType Directory -Path $SynthUploads, $SynthBackups, $SynthRuntime -Force | Out-Null
   Set-Content -Path (Join-Path $SynthUploads "avatar-test.txt") -Value "synthetic-upload-content" -Encoding UTF8
 
   Seed-PreUpgradeDb $SynthDb
+  Add-PreUpgradeRecords $SynthDb
 
   $dbUrlForward = "file:" + ($SynthDb -replace '\\', '/')
   $encKey = "5e" * 32
@@ -161,6 +195,10 @@ VITE_KOST_API_BASE_URL=/api/v1
   $r = Invoke-RestMethod "http://127.0.0.1:$TestWebPort/api/v1/ready"
   Assert-True ($h.status -eq "ok" -and $r.status -eq "ready" -and $r.database -eq "ok") "Health and readiness verified OK"
   Test-ProductionServer "The upgraded installation"
+  Assert-True ((Get-SynthCount "SELECT id FROM role_grants WHERE module='allocation_rules'") -eq 0) "Belonging to a group no longer allows changing shared rules"
+  Assert-True ((Get-SynthCount "SELECT key FROM auth_throttles WHERE key='account:u' AND blocked_until > $([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())") -eq 1) "A lock in force survives the upgrade"
+  Assert-True ((Get-SynthCount "SELECT id FROM password_reset_tokens WHERE used_at IS NULL") -eq 0) "Reset links from before the upgrade have ended"
+  Assert-True ((Get-SynthCount "SELECT id FROM cover_proposals") -eq 0 -and (Get-SynthCount "SELECT name FROM pragma_table_info('expenses') WHERE name IN ('original_period_key','allocation_basis')") -eq 2) "The tables for proposed covers and recovered bills are in place"
 
   # The running services write their logs through the log runner.
   $tracked = Get-Content -LiteralPath (Join-Path $SynthRuntime "state.json") -Raw | ConvertFrom-Json
@@ -318,6 +356,7 @@ VITE_KOST_API_BASE_URL=/api/v1
   $rbReady = Invoke-RestMethod "http://127.0.0.1:$TestWebPort/api/v1/ready"
   Assert-True ($rbHealth.status -eq "ok" -and $rbReady.status -eq "ready" -and $rbReady.database -eq "ok") "Rolled-back 600d23f instance passes health and readiness checks"
   Test-ProductionServer "The rolled-back older version" -OlderVersion
+  Assert-True ((Get-SynthCount "SELECT id FROM users WHERE failed_login_count=5 AND locked_until IS NOT NULL") -eq 1 -and (Get-SynthCount "SELECT name FROM sqlite_master WHERE name='auth_throttles'") -eq 0) "The rolled-back database has its own columns and records again"
   $failedCopies = @(Get-ChildItem $SynthBackups -Directory -Filter "failed-upgrade-*")
   Assert-True ($failedCopies.Count -ge 1) "Failed upgraded database was preserved in failed-upgrade-* before restore"
   Assert-True (-not (Test-Path -LiteralPath $hold)) "A completed rollback removes the retention hold"
