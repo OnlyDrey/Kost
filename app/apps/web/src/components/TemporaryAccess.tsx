@@ -185,8 +185,8 @@ export function TemporaryAccess({ client, me, person, date, onFail, onChanged, o
     <div className="stack temporary-access">
       {person ? <p>{explanation(person, t)}</p> : (
         <p className="muted">{t(
-          "Ingen administrator kan se eller endre privatøkonomien din uten at du godkjenner det. Du bestemmer alene, og kan avslutte en tilgang når du vil. Deaktiveres kontoen din, avsluttes alle slike tilganger.",
-          "No administrator can see or change your private finances unless you approve it. You alone decide, and can end an access whenever you like. If your account is deactivated, all such access ends.",
+          "En administrator må be om tilgang for å åpne privatøkonomien din i Kost, og bare du kan godkjenne. Du kan avslutte en tilgang når du vil. Deaktiveres kontoen din, avsluttes alle. En sikkerhetskopi av husholdningen inneholder også privatøkonomien din.",
+          "An administrator must ask for access to open your private finances in Kost, and only you can approve. You can end an access whenever you like. If your account is deactivated, all of it ends. A backup of the household also holds your private finances.",
         )}</p>
       )}
       {isWaiting && askedList}
