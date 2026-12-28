@@ -39,6 +39,8 @@ Rules for all of them:
 - A denial limited to a group counts only in that group. An administrator cannot be locked out by a denial.
 - Changing roles, giving or removing a grant, sharing private data, deciding a request and taking temporary access all need a renewed sign-in.
 - The affected person sees temporary access and access changes in their security events.
+- Whoever asks for access never approves it. The two **people** are compared, not the two accounts, and they are read when it is approved. Nothing is approved when it is not certain who one of them is. A person has one account, and the database refuses a second.
+- **What this cannot stop:** an administrator can register a new person, give that person an administrator account and approve with it. To Kost these are two people. It leaves traces (the new person, the account and the approval are all in the history, and the affected person sees the access), but it is not prevented. Whether the affected person's own approval should be needed is [open](../requirements/decision-register.md#open-question-from-the-independent-verification).
 
 ## Changing how costs are shared
 

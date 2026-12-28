@@ -121,6 +121,17 @@ Given on 2026-12-28, on the two questions left open by the decisions above.
 | **PD-IPA-15** (R2) | Recovery of an account needs an independent factor that its owner controls: a two-factor code or a recovery code. An administrator can start and cancel a recovery, but administrative authority alone never opens an account. Two-factor sign-in stays optional. No waiting period, approval or notice replaces the factor, and without one the recovery is refused ([rules and limits](../backend/security-and-threat-model.md#account-recovery)). |
 | **PD-IPA-16** (R3) | Reversing a confirmed cover needs approval from both people it concerns. Until then nothing changes, and nobody can approve for somebody else ([rules](../backend/group-accounting.md#taking-back-a-cover)). |
 
+## Open question from the independent verification
+
+Not decided. Until it is, the first option describes how Kost works.
+
+**Who approves temporary write access to private data (PD-07)?** Another person than the one who asks must approve. Kost compares the people in its register, so an administrator who registers a new person with an administrator account can approve with that one. Kost cannot know that the two are one in reality, and does not guess.
+
+| Option | Effect |
+|---|---|
+| Keep today's rule | Another administrator or the affected person approves. The case above is visible afterwards, not prevented. |
+| Require the affected person when they can sign in | Closes the case above for everybody with a login. For people without a login, another administrator still approves. Help is delayed until the person has answered. |
+
 ## Remaining open validation gates
 
 - **BR-OPEN-08 Brand deployment:** verify actual iOS/Android launcher asset caching and mask-safe rendering on device; do not alter accepted D4/S5 geometry without approval. PWA icon is original S5 default colors; favicon is D4. Browser favicon adapts to system dark; user accent applied to in-app SVG.

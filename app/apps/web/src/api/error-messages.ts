@@ -30,6 +30,8 @@ const messages: Record<string, [nb: string, en: string]> = {
   TRANSACTION_CHANGED: ["Transaksjonen er endret etter kontrollen. Se de nye verdiene og kontroller på nytt.", "The transaction changed after the review. Check the new values and review again."],
   NOTHING_TO_CORRECT: ["Verdiene er de samme som før.", "The values are the same as before."],
   PARTIAL_LOAN_PRINCIPAL_REQUIRED: ["Oppgi hvor mye av beløpet som er avdrag på lånet.", "State how much of the amount is principal on the loan."],
+  SELF_APPROVAL_FORBIDDEN: ["Du kan ikke godkjenne en tilgang du selv har bedt om, heller ikke fra en annen konto. En annen person må gjøre det.", "You cannot approve access you asked for yourself, not even from another account. Somebody else has to."],
+  APPROVER_IDENTITY_UNKNOWN: ["Det er ikke sikkert at den som ba om tilgangen, og den som godkjenner, er to personer. Tilgangen ble ikke behandlet.", "It is not certain that whoever asked for the access and whoever approves it are two people. The access was not decided."],
   PAYER_CANNOT_CONFIRM: ["Den som har betalt, kan ikke bekrefte eller korrigere oppgjøret for mottakeren. Det må mottakeren eller en annen med tilgang gjøre.", "Whoever paid cannot confirm or correct the settlement for the receiver. The receiver, or somebody else with access, has to."],
   PROXY_APPROVAL_FORBIDDEN: ["Bare en administrator eller en som administrerer gruppen, kan bekrefte for en som ikke kan logge inn.", "Only an administrator or somebody who manages the group can confirm for a person who cannot sign in."],
   RECIPIENT_CONFIRMATION_REQUIRED: ["Bare mottakeren kan bekrefte eller korrigere dette oppgjøret.", "Only the recipient can confirm or correct this settlement."],

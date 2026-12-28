@@ -2238,6 +2238,25 @@ export class HouseholdService {
   }
 
   /**
+   * Whoever reviews access is another person than the one who asked: the participants behind the two
+   * accounts are compared, read now and not when it was asked for. Nobody approves when it is not
+   * known who one of them is. Two people in the register who are one in reality cannot be told apart.
+   */
+  private async assertReviewedByAnother(auth: AuthContext, requesterUserId: string): Promise<{ isAdmin: boolean }> {
+    const accounts = await this.prisma.user.findMany({
+      where: { id: { in: [auth.userId, requesterUserId] } }, select: { id: true, participantId: true, isActive: true, userRoles: { select: { role: { select: { key: true } } } } },
+    });
+    const [reviewer, requester] = [auth.userId, requesterUserId].map((id) => accounts.find((account) => account.id === id));
+    if (requesterUserId === auth.userId || (requester && [auth.participantId, reviewer?.participantId].includes(requester.participantId))) {
+      throw new DomainException(HttpStatus.FORBIDDEN, "SELF_APPROVAL_FORBIDDEN", "Whoever asks for access cannot approve it, whichever account they use (PD-07).");
+    }
+    if (!requester || !reviewer?.isActive || reviewer.participantId !== auth.participantId) {
+      throw new DomainException(HttpStatus.FORBIDDEN, "APPROVER_IDENTITY_UNKNOWN", "It is not certain that whoever asked and whoever approves are two people.");
+    }
+    return { isAdmin: reviewer.userRoles.some((entry) => entry.role.key === "admin") };
+  }
+
+  /**
    * The rules every grant must meet, whether made directly or by approving a request:
    * - one known area, never "all areas", and never one person's private finances;
    * - a group's areas inside that shared group; household areas only from an administrator;
@@ -2259,7 +2278,7 @@ export class HouseholdService {
     if (!recipient || !recipient.isActive || recipient.participant.householdId !== auth.householdId) {
       refuse("USER_NOT_FOUND", "User not found.", HttpStatus.NOT_FOUND);
     }
-    if (grant.userId === auth.userId) {
+    if (grant.userId === auth.userId || recipient!.participantId === auth.participantId) {
       refuse("SELF_GRANT_FORBIDDEN", "Access must be granted by someone else than the person receiving it.");
     }
     if (grant.effect === "DENY" && recipient!.userRoles.some((entry) => entry.role.key === "admin")) {
@@ -2437,9 +2456,7 @@ export class HouseholdService {
       if (reqRecord.status !== "PENDING") {
         throw new DomainException(HttpStatus.CONFLICT, "REQUEST_ALREADY_REVIEWED", "Access request already reviewed.");
       }
-      if (reqRecord.requesterUserId === auth.userId) {
-        throw new DomainException(HttpStatus.FORBIDDEN, "SELF_APPROVAL_FORBIDDEN", "Someone else must review your access request.");
-      }
+      await this.assertReviewedByAnother(auth, reqRecord.requesterUserId);
       // The same rules as for a direct grant decide who may review, and what may be approved.
       const wanted = {
         userId: reqRecord.requesterUserId, groupId: reqRecord.groupId, module: reqRecord.module,
@@ -2592,16 +2609,8 @@ export class HouseholdService {
         "This temporary admin access record does not have a pending write-access request.",
       );
     }
-    // PD-07: Prevent self-approval of temporary write access.
-    if (existing.adminUserId === auth.userId) {
-      throw new DomainException(
-        HttpStatus.FORBIDDEN,
-        "SELF_APPROVAL_FORBIDDEN",
-        "Administrators cannot self-approve their own temporary write access request (PD-07).",
-      );
-    }
+    const { isAdmin: isDistinctAdmin } = await this.assertReviewedByAnother(auth, existing.adminUserId);
     const isTargetOwner = existing.targetParticipantId === auth.participantId;
-    const isDistinctAdmin = auth.isAdmin && existing.adminUserId !== auth.userId;
     if (!isTargetOwner && !isDistinctAdmin) {
       throw new DomainException(
         HttpStatus.FORBIDDEN,
