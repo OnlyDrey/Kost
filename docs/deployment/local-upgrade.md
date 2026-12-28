@@ -121,6 +121,8 @@ if (-not (Select-String -LiteralPath $envFile -Pattern '^BACKUP_ENCRYPTION_KEY='
 
 Then, after step 7, turn encryption on under Settings, System. See [keys and recovery](backup-and-restore.md#encryption-and-keys-implemented-behaviour).
 
+**If others could reach the earlier version,** replace the keys now, before you start: `.\scripts\kost-local.ps1 rotate-keys`. Everyone then changes password and sets up two-factor sign-in again while outside access is still closed ([how and why](backup-and-restore.md#encryption-and-keys-implemented-behaviour), [checking who has](windows-production.md#see-who-has-signed-in)).
+
 ## 7. Start and check
 
 ```powershell

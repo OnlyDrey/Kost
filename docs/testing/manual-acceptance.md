@@ -39,13 +39,21 @@ Validation runs locally ([how](../development/validation.md)); nothing runs on G
 | **O7.5** No upload screen | The upload is an API endpoint and the command line. The app has no restore screen. | Accept for this release |
 | **O7.6** Development sets | The unsigned `.kostset` of earlier development builds restores only with `cli:restore --accept-unauthenticated`. | Accept |
 
+- [ ] **O8 After the independent audit.** Answer D1, D2 and R1 to R6 in [the remediation record](../development/REMEDIATION_PROGRESS.md#waiting-for-the-owner) with *accept* or *change*; silence is not acceptance.
+
 ## A. Your own installation
+
+If the installation could be reached from outside while it ran an earlier version, close that access first and keep it closed until A6 is done.
 
 - [ ] **A1 Recovery set.** Follow [the local upgrade](../deployment/local-upgrade.md) steps 1 to 4. Recovery copies older than 30 days are removed once the new version runs (the newest verified one of each kind stays); set `RECOVERY_RETENTION_DAYS=0` first if you want to keep all. Expected: a verified recovery set, and the dry run lists exactly the pending migrations in that document.
 - [ ] **A2 Loan check.** Step 5. Expected: every listed payment matches the lender's statement, or you record what differs.
 - [ ] **A3 After the upgrade.** Steps 6 and 7. Expected: a closed month, the open month, loan balances, debts between people and uploads match what you saw before, apart from [the listed changes](../deployment/local-upgrade.md#after-the-upgrade). Two-factor sign-in works.
 - [ ] **A4 Key and restore.** With encryption on, store the backup key away from the backups. Download a backup and restore it on a **separate**, disposable installation that only you can reach, with the same keys ([backup and restore](../deployment/backup-and-restore.md)). Expected: sign-in, records and images are back, old sessions are refused, two-factor sign-in works. Restore it once by [uploading the file](../deployment/backup-and-restore.md#restoring-from-an-uploaded-file-implemented-behaviour) or with `cli:restore`.
 - [ ] **A5 Off-host copy.** A recent backup exists on another device, with its images: a downloaded `.kostset` file, or a backup file with its `.uploads` folder. You can say how old a copy you accept losing.
+
+- [ ] **A6 Keys and accounts.** With Kost stopped, run `rotate-keys` ([how](../deployment/backup-and-restore.md#encryption-and-keys-implemented-behaviour)). Everyone changes password and sets up two-factor sign-in again. Expected: the [access report](../deployment/windows-production.md#see-who-has-signed-in) shows `newPassword` for every active account, and an older encrypted backup still opens.
+- [ ] **A7 From outside.** [Settings, firewall and the outside check](../deployment/windows-production.md#check-the-result). Expected: 404 for every path listed, nothing on port 3001.
+- [ ] **A8 Earlier records.** Go through "Earlier records to review" in the app. Expected: every correction you approve gives the result shown beforehand, once; closed months are unchanged.
 
 ## B. Docker host
 

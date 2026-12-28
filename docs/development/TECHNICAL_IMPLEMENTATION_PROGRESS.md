@@ -1,5 +1,7 @@
 # Technical remediation progress
 
+The findings of the independent audit of 28 December 2026 are tracked in their own [remediation record](REMEDIATION_PROGRESS.md) and are not counted here. The work package counts are unchanged; because that work changed the same code, the packages marked Verified are confirmed again by the next Full validation.
+
 ## Current checkpoint: owner decisions, local validation and restore safety, 2026-12-26
 
 **Release remains NOT READY.** This section supersedes the sections below.

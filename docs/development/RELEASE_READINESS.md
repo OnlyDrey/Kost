@@ -1,5 +1,7 @@
 # Kost v3.0.0 release readiness
 
+**28 December 2026: NOT READY.** An independent audit found 29 defects, 11 of them blocking release. All 11 are changed in code, 10 are verified on synthetic data, and the last needs the owner's own installation to be upgraded and checked ([record](REMEDIATION_PROGRESS.md)). Still open before release: Full validation and the container checks on the remediated code, the owner's upgrade and [acceptance](../testing/manual-acceptance.md), answers to the proposed deferrals and residual risks, and a new independent security review. The assessment below is from before the audit.
+
 **26 December 2026: NOT READY.** 33 of 44 work packages are verified. One technical step is open: the container checks have not run on the current code, and the image hardening decided in O1 is not built or scanned, because the development machine has no Docker. The rest needs the owner or something only the owner can provide. All of it is listed with procedures in the [manual acceptance checklist](../testing/manual-acceptance.md). No image is approved, published or deployed. The checkboxes below are unticked because each needs the exact released candidate.
 
 Remediation checkpoint: both original P0 regressions passed in an isolated API suite. Do not interpret that as candidate acceptance; remaining parity, recovery, security, container and device gates are open. See [current progress](TECHNICAL_IMPLEMENTATION_PROGRESS.md).

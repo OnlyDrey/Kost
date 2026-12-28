@@ -12,11 +12,11 @@ The test runner container gets the Docker socket, which is equal to root on that
 
 ## 1. Copy the code to the server
 
-In PowerShell on the development machine, from the repository root. A bundle carries the `v3.0.0` branch with its history, including commits that are not pushed, and nothing else:
+In PowerShell on the development machine, from the repository root. A bundle carries one branch with its history, including commits that are not pushed, and nothing else. The current candidate is on `remediation/ipa`; once it has been taken into `v3.0.0`, use that name instead, here and on the server:
 
 ```powershell
 git status --short
-git bundle create "$env:TEMP\kost-v3.bundle" v3.0.0
+git bundle create "$env:TEMP\kost-v3.bundle" remediation/ipa
 scp "$env:TEMP\kost-v3.bundle" user@server:kost-v3.bundle
 ```
 
@@ -27,7 +27,7 @@ scp "$env:TEMP\kost-v3.bundle" user@server:kost-v3.bundle
 On the server:
 
 ```bash
-git clone --branch v3.0.0 ~/kost-v3.bundle ~/kost-validation
+git clone --branch remediation/ipa ~/kost-v3.bundle ~/kost-validation
 cd ~/kost-validation
 git log -1 --oneline
 bash scripts/validate-container.sh

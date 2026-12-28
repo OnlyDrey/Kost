@@ -1,8 +1,28 @@
 # Development handover
 
-## Candidate checkpoint, 2026-12-26 (latest)
+## Audit remediation, 2026-12-28 (latest)
 
-This section supersedes the older sections below. Branch `v3.0.0`. Nothing is merged, tagged, released, published or deployed, and no household data was modified. Release is **NOT READY**. Plan status: 33 of 44 work packages verified, 10 implemented and awaiting acceptance, 1 blocked, 5 deferred.
+Branch `remediation/ipa`, local only, on top of `v3.0.0` at `23fea3c`. Nothing is pushed, merged, tagged, published or deployed. Release is **NOT READY**. Of the 29 audit findings, 25 are verified, 2 await validation and 2 are deferred in part, awaiting the owner; see [the remediation record](REMEDIATION_PROGRESS.md) for each, with evidence and commits. The 44 technical work packages keep their counts: 33 verified, 10 implemented, 1 blocked, 5 deferred.
+
+**Rules while this is open**
+
+- Do not push. The fixes describe weaknesses that installations not yet upgraded still have. Pushing needs the owner's approval, after their own installation is upgraded and its keys are replaced.
+- Work in a separate worktree. The owner's installation runs from the main working copy: do not edit, build or test there.
+- The audit report and the owner's private notes are excluded from Git. Never stage or quote them.
+
+**Order for the owner**
+
+1. Steps 1 to 3 of the private notes.
+2. Full validation on `remediation/ipa` ([how](validation.md)), and the [container part on Linux](../testing/linux-docker-validation.md). Container checks have not run on this branch.
+3. [Upgrade](../deployment/local-upgrade.md), replace keys and passwords, and check from outside ([A1 to A8](../testing/manual-acceptance.md#a-your-own-installation)).
+4. Answer [D1, D2 and R1 to R6](REMEDIATION_PROGRESS.md#waiting-for-the-owner), and approve or refuse publication.
+5. A new [independent review](../testing/security-review.md#what-needs-a-second-pair-of-eyes-after-the-audit) of the changed code.
+
+**Next for a developer:** fix what the validation runs find. No database migration was added, so an upgrade needs the same three as before.
+
+## Candidate checkpoint, 2026-12-26
+
+The section above supersedes this one where they differ. This section supersedes the older sections below. Branch `v3.0.0`. Nothing is merged, tagged, released, published or deployed, and no household data was modified. Release is **NOT READY**. Plan status: 33 of 44 work packages verified, 10 implemented and awaiting acceptance, 1 blocked, 5 deferred.
 
 One commit is **local and not pushed**: `build(container): ...`, the image hardening decided in O1. It has not been built or scanned, because this machine has no Docker. Push it only after the container checks pass on it.
 

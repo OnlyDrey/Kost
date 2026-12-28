@@ -88,6 +88,19 @@ Given by the owner after the choices were presented in the [acceptance checklist
 | **Restore** | Uploaded databases and backup sets are untrusted input: strict, version-aware schema validation that rejects unexpected tables, columns, indexes, views, triggers and migration states, with integrity and foreign-key checks, before active data is replaced. |
 | **Validation** | All routine validation runs locally. No workflow starts by itself, and none is started without the owner's approval ([validation](../development/validation.md)). |
 
+## Owner decisions on the independent audit
+
+Given on 28 December 2026. Progress is in [the remediation record](../development/REMEDIATION_PROGRESS.md).
+
+| Decision | Approved behavior |
+|---|---|
+| **PD-IPA-01** | An installation that ran an earlier version within reach of others is treated as possibly disclosed. Keys, passwords, sessions and two-factor sign-in are replaced by the owner, never automatically. Clean logs are not taken as proof. |
+| **PD-IPA-02** | Only the latest closed month can be reopened. Earlier months are corrected in the open one. The server enforces it and the app explains why. |
+| **PD-IPA-03** | A cover moves the group balances when it is recorded, not when it is repaid, and counts once ([rules and examples](../backend/group-accounting.md)). |
+| **PD-IPA-04** | New loans, fixed expenses and subscriptions are billed from the open month unless a later start is chosen. Nothing is dated back into a closed month. |
+| **PD-IPA-05** | Bills missed by earlier versions are found and proposed, sure and doubtful ones apart. Each correction needs approval after its result is shown; it is booked in the open month, once, with a trace ([rules](business-rules.md#earlier-records-to-review)). |
+| **PD-IPA-06** | A settlement may exceed the debt. The rest becomes a credit for the payer, shown apart from debts and before the settlement is confirmed; suggestions take it into account. |
+
 ## Remaining open validation gates
 
 - **BR-OPEN-08 Brand deployment:** verify actual iOS/Android launcher asset caching and mask-safe rendering on device; do not alter accepted D4/S5 geometry without approval. PWA icon is original S5 default colors; favicon is D4. Browser favicon adapts to system dark; user accent applied to in-app SVG.

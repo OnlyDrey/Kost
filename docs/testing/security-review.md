@@ -14,7 +14,7 @@ For a reviewer who did not write the code. **The review has not been performed.*
 | Control | Automated evidence |
 |---|---|
 | Every route needs a session, and cookie changes the anti-forgery token, except nine listed public routes | [route inventory](../../app/apps/api/test/route-inventory.spec.ts) |
-| Household, group, private-record and field permissions | [household authorization](../../app/apps/api/test/household-authz.spec.ts), [private history](../../app/apps/api/test/private-history-isolation.spec.ts) |
+| Household, group, private-record and field permissions | [household authorization](../../app/apps/api/test/household-authz.spec.ts), [private records and months](../../app/apps/api/test/period-privacy.spec.ts) |
 | Sign-in, lockout, password rules, two-factor, single-use codes, recovery, sessions, invitations | [auth](../../app/apps/api/test/auth.spec.ts), [hardening](../../app/apps/api/test/security-and-auth-hardening.spec.ts), [account lifecycle](../../app/apps/api/test/user-account-lifecycle.spec.ts) |
 | First-run activation code | [setup activation](../../app/apps/api/test/setup-activation.spec.ts) |
 | Parser errors, size limit, origin refusal, API description off in production | [HTTP hardening](../../app/apps/api/test/http-hardening.spec.ts) |
@@ -22,6 +22,21 @@ For a reviewer who did not write the code. **The review has not been performed.*
 | Backups sealed, wrong or damaged key refused, no unsealed fallback | [backup encryption](../../app/apps/api/test/backup-encryption.spec.ts), container script |
 | Non-root, dropped capabilities, owner-only database, read-only root | container script |
 | Dependencies and image | Dependency audit and [image scan](../../scripts/scan-image.sh) in [validation](../development/validation.md) |
+| Access cannot be widened by its holder; history is closed by default | [access under misuse](../../app/apps/api/test/access-misuse.spec.ts) |
+| Only the built web app is served, never another file | [static delivery](../../app/apps/api/test/static-delivery.spec.ts), [development server](../../app/apps/web/src/dev-server.test.ts), [upgrade rehearsal](../../scripts/test-upgrade-recovery.ps1) |
+| Waits and equal answers at sign-in, costlier hashes | [sign-in protection](../../app/apps/api/test/sign-in-protection.spec.ts) |
+| Keys can be replaced without losing access or older backups | [key rotation](../../app/apps/api/test/key-rotation.spec.ts) |
+
+## What needs a second pair of eyes after the audit
+
+The [remediation](../development/REMEDIATION_PROGRESS.md) changed code that the audit of 28 December 2026 had read. Review again, by someone who did not write it:
+
+1. Serving files and the Windows start: `common/static-web.ts`, `scripts/kost-local.ps1`.
+2. Access: `modules/authorization`, `modules/household` (grants, requests, temporary access), `modules/audit`.
+3. Loans and billing: `modules/billing`, `modules/loans`, `domain/loans.ts`.
+4. Group balances: `modules/payments`, `modules/periods`, `domain/expenses-and-settlements.ts`.
+5. Corrections of earlier records: `modules/corrections`, `domain/billing-gaps.ts`.
+6. Sign-in and keys: `modules/auth`, `config/app-keys.ts`, `cli/access-report.ts`.
 
 ## Checks for the reviewer
 
