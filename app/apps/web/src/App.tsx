@@ -3881,7 +3881,7 @@ function AppWorkspace({
               )}
             </div>
             <strong>{money(s.amount)}</strong>
-            {isRealMode && realClient && s.approved && (isAdmin || s.to === realMeta?.me.participantId) && (
+            {isRealMode && realClient && s.approved && s.from !== realMeta?.me.participantId && (isAdmin || s.to === realMeta?.me.participantId) && (
               <Button
                 className="icon-btn"
                 aria-label={t("Korriger oppgjør", "Correct settlement")}
@@ -3893,7 +3893,7 @@ function AppWorkspace({
             <Chip tone={s.approved ? "success" : "warning"}>
               {s.approved ? t("Godkjent", "Approved") : t("Venter", "Pending")}
             </Chip>
-            {!s.approved && (open || (isRealMode && data.periods.some((p) => p.status === "open"))) && (
+            {!s.approved && !(isRealMode && s.from === realMeta?.me.participantId) && (open || (isRealMode && data.periods.some((p) => p.status === "open"))) && (
               <Button
                 onClick={() =>
                   s.group === activeSharedGroupId && !acceptCredit(s.from, s.to, s.amount) ? undefined : run({

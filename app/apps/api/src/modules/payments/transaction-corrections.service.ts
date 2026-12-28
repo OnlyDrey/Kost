@@ -9,6 +9,7 @@ import { Atomic, PrismaService } from "../../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { AuthorizationService } from "../authorization/authorization.service";
 import { PaymentsService } from "./payments.service";
+import { assertNotPayer } from "./settlement-rules";
 import type { TransactionCorrectionDto, TransactionCorrectionPreviewDto, TransactionType } from "./payments.dto";
 import {
   PAYMENT_CORRECTION,
@@ -235,6 +236,7 @@ export class TransactionCorrectionsService {
     if (!settlement || settlement.householdId !== auth.householdId) throw notFound;
     await this.authz.assertGroupAccess(auth, settlement.groupId, "settlements", "write");
     // The same people who may confirm a settlement may change its amount (FR-042).
+    assertNotPayer(auth, settlement);
     if (settlement.toParticipantId !== auth.participantId) {
       const manager = auth.isAdmin ? null : await this.prisma.groupMembership.findUnique({
         where: { groupId_participantId: { groupId: settlement.groupId, participantId: auth.participantId } },

@@ -27,6 +27,7 @@ import {
   transactionCorrectionDetails,
 } from "./transaction-corrections";
 import { paidTotal, postedPrincipal, withCorrections } from "./paid-totals";
+import { assertNotPayer } from "./settlement-rules";
 
 export interface ExpensePaymentPosting {
   expense: {
@@ -1175,10 +1176,12 @@ export class PaymentsService {
       );
     }
 
+    // Calling it off moves nothing, so whoever paid may still do that where a proxy may.
+    if (decision === "CONFIRMED") assertNotPayer(auth, settlement);
     const isRecipient = settlement.toParticipantId === auth.participantId;
     const recipientHasLogin = Boolean(settlement.toParticipant.user?.isActive);
 
-    // FR-042: Only recipient can confirm — OR authorized proxy with explicit reason for non-login recipient
+    // FR-042: Only recipient can confirm — OR an authorized proxy, never the payer, with explicit reason for non-login recipient
     if (!isRecipient) {
       if (recipientHasLogin) {
         throw new DomainException(

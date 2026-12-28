@@ -108,7 +108,7 @@ Both see the original cover, what they owe each other before and after, and who 
 - **A closed month keeps its statement.** The reversal is recorded in the open month. If the original month is closed, proposing it also needs the right to change periods. Nothing can be proposed or confirmed while a closed month is reopened.
 - **It happens once.** The reversal's identity follows from the cover, so repeated or simultaneous answers record one.
 - **Without both, not at all.** If one of the two cannot sign in or has left the group, the cover cannot be taken back. An administrator cannot answer for them. That includes a cover that one of the two recorded alone by mistake: the other has to agree that it goes.
-- **Other ways are closed.** A cover cannot be edited or deleted, and an opposite cover between the two becomes a proposal. Two records are not reversals and stay available: an adjustment changes one person's group balance, with a reason in the history, and leaves the debt; a settlement is confirmed by its receiver, or, if the receiver has no active login, by an administrator or group manager who gives a reason.
+- **Other ways are closed.** A cover cannot be edited or deleted, and an opposite cover between the two becomes a proposal. Two records are not reversals and stay available: an adjustment changes one person's group balance, with a reason in the history, and leaves the debt; a settlement is confirmed by its receiver, or, if the receiver has no active login, by an administrator or group manager who gives a reason. Whoever paid never confirms it or changes its confirmed amount for the receiver, whatever their role and whether or not the receiver can sign in. Without anybody else to confirm, it waits.
 
 ### Both have paid too little
 
