@@ -50,6 +50,7 @@ import {
 import { endRecoveries, openRecovery, usableRecoveryCodes } from "./recovery-requests";
 import { knownDevice, rememberDevice, SignInThrottle, type Attempt } from "./sign-in-throttle";
 import { APP_VERSION, API_CONTRACT, MIN_WEB_CONTRACT } from "../../common/version";
+import { ACTIVATION_LINK_HOURS } from "./activation-link";
 
 export const AUTH_POLICY_BOUNDS = {
   minPasswordOnlyLength: { min: 15, max: 64 },
@@ -1401,7 +1402,7 @@ export class AuthService {
     }
 
     const rawToken = generateSecureToken(32);
-    const expiresAt = new Date(Date.now() + (dto.expiresInHours ?? 72) * 3600 * 1000);
+    const expiresAt = new Date(Date.now() + (dto.expiresInHours ?? ACTIVATION_LINK_HOURS) * 3600 * 1000);
 
     const invitation = await this.prisma.invitation.create({
       data: {

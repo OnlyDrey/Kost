@@ -15,6 +15,7 @@ import {
   ValidateNested,
 } from "class-validator";
 import { DAILY_BACKUP_CRON } from "../data/scheduled-backup";
+import { ACTIVATION_LINK_HOURS } from "../auth/activation-link";
 
 export class UpdateHouseholdDto {
   @ApiProperty()
@@ -239,20 +240,20 @@ export class CreateParticipantAccountDto {
   @IsString()
   roleKeyOrId?: string;
 
-  @ApiPropertyOptional({ default: 72, description: "Hours until the one-time activation link expires (1..720)" })
+  @ApiPropertyOptional({ default: ACTIVATION_LINK_HOURS, maximum: ACTIVATION_LINK_HOURS, description: "Hours until the one-time activation link expires (1..72)" })
   @IsOptional()
   @IsInt()
   @Min(1)
-  @Max(720)
+  @Max(ACTIVATION_LINK_HOURS)
   expiresInHours?: number;
 }
 
 export class ReissueActivationDto {
-  @ApiPropertyOptional({ default: 72, description: "Hours until the reissued one-time activation link expires (1..720)" })
+  @ApiPropertyOptional({ default: ACTIVATION_LINK_HOURS, maximum: ACTIVATION_LINK_HOURS, description: "Hours until the reissued one-time activation link expires (1..72)" })
   @IsOptional()
   @IsInt()
   @Min(1)
-  @Max(720)
+  @Max(ACTIVATION_LINK_HOURS)
   expiresInHours?: number;
 }
 

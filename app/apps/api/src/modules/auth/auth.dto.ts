@@ -12,6 +12,7 @@ import {
   Min,
   MinLength,
 } from "class-validator";
+import { ACTIVATION_LINK_HOURS } from "./activation-link";
 
 export class ActivateSetupDto {
   @ApiProperty({ example: "482 916", description: "Six-digit one-time activation code" })
@@ -267,11 +268,11 @@ export class CreateInvitationDto {
   @IsString()
   roleKeyOrId!: string;
 
-  @ApiPropertyOptional({ default: 72 })
+  @ApiPropertyOptional({ default: ACTIVATION_LINK_HOURS, maximum: ACTIVATION_LINK_HOURS })
   @IsOptional()
   @IsInt()
   @Min(1)
-  @Max(720)
+  @Max(ACTIVATION_LINK_HOURS)
   expiresInHours?: number;
 }
 

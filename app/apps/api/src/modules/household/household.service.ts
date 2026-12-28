@@ -58,6 +58,7 @@ import type {
   UploadAvatarDto,
   UpsertGroupMemberDto,
 } from "./household.dto";
+import { ACTIVATION_LINK_HOURS } from "../auth/activation-link";
 
 @Injectable()
 export class HouseholdService {
@@ -1229,7 +1230,7 @@ export class HouseholdService {
     const placeholderPasswordHash = await hashPassword(generateSecureToken(32));
     const rawActivationToken = generateSecureToken(32);
     const now = new Date();
-    const expiresAt = new Date(now.getTime() + (dto.expiresInHours ?? 72) * 3600 * 1000);
+    const expiresAt = new Date(now.getTime() + (dto.expiresInHours ?? ACTIVATION_LINK_HOURS) * 3600 * 1000);
     const todayIso = await this.store.householdToday(auth.householdId);
     const language = participant.household.settings?.defaultLanguage ?? "nb";
 
@@ -1435,7 +1436,7 @@ export class HouseholdService {
 
     const now = new Date();
     const rawActivationToken = generateSecureToken(32);
-    const expiresAt = new Date(now.getTime() + (dto.expiresInHours ?? 72) * 3600 * 1000);
+    const expiresAt = new Date(now.getTime() + (dto.expiresInHours ?? ACTIVATION_LINK_HOURS) * 3600 * 1000);
 
     await this.store.atomic(async (tx) => {
       const pending = await tx.user.findFirst({
