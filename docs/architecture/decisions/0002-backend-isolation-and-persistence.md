@@ -27,7 +27,7 @@ Frontend development continues independently against the local mock backend (`ap
    - Allocation remainder distribution uses deterministic largest-remainder (Hamilton) method with ascending participant UUID tie-breaking, guaranteeing exact sum reconciliation to the last minor unit.
 
 4. **Authentication, sessions, encryption, and authorization**:
-   - Hash passwords with Node.js native `crypto.scrypt` (random 16-byte salt, `N=16384, r=8, p=1`, 64-byte derived key, `crypto.timingSafeEqual`).
+   - Hash passwords with Node.js native `crypto.scrypt` (random 16-byte salt, 64-byte derived key, `crypto.timingSafeEqual`). The cost was raised from `N=16384, r=8, p=1` to `N=32768, r=8, p=3` during release hardening; older hashes are replaced at sign-in.
    - Use server-managed opaque sessions (`sessions` table storing SHA-256 hash of 32-byte random token), delivered via `HttpOnly`, `SameSite=Lax`, configurable `Secure` cookie (`kost_session`) with double-submit CSRF protection (`kost_csrf` + `X-CSRF-Token` header). Bearer session token support is allowed for non-cookie API clients while cookie-authenticated mutations always require CSRF validation.
    - Encrypt TOTP secrets at rest with AES-256-GCM using a validated 32-byte `APP_ENCRYPTION_KEY`. Store hashed single-use recovery codes.
    - Enforce deny-by-default global guards, explicit `DENY` precedence over `ALLOW`, resource/group/household boundary checks, strict private data isolation (admin has NO default private access), and re-authenticated time-limited temporary admin access (default 30 min, reasoned, audited).

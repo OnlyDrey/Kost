@@ -187,7 +187,7 @@ export class LoansService {
     const { remainingMonths, expectedBalanceMinor } = (await this.schedules.progress([loan])).get(loan.id)!;
 
     // Separate debt vs term allocation preview (FR-013, FR-050)
-    const todayIso = new Date().toISOString().slice(0, 10);
+    const todayIso = await this.store.householdToday(auth.householdId);
     let debtAllocation = null;
     let termAllocation = null;
     try {

@@ -12,12 +12,12 @@ Disabling revokes sessions and outstanding credentials without archiving the par
 
 | Security Control | Application (`@kost/api`) | Deployment / Reverse Proxy |
 | --- | --- | --- |
-| Password hashing | Native Node `crypto.scrypt` (`N=16384, r=8, p=1`, 16-byte salt, 64-byte key, `timingSafeEqual`) | N/A |
+| Password hashing | Native Node `crypto.scrypt` (`N=32768, r=8, p=3`, 16-byte salt, 64-byte key, `timingSafeEqual`). The cost is stored with each hash; an older, cheaper hash is replaced at the next successful sign-in | N/A |
 | Session management | Server-side opaque sessions (`sessions` table, SHA-256 hashed tokens, configurable expiry & remember-me, remote revocation, logout-all) | TLS termination (`HTTPS`) required for `COOKIE_SECURE=true` |
 | CSRF protection | Double-submit token (`kost_csrf` + `X-CSRF-Token` timing-safe check on all cookie-authenticated mutations) | Same-origin reverse proxy routing |
-| Two-factor authentication | RFC 6238 TOTP (SHA-1, 6 digits, 30s), AES-256-GCM encrypted at rest via `APP_ENCRYPTION_KEY`; 10 hashed single-use recovery codes | Secure secret injection for `APP_ENCRYPTION_KEY` |
+| Two-factor authentication | RFC 6238 TOTP (SHA-1, 6 digits, 30s), AES-256-GCM encrypted at rest via `APP_ENCRYPTION_KEY`; 10 single-use recovery codes, hashed with `scrypt` (codes from before this change stay valid with their old hash until they are replaced) | Secure secret injection for `APP_ENCRYPTION_KEY` |
 | Backups (PD-16) | AES-256-GCM with a separate `BACKUP_ENCRYPTION_KEY`, on for new installations, fail-closed without a key, previous keys for rotation | Keep a copy of the key apart from the backups; the live database and local upgrade recovery sets are not encrypted |
-| Brute-force & abuse mitigation | Per-route `@nestjs/throttler` rate limiting + account lockout after 5 failed logins (15 min) + timing-equalized anti-enumeration login response | Optional edge WAF / IP rate limiting |
+| Brute-force & abuse mitigation | Per-route `@nestjs/throttler` rate limiting + account lockout after 5 failed logins (15 min) + a doubling wait for one address that keeps failing on one account (up to 24 hours) + one identical answer for an unknown account, a wrong password and a locked account. Failed password confirmations inside a session count too, and end the session when the attempts are used up | Optional edge WAF / IP rate limiting |
 | Re-authentication | Fresh password (+ TOTP) verification within configurable window (default 10 min) required for sensitive actions (`REAUTH_REQUIRED`) | N/A |
 | Two-factor codes | A code is accepted once: the last accepted 30-second step is stored and only a later one is accepted (RFC 6238 §5.2), so a second sign-in or re-authentication within the same half minute needs the next code | Server and phone clocks must agree within 30 seconds |
 | Authorization & privacy | Deny-by-default global guards, explicit `DENY` precedence, resource/group/ownership checks, strict private isolation (no automatic admin private access), reasoned time-limited temporary admin access | N/A |
@@ -29,7 +29,7 @@ Disabling revokes sessions and outstanding credentials without archiving the par
 
 | Threat | Attack Vector | Mitigation in `@kost/api` | Residual Risk / Operational Requirement |
 | --- | --- | --- | --- |
-| Credential stuffing / brute force | Automated login attempts against local accounts | Fixed sign-in rate limit (15 a minute per address), 5-attempt lockout, timing-equalized identical `401 INVALID_CREDENTIALS` response, optional TOTP | Recommend VPN or reverse-proxy MFA/fail2ban for internet-exposed instances |
+| Credential stuffing / brute force | Automated login attempts against local accounts | Fixed sign-in rate limit (15 a minute per address), 5-attempt lockout, doubling wait per address and account, identical `401 INVALID_CREDENTIALS` answer, optional TOTP. A locked account is only named after the right password, at the second-factor step | The wait is kept in memory and a restart clears it; the account lock is stored. Somebody who changes address can still lock an account for 15 minutes at a time. Recommend VPN or reverse-proxy MFA/fail2ban for internet-exposed instances |
 | Session hijacking / fixation | Stealing or fixing session IDs | Fresh 256-bit random session token on login, SHA-256 hash stored in DB, `HttpOnly` + `SameSite=Lax` + `Secure` cookies, remote revoke & logout-all | Requires HTTPS in production (`COOKIE_SECURE=true`) |
 | Cross-Site Request Forgery (CSRF) | Malicious site triggering state-changing cookies | `SameSite=Lax` + mandatory `X-CSRF-Token` verified against `session.csrfTokenHash` on every non-safe cookie request | Keep `CORS_ORIGINS` strictly scoped to trusted origin(s) |
 | Horizontal / vertical privilege escalation | Member reading another user's salary, private group, or private loan | `AuthorizationService` enforces group membership and private ownership on every query, aggregate, report, export, and search | Final policy sign-off tracked in `BR-OPEN-07` |
@@ -38,6 +38,21 @@ Disabling revokes sessions and outstanding credentials without archiving the par
 | CSV formula injection | Malicious expense/vendor name (`=CMD(...)`) executed in Excel | `escapeCsvCell` prefixes dangerous leading characters (`=`, `+`, `-`, `@`) | None |
 | Malicious artwork upload | Uploading SVG with XSS or oversized file | Magic-byte check restricting uploads to PNG, JPEG, WebP (<=1MB), stored with UUID filename outside executable paths | Serve uploads with `Content-Disposition` / `X-Content-Type-Options: nosniff` |
 | Backup corruption or disclosure | Copying live SQLite WAL file or leaking unencrypted backup | Consistent `VACUUM INTO` + SQLite header & SHA-256 verification + optional AES-256-GCM encryption + re-auth required for download/restore | Operators must safeguard backup encryption passwords offline |
+
+### Clean-up of old records
+
+The daily `retention` job removes:
+
+| Record | Removed |
+|---|---|
+| Sessions, invitations and password-reset tokens | 30 days after they expired |
+| Security events | after the configured security-log retention |
+| Notifications | 180 days after being read, or 400 days after being made |
+| Background job runs | after 90 days, except from each job's latest success onwards |
+
+Financial history (`audit_events`) and the receipts that stop a financial command from being repeated are never removed. History has no paging beyond its fixed limit yet.
+
+Push subscriptions can be stored through the API, but nothing sends push messages. Reminders appear only inside Kost.
 
 ## 3. Dependency Vulnerability Assessment
 

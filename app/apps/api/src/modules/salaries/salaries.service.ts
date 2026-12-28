@@ -136,7 +136,7 @@ export class SalariesService {
       };
     }
 
-    const refDate = asOfDate ?? new Date().toISOString().slice(0, 10);
+    const refDate = asOfDate ?? await this.store.householdToday(auth.householdId);
     const effective = resolveEffectiveSalaryVersion(profile.versions, refDate);
     const breakdown = effective
       ? calculateExpectedMonthlyNet({

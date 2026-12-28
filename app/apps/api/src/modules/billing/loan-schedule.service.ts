@@ -261,7 +261,7 @@ export class LoanScheduleService {
     await this.prisma.loanPrincipalEvent.create({
       data: {
         loanId: loan.id, eventType: "EXTRA_REPAYMENT", amountMinor: -amountMinor, balanceAfterMinor: balance,
-        effectiveDate: new Date().toISOString().slice(0, 10), linkedExpenseId: expenseId, reason,
+        effectiveDate: await this.store.householdToday(loan.householdId), linkedExpenseId: expenseId, reason,
         createdByUserId: actor.userId, createdByName: actor.displayName,
       },
     });

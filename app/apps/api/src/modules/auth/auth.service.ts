@@ -9,6 +9,7 @@ import {
 } from "../../common/names";
 import { assertValidUsername, deriveAccountStatus } from "../../common/username";
 import { getEnv } from "../../config/env";
+import { todayInTimeZone } from "../../domain/dates";
 import { PrismaService } from "../../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { BUILT_IN_ROLES } from "../authorization/authorization.service";
@@ -39,12 +40,15 @@ import {
   generateSecureToken,
   hashPassword,
   meetsPasswordOnlyPolicy,
-  normalizeRecoveryCode,
+  legacyRecoveryCodeHash,
+  needsRehash,
+  recoveryCodeHash,
   sha256Hex,
   validatePasswordStrength,
   verifyAgainstDummyPassword,
   verifyPassword,
 } from "./crypto.util";
+import { SignInBackoff } from "./sign-in-backoff";
 import { APP_VERSION, API_CONTRACT, MIN_WEB_CONTRACT } from "../../common/version";
 
 export const AUTH_POLICY_BOUNDS = {
@@ -69,6 +73,8 @@ export interface SessionTokensResult {
 
 @Injectable()
 export class AuthService {
+  private readonly backoff = new SignInBackoff();
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly securityEvents: SecurityEventsService,
@@ -236,13 +242,15 @@ export class AuthService {
     userId: string,
     householdId: string,
     displayName: string,
-    stageEventType: "LOGIN_FAILED" | "TOTP_VERIFICATION_FAILED" | "RECOVERY_CODE_FAILED",
+    stageEventType: "LOGIN_FAILED" | "TOTP_VERIFICATION_FAILED" | "RECOVERY_CODE_FAILED" | "REAUTH_FAILED",
     meta: RequestMeta,
   ): Promise<{ failedAttempts: number; isLocked: boolean }> {
     const policy = await this.getAuthSecurityPolicy();
     const now = new Date();
 
     const { failedAttempts, isLocked } = await this.prisma.$transaction(async (tx) => {
+      // A lock that has ended gives all attempts back; otherwise one mistake would lock again.
+      await tx.user.updateMany({ where: { id: userId, lockedUntil: { lte: now } }, data: { failedLoginCount: 0, lockedUntil: null } });
       const incremented = await tx.user.update({
         where: { id: userId },
         data: { failedLoginCount: { increment: 1 } },
@@ -300,7 +308,7 @@ export class AuthService {
     }
 
     const passwordHash = await hashPassword(dto.adminPassword);
-    const todayIso = new Date().toISOString().slice(0, 10);
+    const todayIso = todayInTimeZone(timeZone);
 
     let created;
     try {
@@ -649,8 +657,35 @@ export class AuthService {
     return claimed.count === 1;
   }
 
+  /** The one answer to every refused sign-in, so that it does not say whether an account exists or is locked. */
+  private signInRefused() {
+    return new DomainException(HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS",
+      "Invalid username, email, or password. After several failed attempts, sign-in is blocked for a while.");
+  }
+
   async login(dto: LoginDto, meta: RequestMeta) {
     const normalized = dto.identifier.trim().toLowerCase();
+    // A password reset, also from the command line, changes the version and so ends the wait.
+    const account = await this.prisma.user.findFirst({ where: { OR: [{ usernameNorm: normalized }, { emailNorm: normalized }] }, select: { version: true } });
+    const origin = `${meta.ipAddress ?? ""}|${normalized}|${account?.version ?? ""}`;
+    if (this.backoff.isWaiting(origin)) {
+      await verifyAgainstDummyPassword(dto.password);
+      throw this.signInRefused();
+    }
+    try {
+      const result = await this.signIn(dto, normalized, meta);
+      this.backoff.succeeded(origin);
+      return result;
+    } catch (error) {
+      if (error instanceof DomainException && ["INVALID_CREDENTIALS", "INVALID_TOTP_CODE", "ACCOUNT_LOCKED"].includes(error.code)) {
+        const { maxFailedLoginAttempts, lockoutDurationMinutes } = await this.getAuthSecurityPolicy();
+        this.backoff.failed(origin, maxFailedLoginAttempts, lockoutDurationMinutes * 60_000);
+      }
+      throw error;
+    }
+  }
+
+  private async signIn(dto: LoginDto, normalized: string, meta: RequestMeta) {
     const user = await this.prisma.user.findFirst({
       where: {
         OR: [{ usernameNorm: normalized }, { emailNorm: normalized }],
@@ -674,11 +709,7 @@ export class AuthService {
         userAgent: meta.userAgent,
         metadata: { reason: "INVALID_CREDENTIALS" },
       });
-      throw new DomainException(
-        HttpStatus.UNAUTHORIZED,
-        "INVALID_CREDENTIALS",
-        "Invalid username, email, or password.",
-      );
+      throw this.signInRefused();
     }
 
     const householdId = user.participant.householdId;
@@ -695,14 +726,11 @@ export class AuthService {
         ipAddress: meta.ipAddress,
         userAgent: meta.userAgent,
       });
-      throw new DomainException(
-        HttpStatus.UNAUTHORIZED,
-        "INVALID_CREDENTIALS",
-        "Invalid username, email, or password.",
-      );
+      throw this.signInRefused();
     }
 
     if (user.lockedUntil && user.lockedUntil > now) {
+      await verifyAgainstDummyPassword(dto.password);
       await this.securityEvents.record({
         householdId,
         targetUserId: user.id,
@@ -712,11 +740,7 @@ export class AuthService {
         ipAddress: meta.ipAddress,
         userAgent: meta.userAgent,
       });
-      throw new DomainException(
-        HttpStatus.TOO_MANY_REQUESTS,
-        "ACCOUNT_LOCKED",
-        "Account is temporarily locked due to repeated failed login attempts.",
-      );
+      throw this.signInRefused();
     }
 
     const validPassword = await verifyPassword(dto.password, user.passwordHash);
@@ -728,11 +752,7 @@ export class AuthService {
         "LOGIN_FAILED",
         meta,
       );
-      throw new DomainException(
-        HttpStatus.UNAUTHORIZED,
-        "INVALID_CREDENTIALS",
-        "Invalid username, email, or password.",
-      );
+      throw this.signInRefused();
     }
 
     // Two-factor authentication check
@@ -747,10 +767,8 @@ export class AuthService {
         );
       } else if (dto.recoveryCode) {
         attemptedRecoveryCode = true;
-        const normalizedCode = normalizeRecoveryCode(dto.recoveryCode);
-        const codeHash = sha256Hex(`${user.id}:${normalizedCode}`);
         const consumed = await this.prisma.recoveryCode.updateMany({
-          where: { userId: user.id, codeHash, usedAt: null },
+          where: { userId: user.id, usedAt: null, codeHash: { in: [await recoveryCodeHash(user.id, dto.recoveryCode), legacyRecoveryCodeHash(user.id, dto.recoveryCode)] } },
           data: { usedAt: now },
         });
         if (consumed.count === 1) {
@@ -804,6 +822,10 @@ export class AuthService {
         lastLoginAt: now,
       },
     });
+    if (needsRehash(user.passwordHash)) {
+      const passwordHash = await hashPassword(dto.password);
+      await this.prisma.user.updateMany({ where: { id: user.id, passwordHash: user.passwordHash }, data: { passwordHash } });
+    }
 
     const settings = user.participant.household.settings;
     const tokens = await this.createSession(
@@ -910,6 +932,23 @@ export class AuthService {
     };
   }
 
+  /** Asks a signed-in person for the password again. Guesses count as they do when signing in. */
+  private async confirmPassword(auth: AuthContext, user: { passwordHash: string; lockedUntil: Date | null }, password: string, meta: RequestMeta): Promise<boolean> {
+    if (user.lockedUntil && user.lockedUntil > new Date()) {
+      await verifyAgainstDummyPassword(password);
+      return false;
+    }
+    const ok = await verifyPassword(password, user.passwordHash);
+    if (!ok) await this.failedConfirmation(auth, meta);
+    return ok;
+  }
+
+  /** The session that used up the attempts ends, in case somebody else has it. */
+  private async failedConfirmation(auth: AuthContext, meta: RequestMeta) {
+    const { isLocked } = await this.recordFailedAuthAttempt(auth.userId, auth.householdId, auth.displayName, "REAUTH_FAILED", meta);
+    if (isLocked) await this.prisma.session.updateMany({ where: { id: auth.sessionId, revokedAt: null }, data: { revokedAt: new Date() } });
+  }
+
   async reauthenticate(
     auth: AuthContext,
     dto: ReauthenticateDto,
@@ -923,17 +962,8 @@ export class AuthService {
       throw new DomainException(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED", "User not found.");
     }
 
-    const ok = await verifyPassword(dto.password, user.passwordHash);
+    const ok = await this.confirmPassword(auth, user, dto.password, meta);
     if (!ok) {
-      await this.securityEvents.record({
-        householdId: auth.householdId,
-        actorUserId: auth.userId,
-        actorName: auth.displayName,
-        eventType: "REAUTH_FAILED",
-        severity: "WARN",
-        ipAddress: meta.ipAddress,
-        userAgent: meta.userAgent,
-      });
       throw new DomainException(
         HttpStatus.UNAUTHORIZED,
         "INVALID_CREDENTIALS",
@@ -946,6 +976,7 @@ export class AuthService {
         !dto.totpCode ||
         !(await this.consumeTotpCode(user.id, user.totpSecret.encryptedSecret, dto.totpCode))
       ) {
+        if (dto.totpCode) await this.failedConfirmation(auth, meta);
         throw new DomainException(
           HttpStatus.UNAUTHORIZED,
           "INVALID_TOTP_CODE",
@@ -993,7 +1024,7 @@ export class AuthService {
       minPasswordOnlyLength: policy.minPasswordOnlyLength,
       minPasswordWithTotpLength: policy.minPasswordWithTotpLength,
     });
-    const ok = await verifyPassword(dto.currentPassword, user.passwordHash);
+    const ok = await this.confirmPassword(auth, user, dto.currentPassword, meta);
     if (!ok) {
       throw new DomainException(
         HttpStatus.UNAUTHORIZED,
@@ -1576,6 +1607,9 @@ export class AuthService {
     }
 
     const recoveryCodes = generateRecoveryCodes(10);
+    const codeHashes: string[] = [];
+    // One at a time: each takes 32 MB.
+    for (const code of recoveryCodes) codeHashes.push(await recoveryCodeHash(auth.userId, code));
     await this.prisma.$transaction(async (tx) => {
       await tx.user.update({
         where: { id: auth.userId, isActive: true },
@@ -1587,10 +1621,7 @@ export class AuthService {
       });
       await tx.recoveryCode.deleteMany({ where: { userId: auth.userId } });
       await tx.recoveryCode.createMany({
-        data: recoveryCodes.map((code) => ({
-          userId: auth.userId,
-          codeHash: sha256Hex(`${auth.userId}:${normalizeRecoveryCode(code)}`),
-        })),
+        data: codeHashes.map((codeHash) => ({ userId: auth.userId, codeHash })),
       });
     });
 
@@ -1685,13 +1716,13 @@ export class AuthService {
       );
     }
     const recoveryCodes = generateRecoveryCodes(10);
+    const codeHashes: string[] = [];
+    // One at a time: each takes 32 MB.
+    for (const code of recoveryCodes) codeHashes.push(await recoveryCodeHash(auth.userId, code));
     await this.prisma.$transaction(async (tx) => {
       await tx.recoveryCode.deleteMany({ where: { userId: auth.userId } });
       await tx.recoveryCode.createMany({
-        data: recoveryCodes.map((code) => ({
-          userId: auth.userId,
-          codeHash: sha256Hex(`${auth.userId}:${normalizeRecoveryCode(code)}`),
-        })),
+        data: codeHashes.map((codeHash) => ({ userId: auth.userId, codeHash })),
       });
     });
 
@@ -1945,7 +1976,7 @@ export class AuthService {
     }
 
     const passwordHash = await hashPassword(dto.password);
-    const todayIso = now.toISOString().slice(0, 10);
+    const todayIso = await this.prisma.householdToday(invitation.householdId);
     const language = invitation.household.settings?.defaultLanguage ?? "nb";
 
     const created = await this.prisma.$transaction(async (tx) => {

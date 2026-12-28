@@ -148,8 +148,10 @@ describe("WP-02 Identity, Auth, Sessions, TOTP & Invitations", () => {
     const lockedRes = await request(ctx.app.getHttpServer())
       .post("/api/v1/auth/login")
       .send({ identifier: "jon", password: "JonPassword!2026" })
-      .expect(429);
-    expect(lockedRes.body.code).toBe("ACCOUNT_LOCKED");
+      .expect(401);
+    // The right password is refused with the same answer, which does not reveal the lock (IPA-23).
+    expect(lockedRes.body.code).toBe("INVALID_CREDENTIALS");
+    expect(lockedRes.body.message).toBe(unknownRes.body.message);
   });
 
   it("supports admin one-time password reset unlocking the account and revoking old sessions", async () => {

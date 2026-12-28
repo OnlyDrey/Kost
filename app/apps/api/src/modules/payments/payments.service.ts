@@ -556,6 +556,7 @@ export class PaymentsService {
       );
     }
 
+    const today = await this.store.householdToday(auth.householdId);
     const { reversal: result, reversedContributionId } = await this.store.atomic(
       async (tx) => {
         await tx.expensePayment.update({
@@ -595,7 +596,7 @@ export class PaymentsService {
                 eventType: "RECONCILIATION",
                 amountMinor: -restored,
                 balanceAfterMinor: restoredBalance,
-                effectiveDate: new Date().toISOString().slice(0, 10),
+                effectiveDate: today,
                 linkedExpenseId: expenseId,
                 reason: `Payment reversal: ${dto.reason.trim()}`,
                 createdByUserId: auth.userId,

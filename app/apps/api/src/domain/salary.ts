@@ -49,7 +49,8 @@ export function computeSalaryPercentChangeBps(
     .div(previousGrossAnnualMinor.toString())
     .times(10000)
     .toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
-  return pctBps.toNumber();
+  // A change from almost nothing says nothing as a percentage, and does not fit the column.
+  return pctBps.abs().gt(100_000_00) ? null : pctBps.toNumber();
 }
 
 /**

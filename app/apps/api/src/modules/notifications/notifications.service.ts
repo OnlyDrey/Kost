@@ -5,7 +5,7 @@ import { DomainException } from "../../common/errors";
 import { databaseAdmission } from "../../common/maintenance-admission";
 import { describeError, StructuredLogger } from "../../common/logger";
 import { getEnv } from "../../config/env";
-import { addDaysIso, todayInTimeZone } from "../../domain/dates";
+import { addDaysIso, nextRenewal, todayInTimeZone } from "../../domain/dates";
 import { PrismaService } from "../../prisma/prisma.service";
 import { PaymentsService } from "../payments/payments.service";
 import { expensesWithCorrections, paidTotal, withCorrections } from "../payments/paid-totals";
@@ -419,6 +419,14 @@ export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestro
       });
 
       for (const sub of subs) {
+        // A renewal that has passed gives way to the next one, or its reminder would be the last (IPA-24).
+        const renewal = nextRenewal(sub.nextRenewalDate, today, sub.expenseTemplate);
+        if (renewal !== sub.nextRenewalDate) {
+          await this.prisma.subscription.updateMany({
+            where: { id: sub.id, nextRenewalDate: sub.nextRenewalDate }, data: { nextRenewalDate: renewal, version: { increment: 1 } },
+          });
+          sub.nextRenewalDate = renewal;
+        }
         let explicitRecipients: Set<string> | null = null;
         if (sub.reminderRecipientUserIdsJson) {
           try {
@@ -694,16 +702,15 @@ export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestro
     securityLogRetentionDays: number,
   ) {
     const now = new Date();
-    const secCutoff = new Date(
-      now.getTime() - securityLogRetentionDays * 24 * 60 * 60 * 1000,
-    );
+    const daysAgo = (days: number) => new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
+    const secCutoff = daysAgo(securityLogRetentionDays);
     const runKey = `retention:${householdId}:${today}`;
 
     try {
-      const [expiredSessions, expiredIdempotency, oldSecEvents] = await Promise.all([
+      const [expiredSessions, expiredIdempotency, oldSecEvents, oldNotifications, spentTokens] = await Promise.all([
         this.prisma.session.deleteMany({
           where: {
-            expiresAt: { lt: new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000) },
+            expiresAt: { lt: daysAgo(30) },
           },
         }),
         this.prisma.idempotencyRecord.deleteMany({
@@ -712,11 +719,23 @@ export class NotificationsAndJobsService implements OnModuleInit, OnModuleDestro
         this.prisma.securityEvent.deleteMany({
           where: { householdId, createdAt: { lt: secCutoff } },
         }),
+        this.prisma.notification.deleteMany({
+          where: { householdId, OR: [{ readAt: { not: null, lt: daysAgo(180) } }, { createdAt: { lt: daysAgo(400) } }] },
+        }),
+        this.prisma.passwordResetToken.deleteMany({ where: { expiresAt: { lt: daysAgo(30) } } }),
       ]);
+      // The latest successful run of each job is what the status page and its warnings go by.
+      const latest = await this.prisma.backgroundJobRun.groupBy({ by: ["jobName"], where: { householdId, status: "SUCCEEDED" }, _max: { startedAt: true } });
+      const oldRuns = await this.prisma.backgroundJobRun.deleteMany({
+        where: { householdId, startedAt: { lt: daysAgo(90) }, NOT: latest.map((job) => ({ jobName: job.jobName, startedAt: { gte: job._max.startedAt! } })) },
+      });
       const cleaned = {
         cleanedSessions: expiredSessions.count,
         cleanedIdempotency: expiredIdempotency.count,
         cleanedSecurityEvents: oldSecEvents.count,
+        cleanedNotifications: oldNotifications.count,
+        cleanedTokens: spentTokens.count,
+        cleanedJobRuns: oldRuns.count,
       };
       await this.recordRun(householdId, "retention", runKey, succeededRun(cleaned));
       return { today, ...cleaned };

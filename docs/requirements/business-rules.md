@@ -44,6 +44,10 @@ Months are opened in order: the next month to open is always the one after the l
 - A bill with money paid on it cannot be cancelled; reverse the payments first.
 - A template made from an expense starts in the following month, because the expense is the bill for its own month.
 
+### Renewal reminders
+
+A subscription's renewal date moves on by whole billing intervals once it has passed, so each renewal gives its own reminder. The cancellation deadline belongs to one agreement and is not moved; the user sets the next one.
+
 ### Changes to a loan
 
 - What is owed always equals the principal on unpaid bills plus the principal that is still planned. A new schedule continues after the last billed month; it never leaves out a month or starts the term over.

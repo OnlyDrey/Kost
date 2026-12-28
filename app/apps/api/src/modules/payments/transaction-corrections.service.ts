@@ -179,7 +179,7 @@ export class TransactionCorrectionsService {
           eventType: "RECONCILIATION",
           amountMinor: plan.principalDelta,
           balanceAfterMinor: balance,
-          effectiveDate: new Date().toISOString().slice(0, 10),
+          effectiveDate: await this.store.householdToday(auth.householdId),
           linkedExpenseId: plan.payment!.expenseId,
           reason: `Payment correction: ${reason}`,
           createdByUserId: auth.userId,

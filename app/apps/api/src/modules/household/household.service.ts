@@ -1228,7 +1228,7 @@ export class HouseholdService {
     const rawActivationToken = generateSecureToken(32);
     const now = new Date();
     const expiresAt = new Date(now.getTime() + (dto.expiresInHours ?? 72) * 3600 * 1000);
-    const todayIso = now.toISOString().slice(0, 10);
+    const todayIso = await this.store.householdToday(auth.householdId);
     const language = participant.household.settings?.defaultLanguage ?? "nb";
 
     let createdUser: {
@@ -1848,7 +1848,7 @@ export class HouseholdService {
     }
 
     const passwordHash = await hashPassword(dto.password);
-    const todayIso = new Date().toISOString().slice(0, 10);
+    const todayIso = await this.store.householdToday(auth.householdId);
 
     let created: { user: { id: string; username: string; email: string | null }; participant: { id: string; displayName: string } };
     try {
@@ -2155,7 +2155,7 @@ export class HouseholdService {
       // Read-only roles (e.g. viewer) cannot create private groups either
       await this.authz.assertPermission(auth, { module: "expenses", action: "write" });
     }
-    const todayIso = new Date().toISOString().slice(0, 10);
+    const todayIso = await this.store.householdToday(auth.householdId);
     const memberIds =
       dto.type === "PRIVATE"
         ? [auth.participantId]

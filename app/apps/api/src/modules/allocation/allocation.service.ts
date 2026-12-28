@@ -79,7 +79,7 @@ export class AllocationRulesService {
     if (dto.groupId) {
       await this.authz.assertGroupAccess(auth, dto.groupId, "allocation_rules", "write");
     }
-    const effectiveFrom = dto.effectiveFrom ?? new Date().toISOString().slice(0, 10);
+    const effectiveFrom = dto.effectiveFrom ?? await this.store.householdToday(auth.householdId);
     assertValidIsoDate(effectiveFrom, "effectiveFrom");
 
     const members = (dto.members ?? []).map((m) => ({
@@ -350,7 +350,7 @@ export class AllocationRulesService {
   async preview(auth: AuthContext, dto: PreviewAllocationDto) {
     await this.authz.assertGroupAccess(auth, dto.groupId, "allocation_rules", "read");
     const totalMinor = parseMinorUnits(dto.totalMinor, "totalMinor");
-    const asOfDate = dto.asOfDate ?? new Date().toISOString().slice(0, 10);
+    const asOfDate = dto.asOfDate ?? await this.store.householdToday(auth.householdId);
     assertValidIsoDate(asOfDate, "asOfDate");
 
     // Never returns private gross salaries — only calculated share percentages & minor amounts (FR-013)

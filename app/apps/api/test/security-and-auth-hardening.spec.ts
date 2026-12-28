@@ -630,8 +630,8 @@ describe("QA-06, PD-07, PD-12 & PD-14 Security, Privacy, Authorization & Auth Po
     const lockedAttempt = await request(ctx.app.getHttpServer())
       .post("/api/v1/auth/login")
       .send({ identifier: "passphraseuser", password: "upgraded fifteen char passphrase" })
-      .expect(429);
-    expect(lockedAttempt.body.code).toBe("ACCOUNT_LOCKED");
+      .expect(401);
+    expect(lockedAttempt.body.code).toBe("INVALID_CREDENTIALS");
 
     // Verify DB user record reflects lockout
     const dbUser = await ctx.prisma.user.findUniqueOrThrow({ where: { id: passUser.body.id } });

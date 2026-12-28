@@ -534,7 +534,7 @@ export class ReportsService {
     const active = await this.prisma.period.findFirst({
       where: { householdId: auth.householdId, status: "OPEN" },
     });
-    const startPeriod = startPeriodRaw ?? active?.periodKey ?? new Date().toISOString().slice(0, 7);
+    const startPeriod = startPeriodRaw ?? active?.periodKey ?? (await this.prisma.householdToday(auth.householdId)).slice(0, 7);
     assertValidPeriodKey(startPeriod, "startPeriod");
 
     const templates = await this.prisma.expenseTemplate.findMany({

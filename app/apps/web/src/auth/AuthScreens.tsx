@@ -1707,8 +1707,8 @@ export function LoginScreen({
                         "Invalid verification code. Try again or use a recovery code.",
                       )
                   : t(
-                      "Ugyldig brukernavn eller passord.",
-                      "Invalid username or password.",
+                      "Ugyldig brukernavn eller passord. Etter flere feil er innlogging sperret en stund.",
+                      "Invalid username or password. After several mistakes, sign-in is blocked for a while.",
                     )
                 : "";
 

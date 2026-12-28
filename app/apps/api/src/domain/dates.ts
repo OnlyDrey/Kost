@@ -77,6 +77,24 @@ export function addDaysIso(isoDate: string, days: number): string {
   return dt.toISOString().slice(0, 10);
 }
 
+/**
+ * The first renewal that has not passed yet, a whole number of billing intervals later. The template's
+ * due day brings back the 31st after a shorter month.
+ */
+export function nextRenewal(date: string | null, today: string, rule: { recurrenceUnit: string; recurrenceInterval: number; anchorDay: number }): string | null {
+  if (!date || !isValidIsoDate(date) || date >= today || rule.recurrenceInterval < 1) return date;
+  const [year, month, day] = date.split("-").map(Number) as [number, number, number];
+  const target = day === daysInMonth(year, month) ? Math.max(day, rule.anchorDay) : day;
+  let next = date;
+  for (let step = 1; next < today; step++) {
+    const count = step * rule.recurrenceInterval;
+    next = rule.recurrenceUnit === "DAY" || rule.recurrenceUnit === "WEEK"
+      ? addDaysIso(date, count * (rule.recurrenceUnit === "WEEK" ? 7 : 1))
+      : anchoredDateForPeriod(addMonthsToPeriod(periodKeyFromDate(date), count * (rule.recurrenceUnit === "YEAR" ? 12 : 1)), target);
+  }
+  return next;
+}
+
 export function todayInTimeZone(timeZone: string, now = new Date()): string {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone,

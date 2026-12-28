@@ -6,15 +6,18 @@ import {
   scrypt,
   scryptSync,
   timingSafeEqual,
+  type ScryptOptions,
 } from "crypto";
 import { promisify } from "util";
 import { HttpStatus } from "@nestjs/common";
 import { DomainException } from "../../common/errors";
 
-const scryptAsync = promisify(scrypt);
-const SCRYPT_N = 16384;
+const scryptAsync = promisify<string, Buffer, number, ScryptOptions, Buffer>(scrypt);
+// 32 MB and three passes, one of the settings OWASP recommends. More memory would be hard on small machines.
+const SCRYPT_N = 32768;
 const SCRYPT_R = 8;
-const SCRYPT_P = 1;
+const SCRYPT_P = 3;
+const SCRYPT_COST = { N: SCRYPT_N, r: SCRYPT_R, p: SCRYPT_P, maxmem: 64 * 1024 * 1024 };
 const SCRYPT_KEYLEN = 64;
 
 const RECOVERY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -90,7 +93,7 @@ export function validatePasswordStrength(
 
 export async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16);
-  const derived = (await scryptAsync(password, salt, SCRYPT_KEYLEN)) as Buffer;
+  const derived = await scryptAsync(password, salt, SCRYPT_KEYLEN, SCRYPT_COST);
   return `scrypt$${SCRYPT_N}$${SCRYPT_R}$${SCRYPT_P}$${salt.toString("hex")}$${derived.toString("hex")}`;
 }
 
@@ -108,10 +111,28 @@ export async function verifyPassword(
 
   const salt = Buffer.from(saltHex, "hex");
   const expected = Buffer.from(hashHex, "hex");
-  const derived = (await scryptAsync(password, salt, expected.length)) as Buffer;
+  const [N, r, p] = parts.slice(1, 4).map(Number) as [number, number, number];
+  // The cost is stored with the hash, so that earlier passwords keep working.
+  if (![16384, SCRYPT_N].includes(N) || r !== SCRYPT_R || ![1, SCRYPT_P].includes(p)) return false;
+  const derived = await scryptAsync(password, salt, expected.length, { ...SCRYPT_COST, N, r, p });
   if (derived.length !== expected.length) return false;
   return timingSafeEqual(derived, expected);
 }
+
+/** Whether a password hash was made with an earlier, lower cost. */
+export const needsRehash = (storedHash: string) => !storedHash.startsWith(`scrypt$${SCRYPT_N}$${SCRYPT_R}$${SCRYPT_P}$`);
+
+/**
+ * A recovery code is short, so a leaked database must not allow it to be guessed quickly. The salt
+ * follows from the account, because the code is looked up by its hash.
+ */
+export async function recoveryCodeHash(userId: string, code: string): Promise<string> {
+  const derived = await scryptAsync(normalizeRecoveryCode(code), Buffer.from(`kost-recovery-code:${userId}`), 32, SCRYPT_COST);
+  return `scrypt$${derived.toString("hex")}`;
+}
+
+/** How codes were kept before; they are still accepted until they are used or replaced. */
+export const legacyRecoveryCodeHash = (userId: string, code: string) => sha256Hex(`${userId}:${normalizeRecoveryCode(code)}`);
 
 // Dummy hash used to equalize timing when a login identifier does not match any account
 let cachedDummyHash: string | null = null;

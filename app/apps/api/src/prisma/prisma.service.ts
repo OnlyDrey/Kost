@@ -2,6 +2,7 @@ import { Injectable, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { Prisma, PrismaClient } from "@prisma/client";
 import { StructuredLogger } from "../common/logger";
+import { todayInTimeZone } from "../domain/dates";
 
 /**
  * Ensures SQLite file URLs use a single serialized Prisma connection so
@@ -96,6 +97,12 @@ export class PrismaService
     await this.$queryRawUnsafe("PRAGMA busy_timeout = 5000;");
     await this.$queryRawUnsafe("PRAGMA synchronous = NORMAL;");
     this.logger.debug("SQLite pragmas applied");
+  }
+
+  /** The date where the household lives. Never the server's or UTC's, which differ around midnight. */
+  async householdToday(householdId: string): Promise<string> {
+    const settings = await this.current().householdSettings.findUnique({ where: { householdId }, select: { timeZone: true } });
+    return todayInTimeZone(settings?.timeZone ?? "Europe/Oslo");
   }
 
   async checkHealth(): Promise<{ ok: boolean; latencyMs: number }> {

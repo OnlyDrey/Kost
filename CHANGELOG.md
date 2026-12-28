@@ -30,6 +30,10 @@ First version of the independent v3 rewrite: household expenses and income, allo
 - New recurring expenses and loans ask for their first month. A template edit saves only what was changed, and a loan bill is changed by principal, interest and fee.
 - Only the latest closed month can be reopened. Payers, contributors and settling parties must belong to the group.
 - Missed bills, wrong loan plans and old covers are listed for review. Nothing is corrected until a person has seen the result and approved it. See [earlier records](docs/requirements/business-rules.md#earlier-records-to-review).
+- Repeated wrong sign-ins from one address wait longer each time, and a locked account gets the same answer as a wrong password. Wrong passwords when confirming a change count too.
+- Passwords and recovery codes are stored with a costlier hash. Existing passwords move over at the next sign-in; nobody needs to change anything.
+- A renewal reminder comes back at every renewal, not only the first. "Today" follows the household's time zone everywhere.
+- Old notifications, expired reset links and old job runs are cleaned up daily.
 - The integrity check finds missing and double bills, loan plans that do not match the debt, and more. It changes nothing.
 
 ### Upgrade notes
