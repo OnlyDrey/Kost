@@ -63,7 +63,7 @@ If A pays the 200 back instead, that is a settlement from A to B, and the credit
 
 ### A cover recorded by somebody else
 
-When neither of the two people records it, the cover is a proposal (`PD-IPA-09`). So is a cover that one of the two records while there is a debt the other way between them, because it would undo that debt without the other's word (`PD-IPA-16`). A proposal is kept apart from the covers, so no balance, debt, credit, suggestion or statement counts it.
+When neither of the two people records it, the cover is a proposal (`PD-IPA-09`). So is a cover that one of the two records while there is a debt the other way between them, because it would undo that debt without the other's word (`PD-IPA-16`). The debt counts whether it lies in the month of the cover or in a later one: a cover in a reopened month carries into the months after it. A proposal is kept apart from the covers, so no balance, debt, credit, suggestion or statement counts it.
 
 | Step | A's balance | B's balance | B owes A |
 |---|---:|---:|---:|
@@ -74,7 +74,7 @@ When neither of the two people records it, the cover is a proposal (`PD-IPA-09`)
 
 - Each person answers for themselves, in any order. Whoever proposes and is one of the two has answered for themselves. Neither the proposer nor an administrator can answer for somebody else. Somebody who cannot sign in, or may only read, cannot be part of a proposal; the other person then records the cover, unless there is a debt the other way.
 - Either of the two can reject it. The proposer or an administrator can withdraw it.
-- A change of person, amount, month, bill or reason needs both answers again. So does a change of the bill it is about: its amount, the share that is covered, or that it was cancelled.
+- A change of person, amount, month, bill or reason needs both answers again. So does a change of the bill it is about: its amount, the share that is covered, or that it was cancelled. For a cover that would reduce a debt the other way, so does any change in that debt, in any of the months.
 - The second answer checks everything once more: both people's access, the proposer's access, the month and the bill. The cover is recorded once, however many times or at the same time the answers arrive.
 - If the month closes first, nothing is recorded in it. The proposer moves the proposal to the open month, both answer again, and the original month stays visible. Closing a month warns about proposals that wait.
 - Once recorded it is a cover like any other: it can be repaid, and taken back when both confirm.

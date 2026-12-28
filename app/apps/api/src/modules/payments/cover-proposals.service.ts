@@ -36,8 +36,8 @@ export class CoverProposalsService {
 
   /**
    * One of the two people records a cover at once, as before. Anybody else proposes it. So does one of
-   * the two while there is a debt the other way: the cover would then take back, alone, what an
-   * earlier one made (PD-IPA-16).
+   * the two while there is a debt the other way, in its month or a later one: the cover would then
+   * take back, alone, what another one made (PD-IPA-16).
    */
   @Atomic
   async record(auth: AuthContext, dto: CreateCoverageAttributionDto, key?: string) {
@@ -48,15 +48,14 @@ export class CoverProposalsService {
       return proposal ? this.view(auth, proposal) : { status: "CONFIRMED" as const, ...(await this.prisma.coverageAttribution.findUniqueOrThrow({ where: { id: intent.id } })) };
     }
     const { period, amountMinor } = await this.payments.checkCover(auth.householdId, dto);
-    if (this.isParty(auth, dto)) {
-      const { debtMinor } = await this.payments.positionBetween({ householdId: auth.householdId, groupId: dto.groupId, by: dto.coveredForParticipantId, for: dto.coveredByParticipantId }, period.periodKey);
-      if (debtMinor <= 0n) return { status: "CONFIRMED" as const, ...(await this.payments.postCover(auth, { ...dto, id: intent.id }, { createdByUserId: auth.userId })) };
+    if (this.isParty(auth, dto) && !(await this.debtsReduced(auth.householdId, dto))) {
+      return { status: "CONFIRMED" as const, ...(await this.payments.postCover(auth, { ...dto, id: intent.id }, { createdByUserId: auth.userId })) };
     }
     await this.assertBothCanConfirm(dto);
     const created = await this.prisma.coverProposal.create({
       data: {
         id: intent.id, householdId: auth.householdId, groupId: dto.groupId, periodId: period.id, periodKey: period.periodKey, originalPeriodKey: period.periodKey,
-        expenseId: dto.expenseId ?? null, expenseState: await this.expenseState(dto.expenseId ?? null, dto.coveredForParticipantId),
+        expenseId: dto.expenseId ?? null, expenseState: await this.coverState(auth.householdId, dto),
         coveredByParticipantId: dto.coveredByParticipantId, coveredForParticipantId: dto.coveredForParticipantId,
         amountMinor, reason: dto.reason?.trim() ?? "", createdByUserId: auth.userId, createdByParticipantId: auth.participantId, ...this.ownYes(auth, dto),
       },
@@ -134,14 +133,17 @@ export class CoverProposalsService {
         if (!(await this.mayWrite(proposal.createdByParticipantId, proposal.groupId))) throw conflict("COVER_PROPOSER_ACCESS_ENDED", "Whoever proposed the cover no longer has access. Reject it and record it again.");
         await this.assertBothCanConfirm(proposal);
       } else if (await this.settlementWaits(cover)) throw settlementPending();
-      const expenseState = cover ? await this.positionState(cover, proposal.periodKey) : await this.expenseState(proposal.expenseId, proposal.coveredForParticipantId);
+      const expenseState = cover ? await this.positionState(cover, proposal.periodKey) : await this.coverState(auth.householdId, proposal);
       if (expenseState !== proposal.expenseState) {
+        const billChanged = !cover && billOf(expenseState) !== billOf(proposal.expenseState);
         const changed = await this.prisma.coverProposal.update({ where: { id, version, status: "PENDING" }, data: { expenseState, ...renewed } });
-        await this.history(auth, changed, "CONFIRMATIONS_CLEARED", { metadata: { because: cover ? "POSITION_CHANGED" : "EXPENSE_CHANGED" } });
+        await this.history(auth, changed, "CONFIRMATIONS_CLEARED", { metadata: { because: billChanged ? "EXPENSE_CHANGED" : "POSITION_CHANGED" } });
         await this.notify(changed, "Changed", auth, [proposal.coveredByParticipantId, proposal.coveredForParticipantId]);
         return { refusal: cover
           ? conflict("COVER_REVERSAL_CHANGED", "What the two owe each other has changed since the reversal was proposed. Check it and confirm again.")
-          : conflict("COVER_CHANGED", "The bill has changed since the cover was proposed. Check it and confirm again.") };
+          : billChanged
+            ? conflict("COVER_CHANGED", "The bill has changed since the cover was proposed. Check it and confirm again.")
+            : conflict("COVER_POSITION_CHANGED", "What the two owe each other has changed since the cover was proposed. Check it and confirm again.") };
       }
 
       const claimed = await this.prisma.coverProposal.updateMany({ where: { id, version, status: "PENDING", [side]: null }, data: { [side]: new Date() } });
@@ -186,7 +188,7 @@ export class CoverProposalsService {
     const changed = await this.prisma.coverProposal.update({
       where: { id, version: dto.version, status: "PENDING" },
       data: {
-        periodId: period.id, periodKey: period.periodKey, expenseId: next.expenseId ?? null, expenseState: await this.expenseState(next.expenseId ?? null, next.coveredForParticipantId),
+        periodId: period.id, periodKey: period.periodKey, expenseId: next.expenseId ?? null, expenseState: await this.coverState(auth.householdId, next),
         coveredByParticipantId: next.coveredByParticipantId, coveredForParticipantId: next.coveredForParticipantId, amountMinor, reason: next.reason, ...renewed, ...this.ownYes(auth, next),
       },
     });
@@ -320,6 +322,26 @@ export class CoverProposalsService {
     }
   }
 
+  /**
+   * The debts a cover would reduce: what the one who covers owes the other, in its month and in every
+   * later one. A cover in a reopened month counts in the months after it too (PD-IPA-16).
+   */
+  private async debtsReduced(householdId: string, cover: People & { groupId: string; periodKey: string }): Promise<string> {
+    const months = await this.prisma.period.findMany({ where: { householdId, periodKey: { gte: cover.periodKey } }, orderBy: { periodKey: "asc" }, select: { periodKey: true } });
+    const debts: string[] = [];
+    for (const { periodKey } of months) {
+      const { debtMinor } = await this.payments.positionBetween({ householdId, groupId: cover.groupId, by: cover.coveredForParticipantId, for: cover.coveredByParticipantId }, periodKey);
+      if (debtMinor > 0n) debts.push(`${periodKey}:${debtMinor}`);
+    }
+    return debts.join(",");
+  }
+
+  /** What the answers to a proposed cover rest on: its bill, and the debts it would reduce, if any. */
+  private async coverState(householdId: string, cover: People & { groupId: string; periodKey: string; expenseId?: string | null }): Promise<string | null> {
+    const [bill, debts] = [await this.expenseState(cover.expenseId ?? null, cover.coveredForParticipantId), await this.debtsReduced(householdId, cover)];
+    return debts ? `${bill ?? ""}#${debts}` : bill;
+  }
+
   /** What the proposal rests on in the bill it is about: that it stands, its amount and the share covered. */
   private async expenseState(expenseId: string | null, participantId: string): Promise<string | null> {
     if (!expenseId) return null;
@@ -372,6 +394,8 @@ export class CoverProposalsService {
 }
 
 const settlementPending = () => conflict("COVER_SETTLEMENT_PENDING", "A repayment between the two waits for confirmation. Confirm or reject it before the cover is taken back.");
+/** The part of a cover's state that is about its bill. */
+const billOf = (state: string | null) => state?.split("#")[0] || null;
 const renewed = { byConfirmedAt: null, forConfirmedAt: null, version: { increment: 1 } } as const;
 const terms = ({ groupId, periodKey, expenseId, coveredByParticipantId, coveredForParticipantId, amountMinor, reason }: CoverProposal) =>
   ({ groupId, periodKey, expenseId, coveredByParticipantId, coveredForParticipantId, amountMinor, reason });

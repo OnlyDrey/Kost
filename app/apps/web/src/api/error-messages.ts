@@ -48,6 +48,7 @@ const messages: Record<string, [nb: string, en: string]> = {
   COVER_PERIOD_CLOSED: ["Måneden er avsluttet. Den som foreslo dette, må flytte det til den åpne måneden.", "The month is closed. Whoever proposed this must move it to the open month."],
   COVER_PROPOSER_ACCESS_ENDED: ["Den som foreslo dette, har ikke lenger tilgang. Det må foreslås på nytt.", "Whoever proposed this no longer has access. It has to be proposed again."],
   COVER_CHANGED: ["Regningen er endret siden dekningen ble foreslått. Lukk, kontroller og bekreft på nytt.", "The bill has changed since the cover was proposed. Close this, check it and confirm again."],
+  COVER_POSITION_CHANGED: ["Det de to skylder hverandre, er endret siden dekningen ble foreslått. Lukk, kontroller og bekreft på nytt.", "What the two owe each other has changed since the cover was proposed. Close this, check it and confirm again."],
   COVER_PROPOSAL_CLOSED: ["Forslaget er allerede avgjort eller endret.", "The proposal has already been decided or changed."],
   COVER_NOT_YOURS: ["Bare den som laget forslaget, kan endre det. En administrator kan trekke det.", "Only the person who made the proposal can change it. An administrator can withdraw it."],
   COVER_RECORD_DIRECTLY: ["En dekning som gjelder deg selv, registrerer du direkte. Trekk dette forslaget først.", "You record a cover that concerns yourself directly. Withdraw this proposal first."],
