@@ -10,6 +10,7 @@ import {
   nextPeriodKey,
 } from "../../domain/dates";
 import { Atomic, PrismaService } from "../../prisma/prisma.service";
+import { type Association, HistoricalAllocationService } from "../allocation/historical-allocation.service";
 import { AuditService } from "../audit/audit.service";
 import { AuthorizationService } from "../authorization/authorization.service";
 import { BillingService } from "../billing/billing.service";
@@ -68,6 +69,7 @@ export class PeriodsService {
     private readonly payments: PaymentsService,
     private readonly audit: AuditService,
     private readonly securityEvents: SecurityEventsService,
+    private readonly history: HistoricalAllocationService,
   ) {}
 
   private async readableGroups(auth: AuthContext) {
@@ -699,6 +701,8 @@ export class PeriodsService {
     let resolvedGroupId: string | null = dto.reversesCorrectionId ? null
       : await this.correctionGroup(auth, sourcePeriod, dto);
     let resolvedParticipantId: string | null = dto.participantId ?? null;
+    // Where the shares come from, and for people the caller names, how the records connect them.
+    let basis: { allocationBasis: "ORIGINAL_SHARES" | "STATED" | "REVERSAL"; associations?: Array<{ participantId: string; association: Association }> } | null = null;
     let allocatedShares: Array<{
       participantId: string;
       deltaMinor: string;
@@ -735,6 +739,8 @@ export class PeriodsService {
         );
       }
       deltaMinor = -orig.deltaMinor;
+      // Undoes what is there, whoever it was for.
+      basis = { allocationBasis: "REVERSAL" };
       resolvedGroupId = orig.groupId;
       resolvedParticipantId = orig.participantId;
       if (orig.allocationSharesJson) {
@@ -765,9 +771,9 @@ export class PeriodsService {
           "Sum of explicitShares must equal deltaMinor.",
         );
       }
-      await this.assertHouseholdParticipants(auth, allocatedShares.map((share) => share.participantId));
+      basis = await this.statedPeople(auth, sourcePeriod.periodKey, resolvedGroupId, dto, allocatedShares.map((share) => share.participantId));
     } else if (resolvedParticipantId) {
-      await this.assertHouseholdParticipants(auth, [resolvedParticipantId]);
+      basis = await this.statedPeople(auth, sourcePeriod.periodKey, resolvedGroupId, dto, [resolvedParticipantId]);
       allocatedShares = [
         { participantId: resolvedParticipantId, deltaMinor: deltaMinor.toString(), sharePercentBps: 10000 },
       ];
@@ -815,6 +821,7 @@ export class PeriodsService {
         },
         salariesByParticipant: {},
       });
+      basis = { allocationBasis: "ORIGINAL_SHARES" };
       allocatedShares = computed.map((c) => ({
         participantId: c.participantId,
         deltaMinor: c.shareMinor.toString(),
@@ -847,6 +854,7 @@ export class PeriodsService {
         reversesCorrectionId: dto.reversesCorrectionId ?? null,
         isAppliedToReconciliation: Boolean(resolvedGroupId && allocatedShares.length > 0),
         idempotencyKey: dto.idempotencyKey ?? null,
+        metadataJson: JSON.stringify({ reference: { type: dto.referenceType, id: dto.referenceId, periodKey: sourcePeriod.periodKey }, ...basis }),
         createdByUserId: auth.userId,
         createdByName: auth.displayName,
       },
@@ -871,6 +879,7 @@ export class PeriodsService {
       metadata: {
         ...(resolvedGroupId ? { groupId: resolvedGroupId } : {}),
         reversesCorrectionId: dto.reversesCorrectionId ?? null,
+        ...basis,
       },
     });
 
@@ -879,6 +888,25 @@ export class PeriodsService {
       propagatedToPeriodKey: activePeriod.periodKey,
       allocatedShares,
     };
+  }
+
+  /**
+   * People the caller names must be connected to the record or to the month by the records, not by how
+   * the household or the group is made up today (IVR-3). Without a group no balance moves.
+   */
+  private async statedPeople(auth: AuthContext, periodKey: string, groupId: string | null, dto: CreatePeriodCorrectionDto, participantIds: string[]) {
+    await this.assertHouseholdParticipants(auth, participantIds);
+    if (!groupId) return { allocationBasis: "STATED" as const };
+    const found = await this.history.associations({ householdId: auth.householdId, groupId, periodKey }, participantIds, { type: dto.referenceType, id: dto.referenceId });
+    const associations = [...found].map(([participantId, association]) => ({ participantId, association }));
+    const those = (kind: Association) => associations.filter((row) => row.association === kind).map((row) => row.participantId);
+    if (those("NONE").length > 0) {
+      throw new DomainException(HttpStatus.BAD_REQUEST, "CORRECTION_PARTICIPANT_NOT_ELIGIBLE", "The records do not connect everybody named to the corrected record or to the group in that month.", { details: { participantIds: those("NONE") } });
+    }
+    if (those("UNKNOWN").length > 0) {
+      throw new DomainException(HttpStatus.CONFLICT, "CORRECTION_PARTICIPANT_HISTORY_UNKNOWN", "The records do not show whether everybody named took part in the group in that month. Record a balance adjustment with a reason instead.", { details: { participantIds: those("UNKNOWN") } });
+    }
+    return { allocationBasis: "STATED" as const, associations };
   }
 
   private async assertHouseholdParticipants(auth: AuthContext, participantIds: string[]): Promise<void> {

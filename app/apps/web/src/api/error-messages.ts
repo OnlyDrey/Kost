@@ -79,6 +79,8 @@ const messages: Record<string, [nb: string, en: string]> = {
   REVIEW_ITEM_CHANGED: ["Registreringene er endret siden kontrollen. Kontroller på nytt.", "The records changed after the review. Review again."],
   SHARES_DECISION_REQUIRED: ["Registreringene viser ikke hvordan regningen skulle deles den måneden. Oppgi fordelingen.", "The records do not show how the bill was to be shared that month. State the shares."],
   SHARES_ALREADY_KNOWN: ["Registreringene viser hvordan regningen skulle deles den måneden. Den fordelingen brukes.", "The records show how the bill was to be shared that month. Those shares are used."],
+  CORRECTION_PARTICIPANT_NOT_ELIGIBLE: ["Rettelsen kan bare gjelde personer som hadde del i det som rettes, eller i gruppen den måneden.", "The correction can only concern people who took part in what is corrected, or in the group that month."],
+  CORRECTION_PARTICIPANT_HISTORY_UNKNOWN: ["Historikken viser ikke om alle var med i gruppen den måneden. Registrer en saldojustering med begrunnelse i stedet.", "The history does not show whether everybody was in the group that month. Record a balance adjustment with a reason instead."],
   INVALID_SHARES: ["Fordelingen er ugyldig. Minst én person må ha en andel.", "The shares are not valid. At least one person must have a share."],
   REVIEW_ITEM_DECIDED: ["Dette er allerede avgjort.", "This has already been decided."],
   REVIEW_ITEM_NOT_FOUND: ["Dette trenger ikke lenger en avgjørelse.", "This no longer needs a decision."],

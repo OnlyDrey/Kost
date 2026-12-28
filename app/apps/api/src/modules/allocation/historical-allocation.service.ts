@@ -34,6 +34,13 @@ export interface MissedSource {
   dueDate: string;
 }
 
+/**
+ * How the records connect a person to a closed month of a group, best first: through the record that
+ * is corrected, through the group's costs that month, or as a member while the month was open.
+ * NONE says that they show no connection, UNKNOWN that they cannot tell.
+ */
+export type Association = "RECORD" | "MONTH" | "MEMBER" | "NONE" | "UNKNOWN";
+
 const unknown = (reason: UnknownSharesReason) => ({ basis: null, reason }) as const;
 class Unknown extends Error {
   constructor(readonly reason: UnknownSharesReason) {
@@ -69,12 +76,83 @@ export class HistoricalAllocationService {
     }
   }
 
-  /** Shares given by a person, as parts of the whole. Anybody who has been a member can have one. */
+  /**
+   * Who a correction of a closed month can concern (IVR-3). Being in the household, or a member of the
+   * group today, is no evidence. A repayment is between two people and gives no part in the bills.
+   */
+  async associations(source: { householdId: string; groupId: string; periodKey: string }, participantIds: string[], reference?: { type: string; id: string }): Promise<Map<string, Association>> {
+    const { householdId, groupId, periodKey } = source;
+    const where = { householdId, groupId };
+    const inMonth = { ...where, periodKey };
+    const [corrected, bills, late, contributions, covers, adjustments, standing] = await Promise.all([
+      this.partiesOf({ ...where, id: reference?.id ?? "" }, reference?.type),
+      this.prisma.expense.findMany({ where: { ...inMonth, isCancelled: false }, select: { allocations: { where: HAS_SHARE, select: { participantId: true } }, payments: { where: { isReversed: false, accountingPeriodKey: null }, select: { payerParticipantId: true } } } }),
+      this.prisma.expensePayment.findMany({ where: { householdId, accountingPeriodKey: periodKey, isReversed: false, expense: { groupId, isCancelled: false } }, select: { payerParticipantId: true } }),
+      this.prisma.contribution.findMany({ where: { ...inMonth, isReversed: false }, select: { participantId: true } }),
+      this.prisma.coverageAttribution.findMany({ where: inMonth, select: { coveredByParticipantId: true, coveredForParticipantId: true } }),
+      this.prisma.balanceAdjustment.findMany({ where: inMonth, select: { participantId: true } }),
+      this.membersDuring(source),
+    ]);
+    const thatMonth = new Set([
+      ...bills.flatMap(partiesOfBill), ...late.map((row) => row.payerParticipantId), ...contributions.map((row) => row.participantId),
+      ...covers.flatMap((row) => [row.coveredByParticipantId, row.coveredForParticipantId]), ...adjustments.map((row) => row.participantId),
+    ]);
+    return new Map(participantIds.map((id) => [id, corrected.has(id) ? "RECORD" : thatMonth.has(id) ? "MONTH" : standing.get(id) ?? "NONE"]));
+  }
+
+  /** The people in the record that is corrected. */
+  private async partiesOf(where: { householdId: string; groupId: string; id: string }, type: string | undefined): Promise<Set<string>> {
+    const bill = { allocations: { where: HAS_SHARE, select: { participantId: true } }, payments: { where: { isReversed: false }, select: { payerParticipantId: true } } } as const;
+    const { householdId, groupId, id } = where;
+    if (type === "EXPENSE") return new Set(partiesOfBill(await this.prisma.expense.findFirst({ where, select: bill })));
+    if (type === "PAYMENT") {
+      const payment = await this.prisma.expensePayment.findFirst({ where: { id, householdId, expense: { groupId } }, select: { payerParticipantId: true, expense: { select: bill } } });
+      return new Set(payment ? [payment.payerParticipantId, ...partiesOfBill(payment.expense)] : []);
+    }
+    if (type === "CONTRIBUTION") {
+      const contribution = await this.prisma.contribution.findFirst({ where, select: { participantId: true } });
+      return new Set(contribution ? [contribution.participantId] : []);
+    }
+    if (type === "SETTLEMENT") {
+      const settlement = await this.prisma.settlement.findFirst({ where, select: { fromParticipantId: true, toParticipantId: true } });
+      return new Set(settlement ? [settlement.fromParticipantId, settlement.toParticipantId] : []);
+    }
+    return new Set();
+  }
+
+  /** Everybody who has been in the group: a member at some time while the month was open, not, or unknown. */
+  private async membersDuring({ householdId, groupId, periodKey }: { householdId: string; groupId: string; periodKey: string }): Promise<Map<string, "MEMBER" | "NONE" | "UNKNOWN">> {
+    const [group, period, memberships] = await Promise.all([
+      this.prisma.financialGroup.findUniqueOrThrow({ where: { id: groupId }, select: { ownerParticipantId: true, createdAt: true } }),
+      this.prisma.period.findUnique({
+        where: { householdId_periodKey: { householdId, periodKey } }, include: { revisions: { orderBy: { revisionNumber: "asc" }, take: 1, select: { createdAt: true } } },
+      }),
+      this.memberships(groupId),
+    ]);
+    const closed = period?.revisions[0]?.createdAt ?? period?.closedAt;
+    const standing = new Map<string, "MEMBER" | "NONE" | "UNKNOWN">(group.ownerParticipantId ? [[group.ownerParticipantId, "UNKNOWN"]] : []);
+    for (const { row, changes, isTraced } of memberships) {
+      const wasMember = () => {
+        // Recorded as having left without ever having joined.
+        if (row.createdAt > closed! || (row.status === "INACTIVE" && row.validTo === null)) return false;
+        const atOpening = changes.filter((change) => change.at <= period!.openedAt).pop()?.status ?? "ACTIVE";
+        return atOpening === "ACTIVE" || changes.some((change) => change.status === "ACTIVE" && change.at > period!.openedAt && change.at <= closed!);
+      };
+      // A group made after the month has no history from it.
+      standing.set(row.participantId, !closed || !isTraced || group.createdAt > closed ? "UNKNOWN" : wasMember() ? "MEMBER" : "NONE");
+    }
+    return standing;
+  }
+
+  /**
+   * Shares given by a person, as parts of the whole. The person decides who took part where the records
+   * cannot tell, but not against them.
+   */
   async manual(source: MissedSource, parts: Array<{ participantId: string; parts: number }>, totalMinor: bigint): Promise<DecidedShares> {
-    const people = new Map((await this.everMembers(source.groupId)).map((person) => [person.participantId, person.displayName]));
+    const people = new Map((await this.possibleMembers(source)).map((person) => [person.participantId, person.displayName]));
     const invalid = (message: string) => new DomainException(HttpStatus.BAD_REQUEST, "INVALID_SHARES", message);
     if (new Set(parts.map((part) => part.participantId)).size !== parts.length) throw invalid("Each person can have one share.");
-    if (parts.some((part) => !people.has(part.participantId))) throw invalid("Only people who are or have been members of the group can have a share.");
+    if (parts.some((part) => !people.has(part.participantId))) throw invalid("Only people the records can connect to the group in that month can have a share.");
     if (!parts.some((part) => part.parts > 0)) throw invalid("At least one person must have a share.");
     const weights = parts.filter((part) => part.parts > 0).map((part) => ({ participantId: part.participantId, weight: String(part.parts) }));
     return {
@@ -83,10 +161,13 @@ export class HistoricalAllocationService {
     };
   }
 
-  /** For the choice above: everybody who is or was a member. */
-  async everMembers(groupId: string): Promise<Array<{ participantId: string; displayName: string; isMember: boolean }>> {
+  /** For the choice above: everybody who is or was a member, except those the records show had no part in that month. */
+  async possibleMembers(source: { householdId: string; groupId: string; periodKey: string }): Promise<Array<{ participantId: string; displayName: string; isMember: boolean }>> {
+    const { groupId } = source;
     const rows = await this.prisma.groupMembership.findMany({ where: { groupId }, include: { participant: { select: { displayName: true } } }, orderBy: { participantId: "asc" } });
-    return rows.map((row) => ({ participantId: row.participantId, displayName: row.participant.displayName, isMember: row.status === "ACTIVE" }));
+    const associations = await this.associations(source, rows.map((row) => row.participantId));
+    return rows.filter((row) => associations.get(row.participantId) !== "NONE")
+      .map((row) => ({ participantId: row.participantId, displayName: row.participant.displayName, isMember: row.status === "ACTIVE" }));
   }
 
   /** New shares when the amount of a recovered bill changes. What was decided about it still holds. */
@@ -204,6 +285,16 @@ export class HistoricalAllocationService {
 
   /** Members at a time, read back from the history. A row says only how things are now. */
   private async membersAt(groupId: string, at: Date): Promise<AllocationMembers> {
+    return (await this.memberships(groupId)).flatMap(({ row, changes, isTraced }) => {
+      if (!isTraced) throw new Unknown("MEMBERS_UNKNOWN");
+      if (row.createdAt > at) return [];
+      const status = changes.filter((change) => change.at <= at).pop()?.status ?? "ACTIVE";
+      return status === "ACTIVE" ? [{ participantId: row.participantId, displayName: row.participant.displayName }] : [];
+    });
+  }
+
+  /** Every membership with its recorded changes. One is traced when they lead to how it stands now. */
+  private async memberships(groupId: string) {
     const rows = await this.prisma.groupMembership.findMany({ where: { groupId }, include: { participant: { select: { displayName: true } } } });
     const events = await this.prisma.auditEvent.findMany({
       where: { module: "groups", OR: [{ entityType: "group_membership", entityId: { in: rows.map((row) => row.id) } }, { entityType: "financial_group", entityId: groupId, action: "UPDATE" }] },
@@ -214,17 +305,18 @@ export class HistoricalAllocationService {
       const states = event.entityType === "group_membership" ? [after] : Array.isArray(after?.memberships) ? after.memberships as Array<Record<string, unknown>> : [];
       return states.map((state) => ({ at: event.createdAt, id: String(state?.id ?? event.entityId), status: state?.status }));
     });
-    return rows.flatMap((row) => {
+    return rows.map((row) => {
       const own = changes.filter((change) => change.id === row.id && typeof change.status === "string");
       // A membership begins as active, and its last recorded change must be how it stands now.
-      if ((own[own.length - 1]?.status ?? "ACTIVE") !== row.status) throw new Unknown("MEMBERS_UNKNOWN");
-      if (row.createdAt > at) return [];
-      const status = own.filter((change) => change.at <= at).pop()?.status ?? "ACTIVE";
-      return status === "ACTIVE" ? [{ participantId: row.participantId, displayName: row.participant.displayName }] : [];
+      return { row, changes: own, isTraced: (own[own.length - 1]?.status ?? "ACTIVE") === row.status };
     });
   }
 }
 
+/** Everybody in the group can have a line in a bill, also with nothing on it. */
+const HAS_SHARE = { OR: [{ shareMinor: { not: 0n } }, { sharePercentBps: { not: 0 } }] };
+const partiesOfBill = (bill: { allocations: Array<{ participantId: string }>; payments: Array<{ payerParticipantId: string }> } | null) =>
+  bill ? [...bill.allocations.map((row) => row.participantId), ...bill.payments.map((row) => row.payerParticipantId)] : [];
 const ids = (members: AllocationMembers) => members.map((member) => member.participantId).sort();
 const same = (a: string[], b: string[]) => a.length === b.length && a.every((value, index) => value === b[index]);
 

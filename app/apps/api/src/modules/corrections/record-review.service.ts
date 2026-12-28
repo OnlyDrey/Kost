@@ -186,7 +186,7 @@ export class RecordReviewService {
       }
       if (!shares) {
         throw new DomainException(HttpStatus.CONFLICT, "SHARES_DECISION_REQUIRED", "The records do not show how the bill was to be shared in its own month. State the shares.",
-          { details: { reason: known.reason, originalPeriodKey: source.periodKey, participants: await this.history.everMembers(item.groupId) } });
+          { details: { reason: known.reason, originalPeriodKey: source.periodKey, participants: await this.history.possibleMembers(source) } });
       }
       // Deciding what others pay is the same as changing how the group shares its costs.
       await this.authz.assertMayChangeAllocation(auth, item.groupId);

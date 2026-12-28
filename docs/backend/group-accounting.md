@@ -127,3 +127,19 @@ Only the latest closed month (`PD-IPA-02`). The open month waits, read-only, and
 ## Who can take part
 
 Payers, contributors and both parties of a settlement, cover or adjustment must belong to the group. A former member can settle old debts, but cannot pay bills or contribute with a date after leaving.
+
+### Corrections of a closed month
+
+A correction can only be put on people whom the records connect to it. Being in the household, or a member of the group today, is not enough. The connection is found in this order and stored with the correction and in the history:
+
+| Stored as | The person |
+|---|---|
+| `RECORD` | is in the record that is corrected: a share, a payment, the contribution, or either side of the settlement |
+| `MONTH` | had a share, payment, contribution, cover or adjustment in the group that month |
+| `MEMBER` | was a member at some time while the month was open, according to the history |
+
+- A former member can therefore be part of a correction, and somebody who came after the month was closed cannot. A settlement that month gives no part in the month's bills.
+- If one person has no such connection, the whole correction is refused.
+- If the history cannot tell who was a member, Kost does not guess. An adjustment in the open month, with a reason, is then the way to correct a balance.
+- When the shares of a bill that was left out are stated by a person in the record review, the same people are offered. There the person's own decision settles what the history cannot tell, and the bill is marked as decided by hand.
+- A correction made earlier can always be taken back, whoever it was for.
