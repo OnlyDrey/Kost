@@ -309,6 +309,7 @@ export class HouseholdController {
     return this.service.listRoles(auth);
   }
 
+  @RequireReauth()
   @Post("roles")
   @ApiOperation({ summary: "Create a custom role with ALLOW/DENY grants (admin)" })
   createRole(@CurrentAuth() auth: AuthContext, @Body() dto: CreateRoleDto) {
@@ -324,8 +325,9 @@ export class HouseholdController {
     return this.service.listAccessGrants(auth, userId);
   }
 
+  @RequireReauth()
   @Post("access/grants")
-  @ApiOperation({ summary: "Create an explicit ALLOW or DENY access grant" })
+  @ApiOperation({ summary: "Give or deny another member access to one area of a shared group, or of the household (admin) (requires re-auth)" })
   createAccessGrant(
     @CurrentAuth() auth: AuthContext,
     @Body() dto: CreateAccessGrantDto,
@@ -333,6 +335,7 @@ export class HouseholdController {
     return this.service.createAccessGrant(auth, dto);
   }
 
+  @RequireReauth()
   @Delete("access/grants/:id")
   @ApiOperation({ summary: "Revoke an access grant" })
   revokeAccessGrant(@CurrentAuth() auth: AuthContext, @Param("id") id: string) {
@@ -354,9 +357,10 @@ export class HouseholdController {
     return this.service.createAccessRequest(auth, dto);
   }
 
+  @RequireReauth()
   @Post("access/requests/:id/review")
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: "Approve or reject an access request" })
+  @ApiOperation({ summary: "Approve or reject someone else's access request, under the rules for grants (requires re-auth)" })
   reviewAccessRequest(
     @CurrentAuth() auth: AuthContext,
     @Param("id") id: string,
@@ -397,6 +401,7 @@ export class HouseholdController {
     return this.service.revokeTemporaryAdminAccess(auth, id);
   }
 
+  @RequireReauth()
   @Post("access/temporary-admin/:id/review-write")
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: "Approve or reject a pending temporary admin WRITE access request (non-self approval required, PD-07)" })
@@ -414,6 +419,7 @@ export class HouseholdController {
     return this.service.listPrivateShares(auth);
   }
 
+  @RequireReauth()
   @Post("access/private-shares")
   @ApiOperation({ summary: "Grant owner-controlled read-only access to a private financial resource (PD-07)" })
   createPrivateShare(

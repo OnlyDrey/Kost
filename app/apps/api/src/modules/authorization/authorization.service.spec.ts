@@ -119,7 +119,8 @@ describe("QA-06 AuthorizationService Branch & Guard Unit Verification", () => {
         findUnique: vi.fn().mockResolvedValue(null),
         findMany: vi.fn().mockResolvedValue([
           { id: "g-priv-own", type: "PRIVATE", ownerParticipantId: "p1" },
-          { id: "g-priv-other", type: "PRIVATE", ownerParticipantId: "p2" },
+          { id: "g-priv-other", type: "PRIVATE", ownerParticipantId: "p2", ownerParticipant: { user: { id: "u2" } } },
+          { id: "g-priv-taken", type: "PRIVATE", ownerParticipantId: "p2", ownerParticipant: { user: { id: "u2" } } },
           { id: "g-shared-denied", type: "SHARED", ownerParticipantId: null },
           { id: "g-shared-ok", type: "SHARED", ownerParticipantId: null },
         ]),
@@ -136,7 +137,9 @@ describe("QA-06 AuthorizationService Branch & Guard Unit Verification", () => {
       accessGrant: {
         findMany: vi.fn().mockResolvedValue([
           { effect: "DENY", groupId: "g-shared-denied", module: "*", action: "*" },
-          { effect: "ALLOW", groupId: "g-priv-other", module: "expenses", action: "read" },
+          { effect: "ALLOW", groupId: "g-priv-other", module: "expenses", action: "read", grantedByUserId: "u2" },
+          // Not made by the owner, so it opens nothing.
+          { effect: "ALLOW", groupId: "g-priv-taken", module: "expenses", action: "read", grantedByUserId: "u1" },
         ]),
       },
       temporaryAdminAccess: { findMany: vi.fn().mockResolvedValue([]) },
@@ -172,7 +175,7 @@ describe("QA-06 AuthorizationService Branch & Guard Unit Verification", () => {
     // getEffectivePermissions returns structured payload (both when user exists and when user is null)
     const eff = await service.getEffectivePermissions("u1", "h1");
     expect(eff.roles).toHaveLength(1);
-    expect(eff.directGrants).toHaveLength(2);
+    expect(eff.directGrants).toHaveLength(3);
     expect(eff.groupMemberships).toHaveLength(1);
 
     (prisma["user"] as { findUnique: ReturnType<typeof vi.fn> }).findUnique.mockResolvedValueOnce(null);

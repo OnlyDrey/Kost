@@ -146,6 +146,26 @@ export const BUILT_IN_ROLES: BuiltInRoleSeed[] = [
   },
 ];
 
+/** Modules whose records belong to one financial group; a grant may be limited to a group here. */
+export const GROUP_MODULES: ReadonlySet<string> = new Set([
+  "groups", "allocation_rules", "expenses", "templates", "subscriptions", "payments", "contributions",
+  "settlements", "loans", "dashboard", "reports", "audit", "data",
+]);
+/** Modules shared by the whole household; only an administrator may grant these. */
+export const HOUSEHOLD_MODULES: ReadonlySet<string> = new Set(["participants", "registers", "periods"]);
+/** One person's own finances: opened by that person's read-only share or by temporary access, never by a grant. */
+export const PRIVATE_MODULES: ReadonlySet<string> = new Set(["salaries", "credit_cards", "private_loans"]);
+
+interface GrantLike {
+  module: string;
+  action: string;
+  effect: string;
+  groupId: string | null;
+  objectId: string | null;
+  fieldName?: string | null;
+  grantedByUserId?: string;
+}
+
 @Injectable()
 export class AuthorizationService {
   private get prisma() {
@@ -159,6 +179,62 @@ export class AuthorizationService {
 
   private matchesPattern(grantVal: string, targetVal: string): boolean {
     return grantVal === "*" || grantVal === targetVal;
+  }
+
+  /** Grants that are neither revoked nor expired. */
+  private activeGrants(auth: Pick<AuthContext, "userId" | "householdId">) {
+    return this.prisma.accessGrant.findMany({
+      where: {
+        userId: auth.userId,
+        householdId: auth.householdId,
+        revokedAt: null,
+        OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+      },
+    });
+  }
+
+  /** Whether a grant's module, action, group, object and field cover this check. */
+  private grantCovers(g: GrantLike, ctx: PermissionCheckContext): boolean {
+    if (!this.matchesPattern(g.module, ctx.module) || !this.matchesPattern(g.action, ctx.action)) return false;
+    const deny = g.effect === "DENY";
+    // Unknown field: a denial still counts, an allowance never does.
+    if (g.fieldName && g.fieldName !== ctx.fieldName && !(deny && !ctx.fieldName)) return false;
+    if (g.groupId && g.groupId !== ctx.groupId) {
+      // "May this user list such records at all?" The list itself is then limited to the group.
+      return !deny && !ctx.groupId && (!g.objectId || g.objectId === g.groupId) && ctx.action !== "write" && GROUP_MODULES.has(ctx.module);
+    }
+    if (g.groupId && !GROUP_MODULES.has(ctx.module) && !PRIVATE_MODULES.has(ctx.module)) return false;
+    if (g.objectId && !g.groupId && g.objectId !== ctx.objectId) {
+      return !deny && !ctx.objectId && !ctx.ownerParticipantId && ctx.action !== "write" &&
+        (PRIVATE_MODULES.has(ctx.module) || ctx.module === "audit");
+    }
+    return true;
+  }
+
+  /** The login account of a participant, whose own shares are the only ones that open their private records. */
+  private async accountOf(participantId: string): Promise<string | null> {
+    const user = await this.prisma.user.findUnique({ where: { participantId }, select: { id: true } });
+    return user?.id ?? null;
+  }
+
+  /**
+   * Records of these kinds that their owner shares with this user (PD-07). A grant made by anyone
+   * else, an administrator included, never counts.
+   */
+  async getSharedObjectIds(auth: AuthContext, module: string, objectType: string): Promise<string[]> {
+    const shares = (await this.activeGrants(auth)).filter((g) =>
+      g.effect === "ALLOW" && g.objectType === objectType && g.objectId && g.grantedByUserId !== auth.userId &&
+      this.matchesPattern(g.module, module) && this.matchesPattern(g.action, "read"));
+    if (!shares.length) return [];
+    const ids = shares.map((g) => g.objectId!);
+    const owners = objectType === "CREDIT_CARD"
+      ? await this.prisma.creditCard.findMany({ where: { id: { in: ids } }, select: { id: true, ownerParticipant: { select: { user: { select: { id: true } } } } } })
+      : objectType === "PRIVATE_LOAN"
+        ? await this.prisma.privateLoan.findMany({ where: { id: { in: ids } }, select: { id: true, ownerParticipant: { select: { user: { select: { id: true } } } } } })
+        : (await this.prisma.participant.findMany({ where: { id: { in: ids } }, select: { id: true, user: { select: { id: true } } } }))
+          .map((row) => ({ id: row.id, ownerParticipant: { user: row.user } }));
+    const ownerOf = new Map(owners.map((row) => [row.id, row.ownerParticipant.user?.id]));
+    return ids.filter((id, index) => ownerOf.get(id) === shares[index]!.grantedByUserId);
   }
 
   async hasActiveTempAdminAccess(
@@ -266,21 +342,12 @@ export class AuthorizationService {
     auth: AuthContext,
     ctx: PermissionCheckContext,
   ): Promise<boolean> {
-    const now = new Date();
-
     const [userRoles, accessGrants] = await Promise.all([
       this.prisma.userRole.findMany({
         where: { userId: auth.userId },
         include: { role: { include: { grants: true } } },
       }),
-      this.prisma.accessGrant.findMany({
-        where: {
-          userId: auth.userId,
-          householdId: auth.householdId,
-          revokedAt: null,
-          OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
-        },
-      }),
+      this.activeGrants(auth),
     ]);
 
     const roleGrants = userRoles.flatMap((ur) => ur.role.grants);
@@ -295,33 +362,27 @@ export class AuthorizationService {
     );
     if (deniedByRole) return false;
 
-    const deniedByGrant = accessGrants.some(
-      (g) =>
-        g.effect === "DENY" &&
-        this.matchesPattern(g.module, ctx.module) &&
-        this.matchesPattern(g.action, ctx.action) &&
-        (!g.groupId || !ctx.groupId || g.groupId === ctx.groupId) &&
-        (!g.objectId || !ctx.objectId || g.objectId === ctx.objectId) &&
-        (!g.fieldName || !ctx.fieldName || g.fieldName === ctx.fieldName),
-    );
-    if (deniedByGrant) return false;
+    // A grant can never lock an administrator out; changing their role can (and needs renewed sign-in).
+    if (!auth.isAdmin && accessGrants.some((g) => g.effect === "DENY" && this.grantCovers(g, ctx))) return false;
 
-    // 2. Private financial data boundary: Admin NEVER gets automatic private access
+    // 2. Private financial data boundary: nobody but the owner gets automatic access, and only the
+    // owner's own read-only share or approved temporary access opens it (PD-07, PD-12).
     if (
       ctx.isPrivateResource &&
       ctx.ownerParticipantId &&
       ctx.ownerParticipantId !== auth.participantId
     ) {
-      const hasExplicitShare = accessGrants.some(
-        (g) =>
-          g.effect === "ALLOW" &&
-          this.matchesPattern(g.module, ctx.module) &&
-          this.matchesPattern(g.action, ctx.action) &&
-          ((g.groupId && g.groupId === ctx.groupId) ||
-            (g.objectId && (g.objectId === ctx.objectId || g.objectId === ctx.ownerParticipantId)) ||
-            (!g.groupId && !g.objectId)),
-      );
-      if (hasExplicitShare) return true;
+      const shares = ctx.action !== "read" ? [] : accessGrants.filter((g) =>
+        g.effect === "ALLOW" &&
+        this.matchesPattern(g.module, ctx.module) &&
+        this.matchesPattern(g.action, "read") &&
+        !g.fieldName &&
+        (g.groupId ? g.groupId === ctx.groupId
+          : Boolean(g.objectId) && (g.objectId === ctx.objectId || g.objectId === ctx.ownerParticipantId)));
+      if (shares.length) {
+        const owner = await this.accountOf(ctx.ownerParticipantId);
+        if (owner && shares.some((g) => g.grantedByUserId === owner)) return true;
+      }
 
       if (auth.isAdmin) {
         return this.hasActiveTempAdminAccess(
@@ -335,15 +396,7 @@ export class AuthorizationService {
     }
 
     // 3. Check explicit ALLOW in individual access grants
-    const allowedByGrant = accessGrants.some(
-      (g) =>
-        g.effect === "ALLOW" &&
-        this.matchesPattern(g.module, ctx.module) &&
-        this.matchesPattern(g.action, ctx.action) &&
-        (!g.groupId || !ctx.groupId || g.groupId === ctx.groupId) &&
-        (!g.objectId || !ctx.objectId || g.objectId === ctx.objectId),
-    );
-    if (allowedByGrant) return true;
+    if (accessGrants.some((g) => g.effect === "ALLOW" && this.grantCovers(g, ctx))) return true;
 
     // 4. Check ALLOW in role grants
     return roleGrants.some(
@@ -391,52 +444,26 @@ export class AuthorizationService {
     module = "expenses",
     action = "read",
   ): Promise<string[]> {
-    const now = new Date();
     const [groups, memberships, grants, tempAdminTargets] = await Promise.all([
       this.prisma.financialGroup.findMany({
         where: { householdId: auth.householdId },
-        select: { id: true, type: true, ownerParticipantId: true },
+        select: { id: true, type: true, ownerParticipantId: true, ownerParticipant: { select: { user: { select: { id: true } } } } },
       }),
       this.prisma.groupMembership.findMany({
         where: { participantId: auth.participantId, status: "ACTIVE" },
         select: { groupId: true, role: true },
       }),
-      this.prisma.accessGrant.findMany({
-        where: {
-          userId: auth.userId,
-          householdId: auth.householdId,
-          revokedAt: null,
-          OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
-        },
-      }),
+      this.activeGrants(auth),
       auth.isAdmin
         ? this.getActiveTempAdminTargetIds(auth.userId, module, action)
         : Promise.resolve([] as string[]),
     ]);
 
     const memberGroupIds = new Set(memberships.map((m) => m.groupId));
-    const deniedGroupIds = new Set(
-      grants
-        .filter(
-          (g) =>
-            g.effect === "DENY" &&
-            g.groupId &&
-            this.matchesPattern(g.module, module) &&
-            this.matchesPattern(g.action, action),
-        )
-        .map((g) => g.groupId!),
-    );
-    const explicitlyAllowedGroupIds = new Set(
-      grants
-        .filter(
-          (g) =>
-            g.effect === "ALLOW" &&
-            g.groupId &&
-            this.matchesPattern(g.module, module) &&
-            this.matchesPattern(g.action, action),
-        )
-        .map((g) => g.groupId!),
-    );
+    const limited = grants.filter((g) => g.groupId && !g.fieldName && this.matchesPattern(g.module, module) && this.matchesPattern(g.action, action));
+    const deniedGroupIds = new Set(auth.isAdmin ? [] : limited.filter((g) => g.effect === "DENY").map((g) => g.groupId!));
+    const allowing = limited.filter((g) => g.effect === "ALLOW");
+    const explicitlyAllowedGroupIds = new Set(allowing.map((g) => g.groupId!));
     const tempTargetSet = new Set(tempAdminTargets);
 
     const accessible: string[] = [];
@@ -445,7 +472,10 @@ export class AuthorizationService {
 
       if (group.type === "PRIVATE") {
         const isOwner = group.ownerParticipantId === auth.participantId;
-        const isExplicitlyShared = explicitlyAllowedGroupIds.has(group.id);
+        // Only the owner can share a private group, and only for reading (PD-07).
+        const ownerUserId = group.ownerParticipant?.user?.id;
+        const isExplicitlyShared = action !== "write" && Boolean(ownerUserId) &&
+          allowing.some((g) => g.groupId === group.id && g.grantedByUserId === ownerUserId);
         const isTempAdminAllowed =
           auth.isAdmin &&
           Boolean(group.ownerParticipantId && tempTargetSet.has(group.ownerParticipantId));

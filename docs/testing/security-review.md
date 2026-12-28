@@ -45,7 +45,9 @@ Each needs a recorded pass, fail or accepted risk.
 Known design choices that a reviewer may want changed. None is hidden behind a passing test.
 
 - The sign-in, setup and account-activation responses also return the session token in their body, for API clients. The web app uses the `HttpOnly` cookie and ignores it. Script injected while signing in could read it.
-- `TRUST_PROXY=true` and port 3001 on all interfaces are the Compose defaults (see S4).
+- `TRUST_PROXY=true` is the Compose default, with the port published on the host itself only. An operator who sets `KOST_BIND_ADDRESS` must also name the proxy (see S4).
+- An administrator can reset another person's password and then sign in as them. The person is signed out and the event is in their security history, but the private data is then readable.
+- Any member may add a version to a household-wide allocation rule, which other groups may use.
 - The request limit is per address and held in memory: it resets on restart. Account lockout is stored.
 - Database files are not encrypted at rest; only backups are.
 - One process per database; a second writer is not prevented by the application.

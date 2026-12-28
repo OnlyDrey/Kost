@@ -187,8 +187,9 @@ export class ExpensesService {
     },
   ) {
     await this.authz.assertPermission(auth, { module: "expenses", action: "read" });
-    const [accessibleGroupIds, formerMemberships, mayWrite, todayDate] = await Promise.all([
+    const [accessibleGroupIds, writableGroupIds, formerMemberships, mayWrite, todayDate] = await Promise.all([
       this.authz.getAccessibleGroupIds(auth, "expenses", "read"),
+      this.authz.getAccessibleGroupIds(auth, "expenses", "write"),
       this.authz.getFormerGroupMemberships(auth.participantId),
       this.authz.hasPermission(auth, { module: "expenses", action: "write" }),
       this.getHouseholdToday(auth.householdId),
@@ -268,7 +269,7 @@ export class ExpensesService {
     });
 
     let decorated = (await expensesWithCorrections(this.prisma, authorizedRaw)).map((e) =>
-      this.decorateExpense(e, todayDate, mayWrite && activeGroupSet.has(e.groupId)),
+      this.decorateExpense(e, todayDate, mayWrite && writableGroupIds.includes(e.groupId)),
     );
     if (query.status) {
       const target = query.status.toUpperCase();
@@ -346,7 +347,8 @@ export class ExpensesService {
     }
     const mayWrite =
       !isFormerHistoricalRead &&
-      (await this.authz.hasPermission(auth, { module: "expenses", action: "write" }));
+      (await this.authz.hasPermission(auth, { module: "expenses", action: "write", groupId: expense.groupId })) &&
+      (await this.authz.getAccessibleGroupIds(auth, "expenses", "write")).includes(expense.groupId);
     const todayDate = await this.getHouseholdToday(auth.householdId);
     const [effective] = await expensesWithCorrections(this.prisma, [expense]);
     return this.decorateExpense(effective!, todayDate, mayWrite);

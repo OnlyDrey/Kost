@@ -117,7 +117,11 @@ export class DataManagementService implements OnModuleInit {
 
   async exportOwnFormat(auth: AuthContext) {
     await this.authz.assertPermission(auth, { module: "data", action: "export" });
-    const accessibleGroups = await this.authz.getAccessibleGroupIds(auth, "expenses", "read");
+    const [accessibleGroups, loanGroups, templateGroups] = await Promise.all([
+      this.authz.getAccessibleGroupIds(auth, "expenses", "read"),
+      this.authz.getAccessibleGroupIds(auth, "loans", "read"),
+      this.authz.getAccessibleGroupIds(auth, "templates", "read"),
+    ]);
 
     const [categories, vendors, methods, groups, templates, expenses, loans] =
       await Promise.all([
@@ -134,14 +138,14 @@ export class DataManagementService implements OnModuleInit {
           where: { householdId: auth.householdId, id: { in: accessibleGroups } },
         }),
         this.prisma.expenseTemplate.findMany({
-          where: { householdId: auth.householdId, groupId: { in: accessibleGroups } },
+          where: { householdId: auth.householdId, groupId: { in: templateGroups } },
         }),
         this.prisma.expense.findMany({
           where: { householdId: auth.householdId, groupId: { in: accessibleGroups } },
           include: { lines: true, allocations: true, payments: true },
         }),
         this.prisma.loan.findMany({
-          where: { householdId: auth.householdId, groupId: { in: accessibleGroups } },
+          where: { householdId: auth.householdId, groupId: { in: loanGroups } },
         }),
       ]);
 

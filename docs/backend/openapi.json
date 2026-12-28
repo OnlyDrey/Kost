@@ -1402,7 +1402,7 @@
             "description": ""
           }
         },
-        "summary": "Create an explicit ALLOW or DENY access grant",
+        "summary": "Give or deny another member access to one area of a shared group, or of the household (admin) (requires re-auth)",
         "tags": [
           "household-and-access"
         ]
@@ -1498,7 +1498,7 @@
             "description": ""
           }
         },
-        "summary": "Approve or reject an access request",
+        "summary": "Approve or reject someone else's access request, under the rules for grants (requires re-auth)",
         "tags": [
           "household-and-access"
         ]

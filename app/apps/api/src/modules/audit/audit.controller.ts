@@ -3,19 +3,75 @@ import { ApiOperation, ApiTags } from "@nestjs/swagger";
 import { CurrentAuth, type AuthContext } from "../../common/decorators";
 import { buildPaginatedResult, normalizePagination } from "../../common/pagination";
 import { PrismaService } from "../../prisma/prisma.service";
-import { AuthorizationService } from "../authorization/authorization.service";
+import { AuthorizationService, PRIVATE_MODULES } from "../authorization/authorization.service";
 
-const PRIVATE_MODULES = new Set(["salaries", "private_loans", "credit_cards"]);
-const GROUP_SCOPED_MODULES = new Set([
-  "expenses",
-  "payments",
-  "templates",
-  "subscriptions",
-  "contributions",
-  "settlements",
-  "loans",
-  "groups",
-]);
+/** Shared settings and registers: nothing in these events belongs to one group or one person's finances. */
+const HOUSEHOLD_WIDE = new Set(["household", "settings", "setup", "participants", "registers"]);
+/** Accounts, profiles and access: administrators, and the people an event is about. */
+const PERSONAL = new Set(["users", "profile", "access"]);
+
+export interface AuditScope {
+  userId: string;
+  isAdmin: boolean;
+  groups: ReadonlySet<string>;
+  /** Participants whose private history this user may read: their own, shared, or temporarily opened. */
+  participants: ReadonlySet<string>;
+}
+
+interface AuditEventLike {
+  module: string;
+  entityType: string;
+  entityId: string;
+  actorUserId: string | null;
+  afterJson: string | null;
+  beforeJson: string | null;
+  metadataJson: string;
+}
+
+const parse = (json: string | null): Record<string, unknown> => {
+  try {
+    const value: unknown = JSON.parse(json ?? "{}");
+    return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+};
+const text = (value: unknown) => (typeof value === "string" && value ? value : null);
+
+/**
+ * Whether a user may see an audit event (FR-006, FR-007, FR-063, PD-12). An event that names a
+ * private owner or a group follows that owner's or group's access, whatever module wrote it. An
+ * event of a module not listed here is hidden from everyone but its author and administrators,
+ * so a new kind of event cannot leak by being forgotten.
+ */
+export function mayReadAuditEvent(event: AuditEventLike, scope: AuditScope, ruleGroups: ReadonlyMap<string, string | null>): boolean {
+  if (event.actorUserId === scope.userId) return true;
+  const meta = parse(event.metadataJson);
+  const state = { ...parse(event.beforeJson), ...parse(event.afterJson) };
+
+  if (PRIVATE_MODULES.has(event.module)) {
+    const owner = text(meta["participantId"]) ?? text(meta["ownerParticipantId"]);
+    return owner !== null && scope.participants.has(owner);
+  }
+  if (event.module === "allocation_rules") {
+    // Rules name their group in the record itself; versions only name their rule.
+    const ruleId = event.entityType === "allocation_rule" ? event.entityId : text(state["allocationRuleId"]);
+    const group = text(meta["groupId"]) ?? (ruleId && ruleGroups.has(ruleId) ? ruleGroups.get(ruleId)! : ruleId ? undefined : null);
+    return group === undefined ? false : group === null ? true : scope.groups.has(group);
+  }
+  const group = text(meta["groupId"]) ?? text(state["groupId"]) ??
+    (event.entityType === "financial_group" ? event.entityId : null);
+  if (group) return scope.groups.has(group);
+  // A correction, or any other financial event, without a group could be anyone's.
+  if (event.module === "periods") return event.entityType === "period";
+  if (HOUSEHOLD_WIDE.has(event.module)) return true;
+  if (PERSONAL.has(event.module)) {
+    const person = text(meta["targetParticipantId"]) ?? text(meta["ownerParticipantId"]) ?? text(state["participantId"]);
+    return scope.isAdmin || (person !== null && scope.participants.has(person)) ||
+      text(meta["targetUserId"]) === scope.userId || event.entityId === scope.userId;
+  }
+  return scope.isAdmin;
+}
 
 @ApiTags("audit-and-security-history")
 @Controller()
@@ -42,32 +98,21 @@ export class AuditController {
     await this.authz.assertPermission(auth, { module: "audit", action: "read" });
     const params = normalizePagination(query, 25, 200);
 
-    const now = new Date();
-    const [accessibleGroups, activeTempAdminTargets, sharedAuditGrants] = await Promise.all([
+    const [accessibleGroups, activeTempAdminTargets, sharedAudits, rules] = await Promise.all([
       this.authz.getAccessibleGroupIds(auth, "audit", "read"),
       auth.isAdmin
         ? this.authz.getActiveTempAdminTargetIds(auth.userId, "audit", "read")
         : Promise.resolve([] as string[]),
-      this.prisma.accessGrant.findMany({
-        where: {
-          householdId: auth.householdId,
-          userId: auth.userId,
-          effect: "ALLOW",
-          revokedAt: null,
-          OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
-          objectType: "PARTICIPANT_AUDIT",
-          action: { in: ["read", "*"] },
-          module: { in: ["audit", "*"] },
-        },
-        select: { objectId: true },
-      }),
+      this.authz.getSharedObjectIds(auth, "audit", "PARTICIPANT_AUDIT"),
+      this.prisma.allocationRule.findMany({ where: { householdId: auth.householdId }, select: { id: true, groupId: true } }),
     ]);
-    const accessibleGroupSet = new Set(accessibleGroups);
-    const allowedPrivateParticipants = new Set([
-      auth.participantId,
-      ...activeTempAdminTargets,
-      ...sharedAuditGrants.map((g) => g.objectId).filter((id): id is string => Boolean(id)),
-    ]);
+    const scope: AuditScope = {
+      userId: auth.userId,
+      isAdmin: auth.isAdmin,
+      groups: new Set(accessibleGroups),
+      participants: new Set([auth.participantId, ...activeTempAdminTargets, ...sharedAudits]),
+    };
+    const ruleGroups = new Map(rules.map((rule) => [rule.id, rule.groupId]));
 
     const where = {
       householdId: auth.householdId,
@@ -91,41 +136,7 @@ export class AuditController {
       orderBy: [{ createdAt: "desc" }, { id: "asc" }],
     });
 
-    // Enforce strict privacy & group boundaries on audit history (FR-006, FR-007, FR-063)
-    const filtered = candidates.filter((evt) => {
-      let meta: Record<string, unknown> = {};
-      try {
-        meta = JSON.parse(evt.metadataJson) as Record<string, unknown>;
-      } catch {
-        meta = {};
-      }
-
-      if (PRIVATE_MODULES.has(evt.module)) {
-        if (evt.actorUserId === auth.userId) return true;
-        const ownerPid =
-          typeof meta["participantId"] === "string"
-            ? meta["participantId"]
-            : typeof meta["ownerParticipantId"] === "string"
-              ? meta["ownerParticipantId"]
-              : null;
-        return Boolean(ownerPid && allowedPrivateParticipants.has(ownerPid));
-      }
-
-      if (GROUP_SCOPED_MODULES.has(evt.module)) {
-        const gid =
-          typeof meta["groupId"] === "string"
-            ? meta["groupId"]
-            : evt.entityType === "financial_group"
-              ? evt.entityId
-              : null;
-        if (gid) {
-          return accessibleGroupSet.has(gid);
-        }
-        return auth.isAdmin || evt.actorUserId === auth.userId;
-      }
-
-      return true;
-    });
+    const filtered = candidates.filter((event) => mayReadAuditEvent(event, scope, ruleGroups));
 
     const total = filtered.length;
     const start = (params.page - 1) * params.pageSize;

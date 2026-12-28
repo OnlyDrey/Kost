@@ -32,7 +32,7 @@ import {
   sha256Hex,
   validatePasswordStrength,
 } from "../auth/crypto.util";
-import { AuthorizationService } from "../authorization/authorization.service";
+import { AuthorizationService, GROUP_MODULES, HOUSEHOLD_MODULES, PRIVATE_MODULES } from "../authorization/authorization.service";
 import { SecurityEventsService } from "../security/security-events.service";
 import type {
   AdminCreateUserDto,
@@ -2392,33 +2392,93 @@ export class HouseholdService {
     return role;
   }
 
-  async createAccessGrant(auth: AuthContext, dto: CreateAccessGrantDto) {
-    if (!auth.isAdmin) {
-      // Group managers may only grant access for groups they manage
-      if (!dto.groupId) {
-        throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Administrator role required.");
-      }
-      const mgr = await this.prisma.groupMembership.findUnique({
-        where: { groupId_participantId: { groupId: dto.groupId, participantId: auth.participantId } },
-      });
-      if (!mgr || mgr.role !== "MANAGER" || mgr.status !== "ACTIVE") {
-        throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Group Manager role required for this group.");
-      }
+  /**
+   * The rules every grant must meet, whether made directly or by approving a request:
+   * - one known area, never "all areas", and never one person's private finances;
+   * - a group's areas inside that shared group; household areas only from an administrator;
+   * - another active member as recipient, and no denial against an administrator.
+   * Private groups are opened only by their owner's read-only share (PD-07) or, for an
+   * administrator, by reasoned temporary access.
+   */
+  private async assertGrantAllowed(
+    auth: AuthContext,
+    grant: { userId: string; groupId: string | null; module: string; action: string; effect: "ALLOW" | "DENY"; expiresAt: Date | null },
+  ): Promise<void> {
+    const refuse = (code: string, message: string, status = HttpStatus.FORBIDDEN): never => {
+      throw new DomainException(status, code, message);
+    };
+    const recipient = await this.prisma.user.findUnique({
+      where: { id: grant.userId },
+      include: { participant: { select: { householdId: true } }, userRoles: { include: { role: { select: { key: true } } } } },
+    });
+    if (!recipient || !recipient.isActive || recipient.participant.householdId !== auth.householdId) {
+      refuse("USER_NOT_FOUND", "User not found.", HttpStatus.NOT_FOUND);
     }
+    if (grant.userId === auth.userId) {
+      refuse("SELF_GRANT_FORBIDDEN", "Access must be granted by someone else than the person receiving it.");
+    }
+    if (grant.effect === "DENY" && recipient!.userRoles.some((entry) => entry.role.key === "admin")) {
+      refuse("ADMIN_DENY_FORBIDDEN", "An administrator cannot be denied access by a grant.");
+    }
+    if (PRIVATE_MODULES.has(grant.module)) {
+      refuse("PRIVATE_ACCESS_REQUIRES_OWNER", "Private finances can only be shared by their owner.");
+    }
+    if (!GROUP_MODULES.has(grant.module) && !HOUSEHOLD_MODULES.has(grant.module)) {
+      refuse("GRANT_MODULE_INVALID", "Name one area that access can be granted to.", HttpStatus.BAD_REQUEST);
+    }
+    if (!["read", "write", "export"].includes(grant.action)) {
+      refuse("GRANT_ACTION_INVALID", "Grant read, write or export.", HttpStatus.BAD_REQUEST);
+    }
+    if (grant.expiresAt && !(grant.expiresAt.getTime() > Date.now())) {
+      refuse("GRANT_EXPIRY_INVALID", "The expiry must be a valid time in the future.", HttpStatus.BAD_REQUEST);
+    }
+
+    if (!grant.groupId) {
+      if (!auth.isAdmin) refuse("FORBIDDEN", "Administrator role required.");
+      return;
+    }
+    const group = await this.prisma.financialGroup.findUnique({ where: { id: grant.groupId } });
+    if (!group || group.householdId !== auth.householdId) {
+      refuse("GROUP_NOT_FOUND", "Financial group not found.", HttpStatus.NOT_FOUND);
+    }
+    if (!GROUP_MODULES.has(grant.module)) {
+      refuse("GRANT_MODULE_INVALID", "This area does not belong to a group.", HttpStatus.BAD_REQUEST);
+    }
+    if (group!.type === "PRIVATE" && grant.effect === "ALLOW") {
+      // Only the owner, and only for reading.
+      if (group!.ownerParticipantId !== auth.participantId || grant.action !== "read") {
+        refuse("PRIVATE_ACCESS_REQUIRES_OWNER", "A private group can only be shared by its owner, for reading.");
+      }
+      return;
+    }
+    if (auth.isAdmin) return;
+    const manager = group!.type === "SHARED" && await this.prisma.groupMembership.findUnique({
+      where: { groupId_participantId: { groupId: group!.id, participantId: auth.participantId } },
+    });
+    if (!manager || manager.role !== "MANAGER" || manager.status !== "ACTIVE") {
+      refuse("FORBIDDEN", "Group Manager role required for this group.");
+    }
+  }
+
+  @Atomic
+  async createAccessGrant(auth: AuthContext, dto: CreateAccessGrantDto) {
+    // Shares of a single record come from its owner; limits to a field are not enforced anywhere.
+    if (dto.objectId || dto.objectType || dto.fieldName) {
+      throw new DomainException(HttpStatus.BAD_REQUEST, "GRANT_SCOPE_UNSUPPORTED", "Limit a grant to a group. Owners share single records themselves.");
+    }
+    const expiresAt = dto.expiresAt ? new Date(dto.expiresAt) : null;
+    await this.assertGrantAllowed(auth, { userId: dto.userId, groupId: dto.groupId ?? null, module: dto.module, action: dto.action, effect: dto.effect, expiresAt });
 
     const grant = await this.prisma.accessGrant.create({
       data: {
         householdId: auth.householdId,
         userId: dto.userId,
         groupId: dto.groupId ?? null,
-        objectType: dto.objectType ?? null,
-        objectId: dto.objectId ?? null,
         module: dto.module,
         action: dto.action,
-        fieldName: dto.fieldName ?? null,
         effect: dto.effect,
         reason: dto.reason ?? "",
-        expiresAt: dto.expiresAt ? new Date(dto.expiresAt) : null,
+        expiresAt,
         grantedByUserId: auth.userId,
       },
     });
@@ -2445,10 +2505,12 @@ export class HouseholdService {
   }
 
   async revokeAccessGrant(auth: AuthContext, grantId: string) {
-    if (!auth.isAdmin) {
+    const grant = await this.prisma.accessGrant.findUnique({ where: { id: grantId } });
+    // Whoever made a grant may take it back, except a denial: that is for an administrator.
+    const own = grant?.grantedByUserId === auth.userId && grant.effect === "ALLOW";
+    if (!auth.isAdmin && !own) {
       throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Administrator role required.");
     }
-    const grant = await this.prisma.accessGrant.findUnique({ where: { id: grantId } });
     if (!grant || grant.householdId !== auth.householdId) {
       throw new DomainException(HttpStatus.NOT_FOUND, "GRANT_NOT_FOUND", "Access grant not found.");
     }
@@ -2468,6 +2530,16 @@ export class HouseholdService {
   }
 
   async createAccessRequest(auth: AuthContext, dto: CreateAccessRequestDto) {
+    const known = GROUP_MODULES.has(dto.module) || (HOUSEHOLD_MODULES.has(dto.module) && !dto.groupId);
+    if (!known || !["read", "write", "export"].includes(dto.action)) {
+      throw new DomainException(HttpStatus.BAD_REQUEST, "GRANT_MODULE_INVALID", "Name one area and read, write or export.");
+    }
+    if (dto.requestedExpiry && !(Date.parse(dto.requestedExpiry) > Date.now())) {
+      throw new DomainException(HttpStatus.BAD_REQUEST, "GRANT_EXPIRY_INVALID", "The expiry must be a valid time in the future.");
+    }
+    if (dto.groupId && !(await this.prisma.financialGroup.findFirst({ where: { id: dto.groupId, householdId: auth.householdId } }))) {
+      throw new DomainException(HttpStatus.NOT_FOUND, "GROUP_NOT_FOUND", "Financial group not found.");
+    }
     return this.prisma.accessRequest.create({
       data: {
         householdId: auth.householdId,
@@ -2492,31 +2564,24 @@ export class HouseholdService {
   }
 
   async reviewAccessRequest(auth: AuthContext, requestId: string, dto: ReviewAccessRequestDto) {
-    const reqRecord = await this.prisma.accessRequest.findUnique({ where: { id: requestId } });
-    if (!reqRecord || reqRecord.householdId !== auth.householdId) {
-      throw new DomainException(HttpStatus.NOT_FOUND, "REQUEST_NOT_FOUND", "Access request not found.");
-    }
-    if (reqRecord.status !== "PENDING") {
-      throw new DomainException(HttpStatus.CONFLICT, "REQUEST_ALREADY_REVIEWED", "Access request already reviewed.");
-    }
-    if (!auth.isAdmin) {
-      if (!reqRecord.groupId) {
-        throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Administrator role required.");
+    const { updated, reqRecord } = await this.store.atomic(async (tx) => {
+      const reqRecord = await tx.accessRequest.findUnique({ where: { id: requestId } });
+      if (!reqRecord || reqRecord.householdId !== auth.householdId) {
+        throw new DomainException(HttpStatus.NOT_FOUND, "REQUEST_NOT_FOUND", "Access request not found.");
       }
-      const mgr = await this.prisma.groupMembership.findUnique({
-        where: {
-          groupId_participantId: {
-            groupId: reqRecord.groupId,
-            participantId: auth.participantId,
-          },
-        },
-      });
-      if (!mgr || mgr.role !== "MANAGER" || mgr.status !== "ACTIVE") {
-        throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Group Manager role required.");
+      if (reqRecord.status !== "PENDING") {
+        throw new DomainException(HttpStatus.CONFLICT, "REQUEST_ALREADY_REVIEWED", "Access request already reviewed.");
       }
-    }
+      if (reqRecord.requesterUserId === auth.userId) {
+        throw new DomainException(HttpStatus.FORBIDDEN, "SELF_APPROVAL_FORBIDDEN", "Someone else must review your access request.");
+      }
+      // The same rules as for a direct grant decide who may review, and what may be approved.
+      const wanted = {
+        userId: reqRecord.requesterUserId, groupId: reqRecord.groupId, module: reqRecord.module,
+        action: reqRecord.action, effect: "ALLOW" as const, expiresAt: dto.decision === "APPROVED" ? reqRecord.requestedExpiry : null,
+      };
+      if (dto.decision === "APPROVED" || !auth.isAdmin) await this.assertGrantAllowed(auth, wanted);
 
-    const updated = await this.store.atomic(async (tx) => {
       const reviewed = await tx.accessRequest.update({
         where: { id: requestId },
         data: {
@@ -2542,7 +2607,7 @@ export class HouseholdService {
           },
         });
       }
-      return reviewed;
+      return { updated: reviewed, reqRecord };
     });
 
     await this.securityEvents.record({
@@ -2902,10 +2967,11 @@ export class HouseholdService {
   }
 
   async revokeTemporaryAdminAccess(auth: AuthContext, id: string) {
-    if (!auth.isAdmin) {
+    const existing = await this.prisma.temporaryAdminAccess.findUnique({ where: { id } });
+    // The person whose data it opens may end it too.
+    if (!auth.isAdmin && existing?.targetParticipantId !== auth.participantId) {
       throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Administrator role required.");
     }
-    const existing = await this.prisma.temporaryAdminAccess.findUnique({ where: { id } });
     if (!existing || existing.householdId !== auth.householdId) {
       throw new DomainException(HttpStatus.NOT_FOUND, "NOT_FOUND", "Temporary access record not found.");
     }

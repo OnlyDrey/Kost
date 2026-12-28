@@ -1071,29 +1071,13 @@ export class LoansService {
 
   async listCreditCards(auth: AuthContext) {
     await this.authz.assertPermission(auth, { module: "credit_cards", action: "read" });
-    const now = new Date();
-    const [accessibleGroupIds, tempTargets, sharedCardGrants] = await Promise.all([
+    const [accessibleGroupIds, tempTargets, sharedCardIds] = await Promise.all([
       this.authz.getAccessibleGroupIds(auth, "credit_cards", "read"),
       auth.isAdmin
         ? this.authz.getActiveTempAdminTargetIds(auth.userId, "credit_cards", "read")
         : Promise.resolve([] as string[]),
-      this.prisma.accessGrant.findMany({
-        where: {
-          householdId: auth.householdId,
-          userId: auth.userId,
-          effect: "ALLOW",
-          revokedAt: null,
-          OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
-          objectType: "CREDIT_CARD",
-          module: { in: ["credit_cards", "*"] },
-          action: { in: ["read", "*"] },
-        },
-        select: { objectId: true },
-      }),
+      this.authz.getSharedObjectIds(auth, "credit_cards", "CREDIT_CARD"),
     ]);
-    const sharedCardIds = sharedCardGrants
-      .map((g) => g.objectId)
-      .filter((id): id is string => Boolean(id));
 
     const items = await this.prisma.creditCard.findMany({
       where: {
@@ -1353,28 +1337,12 @@ export class LoansService {
 
   async listPrivateLoans(auth: AuthContext, direction?: string) {
     await this.authz.assertPermission(auth, { module: "private_loans", action: "read" });
-    const now = new Date();
-    const [tempTargets, sharedLoanGrants] = await Promise.all([
+    const [tempTargets, sharedLoanIds] = await Promise.all([
       auth.isAdmin
         ? this.authz.getActiveTempAdminTargetIds(auth.userId, "private_loans", "read")
         : Promise.resolve([] as string[]),
-      this.prisma.accessGrant.findMany({
-        where: {
-          householdId: auth.householdId,
-          userId: auth.userId,
-          effect: "ALLOW",
-          revokedAt: null,
-          OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
-          objectType: "PRIVATE_LOAN",
-          module: { in: ["private_loans", "*"] },
-          action: { in: ["read", "*"] },
-        },
-        select: { objectId: true },
-      }),
+      this.authz.getSharedObjectIds(auth, "private_loans", "PRIVATE_LOAN"),
     ]);
-    const sharedLoanIds = sharedLoanGrants
-      .map((g) => g.objectId)
-      .filter((id): id is string => Boolean(id));
 
     const items = await this.prisma.privateLoan.findMany({
       where: {

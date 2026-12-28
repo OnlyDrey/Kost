@@ -121,6 +121,7 @@ export class AllocationRulesService {
       action: "CREATE",
       subject: rule.name,
       after: rule,
+      metadata: { groupId: rule.groupId },
     });
     return rule;
   }
@@ -178,6 +179,7 @@ export class AllocationRulesService {
       action: "CREATE",
       subject: `${existing.name} v${nextVersionNumber}`,
       after: created,
+      metadata: { groupId: existing.groupId, allocationRuleId: ruleId },
     });
     return created;
   }

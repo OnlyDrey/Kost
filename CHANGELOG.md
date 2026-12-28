@@ -18,8 +18,15 @@ First version of the independent v3 rewrite: household expenses and income, allo
 - The local Windows installation rotates its logs: 10 MB per file, five rotated files per log, removed after 30 days, all adjustable. Only the installing account and the system can read the log folder.
 - Old upgrade and restore copies are removed after 30 days by default (`RECOVERY_RETENTION_DAYS`); the newest verified copy of each kind is kept.
 
+- The local Windows installation runs one production server with the built web app and the API. It listens on the machine itself unless told otherwise, and answers every path outside the web app and the API with 404.
+- Access grants name one area and never open private data; nobody approves their own request, and changing access needs a renewed sign-in. See [access rules](docs/backend/access-rules.md).
+- History shows an event only to those who may read what it is about. Unknown kinds of event are hidden.
+- A correction of a closed month always belongs to the group and month of the corrected record, and follows its stored shares.
+
 ### Upgrade notes
 
+- Port 3001 is no longer used on Windows. A reverse proxy on another machine needs `KOST_WEB_HOST` and `TRUST_PROXY`; see [running Kost safely on Windows](docs/deployment/windows-production.md).
+- The Compose and Portainer templates publish the port on the host itself. Set `KOST_BIND_ADDRESS` if the proxy is elsewhere.
 - Database migrations run at container start, after a pre-migration recovery set is written to the backup volume. New installations encrypt backups and need `BACKUP_ENCRYPTION_KEY`.
 - Returning to an earlier image needs that recovery set; see [rolling back](docs/deployment/docker.md#rolling-back-a-container-upgrade).
 
