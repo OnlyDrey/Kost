@@ -13,7 +13,8 @@ $TestRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("kost-upgrade-synth-" +
 $SynthData = Join-Path $TestRoot "data"
 $SynthUploads = Join-Path $SynthData "uploads"
 $SynthBackups = Join-Path $SynthData "backups"
-$SynthRuntime = Join-Path $TestRoot "runtime"
+# Named as in a real installation: an older server refuses to serve from a folder that starts with a dot.
+$SynthRuntime = Join-Path $TestRoot ".kost-runtime"
 $SynthDb = Join-Path $SynthData "kost-synth.db"
 $SynthApiEnv = Join-Path $TestRoot "api.env"
 $SynthWebEnv = Join-Path $TestRoot "web.env.local"

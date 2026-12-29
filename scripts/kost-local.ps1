@@ -103,7 +103,8 @@ $BackendErrLog = Join-Path $RuntimeDir "backend.stderr.log"
 $FrontendOutLog = Join-Path $RuntimeDir "frontend.stdout.log"
 $FrontendErrLog = Join-Path $RuntimeDir "frontend.stderr.log"
 # The web app this installation serves. Built at each start, apart from dist, which tests rebuild.
-$WebBuildDir = Join-Path $RuntimeDir "web"
+# An older version gets it in its own folder: its server refuses a path with a folder such as .kost-runtime.
+$WebBuildDir = if ($AppRootOverride) { Join-Path $AppRoot "build-output\web" } else { Join-Path $RuntimeDir "web" }
 $LogRunner = Join-Path $PSScriptRoot "log-runner.mjs"
 # The log runner's own output: empty unless it fails itself; recreated at each start. Both
 # streams are redirected so that a long-running server never holds the caller's console open.
