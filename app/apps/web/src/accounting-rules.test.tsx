@@ -98,6 +98,72 @@ describe("the accounting rules in the web app", { timeout: 20_000 }, () => {
     expect(ask).toHaveBeenCalledTimes(1);
   });
 
+  describe("with two shared groups", () => {
+    const members = ["p-nora", "p-ola"].map((participantId) => ({ participantId, status: "ACTIVE" }));
+    const groups = [
+      { id: "g-1", name: "Hytta", type: "SHARED", version: 1, memberships: members },
+      { id: "g-2", name: "Hjemme", type: "SHARED", version: 1, memberships: members },
+      { id: "g-3", name: "Noras private", type: "PRIVATE", ownerParticipantId: "p-nora", version: 1, memberships: members.slice(0, 1) },
+    ];
+    const standing = (balance: string, funded: string, debt: [string, string, string], credits: unknown[] = []) => ({
+      unmatchedFundingMinor: "0", settlementCredits: credits,
+      participantBalances: [{ participantId: "p-nora", closingBalanceMinor: balance, contributionsMinor: funded, periodShareMinor: "0" }],
+      peerDebts: [{ fromParticipantId: debt[0], toParticipantId: debt[1], amountMinor: debt[2] }],
+    });
+    // Nora is 500 ahead in the first group and lacks 300 in the second, where she has paid in 12,000.
+    const answer = (secondFails = false): Answer => (path) => {
+      if (/^\/groups(\?|$)/.test(path)) return groups;
+      if (path.startsWith("/groups/g-1/reconciliation")) return standing("50000", "10000", ["p-ola", "p-nora", "40000"]);
+      if (path.startsWith("/groups/g-2/reconciliation")) return secondFails
+        ? new Response("{}", { status: 503, headers: { "Content-Type": "application/json" } })
+        : standing("-30000", "1200000", ["p-nora", "p-ola", "150000"], [{ participantId: "p-ola", withParticipantId: "p-nora", amountMinor: "2000" }]);
+      return undefined;
+    };
+    const figure = (label: string) => plain(screen.getByRole("button", { name: new RegExp("^" + label) }));
+    const choose = async (name: string) => {
+      fireEvent.click(screen.getAllByRole("combobox")[0]!);
+      fireEvent.click(await screen.findByRole("option", { name }));
+    };
+
+    it("adds up what was paid in, owed and missing in all of them", async () => {
+      await start(answer());
+      expect(figure("Innbetalt")).toContain("12 100 kr");
+      expect(figure("Oppgjørssaldo")).toMatch(/[−-]1 100 kr/);
+      // The 500 she is ahead in one group does not pay what she lacks in the other.
+      expect(figure("Gjenstående innbetaling")).toMatch(/\D300 kr/);
+      const settlements = screen.getByRole("heading", { name: "Oppgjør" }).closest(".card") as HTMLElement;
+      expect(plain(settlements)).toMatch(/Ola.* → Nora.*Hytta.*400,00 kr.*Nora.* → Ola.*Hjemme.*1 500,00 kr/);
+
+      await choose("Hjemme");
+      await waitFor(() => expect(figure("Innbetalt")).toContain("12 000 kr"));
+      expect(figure("Oppgjørssaldo")).toMatch(/[−-]1 500 kr/);
+      expect(figure("Gjenstående innbetaling")).toMatch(/\D300 kr/);
+      await choose("Hytta");
+      await waitFor(() => expect(figure("Innbetalt")).toMatch(/\D100 kr/));
+      expect(figure("Oppgjørssaldo")).toContain("+400 kr");
+      expect(figure("Gjenstående innbetaling")).toMatch(/\D0 kr/);
+    });
+
+    it("gives no total when one of them has no answer", async () => {
+      await start(answer(true));
+      for (const label of ["Innbetalt", "Oppgjørssaldo", "Gjenstående innbetaling"]) expect(figure(label)).toContain("–");
+      expect(screen.getByText("Serverberegningen er ikke tilgjengelig")).toBeTruthy();
+    });
+
+    it("shows each balance under its own group and settles in that one", async () => {
+      const server = await start(answer());
+      go("#/settlements/settlement");
+      const home = (await screen.findByRole("heading", { name: "Oppgjørssaldo · Hjemme" })).closest(".card") as HTMLElement;
+      expect(plain(home)).toMatch(/Nora.* → Ola.*1 500,00 kr/);
+      expect(plain(home)).not.toContain("400,00 kr");
+      expect(plain(screen.getByRole("heading", { name: "Oppgjørssaldo · Hytta" }).closest(".card") as HTMLElement)).toMatch(/Ola.* → Nora.*400,00 kr/);
+      fireEvent.click(within(home).getByRole("button", { name: /Gjør opp/ }));
+      const dialog = screen.getByRole("dialog", { name: "Registrer oppgjør · Hjemme" });
+      fireEvent.submit(dialog.querySelector("form")!);
+      await waitFor(() => expect(server.changes()).toMatchObject([{ path: "/settlements", body: { groupId: "g-2", amountMinor: "150000" } }]));
+    });
+  });
+
   it("bills a new template and loan from the open month unless a later one is chosen", async () => {
     const server = await start();
     go("#/expenses/templates");

@@ -1471,30 +1471,49 @@ function AppWorkspace({
   const summary = periodSummary(scoped, period);
   const activeSharedGroupId =
     scope !== "mine" && scope !== "all" ? scope : defaultSharedGroupId;
-  const shared = periodSummary(data, period, activeSharedGroupId);
-  // Real mode shows only server figures; a missing reconciliation is stated, never estimated here.
-  const serverRec = realMeta?.reconciliationByGroup[activeSharedGroupId];
-  const reconciliationUnavailable = isRealMode && !serverRec;
-  const debts = isRealMode ? serverRec?.peerDebts ?? []
-    : illustrativeDebts(shared.balances)
-    .map((d) => ({
-      ...d,
-      amount: Math.max(
-        0,
-        d.amount -
-          data.settlements
-            .filter(
-              (s) =>
-                s.period === period &&
-                s.from === d.from &&
-                s.to === d.to &&
-                s.group === activeSharedGroupId &&
-                s.approved,
-            )
-            .reduce((sum, s) => sum + s.amount, 0),
-      ),
-    }))
-    .filter((d) => d.amount > 0);
+  // Each shared group has its own balance, and nothing is set off between groups. A view that
+  // covers several shows them all; it never lets the first one speak for the rest.
+  const coveredGroupIds = data.groups.filter((g) => !g.private && groups.includes(g.id)).map((g) => g.id);
+  const standings = (scope !== "mine" && scope !== "all" ? [scope]
+    : coveredGroupIds.length > 0 ? coveredGroupIds : [defaultSharedGroupId]
+  ).map((groupId) => {
+    if (isRealMode) {
+      // Real mode shows only server figures; a missing reconciliation is stated, never estimated here.
+      const rec = realMeta?.reconciliationByGroup[groupId];
+      const mine = rec?.participants.find((p) => p.participantId === currentParticipantId);
+      return {
+        groupId,
+        unavailable: !rec,
+        debts: rec?.peerDebts ?? [],
+        credits: rec?.credits ?? [],
+        balances: (rec?.participants ?? []).map((p) => [p.participantId, p.closingBalanceMinor] as const),
+        myBalance: mine?.closingBalanceMinor ?? 0,
+        myFunded: mine?.contributionsMinor ?? 0,
+      };
+    }
+    const illustrative = periodSummary(data, period, groupId);
+    return {
+      groupId,
+      unavailable: false,
+      debts: illustrativeDebts(illustrative.balances)
+        .map((d) => ({
+          ...d,
+          amount: Math.max(0, d.amount - data.settlements
+            .filter((s) => s.period === period && s.from === d.from && s.to === d.to && s.group === groupId && s.approved)
+            .reduce((sum, s) => sum + s.amount, 0)),
+        }))
+        .filter((d) => d.amount > 0),
+      credits: [],
+      balances: Object.entries(illustrative.balances),
+      myBalance: illustrative.balances[currentParticipantId] ?? 0,
+      myFunded: illustrative.funded[currentParticipantId] ?? 0,
+    };
+  });
+  type Standing = (typeof standings)[number];
+  const severalStandings = standings.length > 1;
+  /** One group without an answer leaves every total across groups unknown. */
+  const reconciliationUnavailable = standings.some((s) => s.unavailable);
+  const debts = standings.flatMap((standing) => standing.debts.map((d) => ({ ...d, standing })));
   const opts = (list: { id: string; name: string }[]) =>
     list.map((x) => ({ value: x.id, label: x.name }));
   const openMonth = data.periods.find((p) => p.status === "open")?.id;
@@ -2233,13 +2252,12 @@ function AppWorkspace({
       },
     );
   }
-  const credits = isRealMode ? serverRec?.credits ?? [] : [];
-  const creditLines = credits.map((c) => (
-    <Line key={c.person + c.with} label={`${person(c.person)} ${t("har til gode hos", "has a credit with")} ${person(c.with)}`} value={money(c.amount)} />
+  const creditLines = (standing: Standing) => standing.credits.map((c) => (
+    <Line key={standing.groupId + c.person + c.with} label={`${person(c.person)} ${t("har til gode hos", "has a credit with")} ${person(c.with)}`} value={money(c.amount)} />
   ));
   /** Paying more than is owed is allowed, but only after seeing the credit it leaves (PD-IPA-06). */
-  const acceptCredit = (from: string, to: string, amount: number) => {
-    if (reconciliationUnavailable || !isRealMode) return true;
+  const acceptCredit = ({ unavailable, debts, credits }: Standing, from: string, to: string, amount: number) => {
+    if (unavailable || !isRealMode) return true;
     const owed = debts.filter((d) => d.from === from && d.to === to).reduce((sum, d) => sum + d.amount, 0) +
       credits.filter((c) => c.person === to && c.with === from).reduce((sum, c) => sum + c.amount, 0);
     const before = credits.filter((c) => c.person === from && c.with === to).reduce((sum, c) => sum + c.amount, 0);
@@ -2250,15 +2268,17 @@ function AppWorkspace({
     ));
   };
   function addSettlement(
+    standing: Standing,
     from = data.people.find((p) => p.id !== currentParticipantId)?.id ??
       currentParticipantId,
     to = currentParticipantId,
     amount = 0,
   ) {
     if (!open) return;
-    const people = groupPeople(activeSharedGroupId, from, to, ...debts.flatMap((d) => [d.from, d.to]), ...credits.flatMap((c) => [c.person, c.with]));
+    const { groupId, debts, credits } = standing;
+    const people = groupPeople(groupId, from, to, ...debts.flatMap((d) => [d.from, d.to]), ...credits.flatMap((c) => [c.person, c.with]));
     edit(
-      t("Registrer oppgjør", "Record settlement"),
+      t("Registrer oppgjør", "Record settlement") + (severalStandings ? ` · ${groupName(groupId)}` : ""),
       [
         ...pair(
           "people",
@@ -2273,7 +2293,7 @@ function AppWorkspace({
       (f) => {
         if (f.from === f.to || cent(f, "amount") <= 0)
           return setToast(t("Ugyldig oppgjør", "Invalid settlement"));
-        if (!acceptCredit(val(f, "from"), val(f, "to"), cent(f, "amount"))) return;
+        if (!acceptCredit(standing, val(f, "from"), val(f, "to"), cent(f, "amount"))) return;
         run({
           type: "save",
           collection: "settlements",
@@ -2281,7 +2301,7 @@ function AppWorkspace({
             id: uid(),
             from: val(f, "from"),
             to: val(f, "to"),
-            group: activeSharedGroupId,
+            group: groupId,
             period,
             amount: cent(f, "amount"),
             date: val(f, "date"),
@@ -2293,7 +2313,7 @@ function AppWorkspace({
       isRealMode && (debts.length > 0 || credits.length > 0) ? (
         <div>
           {debts.map((d) => <Line key={d.from + d.to} label={`${person(d.from)} ${t("skylder", "owes")} ${person(d.to)}`} value={money(d.amount)} />)}
-          {creditLines}
+          {creditLines(standing)}
         </div>
       ) : undefined,
     );
@@ -3791,23 +3811,23 @@ function AppWorkspace({
       </Card>
     );
   };
-  const settlementBalance = () => (
-    <Card>
+  const settlementBalance = (standing: Standing) => (
+    <Card key={standing.groupId}>
       {head(
-        t("Oppgjørssaldo", "Settlement balance"),
+        t("Oppgjørssaldo", "Settlement balance") + (severalStandings ? ` · ${groupName(standing.groupId)}` : ""),
         open &&
           newButton(t("Registrer oppgjør", "Record settlement"), () =>
-            addSettlement(),
+            addSettlement(standing),
           ),
       )}
       <p className="muted">
-        {reconciliationUnavailable
+        {standing.unavailable
           ? t("Serverberegningen er ikke tilgjengelig for denne gruppen.", "The server calculation is not available for this group.")
           : isRealMode
             ? t("Beregnet av serveren fra bidrag og ansvar, ikke banktransaksjoner.", "Calculated by the server from contributions and responsibility, not bank transactions.")
             : t("Illustrativt oppgjør basert på bidrag og ansvar, ikke banktransaksjoner.", "Illustrative settlement based on contributions and responsibility, not bank transactions.")}
       </p>
-      {debts.map((d) => (
+      {standing.debts.map((d) => (
         <div className="list-row finance-list-row" key={d.from + d.to}>
           <div className="tile">
             <ArrowLeftRight size={18} />
@@ -3820,25 +3840,22 @@ function AppWorkspace({
           </div>
           <strong className="negative">{money(d.amount)}</strong>
           {open && (
-            <Button onClick={() => addSettlement(d.from, d.to, d.amount)}>
+            <Button onClick={() => addSettlement(standing, d.from, d.to, d.amount)}>
               {t("Gjør opp", "Settle")}
               <ChevronRight size={15} />
             </Button>
           )}
         </div>
       ))}
-      {!debts.length && !reconciliationUnavailable &&
+      {!standing.debts.length && !standing.unavailable &&
         empty(
           t(
             "Ingen beregnet gjeld mellom deltakere",
             "No calculated participant debt",
           ),
         )}
-      {creditLines}
-      {(isRealMode
-        ? (serverRec?.participants ?? []).map((p) => [p.participantId, p.closingBalanceMinor] as const)
-        : Object.entries(shared.balances)
-      ).map(([p, v]) => (
+      {creditLines(standing)}
+      {standing.balances.map(([p, v]) => (
         <Line
           key={p}
           label={
@@ -3850,7 +3867,7 @@ function AppWorkspace({
         />
       ))}
       {isRealMode && realClient && (() => {
-        const group = data.groups.find((item) => item.id === activeSharedGroupId);
+        const group = data.groups.find((item) => item.id === standing.groupId);
         if (!group || group.private) return null;
         const members = data.people.filter((p) => group.members.includes(p.id)).map((p) => ({ value: p.id, label: p.name }));
         const scope = { groupId: group.id, period, me: currentParticipantId, members };
@@ -3920,8 +3937,10 @@ function AppWorkspace({
             </Chip>
             {!s.approved && !(isRealMode && s.from === realMeta?.me.participantId) && (open || (isRealMode && data.periods.some((p) => p.status === "open"))) && (
               <Button
-                onClick={() =>
-                  s.group === activeSharedGroupId && !acceptCredit(s.from, s.to, s.amount) ? undefined : run({
+                onClick={() => {
+                  const standing = standings.find((item) => item.groupId === s.group);
+                  if (standing && !acceptCredit(standing, s.from, s.to, s.amount)) return;
+                  run({
                     type: "save",
                     collection: "settlements",
                     item: {
@@ -3930,8 +3949,8 @@ function AppWorkspace({
                       // A settlement left pending in a closed month is booked in the open one.
                       bookIn: open ? undefined : data.periods.find((p) => p.status === "open")?.id,
                     },
-                  })
-                }
+                  });
+                }}
               >
                 <Check size={17} />
                 {!isRealMode
@@ -3947,7 +3966,7 @@ function AppWorkspace({
   );
   const settlement = () => (
     <div className="two-col settlement-grid">
-      {settlementBalance()}
+      {severalStandings ? <div className="stack">{standings.map(settlementBalance)}</div> : standings.map(settlementBalance)}
       {recordedSettlements()}
     </div>
   );
@@ -3955,7 +3974,7 @@ function AppWorkspace({
     <div className="two-col settlement-grid">
       {contributions()}
       <div className="stack">
-        {settlementBalance()}
+        {standings.map(settlementBalance)}
         {recordedSettlements()}
       </div>
     </div>
@@ -4304,17 +4323,10 @@ function AppWorkspace({
     (s, e) => s + Math.max(0, amountOf(e) - paidOf(e)),
     0,
   );
-  const serverMeRec = serverRec?.participants.find(
-    (p) => p.participantId === currentParticipantId,
-  );
-  const myBalance = isRealMode
-    ? serverMeRec?.closingBalanceMinor ?? 0
-    : (shared.balances[currentParticipantId] ?? 0);
-  const myFunded = isRealMode
-    ? serverMeRec?.contributionsMinor ?? 0
-    : (shared.funded[currentParticipantId] ?? 0);
+  const myFunded = standings.reduce((sum, standing) => sum + standing.myFunded, 0);
   const reconciled = (value: string) => reconciliationUnavailable ? "–" : value;
-  const remainingContribution = Math.max(0, -myBalance);
+  // What is missing in one group is not covered by a surplus in another.
+  const remainingContribution = standings.reduce((sum, standing) => sum + Math.max(0, -standing.myBalance), 0);
   const cards: {
     id: string;
     label: string;
@@ -4551,7 +4563,7 @@ function AppWorkspace({
               </Button>,
             )}
             {debts.map((d) => (
-              <div className="list-row finance-list-row" key={d.from + d.to}>
+              <div className="list-row finance-list-row" key={d.standing.groupId + d.from + d.to}>
                 <div className="tile">
                   <ArrowLeftRight size={18} />
                 </div>
@@ -4561,16 +4573,17 @@ function AppWorkspace({
                   </strong>
                   <small>
                     {isRealMode ? t("Oppgjørsforslag", "Suggested settlement") : t("Illustrativt oppgjør", "Illustrative settlement")}
+                    {severalStandings && ` · ${groupName(d.standing.groupId)}`}
                   </small>
                 </div>
                 <strong>{money(d.amount)}</strong>
               </div>
             ))}
-            {!debts.length &&
+            {(!debts.length || reconciliationUnavailable) &&
               empty(reconciliationUnavailable
                 ? t("Serverberegningen er ikke tilgjengelig", "The server calculation is not available")
                 : t("Ingen beregnet gjeld", "No calculated debt"))}
-            {creditLines}
+            {standings.map(creditLines)}
           </Card>
           <Card className="dashboard-upcoming">
             {head(t("Kommende betalinger", "Upcoming payments"))}
@@ -6783,7 +6796,7 @@ function AppWorkspace({
           <Line label={t("Betalt", "Paid")} value={money(summary.paid)} />
           <Line
             label={t("Oppgjør", "Settlement")}
-            value={money(debts.reduce((s, d) => s + d.amount, 0))}
+            value={reconciled(money(debts.reduce((s, d) => s + d.amount, 0)))}
           />
         </Card>
         {categoryChart()}
@@ -6972,7 +6985,7 @@ function AppWorkspace({
               t("Oppgjør", "Settlement"),
               ArrowLeftRight,
               () =>
-                addSettlement(debts[0]!.from, debts[0]!.to, debts[0]!.amount),
+                addSettlement(debts[0]!.standing, debts[0]!.from, debts[0]!.to, debts[0]!.amount),
               !open,
             )}
           {paymentAction}
@@ -7667,10 +7680,7 @@ function AppWorkspace({
             unknownAmountCount: visibleExpenses.filter((e) => e.amount === null)
               .length,
             missingContributionsLabel: reconciled(money(
-              (isRealMode
-                ? (serverRec?.participants ?? []).map((p) => p.closingBalanceMinor)
-                : Object.values(shared.balances)
-              ).reduce((s, a) => s + Math.max(0, -a), 0),
+              standings.flatMap((standing) => standing.balances).reduce((sum, [, balance]) => sum + Math.max(0, -balance), 0),
             )),
           }}
           loadChecklist={
