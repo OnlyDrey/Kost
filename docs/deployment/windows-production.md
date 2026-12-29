@@ -84,6 +84,8 @@ foreach ($path in '/@vite/client', '/src/main.tsx', '/package.json', '/.env', '/
 
 If any line prints 200, take the proxy route offline and run `status` on the machine itself.
 
+**If the proxy has a sign-in of its own,** such as Pangolin, the lines above reach its sign-in page and say nothing about Kost: `Invoke-WebRequest` follows the redirect and prints 200. Add `-MaximumRedirection 0`: every line must then be a redirect to the proxy's sign-in page or a refusal, also for `/` and `/api/v1/health`. An answer from Kost means that the proxy lets somebody past without signing in; look for a rule that bypasses it. Then sign in at the proxy in a browser and open the same paths there: each must show 404.
+
 ## See who has signed in
 
 Reads a database file and changes nothing. It lists accounts, sign-ins by address, access given, temporary access with its level and approval, and account changes. The output is private.
