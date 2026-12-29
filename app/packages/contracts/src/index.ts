@@ -139,6 +139,8 @@ export interface Contribution {
   amount: Money;
   date: string;
   description: string;
+  /** Set when the server recorded it with the payment of a bill: the name of that bill. */
+  paidExpense?: string;
 }
 export interface Settlement {
   id: Id;

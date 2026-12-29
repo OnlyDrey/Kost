@@ -164,6 +164,19 @@ describe("the accounting rules in the web app", { timeout: 20_000 }, () => {
     });
   });
 
+  it("words a contribution made with a payment in the user's language, and leaves people's own text alone", async () => {
+    const contribution = (id: string, description: string, sourceExpensePaymentId: string | null) => ({
+      id, groupId: "g-1", participantId: "p-nora", periodKey: "2026-12", amountMinor: "5000", contributionDate: "2026-12-10", description, sourceExpensePaymentId });
+    await start((path) => /^\/contributions\?/.test(path) ? { items: [
+      contribution("c-1", "Linked contribution from payment for Dagligvarer", "pay-1"),
+      contribution("c-2", "Linked contribution from payment for noe annet", null),
+    ] } : undefined);
+    go("#/settlements/contributions");
+    expect(await screen.findByText("Felles · Betaling av Dagligvarer")).toBeTruthy();
+    expect(screen.getByText("Felles · Linked contribution from payment for noe annet")).toBeTruthy();
+    expect(screen.queryByText(/payment for Dagligvarer/)).toBeNull();
+  });
+
   it("bills a new template and loan from the open month unless a later one is chosen", async () => {
     const server = await start();
     go("#/expenses/templates");

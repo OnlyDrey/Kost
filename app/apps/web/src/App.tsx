@@ -3798,7 +3798,9 @@ function AppWorkspace({
             title={person(c.person)}
             amount={<FinancialAmount>{money(c.amount)}</FinancialAmount>}
             subtitle={
-              groupName(c.group) + (c.description ? " · " + c.description : "")
+              groupName(c.group) + (c.paidExpense !== undefined
+                ? " · " + t("Betaling av", "Payment of") + " " + c.paidExpense
+                : c.description ? " · " + c.description : "")
             }
             meta={<span className="date-value">{displayDate(c.date)}</span>}
             actions={!open ? undefined : isRealMode

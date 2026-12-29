@@ -1610,6 +1610,7 @@ export class RealBackendClient {
       amount: minorToNum(c.amountMinor as string),
       date: String(c.contributionDate ?? ""),
       description: String(c.description ?? ""),
+      paidExpense: paidExpenseOf(c),
     }));
 
     const settlements: Settlement[] = safeArray<Record<string, unknown>>(settlementsRaw).map(
@@ -2377,4 +2378,11 @@ export class RealBackendClient {
       }
     }
   }
+}
+
+/** The server writes this sentence itself, in English; only the bill's name is kept, and the page words the rest. */
+function paidExpenseOf(contribution: Record<string, unknown>): string | undefined {
+  const written = "Linked contribution from payment for ";
+  const text = String(contribution.description ?? "");
+  return contribution.sourceExpensePaymentId && text.startsWith(written) ? text.slice(written.length) : undefined;
 }
