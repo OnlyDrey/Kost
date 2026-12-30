@@ -1,6 +1,24 @@
 # Development handover
 
-## Audit remediation and owner decisions, 2026-12-28 (latest)
+## Production upgrade and settings page, 2026-12-30 (latest)
+
+The owner has upgraded their Windows installation to `0d7fff2` and approved an ordinary push of `v3.0.0`. This supersedes the push rule and the order for the owner in the section below. Release is still **NOT READY** ([blockers](RELEASE_READINESS.md)). Nothing is merged to `main`, tagged, published or deployed from here.
+
+**Reported by the owner, not checked by a developer:** the upgrade of the database, the comparison of the figures, manual acceptance, the source and package checks, new keys, passwords, recovery codes and two-factor setup, the review of the access report, backup encryption with one encrypted backup made and downloaded, and a healthy start.
+
+**Not confirmed yet:** the last checks from outside and of the firewall, and the cleanup after the upgrade. They are in the owner's private notes. No finding or decision has changed status because of the upgrade: IPA-01 and IPA-25 still await validation in [the record](REMEDIATION_PROGRESS.md).
+
+**New since `0d7fff2`, not in production**
+
+- The settings tab is called System og data (System and data): three cards, and backups in a section of their own (`SystemStatusCard`, `BackupManagement`, `BackupEncryption`, `InfoHint`). The server, its API and the database are unchanged.
+- The app still has no button to download or restore a backup. Both exist in the API only, as before.
+- Standard validation passed on `8478781` on 30 December 2026, on Windows: 342 web and shared tests and 609 API tests, with 10 API tests skipped, both builds and both dependency audits. The browser test that turns backup encryption off and on also passed in Chromium. The page was looked at in Chromium from 320 to 1440 pixels, light and dark, Norwegian and English, with made-up data. **Not run on these commits:** Full validation, WebKit, the whole browser suite and the container checks.
+
+**Where to work:** in a separate clone with its own Git folder and package store, never in the folder an installation runs from. pnpm ties installed packages to their store and, outside CI, offers to delete and reinstall them when the store setting has changed. So give the clone its store through `pnpm_config_store_dir` in its own window, and do not change the store setting of a machine that runs Kost from its packages.
+
+**Next:** Full validation with the container part on Linux, on one commit.
+
+## Audit remediation and owner decisions, 2026-12-28
 
 Branch `remediation/ipa`, local only, on top of `v3.0.0` at `23fea3c`. Its tip is the new candidate for independent verification. Nothing is pushed, merged, tagged, published or deployed. Release is **NOT READY** ([blockers](RELEASE_READINESS.md)).
 
