@@ -1,19 +1,41 @@
 @AGENTS.md
 
+## Where to work (permanent)
+
+- `Kost-dev`, a clone with its own Git folder and package store, is the only active development repository. If the open folder is another one, stop before the first change and say so.
+- Never develop in the production repository: no edits, builds, tests, package installs, restarts or Git operations that change it. Never open its database or settings.
+- Never modify production, recovery, rollback or quarantined dependency files.
+- Production operations are done by the owner. Give explicit PowerShell 5.1 commands and do not run them.
+- Filesystem permissions are not the only safeguard. A development tool may run with the owner's own rights, so follow these rules also where nothing would stop you.
+- Use synthetic data only, for development and for tests.
+- Leave the machine's global pnpm configuration unchanged. In `Kost-dev`, set `pnpm_config_store_dir` to its own store, `pnpm_config_package_import_method=copy` and `CI=true` in each shell before the first pnpm command.
+- Tracked files hold no private infrastructure details, local production paths, incident information or household data. The audit report and the folder `private/` stay out of Git. Do not quote them in commits or documents.
+
+## Git (permanent)
+
+- Make atomic local commits of completed and verified functionality. Stage files by name, never with `git add .` or `git add -A`.
+- Push only when the owner has authorized that push. Never force-push. If a fast-forward is not possible, stop and explain.
+- Before a push, scan the whole outgoing history, messages included, for private information and secrets.
+- Never merge into `main`, create a release or tag, or publish a container image without explicit approval.
+
 ## Validation is local (permanent)
 
 - All routine validation runs locally with `scripts/validate.ps1`; see [validation](docs/development/validation.md).
 - No GitHub Actions workflow may start automatically. `workflow_dispatch` is the only trigger. Never start a workflow without the owner's explicit approval.
-- Targeted tests (`-Mode Quick`) before each commit, `-Mode Standard` at milestones, `-Mode Full` before release acceptance. Do not run the whole suite for every commit.
+- Run targeted tests (`-Mode Quick`) during development and before each commit, and `-Mode Standard` at meaningful milestones. Keep `-Mode Full` for release candidates and major architectural changes.
+- Give the owner the commands for long-running tests instead of starting them.
+- Docker validation runs on the separate Linux Docker host, never on the Windows development machine.
 - A missing prerequisite is BLOCKED, never PASS. Report blocked checks as blocked.
 
-## Audit remediation (until the owner lifts it)
+## Current state, 30 December 2026
 
-- Work only in a separate worktree on `remediation/ipa`. The owner's installation runs from the main working copy: do not edit, build, test or restart there, and never open its database.
-- Commit locally. No push, merge, tag, publication or deployment; earlier push approval is suspended.
+Update this section when it changes; the details are in [the handover](docs/development/HANDOVER.md).
+
+- Remote `v3.0.0`: `3e4db17`, before the commit that added this section. Production: `0d7fff2`.
+- Acceptance of the production upgrade is incomplete until the owner has confirmed Stages 9 and 10.
+- Public release is NOT READY. Docker validation is outstanding.
 - Finding and decision status is in [the remediation record](docs/development/REMEDIATION_PROGRESS.md). Report it as X of 29, apart from the 44 work packages.
 - Work on [the later-version list](docs/development/future-versions.md) is deferred by the owner. Do not start it.
-- The audit report and the folder `private/` stay out of Git. Do not quote them in commits or documents.
 
 ## Progress reporting
 
