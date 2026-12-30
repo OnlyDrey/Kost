@@ -15,6 +15,7 @@ First version of the independent v3 rewrite: household expenses and income, allo
 - A backup set carries a signed manifest, so a missing, replaced, reordered or added part is refused. Backup files up to `BACKUP_UPLOAD_LIMIT` (250 MB) can be uploaded for restore through the API; ordinary requests keep the 2 MB limit.
 - A restore is no longer blocked until the next restart after a client left before its answer was complete, for example by cancelling a download.
 - Administrators see the last backup and each background job's status and last successful run under Settings, System and data, and a warning on the overview when a job fails, stalls or misses two days. A failed job does not change readiness.
+- Settings, Data and system is now called System and data (System og data). Backups have a section of their own, with a table of when each was made, what for, its size and whether it is encrypted, and the file name under details. The setting for new backups is kept apart from what applies to each earlier one.
 - The local Windows installation rotates its logs: 10 MB per file, five rotated files per log, removed after 30 days, all adjustable. Only the installing account and the system can read the log folder.
 - Old upgrade and restore copies are removed after 30 days by default (`RECOVERY_RETENTION_DAYS`); the newest verified copy of each kind is kept.
 

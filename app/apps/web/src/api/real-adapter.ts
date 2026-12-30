@@ -98,6 +98,8 @@ export interface RealBackupSummary {
   availability: "DOWNLOAD" | "SERVER_ONLY" | "MISSING";
   createdAt: string;
   status: string;
+  /** What it was made for: MANUAL, SCHEDULED, PRE_MIGRATION or PRE_RESTORE. */
+  trigger?: string;
 }
 
 export interface RealJobStatus {

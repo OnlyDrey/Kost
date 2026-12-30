@@ -5088,6 +5088,16 @@ th {
 .system-layout-shell > .card {
   margin-top: 16px;
 }
+/* An opened list must not stretch the two short cards beside it. */
+.system-layout:has(.system-disclosure[open]) > .card {
+  align-self: start;
+  height: auto;
+}
+@container (min-width: 640px) and (max-width: 959px) {
+  .system-layout > .card:last-child {
+    grid-column: 1 / -1;
+  }
+}
 .system-card {
   display: flex;
   flex-direction: column;
@@ -5112,10 +5122,179 @@ th {
   width: 100%;
   justify-content: center;
 }
-.system-backup-list {
-  padding-top: 8px;
+.backup-title {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.info-hint {
+  display: inline-flex;
+  flex: none;
+}
+.account-status-popup.info-hint-popup {
+  width: min(360px, calc(100vw - 24px));
+  padding: 12px 14px;
+}
+.backup-encryption {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.backup-encryption p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.backup-encryption-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.backup-encryption-row > svg {
+  flex: none;
+}
+.backup-encryption-row > .is-on {
+  color: var(--success);
+}
+.backup-encryption-row > .is-off {
+  color: var(--warning);
+}
+.backup-encryption-name {
+  font-weight: 600;
+}
+.backup-encryption-change {
+  margin-left: auto;
+}
+.backup-encryption-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 0 4px;
   border-top: 1px solid var(--line);
-  gap: 4px;
+}
+.backup-encryption-answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.backup-table {
+  font-size: 13px;
+}
+.backup-table th,
+.backup-table td {
+  padding: 4px 12px 4px 0;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+.backup-table th {
+  position: static;
+  background: transparent;
+}
+.backup-table thead th {
+  padding-block: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.backup-table tbody th {
+  font-weight: 600;
+}
+.backup-table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+.backup-table .backup-actions {
+  width: 44px;
+  padding-right: 0;
+  text-align: right;
+}
+.backup-encryption-state {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.backup-encryption-state small {
+  color: var(--muted);
+}
+.backup-more {
+  align-self: flex-start;
+  margin-left: -13px;
+}
+.backup-details {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px 16px;
+  margin: 0 0 16px;
+}
+.backup-details dt {
+  color: var(--muted);
+}
+.backup-details dd {
+  margin: 0;
+}
+.backup-file-name {
+  overflow-wrap: anywhere;
+}
+/* Too narrow for five columns: each backup becomes two lines with its action beside them. */
+@container (max-width: 639px) {
+  .backup-management > .section-head {
+    flex-wrap: wrap;
+  }
+  .backup-management > .section-head > .btn,
+  .backup-encryption-change {
+    width: 100%;
+  }
+  .backup-table,
+  .backup-table tbody {
+    display: block;
+  }
+  .backup-table thead {
+    display: none;
+  }
+  .backup-table tbody tr {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 10px;
+    min-height: 60px;
+    padding: 8px 48px 8px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .backup-table tbody tr:last-child {
+    border-bottom: 0;
+  }
+  .backup-table tbody tr > * {
+    padding: 0;
+    border-bottom: 0;
+    white-space: normal;
+  }
+  .backup-table .backup-type,
+  .backup-table .backup-size {
+    color: var(--muted);
+  }
+  .backup-table .backup-sealed {
+    flex-basis: 100%;
+  }
+  .backup-table .backup-actions {
+    position: absolute;
+    top: calc(50% - 22px);
+    right: 0;
+  }
+}
+@media (max-width: 768px), (pointer: coarse) {
+  .backup-management .icon-btn {
+    width: 44px;
+    min-height: 44px;
+  }
+  .backup-management .btn {
+    min-height: 44px;
+  }
 }
 .system-status-rows {
   display: flex;
@@ -5139,9 +5318,9 @@ th {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 28px;
+  min-height: 40px;
   padding: 0 6px;
-  margin-right: -6px;
+  margin: -4px -6px -4px 0;
   border: 0;
   border-radius: 6px;
   background: transparent;

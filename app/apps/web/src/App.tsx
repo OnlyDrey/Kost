@@ -96,7 +96,7 @@ import {
 import { householdDate } from "./api/real-adapter";
 import { BuildUpdateNotice } from "./components/BuildUpdateNotice";
 import { SystemStatusCard } from "./components/SystemStatusCard";
-import { BackupEncryption } from "./components/BackupEncryption";
+import { BackupManagement } from "./components/BackupManagement";
 import { RefinanceEditor } from "./components/RefinanceEditor";
 import { ApiError, isSessionLost, randomIdempotencyKey } from "./api/http-client";
 import { errorMessage } from "./api/error-messages";
@@ -6603,62 +6603,32 @@ function AppWorkspace({
           />
         </div>
         {isRealMode && realClient && realMeta && (
-          <Card className="system-card">
-            {head(
-              t("Sikkerhetskopier", "Backups"),
-              <Button
-                tone="primary"
-                onClick={() => {
-                  void realClient
-                    .createBackup()
-                    .then(async () => {
-                      await onReloadWorkspace?.(period);
-                      setToast(t("Sikkerhetskopi opprettet", "Backup created"));
-                    })
-                    .catch((err) =>
-                      fail(err),
-                    );
-                }}
-              >
-                <Shield size={17} />
-                {t("Opprett sikkerhetskopi", "Create backup")}
-              </Button>,
-            )}
-            {realMeta.systemStatus?.backupEncryption && (
-              <BackupEncryption
-                state={realMeta.systemStatus.backupEncryption}
-                t={t}
-                onChange={(enabled) => {
-                  void realClient
-                    .setBackupEncryption(enabled)
-                    .then(async () => {
-                      await onReloadWorkspace?.(period);
-                      setToast(enabled ? t("Kryptering slått på", "Encryption turned on") : t("Kryptering slått av", "Encryption turned off"));
-                    })
-                    .catch(fail);
-                }}
-              />
-            )}
-            {realMeta.backups.length > 0 && (
-              <div className="stack system-backup-list">
-                {realMeta.backups.slice(0, 5).map((b) => (
-                  <Line
-                    key={b.id}
-                    label={b.fileName}
-                    value={`${Math.max(1, Math.round(b.sizeBytes / 1024))} KB · ${b.isEncrypted ? t("kryptert", "encrypted") : t("ikke kryptert", "not encrypted")}${b.availability === "SERVER_ONLY" ? t(" · bare på serveren", " · on the server only") : b.availability === "MISSING" ? t(" · filen mangler", " · file missing") : ""}`}
-                  />
-                ))}
-                {realMeta.backups.slice(0, 5).some((b) => b.availability === "SERVER_ONLY") && (
-                  <p className="muted">
-                    {t(
-                      "Kopier merket «bare på serveren» er ikke kryptert med serverens nøkkel og kan ikke lastes ned gjennom Kost. Bare den som drifter serveren, kan hente dem.",
-                      "Copies marked “on the server only” are not encrypted with the server's key and cannot be downloaded through Kost. Only whoever runs the server can fetch them.",
-                    )}
-                  </p>
-                )}
-              </div>
-            )}
-          </Card>
+          <BackupManagement
+            backups={realMeta.backups}
+            unavailable={Boolean(realMeta.unavailable?.includes("backups"))}
+            encryption={realMeta.systemStatus?.backupEncryption}
+            when={(instant) => displayTimestamp(instant, data.systemSettings.timeZone)}
+            onCreate={() => {
+              void realClient
+                .createBackup()
+                .then(async () => {
+                  await onReloadWorkspace?.(period);
+                  setToast(t("Sikkerhetskopi opprettet", "Backup created"));
+                })
+                .catch(fail);
+            }}
+            onEncryptionChange={(enabled) => {
+              void realClient
+                .setBackupEncryption(enabled)
+                .then(async () => {
+                  await onReloadWorkspace?.(period);
+                  setToast(enabled ? t("Kryptering slått på", "Encryption turned on") : t("Kryptering slått av", "Encryption turned off"));
+                })
+                .catch(fail);
+            }}
+            notify={setToast}
+            t={t}
+          />
         )}
       </div>
     ) : null;

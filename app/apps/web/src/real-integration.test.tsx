@@ -2216,8 +2216,8 @@ describe("real mode backup encryption", () => {
       if (/\/backups(\?|$)/.test(url)) {
         const backup = { sizeBytes: 2048, createdAt: "2026-12-01T03:00:00.000Z", status: "VERIFIED" };
         return jsonResponse({ items: [
-          { ...backup, id: "sealed", fileName: "fixture-sealed.sqlite.kostenc", isEncrypted: true, availability: "DOWNLOAD" },
-          { ...backup, id: "plain", fileName: "fixture-plain.sqlite", isEncrypted: false, availability: "SERVER_ONLY" },
+          { ...backup, id: "sealed", fileName: "fixture-sealed.sqlite.kostenc", isEncrypted: true, availability: "DOWNLOAD", trigger: "SCHEDULED" },
+          { ...backup, id: "plain", fileName: "fixture-plain.sqlite", isEncrypted: false, availability: "SERVER_ONLY", trigger: "PRE_RESTORE" },
         ] });
       }
       return base(input, init);
@@ -2227,8 +2227,17 @@ describe("real mode backup encryption", () => {
     location.hash = "#/settings/system";
     fireEvent(window, new HashChangeEvent("hashchange"));
     // What the app may hand out is told apart from what only the server's operator can fetch.
-    expect((await screen.findByText("fixture-sealed.sqlite.kostenc")).parentElement!.textContent).not.toContain("bare på serveren");
-    expect(screen.getByText("fixture-plain.sqlite").parentElement!.textContent).toContain("ikke kryptert · bare på serveren");
+    const table = await screen.findByRole("table", { name: "Sikkerhetskopier som er laget" });
+    const [, sealed, plain] = within(table).getAllByRole("row");
+    expect(sealed!.textContent).toMatch(/^01\.12\.2026 04:00Automatisk2 KBKryptert$/);
+    expect(plain!.textContent).toMatch(/^01\.12\.2026 04:00Før gjenoppretting2 KBIkke kryptertBare på serveren$/);
+    // Encryption is on for new backups, and the earlier one is still shown for what it is.
+    expect(screen.getByText("På")).toBeTruthy();
+    fireEvent.click(within(plain!).getByRole("button", { name: "Detaljer om kopien fra 01.12.2026 04:00" }));
+    const details = screen.getByRole("dialog", { name: "Sikkerhetskopi" });
+    expect(details.textContent).toContain("fixture-plain.sqlite");
+    expect(details.textContent).toContain("Ikke kryptert");
+    fireEvent.click(within(details).getByRole("button", { name: "Lukk" }));
     expect(screen.getByText(/Bare den som drifter serveren, kan hente dem/)).toBeTruthy();
     fireEvent.click(await screen.findByRole("button", { name: "Slå av kryptering" }));
     expect(screen.getByText(/hvem som helst med tilgang til filen på serveren lese alt/)).toBeTruthy();

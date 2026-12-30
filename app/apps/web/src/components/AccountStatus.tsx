@@ -29,7 +29,7 @@ function StatusMark({ status }: { status: AccountStatus }) {
 
 // The select menu also uses a body portal, but its listbox semantics and
 // keyboard selection behavior aren't suitable for these read-only descriptions.
-function useStatusPopup() {
+export function useStatusPopup() {
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLSpanElement>(null);
   const panel = useRef<HTMLDivElement>(null);
