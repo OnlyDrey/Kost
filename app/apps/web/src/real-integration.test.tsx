@@ -1374,7 +1374,7 @@ describe("about and diagnostics", () => {
       return undefined;
     });
     const button = await screen.findByRole("button", { name: copy });
-    const card = button.parentElement!;
+    const card = button.closest(".card")!;
     expect(card.textContent).toContain(unknown);
     expect(card.textContent).not.toMatch(/tilkoblet\)|\(connected\)/);
 

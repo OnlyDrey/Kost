@@ -195,7 +195,7 @@ For isolated mock-mode frontend development:
 Push-Location app; pnpm dev; pnpm check; Pop-Location
 ```
 
-The app is served at `http://localhost:5173`. In mock mode, Settings → Data & system → Reset demo restores fictional fixtures.
+The app is served at `http://localhost:5173`. In mock mode, Settings → System and data → Reset demo restores fictional fixtures.
 
 ## Post-testing fixes & owner-approved enhancements (local on v3.0.0, not pushed)
 

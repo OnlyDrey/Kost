@@ -696,12 +696,6 @@ main {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.job-state {
-  display: inline-flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 4px;
-}
 .welcome h2 {
   font-size: 25px;
   margin-top: 4px;
@@ -2293,7 +2287,7 @@ th {
   }
 }
 
-/* Shared responsive 3-column container-query layout (UI-002 Profile & UI-004 Data & System). */
+/* Shared responsive 3-column container-query layout (UI-002 Profile & UI-004 System and data). */
 .three-col-shell {
   container-type: inline-size;
   width: 100%;
@@ -5090,7 +5084,10 @@ th {
    UI-001..UI-008 Refinement Styles (Modals, Toolbars, System, Period, Cropper)
    ============================================================================ */
 
-/* UI-004: Data & System 3-column card details */
+/* UI-004: System and data. Three cards, and backups across the full width below. */
+.system-layout-shell > .card {
+  margin-top: 16px;
+}
 .system-card {
   display: flex;
   flex-direction: column;
@@ -5123,7 +5120,74 @@ th {
 .system-status-rows {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+}
+.system-status-rows .line {
+  min-height: 34px;
+  padding: 4px 0;
+}
+.system-status-rows .line:last-child {
+  border-bottom: 0;
+}
+.system-status-rows .line > span {
+  min-width: 0;
+}
+.system-status-rows .line small {
+  display: block;
+  color: var(--muted);
+}
+.system-id {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 0 6px;
+  margin-right: -6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.system-id:hover {
+  background: var(--surface-muted);
+}
+.system-disclosure {
+  border-top: 1px solid var(--line);
+}
+.system-card > .system-disclosure + .system-disclosure {
+  margin-top: -12px;
+}
+.system-disclosure > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  cursor: pointer;
+  list-style: none;
+}
+.system-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+.system-disclosure > summary > span:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.system-disclosure > summary > svg {
+  flex: none;
+  color: var(--muted);
+}
+.system-disclosure[open] > summary > svg {
+  transform: rotate(180deg);
+}
+.system-disclosure > .system-data-actions {
+  padding: 4px 0 8px;
+}
+@media (max-width: 768px), (pointer: coarse) {
+  .system-id,
+  .system-disclosure > summary {
+    min-height: 44px;
+  }
 }
 
 /* UI-006 & UI-007: Shared contextual PageActionToolbar */

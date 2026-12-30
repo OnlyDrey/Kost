@@ -184,7 +184,7 @@ To automate setup without interactive CLI access, set `KOST_SETUP_MODE=bootstrap
 
 ## 5. Backup & Restore Runbook
 
-- **UI Backup (Admin)**: `Settings → Data & system → Create backup` (`POST /api/v1/backups`), uses SQLite `VACUUM INTO` for WAL-safe consistent snapshots and optional AES-256-GCM encryption.
+- **UI Backup (Admin)**: `Settings → System and data → Create backup` (`POST /api/v1/backups`), uses SQLite `VACUUM INTO` for WAL-safe consistent snapshots and optional AES-256-GCM encryption.
 - **CLI Backup**: `pnpm api:backup` (or `.\scripts\kost-local.ps1 backup`).
 - **CLI Restore**: `pnpm api:restore -- --file <path-to-backup> [--password <passphrase>]` (stop the API process before replacing the live DB file, then restart and verify `/api/v1/ready`).
 - **Automated Verification**: Real backup creation, tampering detection, and restore integrity are continuously verified in `apps/api/test/backup-import-ops.spec.ts`.

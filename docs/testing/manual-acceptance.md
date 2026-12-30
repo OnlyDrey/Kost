@@ -74,7 +74,7 @@ If the installation could be reached from outside while it ran an earlier versio
 - [ ] **E1 Install.** Open in Safari, add to the Home Screen, sign in. Expected: correct icon and name, no content under the notch or home indicator.
 - [ ] **E2 Forms.** Add and edit an expense and a loan payment. Expected: the keyboard does not hide the save button, date entry works, dialogs scroll, no sideways scrolling.
 - [ ] **E3 Session and background.** Leave the app until the session expires with a form open. Sign in as the same person: the draft is back and saves once. Sign in as someone else: it is gone.
-- [ ] **E4 Two updates and a rollback.** With a form open, deploy a new build; later another; then the previous one. Do not clear website data. Expected: each time an update notice, the draft is not discarded, one reload after you choose it, still signed in, same theme and language. Note the build ID under Settings, Data and system each time.
+- [ ] **E4 Two updates and a rollback.** With a form open, deploy a new build; later another; then the previous one. Do not clear website data. Expected: each time an update notice, the draft is not discarded, one reload after you choose it, still signed in, same theme and language. Note the build ID under Settings, System and data each time.
 - [ ] **E5 Offline.** Go offline, try to save, come back. Expected: a clear message and no duplicate record.
 
 ## F. Forms

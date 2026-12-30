@@ -12,7 +12,7 @@ Keep the number of primary destinations small and consistent on mobile/desktop. 
 | Settlements | Overview (contributions alongside settlement balance and recorded settlements) |
 | Reports | Monthly/annual reports, Forecasts and saved configurations |
 | History | Central change history; search by subject and values, filter by event, actor and object type (permission-scoped) |
-| Settings | Household & access, Registers (Administrator and Group Manager); Data & system (Administrator only) |
+| Settings | Household & access, Registers (Administrator and Group Manager); System and data (Administrator only) |
 | Registers | Categories, Vendors, Payment methods (independent cards on wide desktop; themed selector on compact screens) |
 
 Personal profile is a separate account destination, accessed from the avatar/name/translated role at the bottom of More and the desktop sidebar. The profile contains personal details, salary, security, theme, accent and language. Currency symbol and IANA time zone are household system settings, not personal preferences. The Kost logo always opens Home. Legacy history destinations resolve to the central history page.

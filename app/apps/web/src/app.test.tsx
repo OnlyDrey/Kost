@@ -1085,7 +1085,7 @@ describe("expense register columns and centralized preferences", () => {
           screen.getByRole("heading", { name: "Kategorier" }),
         ).toBeTruthy();
         expect(
-          screen.queryByRole("button", { name: "Data og system" }),
+          screen.queryByRole("button", { name: "System og data" }),
         ).toBeNull();
       }
     },

@@ -173,15 +173,17 @@ describe("UI-001 through UI-008 Refinements", () => {
     expect(document.querySelector(".desktop-new-fab")).toBeNull();
   });
 
-  it("UI-004: Data & System settings renders 3 separate top-aligned cards in three-col grid", () => {
+  it("UI-004: System and data renders 3 separate cards in the three-col grid, and no backups in the demo", () => {
     location.hash = "#/settings/system";
     const api = createMockApi();
     render(<App api={api} />);
 
     expect(screen.getByRole("heading", { name: "Demodata" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Systeminnstillinger" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Om Kost" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Systemstatus" })).toBeTruthy();
     expect(document.querySelectorAll(".system-layout > .system-card")).toHaveLength(3);
+    expect(screen.getByRole("button", { name: "System og data" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Sikkerhetskopier" })).toBeNull();
     expect(screen.getByText("3.0.0-alpha.1")).toBeTruthy();
   });
 

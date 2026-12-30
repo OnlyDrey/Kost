@@ -95,7 +95,7 @@ import {
 } from "./api/config";
 import { householdDate } from "./api/real-adapter";
 import { BuildUpdateNotice } from "./components/BuildUpdateNotice";
-import { BuildDiagnostics } from "./components/BuildDiagnostics";
+import { SystemStatusCard } from "./components/SystemStatusCard";
 import { BackupEncryption } from "./components/BackupEncryption";
 import { RefinanceEditor } from "./components/RefinanceEditor";
 import { ApiError, isSessionLost, randomIdempotencyKey } from "./api/http-client";
@@ -286,7 +286,7 @@ const nav = [
     tabs: [
       ["household", "Husholdning og tilgang", "Household & access", Shield],
       ["registers", "Registre", "Registers", FolderOpen],
-      ["system", "Data og system", "Data & system", Settings],
+      ["system", "System og data", "System and data", Settings],
     ],
   },
   {
@@ -6460,33 +6460,52 @@ function AppWorkspace({
       <div className="three-col-shell system-layout-shell">
         <div className="three-col-cards system-layout">
           <Card className="system-card">
-            {isRealMode && realClient && realMeta ? (
+            {head(t("Systeminnstillinger", "System settings"))}
+            <Field label={t("Tidssone", "Time zone")}>
+              <Select
+                label={t("Tidssone", "Time zone")}
+                value={data.systemSettings.timeZone}
+                search={{
+                  placeholder: t("Søk tidssone…", "Search time zone…"),
+                  emptyLabel: t("Ingen tidssoner funnet", "No time zones found"),
+                }}
+                onChange={(timeZone) => systemPrefs({ timeZone })}
+                options={Array.from(
+                  new Set([...timeZones, data.systemSettings.timeZone]),
+                )
+                  .sort()
+                  .map((value) => ({ value, label: value }))}
+              />
+            </Field>
+            <Field label={t("Valutasymbol", "Currency symbol")}>
+              <Select
+                label={t("Valutasymbol", "Currency symbol")}
+                value={data.systemSettings.currency}
+                onChange={(currency) => systemPrefs({ currency })}
+                options={["kr", "€", "$", "£"].map((value) => ({
+                  value,
+                  label: value,
+                }))}
+              />
+            </Field>
+            <p className="muted system-card-note">
+              {t(
+                "Endrer kun visningen, ingen valutakonvertering.",
+                "Display only, no currency conversion.",
+              )}
+            </p>
+          </Card>
+          <Card className="system-card">
+            {isRealMode && realClient ? (
               <>
-                {head(t("Data og sikkerhetskopi", "Data & backups"))}
+                {head(t("Dataeksport", "Data export"))}
                 <p className="muted system-card-desc">
                   {t(
-                    "Eksporter data du selv har tilgang til, eller opprett en sikkerhetskopi på serveren.",
-                    "Export the data you have access to yourself, or create a backup on the server.",
+                    "Last ned en fil med data du selv har tilgang til.",
+                    "Download a file with the data you have access to yourself.",
                   )}
                 </p>
                 <div className="system-data-actions">
-                  <Button
-                    tone="primary"
-                    onClick={() => {
-                      void realClient
-                        .createBackup()
-                        .then(async () => {
-                          await onReloadWorkspace?.(period);
-                          setToast(t("Sikkerhetskopi opprettet", "Backup created"));
-                        })
-                        .catch((err) =>
-                          fail(err),
-                        );
-                    }}
-                  >
-                    <Shield size={17} />
-                    {t("Opprett sikkerhetskopi", "Create backup")}
-                  </Button>
                   <Button
                     tone="secondary"
                     onClick={() => {
@@ -6507,40 +6526,6 @@ function AppWorkspace({
                     {t("Eksporter data", "Export data")}
                   </Button>
                 </div>
-                {realMeta.systemStatus?.backupEncryption && (
-                  <BackupEncryption
-                    state={realMeta.systemStatus.backupEncryption}
-                    t={t}
-                    onChange={(enabled) => {
-                      void realClient
-                        .setBackupEncryption(enabled)
-                        .then(async () => {
-                          await onReloadWorkspace?.(period);
-                          setToast(enabled ? t("Kryptering slått på", "Encryption turned on") : t("Kryptering slått av", "Encryption turned off"));
-                        })
-                        .catch(fail);
-                    }}
-                  />
-                )}
-                {realMeta.backups.length > 0 && (
-                  <div className="stack system-backup-list">
-                    {realMeta.backups.slice(0, 5).map((b) => (
-                      <Line
-                        key={b.id}
-                        label={b.fileName}
-                        value={`${Math.max(1, Math.round(b.sizeBytes / 1024))} KB · ${b.isEncrypted ? t("kryptert", "encrypted") : t("ikke kryptert", "not encrypted")}${b.availability === "SERVER_ONLY" ? t(" · bare på serveren", " · on the server only") : b.availability === "MISSING" ? t(" · filen mangler", " · file missing") : ""}`}
-                      />
-                    ))}
-                    {realMeta.backups.slice(0, 5).some((b) => b.availability === "SERVER_ONLY") && (
-                      <p className="muted">
-                        {t(
-                          "Kopier merket «bare på serveren» er ikke kryptert med serverens nøkkel og kan ikke lastes ned gjennom Kost. Bare den som drifter serveren, kan hente dem.",
-                          "Copies marked “on the server only” are not encrypted with the server's key and cannot be downloaded through Kost. Only whoever runs the server can fetch them.",
-                        )}
-                      </p>
-                    )}
-                  </div>
-                )}
               </>
             ) : (
               <>
@@ -6608,123 +6593,73 @@ function AppWorkspace({
               </>
             )}
           </Card>
-          <Card className="system-card">
-            {head(t("Systeminnstillinger", "System settings"))}
-            <Field label={t("Tidssone", "Time zone")}>
-              <Select
-                label={t("Tidssone", "Time zone")}
-                value={data.systemSettings.timeZone}
-                search={{
-                  placeholder: t("Søk tidssone…", "Search time zone…"),
-                  emptyLabel: t("Ingen tidssoner funnet", "No time zones found"),
-                }}
-                onChange={(timeZone) => systemPrefs({ timeZone })}
-                options={Array.from(
-                  new Set([...timeZones, data.systemSettings.timeZone]),
-                )
-                  .sort()
-                  .map((value) => ({ value, label: value }))}
-              />
-            </Field>
-            <Field label={t("Valutasymbol", "Currency symbol")}>
-              <Select
-                label={t("Valutasymbol", "Currency symbol")}
-                value={data.systemSettings.currency}
-                onChange={(currency) => systemPrefs({ currency })}
-                options={["kr", "€", "$", "£"].map((value) => ({
-                  value,
-                  label: value,
-                }))}
-              />
-            </Field>
-            <p className="muted system-card-note">
-              {t(
-                "Endrer kun visningen, ingen valutakonvertering.",
-                "Display only, no currency conversion.",
-              )}
-            </p>
-          </Card>
-          <Card className="system-card">
-            {head(t("Om Kost", "About Kost"))}
-            <div className="system-status-rows">
-              <Line
-                label={t("Versjon", "Version")}
-                value={realMeta?.systemStatus?.version ?? WEB_VERSION}
-              />
-              <Line
-                label={t("Frontendbygg", "Frontend build")}
-                value={document.querySelector<HTMLMetaElement>('meta[name="kost-build-id"]')?.content ?? t("Ukjent", "Unknown")}
-              />
-              <Line
-                label="API"
-                value={
-                  isRealMode ? (
-                    <Chip tone="success">{t("Backend API (v1)", "Backend API (v1)")}</Chip>
-                  ) : (
-                    <Chip>{t("Demo", "Demo")}</Chip>
-                  )
-                }
-              />
-              <Line
-                label={t("Database", "Database")}
-                value={
-                  isRealMode ? (
-                    realMeta?.systemStatus?.database ? (
-                      <Chip tone={realMeta.systemStatus.databaseOk === false ? "warning" : "success"}>
-                        {realMeta.systemStatus.database}
-                      </Chip>
-                    ) : (
-                      <Chip>{t("Ukjent", "Unknown")}</Chip>
-                    )
-                  ) : (
-                    <Chip>{t("Ikke tilkoblet", "Not connected")}</Chip>
-                  )
-                }
-              />
-              {realMeta?.systemStatus?.jobs && (
-                <>
-                  <Line
-                    label={t("Siste sikkerhetskopi", "Latest backup")}
-                    value={realMeta.systemStatus.lastBackupAt
-                      ? displayTimestamp(realMeta.systemStatus.lastBackupAt, data.systemSettings.timeZone)
-                      : t("Ingen ennå", "None yet")}
-                  />
-                  {realMeta.systemStatus.jobs.map((job) => (
-                    <Line
-                      key={job.name}
-                      label={jobName(job.name, t)}
-                      value={
-                        <span className="job-state">
-                          <Chip tone={needsAttention(job) ? "warning" : job.state === "ok" ? "success" : "neutral"}>
-                            {jobStateName(job.state, t)}
-                          </Chip>
-                          <small className="muted">
-                            {job.lastSuccessAt
-                              ? `${t("Sist vellykket", "Last successful")} ${displayTimestamp(job.lastSuccessAt, data.systemSettings.timeZone)}`
-                              : t("Ingen vellykket kjøring ennå", "No successful run yet")}
-                          </small>
-                        </span>
-                      }
-                    />
-                  ))}
-                </>
-              )}
-            </div>
-            <Button onClick={async () => {
-              try {
-                await navigator.clipboard.writeText(JSON.stringify({
-                  frontendBuild: document.querySelector<HTMLMetaElement>('meta[name="kost-build-id"]')?.content ?? null,
-                  backendVersion: realMeta?.systemStatus?.version ?? null,
-                  mode: isRealMode ? "real" : "demo",
-                }, null, 2));
-                setToast(t("Diagnostikk kopiert", "Diagnostics copied"));
-              } catch {
-                setToast(t("Kunne ikke kopiere diagnostikk", "Could not copy diagnostics"));
-              }
-            }}>{t("Kopier diagnostikk", "Copy diagnostics")}</Button>
-            {isRealMode && <BuildDiagnostics t={t} canReload={canReloadApplication} />}
-          </Card>
+          <SystemStatusCard
+            status={realMeta?.systemStatus}
+            real={isRealMode}
+            when={(instant) => displayTimestamp(instant, data.systemSettings.timeZone)}
+            canReload={canReloadApplication}
+            notify={setToast}
+            t={t}
+          />
         </div>
+        {isRealMode && realClient && realMeta && (
+          <Card className="system-card">
+            {head(
+              t("Sikkerhetskopier", "Backups"),
+              <Button
+                tone="primary"
+                onClick={() => {
+                  void realClient
+                    .createBackup()
+                    .then(async () => {
+                      await onReloadWorkspace?.(period);
+                      setToast(t("Sikkerhetskopi opprettet", "Backup created"));
+                    })
+                    .catch((err) =>
+                      fail(err),
+                    );
+                }}
+              >
+                <Shield size={17} />
+                {t("Opprett sikkerhetskopi", "Create backup")}
+              </Button>,
+            )}
+            {realMeta.systemStatus?.backupEncryption && (
+              <BackupEncryption
+                state={realMeta.systemStatus.backupEncryption}
+                t={t}
+                onChange={(enabled) => {
+                  void realClient
+                    .setBackupEncryption(enabled)
+                    .then(async () => {
+                      await onReloadWorkspace?.(period);
+                      setToast(enabled ? t("Kryptering slått på", "Encryption turned on") : t("Kryptering slått av", "Encryption turned off"));
+                    })
+                    .catch(fail);
+                }}
+              />
+            )}
+            {realMeta.backups.length > 0 && (
+              <div className="stack system-backup-list">
+                {realMeta.backups.slice(0, 5).map((b) => (
+                  <Line
+                    key={b.id}
+                    label={b.fileName}
+                    value={`${Math.max(1, Math.round(b.sizeBytes / 1024))} KB · ${b.isEncrypted ? t("kryptert", "encrypted") : t("ikke kryptert", "not encrypted")}${b.availability === "SERVER_ONLY" ? t(" · bare på serveren", " · on the server only") : b.availability === "MISSING" ? t(" · filen mangler", " · file missing") : ""}`}
+                  />
+                ))}
+                {realMeta.backups.slice(0, 5).some((b) => b.availability === "SERVER_ONLY") && (
+                  <p className="muted">
+                    {t(
+                      "Kopier merket «bare på serveren» er ikke kryptert med serverens nøkkel og kan ikke lastes ned gjennom Kost. Bare den som drifter serveren, kan hente dem.",
+                      "Copies marked “on the server only” are not encrypted with the server's key and cannot be downloaded through Kost. Only whoever runs the server can fetch them.",
+                    )}
+                  </p>
+                )}
+              </div>
+            )}
+          </Card>
+        )}
       </div>
     ) : null;
   const reportsView = () =>
