@@ -1,6 +1,6 @@
 # Kost v3.0.0 manual acceptance checklist
 
-For the owner or operator who accepts the release. It holds everything that automated validation cannot show. **Nothing on this list has been performed yet, and the release is NOT READY until it has.**
+For the owner or operator who accepts the release. It holds everything that automated validation cannot show. **The release is NOT READY until all of it has been performed.** So far the owner has accepted the upgrade of their own installation to `0d7fff2` ([status](../development/HANDOVER.md)); the items of section A are not ticked one by one, and nothing else is performed.
 
 **Rules.** Use synthetic data and a disposable stack, except in section A, which is your own installation. Never attach the household's volumes to a test stack. For each item record date, commit, platform, result and a sanitized note. A box is ticked only for the exact candidate being released; a code change reopens the items it affects.
 

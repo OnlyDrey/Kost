@@ -27,12 +27,12 @@
 - Docker validation runs on the separate Linux Docker host, never on the Windows development machine.
 - A missing prerequisite is BLOCKED, never PASS. Report blocked checks as blocked.
 
-## Current state, 30 December 2026
+## Current state, 31 December 2026
 
 Update this section when it changes; the details are in [the handover](docs/development/HANDOVER.md).
 
-- Remote `v3.0.0`: `3e4db17`, before the commit that added this section. Production: `0d7fff2`.
-- Acceptance of the production upgrade is incomplete until the owner has confirmed Stages 9 and 10.
+- Remote `v3.0.0`: `3e3e4ce`. Production: `0d7fff2`; an update to `3e3e4ce` is prepared for the owner to run.
+- Acceptance of the production upgrade to `0d7fff2` is complete: the owner has confirmed Stages 9 and 10.
 - Public release is NOT READY. Docker validation is outstanding.
 - Finding and decision status is in [the remediation record](docs/development/REMEDIATION_PROGRESS.md). Report it as X of 29, apart from the 44 work packages.
 - Work on [the later-version list](docs/development/future-versions.md) is deferred by the owner. Do not start it.

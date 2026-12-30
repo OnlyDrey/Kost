@@ -1,12 +1,14 @@
 # Development handover
 
-## Production upgrade and settings page, 2026-12-30 (latest)
+## Production upgrade accepted, 2026-12-31 (latest)
 
 The owner has upgraded their Windows installation to `0d7fff2` and approved an ordinary push of `v3.0.0`. This supersedes the push rule and the order for the owner in the section below. Release is still **NOT READY** ([blockers](RELEASE_READINESS.md)). Nothing is merged to `main`, tagged, published or deployed from here.
 
 **Reported by the owner, not checked by a developer:** the upgrade of the database, the comparison of the figures, manual acceptance, the source and package checks, new keys, passwords, recovery codes and two-factor setup, the review of the access report, backup encryption with one encrypted backup made and downloaded, and a healthy start.
 
-**Not confirmed yet:** the last checks from outside and of the firewall, and the cleanup after the upgrade. They are in the owner's private notes. No finding or decision has changed status because of the upgrade: IPA-01 and IPA-25 still await validation in [the record](REMEDIATION_PROGRESS.md).
+**Acceptance of the upgrade is complete.** The owner has since confirmed the two last stages of their private notes (9 and 10) and all manual checks that remained, and reports that the final checks of protection and health passed with exit code 0. This accepts the upgrade of that installation to `0d7fff2`, not a release. No finding has changed status: IPA-01 waits for the owner to confirm that [A1 to A7](../testing/manual-acceptance.md#a-your-own-installation) are covered, and IPA-25 for the container checks ([the record](REMEDIATION_PROGRESS.md)).
+
+**Update to `3e3e4ce`, prepared and not run in production.** It changes the web app's settings page and documents only. The API, the migrations, the scripts, the package manifests and the lockfile are identical to `0d7fff2`, so it needs no migration and no install. The owner has the commands. They were rehearsed on 31 December 2026 on Windows with a synthetic installation: verified backup, update, health checks, return to `0d7fff2` without touching the database, and restore of the backup. A checkout whose files were rewritten with other line endings refuses the fast-forward although nothing differs; refreshing the Git index first solves it without writing a file.
 
 **New since `0d7fff2`, not in production**
 
@@ -14,7 +16,7 @@ The owner has upgraded their Windows installation to `0d7fff2` and approved an o
 - The app still has no button to download or restore a backup. Both exist in the API only, as before.
 - Standard validation passed on `8478781` on 30 December 2026, on Windows: 342 web and shared tests and 609 API tests, with 10 API tests skipped, both builds and both dependency audits. The browser test that turns backup encryption off and on also passed in Chromium. The page was looked at in Chromium from 320 to 1440 pixels, light and dark, Norwegian and English, with made-up data. **Not run on these commits:** Full validation, WebKit, the whole browser suite and the container checks.
 
-**Where to work:** in a separate clone with its own Git folder and package store, never in the folder an installation runs from. pnpm ties installed packages to their store and, outside CI, offers to delete and reinstall them when the store setting has changed. So give the clone its store through `pnpm_config_store_dir` in its own window, and do not change the store setting of a machine that runs Kost from its packages.
+**Where to work:** on `v3.0.0`, which tracks `origin/v3.0.0`, in a separate clone with its own Git folder and package store, never in the folder an installation runs from. pnpm ties installed packages to their store and, outside CI, offers to delete and reinstall them when the store setting has changed. So give the clone its store through `pnpm_config_store_dir` in its own window, and do not change the store setting of a machine that runs Kost from its packages.
 
 **Next:** Full validation with the container part on Linux, on one commit.
 

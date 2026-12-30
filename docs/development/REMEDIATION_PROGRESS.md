@@ -2,7 +2,7 @@
 
 Status of the 29 findings (IPA-01 to IPA-29) of the audit of 28 December 2026, and of the eight decisions the owner made on them. The audit report itself is kept outside the repository. This page says what was changed and how it is checked; it leaves out how a finding could be used against an installation that is not upgraded.
 
-**Release remains NOT READY.** The work was done on the branch `remediation/ipa` and is part of `v3.0.0` from 30 December 2026. The owner reports having upgraded their installation to `0d7fff2` that day; no status below has changed because of it.
+**Release remains NOT READY.** The work was done on the branch `remediation/ipa` and is part of `v3.0.0` from 30 December 2026. The owner upgraded their installation to `0d7fff2` that day and has since confirmed that its acceptance is complete. No status below has changed because of it: IPA-01 waits for the owner to confirm that A1 to A7 are covered.
 
 | | Findings |
 |---|---|

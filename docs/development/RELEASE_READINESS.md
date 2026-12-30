@@ -11,7 +11,7 @@ What still blocks release:
 | Independent verification of the corrections of IVR-1 to IVR-5 and of B1 to B8, in one review | Somebody who did not write them, in a fresh session | [IVR-1 to IVR-5](../testing/security-review.md#the-five-corrections-ivr-1-to-ivr-5), [B1 to B8](../testing/security-review.md#the-eight-decisions-b1-to-b8) |
 | Full validation of the new candidate on Windows, after that verification | Owner | [V1](../testing/manual-acceptance.md#v-full-validation) |
 | Container checks on Linux, also for IPA-25. They have not run since `4eda59d` | Owner | [Procedure](../testing/linux-docker-validation.md) |
-| Recovery of the installation that was reachable: upgrade, keys, passwords, check from outside (IPA-01) | Owner | [A1 to A8](../testing/manual-acceptance.md#a-your-own-installation) |
+| Recovery of the installation that was reachable (IPA-01). The owner has accepted the upgrade to `0d7fff2`, with its last manual, protection and health checks; what is left is to confirm that each item is covered | Owner | [A1 to A8](../testing/manual-acceptance.md#a-your-own-installation) |
 | New independent review of the changed code | Somebody who did not write it, in a fresh session | [F1 to F13](../testing/security-review.md#focus-after-the-audit) |
 | The remaining image findings and the choices in O7 | Owner | [O1, O7](../testing/manual-acceptance.md#o-decisions) |
 | 11 work packages that need a person, a device, a host or permission | Owner | [List](../testing/manual-acceptance.md#unfinished-work-packages) |
