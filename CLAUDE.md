@@ -32,7 +32,7 @@
 Update this section when it changes; the details are in [the handover](docs/development/HANDOVER.md).
 
 - Remote `v3.0.0`: the commit that records the approval of the risk policy (`PD-REL-13`). Remote `main`: `e68e6e6`. Production: `0d7fff2`, on Windows; it stays there, and the prepared update to `3e3e4ce` is deferred.
-- The controlled beta `3.0.0-beta.1` is not built, scanned or published. Two workflow runs have failed: one before building, one while building ([causes](docs/development/HANDOVER.md)). The owner's own start of the workflow now authorizes publishing; the [risk policy](docs/deployment/release.md#the-risk-policy) is approved for betas and isolated testing only, until 31 March 2027. Never add a finding to it without the owner's approval.
+- The controlled beta `3.0.0-beta.1` is not published. The image builds, but publication is blocked by CVE-2026-72896, which has no fix and is outside the risk policy ([status](docs/development/HANDOVER.md)). The owner's own start of the workflow now authorizes publishing; the [risk policy](docs/deployment/release.md#the-risk-policy) is approved for betas and isolated testing only, until 31 March 2027. Never add a finding to it without the owner's approval.
 - A beta, a stable release and Docker for a household are [three approvals](docs/deployment/release.md#three-approvals-kept-apart). None implies another.
 - Acceptance of the production upgrade to `0d7fff2` is complete: the owner has confirmed Stages 9 and 10.
 - Public release is NOT READY. Docker validation, parts V-1 to V-4 of [the independent verification](docs/testing/security-review.md#what-is-still-to-be-verified), and A2, A4 and A5 are outstanding. The 24-hour limit on lost data is not met yet.
