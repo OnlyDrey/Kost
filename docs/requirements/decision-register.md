@@ -157,13 +157,15 @@ Given on 31 December 2026. How they are carried out is in [releasing Kost](../de
 | **PD-REL-01** | A controlled beta, a stable public release and running a household on Docker are three approvals. None implies another. The requirements for a stable release are unchanged. |
 | **PD-REL-02** | A beta may be published for isolated testing while manual acceptance is open. It requires passed container validation on Linux and passed image security checks: no critical finding, no high finding that has a fix, and no known security defect that makes testing unsafe. For a beta this replaces the rule in `NFR-09` that any high finding blocks. |
 | **PD-REL-03** | It is built, validated and published by a manually started workflow to `ghcr.io/onlydrey/kost`, for `linux/amd64`. What is published has the digest of what was validated. No `latest`, no GitHub Release, no workflow that starts by itself. |
-| **PD-REL-04** | High findings that remain are accepted by the owner, explicitly, after the scan of the actual image. |
+| **PD-REL-04** | High findings that remain are accepted by the owner, explicitly, after the scan of the actual image. **For a beta, replaced by `PD-REL-11` and `PD-REL-12`.** |
 | **PD-REL-05** | The package is private to begin with. |
 | **PD-REL-06** | `main` stays the default branch. It gets a minimal file that makes the workflow startable, and its automatic triggers become manual, once the owner has authorized that change. |
 | **PD-REL-07** | A4 is done with the published beta on a disposable, isolated Docker machine, after a rehearsal with synthetic data ([procedure](../testing/restore-acceptance.md)). |
 | **PD-REL-08** | Independent security verification stays mandatory before a household runs on Docker and before a stable release ([what is open](../testing/security-review.md#what-is-still-to-be-verified)). |
 | **PD-REL-09** | At most 24 hours of data may be lost. Copying backups off the host by hand is temporary, and the objective is not claimed as met until frequency and copying are verified. Automatic copying off the host must work before a household runs on Docker. |
 | **PD-REL-10** | The present Windows installation stays as it is, and its prepared update is deferred. A2 and A5 are carried out by the owner. |
+| **PD-REL-11** | The repository owner's own start of the manual workflow authorizes building and publishing that beta. There is no separate reviewer, environment or approval of the digest. The workflow checks that the owner started the run and each repeated attempt, and publishes when every check has passed. |
+| **PD-REL-12** | An image with a critical finding, or a high one that has a fix, is never published. High findings without a fix are always reported, and allowed only under a documented [risk policy](../deployment/release.md#the-risk-policy) that the owner has approved. **The first policy is written and awaits that approval.** |
 
 ## Remaining open validation gates
 

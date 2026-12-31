@@ -2,14 +2,14 @@
 
 ## Controlled beta 3.0.0-beta.1 prepared, 2026-12-31 (latest)
 
-The direction is now one Linux container image, published first as a controlled beta. The preparation (WP1 to WP6) is written and checked locally. **No image has been built, scanned or published, and no workflow has run.** Stable release is **NOT READY** ([blockers](RELEASE_READINESS.md)). The Windows installation stays as it is.
+The direction is now one Linux container image, published first as a controlled beta. The preparation (WP1 to WP6) is written, and pushed up to `9f67c2d`. **No image has been built, scanned or published.** The first run stopped in its first job, before building. Stable release is **NOT READY** ([blockers](RELEASE_READINESS.md)). The Windows installation stays as it is.
 
 | Package | What there is now | Commits |
 |---|---|---|
 | WP1 Policy | [Three approvals kept apart](../deployment/release.md#three-approvals-kept-apart): beta, stable release, Docker for a household. Decisions `PD-REL-01` to `PD-REL-10` | the commit of this section, `777cd78` |
 | WP2 Version | `3.0.0-beta.1` in all places; a check fails when they differ | `348408b` |
-| WP3 Scan gate | Refuses any critical finding, and a high one that has a fix; lists the high ones that remain for the owner ([`scan-gate.mjs`](../../scripts/scan-gate.mjs)) | `3337e25` |
-| WP4 Publishing | The manual workflow can publish the tested image after the owner's approval of its digest, without building again ([ADR 0007](../architecture/decisions/0007-publish-the-tested-image.md)) | `083f986` |
+| WP3 Scan gate | Refuses any critical finding, any high one that has a fix, and any other high one that the [risk policy](../deployment/release.md#the-risk-policy) does not name ([`scan-gate.mjs`](../../scripts/scan-gate.mjs)) | `3337e25`, extended after the first run |
+| WP4 Publishing | The manual workflow publishes the tested image when the owner started it and every check passed, without building again ([ADR 0007](../architecture/decisions/0007-publish-the-tested-image.md)) | `083f986`, simplified after the first run |
 | WP5 A4 | An isolated stack ([`deploy/acceptance`](../../deploy/acceptance/compose.yml)) and the [restore procedure](../testing/restore-acceptance.md) | `3c36d06`, `eafbf49` |
 | WP6 Windows backup | The container checks can restore a synthetic backup made on Windows; the workflow makes one and passes it on | `3c36d06` |
 
@@ -19,9 +19,11 @@ The direction is now one Linux container image, published first as a controlled 
 - **Backups:** the owner accepts losing at most 24 hours. That is [not met yet](../deployment/release.md#before-docker-runs-a-household); backups that leave the host by themselves must work before Docker runs a household.
 - **The API, the schema and the migrations** are those of `0d7fff2` apart from the version number.
 
-**`main` needs a change of its own, which is prepared and not pushed.** GitHub shows *Run workflow* only for a file that is also on the default branch. The local branch `prepare/main-manual-workflows`, one commit on `origin/main`, adds a starter under the same name that does nothing but refuse, and makes the old `ci.yml` start by hand only. Changing `main` needs the owner's own authorization. When an input of the workflow here is renamed, rename it in the starter too.
+**The first run** ([52930560716](https://github.com/OnlyDrey/Kost/actions/runs/52930560716), on `9f67c2d`) was refused because the environment `ghcr-beta` had no required reviewer. The owner then decided that their own start of the workflow is authorization enough (`PD-REL-11`), so the reviewer, the environment and the approval of each digest are gone. In their place the workflow checks that the owner started the run and every repeated attempt, and the scan gate enforces a written risk policy (`PD-REL-12`). Repeating the old run does not help, since GitHub repeats the old commit.
 
-**Next, each with the owner's approval:** push `v3.0.0`, push the starter to `main`, make the environment `ghcr-beta`, then run the workflow ([steps](../deployment/release.md#publishing-a-controlled-beta)). Expect the first run to find something, since the container part has not run since `4eda59d`. A fix after publication is `3.0.0-beta.2`; a tag is never moved.
+**`main`** holds the starter that makes *Run workflow* appear, and an older `ci.yml` that starts by hand only (`e68e6e6`). When an input of the workflow here is renamed, rename it in the starter too.
+
+**Next:** the owner approves the [risk policy](../deployment/release.md#the-risk-policy) and the push, and then starts the workflow with `3.0.0-beta.1` ([steps](../deployment/release.md#each-beta)). **That start publishes, if every check passes.** Expect the first complete run to find something, since the container part has not run since `4eda59d` and the findings of the hardened image are not measured. A fix after publication is `3.0.0-beta.2`; a tag is never moved. Automatic version numbers are asked for by the owner, and come after beta.1.
 
 ## Production upgrade accepted, 2026-12-31
 

@@ -7,7 +7,8 @@
 #   promote-image.sh check <directory> <digest>                       the layout holds exactly that image
 #   promote-image.sh publish <directory> <digest> <registry>/<name>:<tag>
 #                                      push it; refuses a tag that already names another image
-#   promote-image.sh private <registry>/<name>:<tag>                  nobody can read it without signing in
+#   promote-image.sh private <registry>/<name>:<tag>                  nobody can read it without signing in;
+#                                      also before the first push, or for a tag that does not exist yet
 #   promote-image.sh install <directory>                              the pinned crane, for Linux AMD64
 #
 # Needs crane. Without CRANE=<path> it downloads the pinned release each time.
@@ -85,8 +86,9 @@ case "${1:-}:$#" in
     ;;
   private:2)
     mkdir "$work/nobody"
-    if DOCKER_CONFIG="$work/nobody" "$CRANE" digest "$2" >"$work/answer" 2>&1; then
-      fail "$2 can be read by anybody. Delete the package version and check the package settings"
+    # Only a package that anybody can read tells a stranger that one of its tags does not exist.
+    if DOCKER_CONFIG="$work/nobody" "$CRANE" digest "$2" >"$work/answer" 2>&1 || grep -q MANIFEST_UNKNOWN "$work/answer"; then
+      fail "$2 can be read by anybody. Delete the package and check its settings; a public one cannot be made private"
     fi
     grep -qE 'UNAUTHORIZED|DENIED|401 Unauthorized|403 Forbidden' "$work/answer" \
       || { cat "$work/answer" >&2; fail "could not tell whether $2 is private"; }

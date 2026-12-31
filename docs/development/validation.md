@@ -47,9 +47,6 @@ A local run uses the existing working copy and installed packages. It does not p
 
 ## GitHub Actions
 
-[`frontend.yml`](../../.github/workflows/frontend.yml) holds the same checks and keeps `workflow_dispatch` as its only trigger. It is the main place for building, checking and scanning the container image, since the development machine has no Docker. Started with a version, it can also publish a beta after the owner's approval ([how](../deployment/release.md#publishing-a-controlled-beta)); without one it checks only. Two limits apply today:
+[`frontend.yml`](../../.github/workflows/frontend.yml) holds the same checks and keeps `workflow_dispatch` as its only trigger. It is the main place for building, checking and scanning the container image, since the development machine has no Docker. **Started with a version, it publishes that beta when every check passes** ([how](../deployment/release.md#publishing-a-controlled-beta)); without one it checks only. It runs for the repository's owner alone.
 
-- GitHub starts a workflow by hand only if a file with that name is on the default branch. It exists on `v3.0.0` only, so it cannot be started until `main` has a copy.
-- `main` carries an older workflow, `ci.yml`, that still runs on pushes and pull requests to `main`, `develop` and `claude/**`. It does not run for `v3.0.0` pushes.
-
-A change to `main` for both is prepared and waits for the owner's authorization (`PD-REL-06`).
+`main` holds a starter with the same name, which GitHub needs to show *Run workflow*, and the older `ci.yml`, which starts by hand only as well (`PD-REL-06`, done on 31 December 2026).

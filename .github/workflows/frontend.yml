@@ -2,14 +2,14 @@ name: Application checks and beta image
 # Started by hand only, and only with the owner's approval. Routine validation is local:
 # scripts/validate.ps1 (see docs/development/validation.md).
 #
-# Without a version it checks and publishes nothing. With one, every job must pass, and then
-# the publish job waits for the owner, who accepts the remaining findings for that one image
-# (docs/deployment/release.md). It publishes the tested image itself: nothing is built again.
+# Only the repository's owner can run it. Without a version it checks and publishes nothing. With
+# one, that start is the authorization: when every job has passed, the tested image itself is
+# published, without another question and without building again (docs/deployment/release.md).
 on:
   workflow_dispatch:
     inputs:
       publish_version:
-        description: "Leave empty to check only. To publish a beta after approval, type its version"
+        description: "Leave empty to check only. To publish a beta when every check passes, type its version"
         type: string
         default: ""
 permissions:
@@ -18,33 +18,24 @@ concurrency:
   group: application-checks-${{ github.ref }}
 env:
   PUBLISH_VERSION: ${{ inputs.publish_version }}
-  PUBLISH_ENVIRONMENT: ghcr-beta
   PUBLISH_IMAGE: ghcr.io/onlydrey/kost
 defaults:
   run:
     working-directory: app
 # Actions are pinned to a commit; the comment names the release it is.
 jobs:
-  # Stops a request that could not be published before anything is built, above all when the
-  # environment has no required reviewer: GitHub creates a missing one without protection.
+  # Stops a run that is not the owner's, or that could not be published, before anything is built.
   request:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           package-manager-cache: false
-      - name: Check the request to publish
+      - name: Check who started this run and what it may publish
         working-directory: .
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          if [ -z "$PUBLISH_VERSION" ]; then echo "Checks only: nothing will be published"; exit 0; fi
-          node scripts/release-approval.mjs request "$PUBLISH_VERSION" "$PUBLISH_ENVIRONMENT"
+        run: node scripts/release-request.mjs request "$PUBLISH_VERSION"
   checks:
     needs: request
     runs-on: ubuntu-latest
@@ -248,18 +239,14 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
-      - name: Say what is to be approved
-        if: success() && inputs.publish_version != ''
-        run: node scripts/release-approval.mjs ask "$RUNNER_TEMP/supply-chain/release-record.json" "$RUNNER_TEMP/supply-chain/high-findings.json"
-  # The only job that may write packages. It waits for the owner, then copies the tested image.
+  # The only job that may write packages. It runs when every other job has passed, and copies the
+  # tested image.
   publish:
     needs: [request, checks, browser, dependency-audit, windows-upgrade-recovery, windows-backup, container]
     if: inputs.publish_version != ''
     runs-on: ubuntu-latest
-    environment: ghcr-beta
     permissions:
       contents: read
-      actions: read
       packages: write
     defaults:
       run:
@@ -273,11 +260,9 @@ jobs:
         with:
           node-version: "24"
           package-manager-cache: false
-      - name: Confirm that this image was approved
-        id: approval
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/release-approval.mjs confirm "$PUBLISH_ENVIRONMENT" "$DIGEST"
+      # Again, since starting only this job again leaves out the first one.
+      - name: Check who started this attempt and what it may publish
+        run: node scripts/release-request.mjs request "$PUBLISH_VERSION"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: tested-image
@@ -294,6 +279,8 @@ jobs:
           bash scripts/promote-image.sh install "$RUNNER_TEMP/tools"
           export CRANE="$RUNNER_TEMP/tools/crane"
           echo "CRANE=$CRANE" >> "$GITHUB_ENV"
+          # GitHub does not let a public package become private again, so look before pushing.
+          bash scripts/promote-image.sh private "$PUBLISH_IMAGE:$PUBLISH_VERSION"
           printf '%s' "$GITHUB_TOKEN" | "$CRANE" auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           bash scripts/promote-image.sh publish "$RUNNER_TEMP/image" "$DIGEST" "$PUBLISH_IMAGE:$PUBLISH_VERSION"
       - name: Pull it back on this clean machine and compare
@@ -305,12 +292,10 @@ jobs:
           tags="$("$CRANE" ls "$PUBLISH_IMAGE")"
           if grep -xE 'latest|[0-9]+(\.[0-9]+)?' <<< "$tags"; then echo "::error::a tag that only a stable release may have"; exit 1; fi
       - name: Record the publication
-        env:
-          REVIEWER: ${{ steps.approval.outputs.reviewer }}
         run: |
           set -euo pipefail
-          node scripts/release-approval.mjs record "$RUNNER_TEMP/supply-chain/release-record.json" "$RUNNER_TEMP/supply-chain/high-findings.json" \
-            "$PUBLISH_IMAGE:$PUBLISH_VERSION" "$REVIEWER" "$RUNNER_TEMP/supply-chain/publication-record.json"
+          node scripts/release-request.mjs record "$RUNNER_TEMP/supply-chain/release-record.json" "$RUNNER_TEMP/supply-chain/high-findings.json" \
+            "$PUBLISH_IMAGE:$PUBLISH_VERSION" "$RUNNER_TEMP/supply-chain/publication-record.json"
           printf '## Published\n\n`%s`\n' "$PUBLISH_IMAGE:$PUBLISH_VERSION@$DIGEST" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

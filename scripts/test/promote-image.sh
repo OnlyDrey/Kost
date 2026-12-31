@@ -63,6 +63,7 @@ refuses "a published tag is never moved to another image" "never moved" bash "$p
 passes "the published tag still names the tested image" test "$("$CRANE" digest "$second/kost:3.0.0-beta.1")" = "$digest"
 refuses "a layout that holds another image is refused" "another image" bash "$promote" check "$work/other" "$digest"
 refuses "an image anybody can read is reported" "read by anybody" bash "$promote" private "$second/kost:3.0.0-beta.1"
+refuses "a public package is reported before a new tag is pushed" "read by anybody" bash "$promote" private "$second/kost:not-pushed-yet"
 
 layer="$("$CRANE" manifest "$second/kost@$digest" | sed -E 's/.*"layers":\[\{[^}]*"digest":"sha256:([0-9a-f]{64})".*/\1/')"
 printf 'x' >>"$work/image/blobs/sha256/$layer"

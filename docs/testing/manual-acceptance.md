@@ -1,6 +1,6 @@
 # Kost v3.0.0 manual acceptance checklist
 
-For the owner or operator who accepts the release. It holds everything that automated validation cannot show. **The stable release is NOT READY until all of it has been performed.** A [controlled beta](../deployment/release.md#publishing-a-controlled-beta) may be published before that; it needs V1's container part and O1 for its own image. So far the owner has accepted the upgrade of their own installation to `0d7fff2` ([status](../development/HANDOVER.md)); the items of section A are not ticked one by one, and nothing else is performed.
+For the owner or operator who accepts the release. It holds everything that automated validation cannot show. **The stable release is NOT READY until all of it has been performed.** A [controlled beta](../deployment/release.md#publishing-a-controlled-beta) may be published before that; it needs V1's container part and an approved [risk policy](../deployment/release.md#the-risk-policy). So far the owner has accepted the upgrade of their own installation to `0d7fff2` ([status](../development/HANDOVER.md)); the items of section A are not ticked one by one, and nothing else is performed.
 
 **Rules.** Use synthetic data and a disposable stack, except in section A, which is your own installation. Never attach the household's volumes to a test stack. For each item record date, commit, platform, result and a sanitized note. A box is ticked only for the exact candidate being released; a code change reopens the items it affects.
 
@@ -26,7 +26,7 @@ Validation runs locally ([how](../development/validation.md)); nothing runs on G
 
 **Decided on 2026-12-26** and recorded in the [decision register](../requirements/decision-register.md#owner-approvals-of-2026-12-26-o1-o5-and-o6): O1 (keep Debian, harden the image), O2 to O4 (job warnings, log rotation, images in every backup), O5.1 to O5.8 and O6.1 to O6.2 (approved as built), O5.9 (version check on your own name, built) and O6.3 (streamed, authenticated backup upload, built). Two things are still yours.
 
-- [ ] **O1 Remaining image findings** (CISEC-08-06). After the hardened image has been built and scanned, read the [assessment](../backend/dependency-advisory-assessment.md#residual-risk-for-the-owner) and accept the remaining findings with a review date, or ask for something else. For a beta, you do this for that one image, in the comment that [approves it](../deployment/release.md#each-beta). Nothing is accepted or suppressed until you do, and a beta's acceptance does not count for the stable release.
+- [ ] **O1 Remaining image findings** (CISEC-08-06). After the hardened image has been built and scanned, read the [assessment](../backend/dependency-advisory-assessment.md#residual-risk-for-the-owner) and accept the remaining findings with a review date, or ask for something else. For a beta, you approve the [risk policy](../deployment/release.md#the-risk-policy) instead. Nothing is accepted or suppressed until you do, and the policy for betas does not count for the stable release.
 
 - [ ] **O7 Choices made while building O6.3 and restore validation.** Answer each with *accept* or *change*; silence is not acceptance.
 

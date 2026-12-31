@@ -9,7 +9,7 @@ What still blocks a stable release:
 | Blocker | Who | Where | Blocks the beta |
 |---|---|---|---|
 | Container checks on Linux, also for IPA-25. They have not run since `4eda59d` | The [manual workflow](../deployment/release.md#publishing-a-controlled-beta), started by the owner | [V1](../testing/manual-acceptance.md#v-full-validation) | **Yes** |
-| The high image findings that remain | Owner, after the scan of the actual image | [O1](../testing/manual-acceptance.md#o-decisions) | **Yes** |
+| The high image findings that remain | Owner. For the beta, approve the [risk policy](../deployment/release.md#the-risk-policy); for a stable release, accept them after the scan of its image | [O1](../testing/manual-acceptance.md#o-decisions) | **Yes** |
 | Independent verification of the container, S1 to S10, the points to judge and what changed after `0d7fff2` | Somebody who did not write it | [V-1 to V-4](../testing/security-review.md#what-is-still-to-be-verified) | No |
 | Recovery of the installation that was reachable (IPA-01). A1, A3, A6 and A7 are covered by the accepted upgrade; A2, A4 and A5 are open | Owner | [A1 to A8](../testing/manual-acceptance.md#a-your-own-installation) | No |
 | The choices in O7 | Owner | [O7](../testing/manual-acceptance.md#o-decisions) | No |

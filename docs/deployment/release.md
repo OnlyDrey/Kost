@@ -1,13 +1,13 @@
 # Releasing Kost
 
-Nothing here publishes by itself. The only workflow that can push an image is started by hand, and its publishing job waits for the owner's approval of that one image. Publishing needs the owner's explicit authorization for the named version.
+The only workflow that can push an image is started by hand, by the repository's owner. **Starting it with a version is the authorization to publish that version:** when every check passes, the image is published without another question.
 
 ## Three approvals, kept apart
 
 | | Controlled beta | Stable public release | Running a household on Docker |
 |---|---|---|---|
 | What it allows | An image under its exact beta version, in a private package, for isolated testing | `3.0.0` with the moving tags, for everybody | Replacing the installation a household uses |
-| Decided on | One image digest | One candidate commit and its image | One published digest, for one installation |
+| Decided on | The beta of one commit, by the owner's start of the workflow | One candidate commit and its image | One published digest, for one installation |
 | [Manual acceptance](../testing/manual-acceptance.md) | May be open | All of it passed | A4 with that digest, and the rest of section A |
 | Independent security verification | [What is open](../testing/security-review.md#what-is-still-to-be-verified) may stay open | Complete | Complete |
 | Status | Not published | **NOT READY** | Not approved |
@@ -31,31 +31,37 @@ All of this must hold for the image that is published:
 
 1. The container checks passed on Linux: acceptance, upgrade and rollback, the Compose and Portainer files, and the restore of a backup made on Windows.
 2. No critical finding, with or without a fix, and no high finding that has one ([gate](../../scripts/scan-gate.mjs)).
-3. The owner has accepted the high findings that remain, for that digest.
+3. Every high finding that remains is covered by the [risk policy](#the-risk-policy).
 4. No known security defect that makes testing the beta unsafe.
 5. The application, browser, upgrade and dependency checks passed on the same commit.
 
 It goes to `ghcr.io/onlydrey/kost`, for `linux/amd64`, as a private package. There is no `latest`, no Git tag and no GitHub Release.
 
-### Once, before the first run
+### Who can start it
 
-- **The environment.** On GitHub, under Settings, Environments, make `ghcr-beta`:
-  - *Required reviewers*: the owner. Leave *Prevent self-review* off, since the same person starts the run.
-  - *Allow administrators to bypass configured protection rules*: off.
-  - *Deployment branches and tags*: selected branches, with the one rule `v3.0.0`.
+The first job, and the publishing job again, refuse a run unless the repository's owner started it by hand and also started the present attempt ([check](../../scripts/release-request.mjs)). The second look is needed because GitHub leaves out the jobs that passed when somebody starts only the failed ones again, and gives a repeated run the rights of whoever started it at first. A version is published only from the branch `v3.0.0`, and only when it is the version of that commit.
 
-  Required reviewers are available because the repository is public; on a private repository with a free plan they are not. GitHub makes an environment that is missing by itself, **without protection**, when a job names it. The workflow's first job therefore stops when the reviewer or the branch rule is not there.
-- **The starter.** GitHub starts a workflow by hand only if a file with the same name is on the default branch, `main` ([documentation](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)). Changing `main` needs the owner's authorization of its own.
+This stops mistakes and other people's runs of this workflow. It does not protect against somebody with write access to the repository, who could change the workflow itself. **Give write access to nobody you would not let publish.**
+
+GitHub shows *Run workflow* only for a file that is also on the default branch, so `main` holds a starter with the same name and the same input. No environment is needed; `ghcr-beta` from the first attempt is not used and can be deleted.
+
+### The risk policy
+
+[`image-risk-policy.json`](../../scripts/image-risk-policy.json) names the high findings without a fix that a beta may be published with: each vulnerability, in each package, with the reason. The [gate](../../scripts/scan-gate.mjs) refuses the image when a high finding is not named there. All of them are reported, covered or not.
+
+- Only the owner approves it, by a commit that sets `approvedOn`. Until then it covers nothing.
+- It ends at `reviewBy`. After that it covers nothing until the owner has approved it again.
+- It never covers a critical finding or one that has a fix, and it is for betas only.
+- **When a run fails on a new finding:** assess it in the [assessment](../backend/dependency-advisory-assessment.md#container-image-findings), add it to the policy, and have the owner approve that change. Then start a new run. Never add a finding just to make a run pass.
 
 ### Each beta
 
-1. Under Actions, choose **Application checks and beta image**, *Run workflow*, the branch **`v3.0.0`**, and type the version. With the version left empty the same checks run and nothing can be published.
-2. When every job has passed, the `publish` job waits. The run's summary lists the high findings that remain and the comment that accepts them.
-3. Read the findings, with the [assessment](../backend/dependency-advisory-assessment.md#container-image-findings). To publish, choose *Review deployments* and approve with exactly that comment, `accept sha256:…`. An approval without it publishes nothing. To refuse, reject it.
-4. Keep the `publication-record` artifact: digest, commit, findings and who accepted them, SBOM and scan report. GitHub removes it after 90 days.
-5. Check under Packages that `kost` is private. The run fails if anybody can read it without signing in; then delete the version. GitHub does not let a public package become private again.
+1. Under Actions, choose **Application checks and beta image**, *Run workflow*, the branch **`v3.0.0`**, and type the version. With the version left empty the same checks run and nothing is published.
+2. Wait. If any job fails, nothing is published. To stop a run, cancel it before the `publish` job starts.
+3. Read the image scan in the run's summary, and keep the `publication-record` artifact: digest, commit, who started the run, findings, policy, SBOM and scan report. GitHub removes it after 90 days.
+4. Check under Packages that `kost` is private, and in its settings who has access: a package linked to a repository takes over that repository's access rights. The workflow checks, before and after it pushes, that nobody can read the package without signing in. GitHub does not let a public package become private again.
 
-The tested image is kept for 14 days. After that, or after a rejection, start a new run: it builds again, so its digest is another one and needs an acceptance of its own. The repository is public, so the logs, the summary and the artifacts of a run can be read by others. They hold no secret and synthetic data only.
+A new run builds again, so its digest is another one. The repository is public, so the logs, the summary and the artifacts of a run can be read by others. They hold no secret and synthetic data only.
 
 ### How one image gets through
 
@@ -81,7 +87,7 @@ Only the `publish` job may write packages. [`promote-image.sh`](../../scripts/pr
 5. The image you push must be the one you tested, moved as above and never built again. The workflow refuses everything but a beta, so a stable version needs a change to it and an authorization of its own.
 6. Tag the commit with the version only after the push succeeds. Do not move an existing version tag.
 
-A beta's approval, and the acceptance of its findings, do not carry over.
+The authorization of a beta, and the risk policy for betas, do not carry over.
 
 ## Before Docker runs a household
 
