@@ -3,7 +3,7 @@
   Local validation for Kost. Routine validation runs here; GitHub Actions is started by hand only.
 
 .DESCRIPTION
-  Quick     workflow policy, typechecks, lint and the tests related to what changed
+  Quick     workflow policy, typechecks, lint, release script tests and the tests related to what changed
   Standard  the whole application: all tests, builds, API description, release version rules,
             dependency audit
   Full      Standard plus browser tests, log rotation, upgrade and rollback, and the container
@@ -354,6 +354,7 @@ try {
     [void](Invoke-Step "web and shared typecheck" $AppDir $Pnpm @("typecheck"))
     [void](Invoke-Step "API typecheck" $AppDir $Pnpm @("api:typecheck"))
     [void](Invoke-Step "lint" $AppDir $Pnpm @("lint"))
+    [void](Invoke-Step "release script tests" $RepoRoot $Node @("--test", "scripts/test/*.test.mjs"))
     if ($Mode -eq "Quick") { Invoke-TargetedTests }
     else { Invoke-Standard }
     if ($Mode -eq "Full") {
