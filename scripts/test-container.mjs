@@ -26,6 +26,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFile
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
+import { partRunner, refusals } from "./container-refusals.mjs";
 import { totpCode, verifyRestored } from "./synthetic-backup.mjs";
 
 const deployments = process.argv.includes("--deployments");
@@ -558,57 +559,6 @@ async function behindProxy() {
   }
 }
 
-/** Configurations that must not serve requests. */
-async function refusals() {
-  let { name } = start("no-key", { env: { APP_ENCRYPTION_KEY: undefined } });
-  check("starting without an application key is refused", (await exitCode(name)) > 0);
-  remove(name);
-
-  ({ name } = start("no-origin", { env: { CORS_ORIGINS: undefined } }));
-  check("starting without the allowed origin is refused", (await exitCode(name)) > 0);
-  remove(name);
-
-  ({ name } = start("read-only-data", { args: ["--tmpfs", "/data:ro"] }));
-  check("starting with a data volume that cannot be written is refused", (await exitCode(name)) > 0);
-  remove(name);
-
-  // A mistyped or absent bind path: Docker creates it for root, and the server must not start on it.
-  ({ name } = start("missing-bind", { args: ["-v", `/tmp/${PREFIX}-no-such-directory-${process.pid}:/data`] }));
-  check("starting with a bind path that did not exist is refused", (await exitCode(name)) > 0);
-  remove(name);
-
-  const entry = start("broken-entrypoint", { args: ["--entrypoint", "/app/no-such-entrypoint"] });
-  check("a broken entrypoint does not come up", !entry.started || (await exitCode(entry.name)) > 0);
-  remove(entry.name);
-
-  ({ name } = start("no-shell", { args: ["--tmpfs", "/app/public"] }));
-  check("a container without the web app is alive but not ready", !(await ready(name, 30)) && (await fetch(`${BASE}/health`)).ok);
-  remove(name);
-
-  const corrupt = volume("corrupt-data");
-  inVolume(`require("node:fs").writeFileSync("/data/kost.db","not a database ".repeat(500))`, [`${corrupt}:/data`]);
-  const original = hashOf(corrupt, "/data/kost.db");
-  ({ name } = start("corrupt", { data: corrupt }));
-  check("a damaged database stops the start", (await exitCode(name)) > 0);
-  check("the refusal is stated in the log", output(name).includes("No migration was started"));
-  check("the damaged database is left untouched", hashOf(corrupt, "/data/kost.db") === original);
-  remove(name);
-
-  const newer = volume("newer-data");
-  ({ name } = start("newer", { data: newer }));
-  if (!check("an installation for the newer-schema case becomes ready", await ready(name))) return;
-  docker(["stop", name]);
-  remove(name);
-  inVolume(
-    `const {DatabaseSync}=require("node:sqlite");const db=new DatabaseSync("/data/kost.db");` +
-    `db.exec("INSERT INTO _prisma_migrations (id,checksum,migration_name,started_at,finished_at,applied_steps_count) VALUES ('x','x','29990101000000_from_the_future',datetime('now'),datetime('now'),1)");db.close()`,
-    [`${newer}:/data`],
-  );
-  ({ name } = start("newer", { data: newer }));
-  check("a database from a newer release stops the start", (await exitCode(name)) > 0);
-  remove(name);
-}
-
 /** Upgrade from an earlier image, a migration that fails, and the way back. */
 async function upgrade() {
   const data = volume("upgrade-data");
@@ -958,21 +908,17 @@ function report() {
   console.log(`\n${passed.length} passed, ${failed.length} failed`);
 }
 
+const runPart = partRunner({ check, containers, output, remove });
 try {
   measured.push(`image size: ${(Number(docker(["image", "inspect", "-f", "{{.Size}}", image]).stdout) / 1024 / 1024).toFixed(0)} MiB`);
-  const scenarios = [["lifecycle", lifecycle], ["refusals", refusals], ["upgrade", earlierImage ? upgrade : null],
+  const tools = { prefix: PREFIX, port: PORT, runPart, check, docker, start, remove, volume, state, output, ready, exitCode, inVolume, hashOf };
+  const scenarios = [["lifecycle", lifecycle], ["refusals", () => refusals(tools)], ["upgrade", earlierImage ? upgrade : null],
     ["isolated stack", isolatedStack ? isolatedCompose : null], ["restore elsewhere", restoreSet ? restoreElsewhere : null],
     ["bind mount", deployments ? bindMounts : null], ["reverse proxy", deployments ? behindProxy : null],
     ["Compose", deployments ? compose : null], ["Portainer", deployments ? portainer : null]];
   for (const [title, scenario] of scenarios) {
     if (!scenario) continue;
-    try {
-      await scenario();
-    } catch (error) {
-      check(`the ${title} checks run to the end`, false, error.message);
-      for (const name of containers) console.log(output(name).slice(-4000));
-    }
-    for (const name of [...containers]) remove(name);
+    await runPart(title, scenario);
   }
 } finally {
   for (const name of [...containers]) remove(name);
