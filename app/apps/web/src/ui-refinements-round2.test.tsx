@@ -55,7 +55,7 @@ function makeAuthChrome(lang: "nb" | "en" = "nb") {
     onChangeLang: vi.fn(),
     theme: "light" as const,
     onChangeTheme: vi.fn(),
-    version: "3.0.0-alpha.1",
+    version: "3.0.0-beta.1",
     t: (nb: string, en: string) => (lang === "en" ? en : nb),
   };
 }

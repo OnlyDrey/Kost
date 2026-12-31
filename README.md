@@ -26,7 +26,7 @@
 
 Kost is a self-hosted household finance planning and administration application. It replaces spreadsheet-based workflows for salary, shared expense allocation, payments, contributions, settlements and debt. It is not a receipt tracker, bank account ledger, bank integration or investment application.
 
-**Development branch:** `v3.0.0` (version `3.0.0-alpha.1`). The application workspace (React + Vite PWA, NestJS + Prisma + SQLite API, shared packages and pnpm lockfile) lives under [`app/`](app/).
+**Development branch:** `v3.0.0` (version `3.0.0-beta.1`). The application workspace (React + Vite PWA, NestJS + Prisma + SQLite API, shared packages and pnpm lockfile) lives under [`app/`](app/).
 
 > **Deployment status:** Interactive activation, backend/frontend integration, and Windows local lifecycle validation are implemented and tested on `v3.0.0`. Live Docker Compose / Portainer container runtime validation and physical iOS PWA validation remain pending before production release. See [HANDOVER.md](docs/development/HANDOVER.md) for current verification status.
 

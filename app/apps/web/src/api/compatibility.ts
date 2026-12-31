@@ -1,5 +1,5 @@
 /** The release version. An API test keeps it equal to every package manifest. */
-export const WEB_VERSION = "3.0.0-alpha.1";
+export const WEB_VERSION = "3.0.0-beta.1";
 
 /** The API contract this web build was written against, and the oldest server it can use. */
 export const WEB_CONTRACT = 1;

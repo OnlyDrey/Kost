@@ -9,7 +9,7 @@ afterEach(() => { cleanup(); document.head.innerHTML = ""; });
 const job = (name: string, state: RealJobStatus["state"]) =>
   ({ name, state, lastSuccessAt: state === "ok" ? "2026-12-10T01:00:00.000Z" : null, lastFailureAt: null }) as RealJobStatus;
 const show = (jobs: RealJobStatus[], notify = vi.fn()) => {
-  render(<SystemStatusCard status={{ version: "3.0.0-alpha.1", databaseOk: true, database: "SQLite", jobs }} real
+  render(<SystemStatusCard status={{ version: "3.0.0-beta.1", databaseOk: true, database: "SQLite", jobs }} real
     when={(instant) => instant.slice(0, 10)} canReload={() => true} notify={notify} t={(_, en) => en} />);
   return notify;
 };

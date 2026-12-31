@@ -1,6 +1,6 @@
 # Changelog
 
-## 3.0.0-alpha.1 — not released
+## 3.0.0-beta.1 — not released
 
 First version of the independent v3 rewrite: household expenses and income, allocation between members, settlements and contributions, loans, credit cards and private debts, subscriptions, reports, encrypted backups and restore, two-factor sign-in, Norwegian Bokmål and English.
 

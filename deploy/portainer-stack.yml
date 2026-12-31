@@ -6,7 +6,7 @@ version: "3.8"
 
 services:
   kost:
-    image: kost:3.0.0-alpha.1
+    image: kost:3.0.0-beta.1
     container_name: kost-app
     restart: unless-stopped
     logging:

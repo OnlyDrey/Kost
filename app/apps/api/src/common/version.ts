@@ -1,5 +1,5 @@
 /** The release version. A test keeps it equal to every package manifest. */
-export const APP_VERSION = "3.0.0-alpha.1";
+export const APP_VERSION = "3.0.0-beta.1";
 
 /**
  * Compatibility between a web build and this server. Raise API_CONTRACT when a

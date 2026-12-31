@@ -837,7 +837,9 @@ async function portainer() {
     return text ? JSON.parse(text) : null;
   };
   try {
-    docker(["tag", image, "kost:3.0.0-alpha.1"]);
+    const stackFileContent = readFileSync("deploy/portainer-stack.yml", "utf8");
+    // The image under test answers to the name the template asks for.
+    docker(["tag", image, stackFileContent.match(/image: (\S+)/)[1]]);
     docker(["run", "-d", "--name", name, "-p", "127.0.0.1:39000:9000",
       "-v", "/var/run/docker.sock:/var/run/docker.sock", "-v", `${manager}:/data`, "-v", `${join(folder, "password")}:/password:ro`,
       PORTAINER, "--http-enabled", "--admin-password-file", "/password"]);
@@ -855,7 +857,6 @@ async function portainer() {
       form.set("EndpointCreationType", "1");
       endpoint = (await call("POST", "endpoints", undefined, form)).Id;
     }
-    const stackFileContent = readFileSync("deploy/portainer-stack.yml", "utf8");
     const environment = (extra = {}) => Object.entries({ ...deploymentEnvironment(), ...extra }).map(([key, value]) => ({ name: key, value }));
     stack = (await call("POST", `stacks/create/standalone/string?endpointId=${endpoint}`, { name: "kost", stackFileContent, env: environment() })).Id;
     containers.add("kost-app");

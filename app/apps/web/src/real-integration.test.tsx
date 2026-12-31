@@ -96,7 +96,7 @@ function makeWorkspaceFetch(opts: {
             : "ACTIVATION_REQUIRED";
       return jsonResponse({
         initialized,
-        version: "3.0.0-alpha.1",
+        version: "3.0.0-beta.1",
         setupMode,
         state,
         activationVerified,
@@ -216,7 +216,7 @@ function makeWorkspaceFetch(opts: {
     }
     if (url.includes("/system/status")) {
       return jsonResponse({
-        version: "3.0.0-alpha.1",
+        version: "3.0.0-beta.1",
         database: { ok: true, latencyMs: 2 },
       });
     }
@@ -264,7 +264,7 @@ describe("dual-mode real backend & redesigned auth/onboarding experience", () =>
   it("does not call the password wrong when sign-in is unavailable", async () => {
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url.endsWith("/setup/status")) return jsonResponse({ initialized: true, version: "3.0.0-alpha.1", bootstrapTokenRequired: false });
+      if (url.endsWith("/setup/status")) return jsonResponse({ initialized: true, version: "3.0.0-beta.1", bootstrapTokenRequired: false });
       if (url.endsWith("/auth/login")) return jsonResponse({ code: "SIGN_IN_UNAVAILABLE", message: "Unavailable." }, 503);
       return jsonResponse({ code: "UNAUTHORIZED" }, 401);
     }));
@@ -517,7 +517,7 @@ describe("dual-mode real backend & redesigned auth/onboarding experience", () =>
     expect(container.querySelector("header.auth-topbar")).toBeTruthy();
     expect(container.querySelector("main.auth-main")).toBeTruthy();
     expect(container.querySelector("footer.auth-footer")?.textContent).toContain(
-      "Kost · v3.0.0-alpha.1",
+      "Kost · v3.0.0-beta.1",
     );
     const progress = screen.getByRole("progressbar", { name: "Fremdrift i oppsett" });
     expect(progress.getAttribute("aria-valuenow")).toBe("1");
@@ -674,7 +674,7 @@ describe("dual-mode real backend & redesigned auth/onboarding experience", () =>
       if (url.endsWith("/setup/status")) {
         return jsonResponse({
           initialized: true,
-          version: "3.0.0-alpha.1",
+          version: "3.0.0-beta.1",
           bootstrapTokenRequired: false,
         });
       }
@@ -2211,7 +2211,7 @@ describe("real mode backup encryption", () => {
         return jsonResponse(state);
       }
       if (url.includes("/system/status")) {
-        return jsonResponse({ version: "3.0.0-alpha.1", database: { ok: true, latencyMs: 2 }, backupEncryption: { ...state } });
+        return jsonResponse({ version: "3.0.0-beta.1", database: { ok: true, latencyMs: 2 }, backupEncryption: { ...state } });
       }
       if (/\/backups(\?|$)/.test(url)) {
         const backup = { sizeBytes: 2048, createdAt: "2026-12-01T03:00:00.000Z", status: "VERIFIED" };
@@ -2270,7 +2270,7 @@ it("warns administrators about a failed background job and shows when each last 
   const base = makeWorkspaceFetch({ initialized: true, authenticated: true }).fetchMock;
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     if (String(input).includes("/system/status")) return jsonResponse({
-      version: "3.0.0-alpha.1", database: { ok: true, latencyMs: 2 },
+      version: "3.0.0-beta.1", database: { ok: true, latencyMs: 2 },
       lastSuccessfulBackup: { createdAt: "2026-12-09T03:00:00.000Z" },
       jobs: [
         { name: "backup", state: "failed", lastSuccessAt: "2026-12-08T03:00:00.000Z", lastFailureAt: "2026-12-10T03:00:00.000Z" },

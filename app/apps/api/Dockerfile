@@ -42,7 +42,7 @@ RUN rm -rf node_modules apps/*/node_modules packages/*/node_modules && \
 FROM node:24-trixie-slim AS runner
 WORKDIR /app
 ARG KOST_BUILD_REVISION
-ARG KOST_RELEASE_VERSION=3.0.0-alpha.1
+ARG KOST_RELEASE_VERSION=3.0.0-beta.1
 LABEL org.opencontainers.image.version=$KOST_RELEASE_VERSION \
       org.opencontainers.image.revision=$KOST_BUILD_REVISION
 

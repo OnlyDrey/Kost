@@ -4891,7 +4891,7 @@
   "info": {
     "title": "Kost v3.0.0 API",
     "description": "Self-hosted household finance planning and administration API. Monetary values are serialized as signed integer minor-unit strings.",
-    "version": "3.0.0-alpha.1",
+    "version": "3.0.0-beta.1",
     "contact": {}
   },
   "tags": [],

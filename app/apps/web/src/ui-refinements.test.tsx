@@ -184,7 +184,7 @@ describe("UI-001 through UI-008 Refinements", () => {
     expect(document.querySelectorAll(".system-layout > .system-card")).toHaveLength(3);
     expect(screen.getByRole("button", { name: "System og data" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Sikkerhetskopier" })).toBeNull();
-    expect(screen.getByText("3.0.0-alpha.1")).toBeTruthy();
+    expect(screen.getByText("3.0.0-beta.1")).toBeTruthy();
   });
 
   it("UI-005 & UI-003: Sidebar submenu toggle is independent of parent navigation and tabs keep aria-current", () => {

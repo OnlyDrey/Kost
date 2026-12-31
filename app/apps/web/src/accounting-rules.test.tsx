@@ -12,7 +12,7 @@ type Answer = (path: string, init?: RequestInit) => unknown;
 async function start(answer: Answer = () => undefined) {
   const sent: Sent[] = [];
   const replies: Array<[RegExp, unknown]> = [
-    [/\/setup\/status/, { initialized: true, version: "3.0.0-alpha.1", state: "COMPLETE" }],
+    [/\/setup\/status/, { initialized: true, version: "3.0.0-beta.1", state: "COMPLETE" }],
     [/\/auth\/me/, { user: { id: "u-1", participantId: "p-nora", householdId: "h-1", username: "nora", displayName: "Nora Nord" }, isAdmin: true, roleKeys: ["admin"] }],
     [/\/household\/settings/, { currencySymbol: "kr", timeZone: "Europe/Oslo", version: 1 }],
     [/\/household/, { id: "h-1", name: "Synthetic household" }],
