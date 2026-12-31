@@ -49,7 +49,7 @@ GitHub shows *Run workflow* only for a file that is also on the default branch, 
 
 [`image-risk-policy.json`](../../scripts/image-risk-policy.json) names the high findings without a fix that a beta may be published with: each vulnerability, in each package, with the reason. The [gate](../../scripts/scan-gate.mjs) refuses the image when a high finding is not named there. All of them are reported, covered or not.
 
-- **Approved by the owner on 31 December 2026, for distributing betas and for isolated testing only** (`PD-REL-13`). It does not allow a household to use the image, or a stable release.
+- **Approved by the owner on 31 December 2026, for distributing betas and for isolated testing only** (`PD-REL-13`). It does not allow a household to use the image, or a stable release. One finding was added on 1 January 2027 under the same limits: [CVE-2026-72896](../backend/dependency-advisory-assessment.md#cve-2026-72896-added-1-january-2027) in the OpenSSL packages (`PD-REL-15`).
 - 31 March 2027 is the last day it counts (`expiresOn`, in UTC). After that it covers nothing until the owner has approved it again. The publishing job judges the scan once more, so an earlier run cannot be continued after that day.
 - It never covers a critical finding, one that has a fix, or one it does not name.
 - The run's summary and the publication record list every finding it accepted.

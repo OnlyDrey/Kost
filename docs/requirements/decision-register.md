@@ -168,6 +168,7 @@ Given on 31 December 2026. How they are carried out is in [releasing Kost](../de
 | **PD-REL-12** | An image with a critical finding, or a high one that has a fix, is never published. High findings without a fix are always reported, and allowed only under a documented [risk policy](../deployment/release.md#the-risk-policy) that the owner has approved. |
 | **PD-REL-13** | The first risk policy is approved, for distributing betas and for isolated testing only, and expires on 31 March 2027. Critical findings, high ones with a fix and high ones it does not name still stop publication, and so does an expired policy. Every accepted finding is reported in the build summary. The findings in the C++ runtime are assessed again before a household uses the image. Publishing a beta authorizes neither production use nor a stable release. |
 | **PD-REL-14** | Automatic version numbers for the channels alpha, beta and stable are [a later task](../development/future-versions.md#automatic-version-numbers-and-build-channels), not started. |
+| **PD-REL-15** | On 1 January 2027 the owner added one exception to the risk policy: CVE-2026-72896 in `libssl3t64`, `openssl` and `openssl-provider-legacy` ([assessment](../backend/dependency-advisory-assessment.md#cve-2026-72896-added-1-january-2027)). The limits of `PD-REL-13` apply: betas and isolated testing only, until 31 March 2027, and no production use. The complete container checks and the scan of the finished image must pass before a beta is published. |
 
 ## Remaining open validation gates
 

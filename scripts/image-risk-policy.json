@@ -35,6 +35,12 @@
       "reason": "Needs a program that validates a crafted certificate chain. Kost validates no certificate and connects nowhere."
     },
     {
+      "source": "openssl",
+      "packages": ["libssl3t64", "openssl", "openssl-provider-legacy"],
+      "findings": ["CVE-2026-72896"],
+      "reason": "Added with the owner's approval of 1 January 2027 (PD-REL-15). Needs a program that sets the key of a CCM cipher before its parameters. TLS does not, and Kost encrypts with AES-GCM. Debian has no fix yet; the library cannot be removed."
+    },
+    {
       "source": "ncurses",
       "packages": ["libtinfo6", "ncurses-base", "ncurses-bin"],
       "findings": ["CVE-2025-69720"],

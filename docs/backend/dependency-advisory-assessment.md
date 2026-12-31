@@ -55,6 +55,20 @@ CI inventoried the built image (the same scan now runs in [Full validation](../d
 
 "testing" is Debian's next release (forky); "unstable" only its development branch. Neither is a fix for this image.
 
+### CVE-2026-72896, added 1 January 2027
+
+Published on 29 December 2026 and found by the first scan of the hardened image ([run 53049631276](https://github.com/OnlyDrey/Kost/actions/runs/53049631276)). **The owner accepted it on 1 January 2027 for betas and isolated testing only, until 31 March 2027** (`PD-REL-15`). It is not accepted for a household or a stable release.
+
+| CVE | Flaw | What an attacker needs | In Kost | Fixed upstream in Debian |
+|---|---|---|---|---|
+| 2026-72896 | A nonce for AES, ARIA or SM4 in CCM mode is cut short without an error, so that two messages can share a keystream | A program that sets the key before the parameters, and the messages it encrypts | Kost's own code encrypts with AES-GCM; TLS sets the parameters first | none |
+
+- **Packages:** `libssl3t64`, `openssl` and `openssl-provider-legacy`, version `3.5.10-1~deb13u1`.
+- **Severity:** high to the scanner, from a score of 7.5 listed by [NVD](https://nvd.nist.gov/vuln/detail/CVE-2026-72896); low to [OpenSSL](https://openssl-library.org/news/secadv/20261229.txt).
+- **No fix:** on 1 January 2027 [Debian](https://security-tracker.debian.org/tracker/CVE-2026-72896) listed every release as vulnerable and had postponed the fix for Debian 13. OpenSSL plans its fixed releases for 26 January 2027. When Debian has a fix, the gate refuses an image without it, policy or not.
+- **Not removable:** `coreutils`, which is essential, and the database engine need `libssl3t64`, which needs `openssl-provider-legacy`.
+- **Limit of this judgement:** the native code of Node and the database engine was not audited.
+
 ### What the decision changes
 
 In the [Dockerfile](../../app/apps/api/Dockerfile) ([ADR 0006](../architecture/decisions/0006-runtime-image-hardening.md)):

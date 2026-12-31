@@ -101,6 +101,27 @@ test("the owner's approval counts for a beta, to the end of 31 March 2027", () =
   assert.match(policyProblem(policy, "3.0.0", "2026-12-31"), /for a beta/);
 });
 
+test("the exception for CVE-2026-72896 covers that finding in three packages, for a beta, until it expires", () => {
+  const packages = ["libssl3t64", "openssl", "openssl-provider-legacy"];
+  const id = "CVE-2026-72896";
+  const uncovered = (matches, version = "3.0.0-beta.1", today = "2027-01-01") =>
+    judge({ matches }, readPolicy(), version, today).unfixedHigh.filter((found) => !found.covered).map((found) => `${found.package} ${found.id}`);
+  const named = packages.map((name) => match("High", null, id, name));
+  assert.deepEqual(uncovered(named), []);
+  // The same finding elsewhere, and another finding in the same packages.
+  const accepted = readPolicy().accepted;
+  assert.deepEqual(accepted.filter((group) => group.findings.includes(id)).flatMap((group) => group.packages), packages);
+  assert.deepEqual(uncovered([match("High", null, id, "libcrypto3")]), [`libcrypto3 ${id}`]);
+  assert.equal(uncovered(packages.map((name) => match("High", null, "CVE-2026-72897", name))).length, 3);
+  // Once it is critical or has a fix it blocks, whatever the policy says.
+  for (const worse of [match("Critical", null, id, "openssl"), match("High", "3.5.11-1", id, "openssl")]) {
+    assert.equal(judge({ matches: [worse] }, readPolicy(), "3.0.0-beta.1", "2027-01-01").blocking.length, 1);
+  }
+  assert.deepEqual(uncovered(named, "3.0.0-beta.1", "2027-03-31"), []);
+  assert.equal(uncovered(named, "3.0.0-beta.1", "2027-04-01").length, 3);
+  assert.equal(uncovered(named, "3.0.0").length, 3);
+});
+
 test("the repository's own policy is valid, and the assessment holds every finding it names", () => {
   const assessment = readFileSync(new URL("../../docs/backend/dependency-advisory-assessment.md", import.meta.url), "utf8");
   for (const { packages, findings } of readPolicy().accepted) {
