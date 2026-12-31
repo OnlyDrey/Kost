@@ -1,0 +1,94 @@
+# Disposable installation for acceptance item A4: restore a backup and sign in, on a machine that
+# is erased afterwards. Never use it for a household that is to be kept. The procedure, with the
+# cleanup, is docs/testing/restore-acceptance.md.
+#
+# - Named kost-a4* throughout, so it shares nothing with another installation.
+# - Reachable from the machine itself only; open it through an SSH tunnel.
+# - Scheduled jobs are off: no automatic payment, backup, cleanup or alert runs on the copy.
+# - The network does not translate addresses, so the container has no way out. The restore and
+#   verify services have no network at all.
+name: kost-a4
+
+x-kost: &kost
+  # By digest, as published: ghcr.io/onlydrey/kost@sha256:...
+  image: ${KOST_A4_IMAGE:?Set KOST_A4_IMAGE to the published image, by digest}
+  platform: linux/amd64
+  restart: "no"
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
+x-keys: &keys
+  APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:?Set the key of the installation the backup is from}
+  APP_ENCRYPTION_PREVIOUS_KEYS: ${APP_ENCRYPTION_PREVIOUS_KEYS:-}
+  BACKUP_ENCRYPTION_KEY: ${BACKUP_ENCRYPTION_KEY:?Set the backup key of the installation the backup is from}
+  BACKUP_ENCRYPTION_PREVIOUS_KEYS: ${BACKUP_ENCRYPTION_PREVIOUS_KEYS:-}
+
+services:
+  kost:
+    <<: *kost
+    ports:
+      - "127.0.0.1:${KOST_A4_PORT:-33201}:3001"
+    environment:
+      <<: *keys
+      CORS_ORIGINS: http://127.0.0.1:${KOST_A4_PORT:-33201}
+      # Plain HTTP on the loopback address only, inside the SSH tunnel.
+      COOKIE_SECURE: "false"
+      TRUST_PROXY: "false"
+      SCHEDULER_ENABLED: "false"
+      RECOVERY_RETENTION_DAYS: "0"
+    volumes:
+      - data:/data
+      - backups:/backups
+    networks:
+      - isolated
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/api/v1/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+
+  # docker compose run --rm restore      (before the first start; the volume must be empty)
+  restore:
+    <<: *kost
+    profiles: [tools]
+    network_mode: none
+    working_dir: /app/apps/api
+    entrypoint: ["node", "dist/cli/restore.js", "--confirm-stopped", "--file"]
+    command: ["/incoming/${KOST_A4_BACKUP:-KOST_A4_BACKUP-is-not-set}"]
+    environment: *keys
+    volumes:
+      - data:/data
+      - type: bind
+        source: ${KOST_A4_INCOMING:-./incoming}
+        target: /incoming
+        read_only: true
+        bind:
+          create_host_path: false
+
+  # docker compose run --rm verify --restorable | --financial      (while kost is stopped)
+  verify:
+    <<: *kost
+    profiles: [tools]
+    network_mode: none
+    working_dir: /app/apps/api
+    entrypoint: ["node", "dist/cli/verify-db.js", "--file", "/data/kost.db"]
+    environment: *keys
+    volumes:
+      - data:/data
+
+volumes:
+  data:
+  backups:
+
+networks:
+  isolated:
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"

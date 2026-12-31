@@ -286,7 +286,8 @@ function Invoke-WindowsRehearsals {
 
 function Invoke-ContainerChecks {
   $steps = @("Compose and Portainer files parse", "image build", "earlier image for the upgrade check",
-    "container acceptance", "Compose and Portainer deployments", "SBOM and vulnerability scan", "release rehearsal with a throwaway registry")
+    "container acceptance", "Compose and Portainer deployments", "SBOM and vulnerability scan", "release rehearsal with a throwaway registry",
+    "restore of a backup made on Windows")
   $docker = Find-Command "docker"
   $reason = $null
   if (-not $docker) { $reason = "Docker is not installed" }
@@ -300,19 +301,22 @@ function Invoke-ContainerChecks {
   $output = Join-Path $RepoRoot ".validation\supply-chain"
   New-Item -ItemType Directory -Force -Path $output | Out-Null
   $env:APP_ENCRYPTION_KEY = "0000000000000000000000000000000000000000000000000000000000000001"
+  $env:BACKUP_ENCRYPTION_KEY = $env:APP_ENCRYPTION_KEY
   $env:CORS_ORIGINS = "https://kost.example.test"
+  $env:KOST_VALIDATION_IMAGE = "kost"
+  $env:KOST_A4_IMAGE = "kost"
   $parsed = $true
-  foreach ($file in Get-ChildItem -LiteralPath (Join-Path $RepoRoot "deploy") -Filter *.yml) {
+  foreach ($file in Get-ChildItem -LiteralPath (Join-Path $RepoRoot "deploy") -Filter *.yml -Recurse) {
     & $docker compose -f $file.FullName config --quiet
     if ($LASTEXITCODE -ne 0) { $parsed = $false }
   }
-  Remove-Item Env:APP_ENCRYPTION_KEY, Env:CORS_ORIGINS
+  Remove-Item Env:APP_ENCRYPTION_KEY, Env:BACKUP_ENCRYPTION_KEY, Env:CORS_ORIGINS, Env:KOST_VALIDATION_IMAGE, Env:KOST_A4_IMAGE
   if ($parsed) { Add-Result $steps[0] "PASS" } else { Add-Result $steps[0] "FAIL" }
 
   $revision = (& $Git -C $RepoRoot rev-parse HEAD) -join ""
   $built = Invoke-Step $steps[1] $RepoRoot $docker @("build", "--platform", "linux/amd64",
     "--build-arg", "KOST_BUILD_REVISION=$revision", "-t", "kost-local-validate", "-f", "app/apps/api/Dockerfile", ".")
-  if (-not $built) { foreach ($step in $steps[2..6]) { Add-Result $step "BLOCKED" "the image did not build" }; return }
+  if (-not $built) { foreach ($step in $steps[2..7]) { Add-Result $step "BLOCKED" "the image did not build" }; return }
 
   $earlier = Join-Path $WorkDir "earlier"
   & $Git -C $RepoRoot worktree add --detach $earlier 600d23f | Out-Null
@@ -330,7 +334,12 @@ function Invoke-ContainerChecks {
   # A Compose stack of its own, safe beside other installations.
   $acceptance += "--isolated-compose"
   if ($DisposableDockerHost) { $acceptance += "--deployments" }
+  $restoreSet = Join-Path $WorkDir "restore-set"
+  $made = Invoke-Tool $RepoRoot $Node @("scripts/synthetic-backup.mjs", $restoreSet)
+  if ($made.ExitCode -eq 0) { $acceptance += "--restore-set=$restoreSet" }
   $accepted = Invoke-Step $steps[3] $RepoRoot $Node $acceptance
+  if ($made.ExitCode -ne 0) { Add-Result $steps[7] "FAIL" "the synthetic backup could not be made" }
+  elseif ($accepted) { Add-Result $steps[7] "PASS" } else { Add-Result $steps[7] "FAIL" "see container acceptance" }
   if (-not $DisposableDockerHost) {
     Add-Result $steps[4] "BLOCKED" "needs -DisposableDockerHost on a machine with no Kost installation"
   } elseif ($accepted) { Add-Result $steps[4] "PASS" } else { Add-Result $steps[4] "FAIL" "see container acceptance" }

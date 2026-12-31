@@ -7,9 +7,12 @@
 #                                                 parse, acceptance, deployments, scan or rehearsal
 #   bash scripts/validate-container.sh cleanup    remove the test resources, nothing else
 #
-# Everything it creates is named kost-validation*, kost-acceptance-* or
+# Everything it creates is named kost-validation*, kost-acceptance-*, kost-a4-check* or
 # kost-rehearsal-registry, or is tagged 127.0.0.1:5000/kost. It publishes nothing and
-# uses the loopback ports 33001, 33101 and 5000 and synthetic data only.
+# uses the loopback ports 33001, 33101, 33211 and 5000 and synthetic data only.
+#
+# KOST_RESTORE_SET=<absolute directory> names a synthetic backup made on Windows with
+# scripts/synthetic-backup.mjs. Without it, restoring one is reported as blocked.
 #
 # The one exception is the deployments step, which runs the shipped Compose and Portainer files
 # as written: container kost-app, port 3001, the Docker socket for Portainer. It runs only on a
@@ -38,14 +41,14 @@ result() { # status step [reason]
 }
 
 # Names only this script and the container checks use.
-ours_containers() { docker ps -a --format '{{.Names}}' | grep -E '^(kost-acceptance-|kost-validation-|kost-rehearsal-registry$)' || true; }
-ours_volumes() { docker volume ls --format '{{.Name}}' | grep -E '^(kost-acceptance-|kost-validation_)' || true; }
+ours_containers() { docker ps -a --format '{{.Names}}' | grep -E '^(kost-acceptance-|kost-validation-|kost-a4-check-|kost-rehearsal-registry$)' || true; }
+ours_volumes() { docker volume ls --format '{{.Name}}' | grep -E '^(kost-acceptance-|kost-validation_|kost-a4-check_)' || true; }
 
 cleanup() {
   local name
   for name in $(ours_containers); do docker rm -f "$name" >/dev/null && echo "removed container $name"; done
   for name in $(ours_volumes); do docker volume rm "$name" >/dev/null && echo "removed volume $name"; done
-  for name in kost-acceptance-net kost-validation_isolated; do
+  for name in kost-acceptance-net kost-validation_isolated kost-a4-check_isolated; do
     docker network inspect "$name" >/dev/null 2>&1 && docker network rm "$name" >/dev/null && echo "removed network $name"
   done
   # An empty directory Docker makes on this host for the "missing bind path" check.
@@ -109,8 +112,9 @@ EOF
 }
 
 # The host's network, because the checks call the containers on the loopback address.
+RUNNER_ARGS=()
 in_runner() {
-  docker run --rm --name kost-validation-runner --network host -v "$SOCKET:$SOCKET" \
+  docker run --rm --name kost-validation-runner --network host -v "$SOCKET:$SOCKET" ${RUNNER_ARGS[@]+"${RUNNER_ARGS[@]}"} \
     -v "$ROOT:/work:ro" -v "$OUT:/out" -w /work "$RUNNER" "$@"
 }
 
@@ -118,7 +122,8 @@ parse() {
   docker image inspect "$RUNNER" >/dev/null 2>&1 || { result BLOCKED "Compose and Portainer files parse" "run the runner step first"; return 1; }
   logged "Compose and Portainer files parse" parse in_runner sh -c \
     'export APP_ENCRYPTION_KEY=0000000000000000000000000000000000000000000000000000000000000001 CORS_ORIGINS=https://kost.example.test
-     for file in deploy/*.yml; do docker compose -f "$file" config --quiet || exit 1; done'
+     export KOST_VALIDATION_IMAGE=kost KOST_A4_IMAGE=kost BACKUP_ENCRYPTION_KEY="$APP_ENCRYPTION_KEY"
+     for file in deploy/*.yml deploy/*/compose.yml; do docker compose -f "$file" config --quiet || exit 1; done'
 }
 
 deployments() {
@@ -147,12 +152,21 @@ acceptance() {
   fi
   if docker image inspect "$EARLIER" >/dev/null 2>&1; then images+=("$EARLIER")
   else result BLOCKED "upgrade and rollback checks" "there is no earlier image"; fi
+  local set="${KOST_RESTORE_SET:-}" restore="restore of a backup made on Windows"
+  if [ -f "$set/state.json" ]; then
+    images+=("--restore-set=$set")
+    # Under the same path, because Compose hands it to the engine of this host.
+    RUNNER_ARGS=(-v "$set:$set:ro")
+  else result BLOCKED "$restore" "set KOST_RESTORE_SET to a directory made by scripts/synthetic-backup.mjs on Windows"; fi
   local port
-  for port in 33001 33101; do
+  for port in 33001 33101 33211; do
     port_free "$port" || { result BLOCKED "container acceptance" "port $port is in use"; return 1; }
   done
   logged "container acceptance and isolated stack" acceptance \
     in_runner node scripts/test-container.mjs "${images[@]}" --isolated-compose
+  local status=$?
+  RUNNER_ARGS=()
+  return $status
 }
 
 scan() {

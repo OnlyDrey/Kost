@@ -4,12 +4,18 @@
  * synthetic data only. Publishes nothing and touches no other container or volume.
  *
  *   node scripts/test-container.mjs <image> [<earlier-image>] [--isolated-compose] [--deployments]
+ *                                  [--restore-set=<directory>]
  *
  * With an earlier image the upgrade and rollback checks run too. Every container
  * and volume it creates is named kost-acceptance-* and removed again.
  *
  * --isolated-compose also runs deploy/validation/compose.yml, a Compose stack of its
  * own (kost-validation, port 33101) that is safe beside other installations.
+ *
+ * --restore-set also restores a synthetic backup made on another machine, normally Windows
+ * (scripts/synthetic-backup.mjs), into the stack of acceptance item A4,
+ * deploy/acceptance/compose.yml, under a project name and port of its own (kost-a4-check,
+ * 33211) so that it cannot touch a real run of A4.
  *
  * --deployments also runs the Compose file and the Portainer stack template as
  * written. They use the real container name and port 3001 and give Portainer the
@@ -18,11 +24,13 @@
 import { spawnSync } from "node:child_process";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { createHmac, randomBytes } from "node:crypto";
+import { join, resolve } from "node:path";
+import { randomBytes } from "node:crypto";
+import { totpCode, verifyRestored } from "./synthetic-backup.mjs";
 
 const deployments = process.argv.includes("--deployments");
 const isolatedStack = process.argv.includes("--isolated-compose");
+const restoreSet = process.argv.find((argument) => argument.startsWith("--restore-set="))?.split("=").slice(1).join("=");
 const [image, earlierImage] = process.argv.slice(2).filter((argument) => !argument.startsWith("--"));
 if (!image) {
   console.error("Usage: node scripts/test-container.mjs <image> [<earlier-image>]");
@@ -171,17 +179,6 @@ const hashOf = (data, path) => inVolume(
   `const {createHash}=require("node:crypto"),{readFileSync}=require("node:fs");console.log(createHash("sha256").update(readFileSync(${JSON.stringify(path)})).digest("hex"))`,
   [`${data}:/data`],
 );
-
-function totpCode(base32, step) {
-  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-  const bits = [...base32.replace(/=+$/, "")].map((c) => alphabet.indexOf(c).toString(2).padStart(5, "0")).join("");
-  const key = Buffer.from(bits.match(/.{8}/g).map((byte) => parseInt(byte, 2)));
-  const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(step));
-  const digest = createHmac("sha1", key).update(counter).digest();
-  const offset = digest[digest.length - 1] & 15;
-  return String((digest.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, "0");
-}
 
 let usedStep = 0;
 /** A code not used before, waiting for the next 30-second step when needed. */
@@ -812,6 +809,60 @@ async function isolatedCompose() {
   }
 }
 
+/** A backup made on another machine, restored on empty volumes as acceptance item A4 does it. */
+async function restoreElsewhere() {
+  const port = 33211;
+  const project = "kost-a4-check";
+  const name = `${project}-kost-1`;
+  const folder = resolve(restoreSet);
+  const state = JSON.parse(readFileSync(join(folder, "state.json"), "utf8"));
+  secrets.push(...Object.values(state.keys), state.password, state.totpSecret, state.sessionToken);
+  measured.push(`backup to restore was made on: ${state.madeOn}`);
+  const settings = { ...state.keys, KOST_A4_IMAGE: image, KOST_A4_PORT: String(port) };
+  Object.assign(process.env, settings);
+  const compose = (args, options) => docker(["compose", "-p", project, "-f", "deploy/acceptance/compose.yml", ...args], options);
+  const remains = () => docker(["volume", "ls", "-q", "--filter", `label=com.docker.compose.project=${project}`]).stdout;
+  const erase = () => compose(["--profile", "tools", "down", "-v", "--remove-orphans"]);
+  BASE = `http://127.0.0.1:${port}/api/v1`;
+  try {
+    for (const [form, directory, file] of [["backup folder", join(folder, "server"), state.backup], ["downloaded file", folder, "downloaded.kostset"]]) {
+      const label = `restore elsewhere, ${form}`;
+      const own = (text, passes, detail) => check(`${label}: ${text}`, passes, detail);
+      erase();
+      Object.assign(process.env, { KOST_A4_INCOMING: directory, KOST_A4_BACKUP: file });
+      const other = { APP_ENCRYPTION_KEY: APP_KEY, BACKUP_ENCRYPTION_KEY: BACKUP_KEY };
+      const wrong = compose(["run", "-T", "--rm", ...Object.entries(other).flatMap(([key, value]) => ["-e", `${key}=${value}`]), "restore"], { allowFailure: true });
+      own("other keys do not open it", wrong.status !== 0 && wrong.stderr.includes("Restore failed"), wrong.stderr.slice(-300));
+      const restored = compose(["run", "-T", "--rm", "restore"], { allowFailure: true });
+      if (!own("the command restores it on an empty volume, with its image", restored.status === 0 && restored.stdout.includes("1 uploaded file(s) restored"), (restored.stdout + restored.stderr).slice(-400))) continue;
+      own("its schema is what this version ships", compose(["run", "-T", "--rm", "verify", "--restorable"], { allowFailure: true }).status === 0);
+      const financial = compose(["run", "-T", "--rm", "verify", "--financial"], { allowFailure: true });
+      own("the financial checks find nothing wrong", financial.status === 0 && JSON.parse(financial.stdout).ok === true, financial.stdout.slice(0, 300));
+      const open = compose(["run", "-T", "--rm", "--entrypoint", "node", "verify", "-e",
+        'const {DatabaseSync}=require("node:sqlite");console.log(new DatabaseSync("/data/kost.db").prepare("SELECT count(*) AS open FROM sessions WHERE revoked_at IS NULL").get().open)']);
+      own("no session is open before the first sign-in", open.stdout === "0", open.stdout);
+
+      compose(["up", "-d", "--no-build"]);
+      containers.add(name);
+      if (!own("the server starts on the restored data", await healthy(name))) continue;
+      checkHardening(label, name);
+      own("scheduled jobs are off", docker(["exec", name, "printenv", "SCHEDULER_ENABLED"]).stdout === "false");
+      const outward = docker(["exec", name, "node", "-e",
+        'require("node:net").connect({host:"1.1.1.1",port:443,timeout:4000}).on("connect",()=>process.exit(0)).on("error",()=>process.exit(3)).on("timeout",()=>process.exit(3))'], { allowFailure: true });
+      own("the container cannot connect out", outward.status === 3, `exit code ${outward.status}`);
+      await verifyRestored(`http://127.0.0.1:${port}`, state, own);
+      logs.push(output(name));
+    }
+    erase();
+    check("restore elsewhere: the documented cleanup leaves no volume", remains() === "", remains());
+  } finally {
+    erase();
+    containers.delete(name);
+    for (const key of [...Object.keys(settings), "KOST_A4_INCOMING", "KOST_A4_BACKUP"]) delete process.env[key];
+    BASE = `${ORIGIN}/api/v1`;
+  }
+}
+
 /** The stack template deployed and redeployed through Portainer's API. */
 async function portainer() {
   const PORTAINER = "portainer/portainer-ce:2.45.6@sha256:5f54937b7cd8db38d917f529153ad77bdd79752fc6beef9b34b45c6ef305ab9f";
@@ -910,7 +961,7 @@ function report() {
 try {
   measured.push(`image size: ${(Number(docker(["image", "inspect", "-f", "{{.Size}}", image]).stdout) / 1024 / 1024).toFixed(0)} MiB`);
   const scenarios = [["lifecycle", lifecycle], ["refusals", refusals], ["upgrade", earlierImage ? upgrade : null],
-    ["isolated stack", isolatedStack ? isolatedCompose : null],
+    ["isolated stack", isolatedStack ? isolatedCompose : null], ["restore elsewhere", restoreSet ? restoreElsewhere : null],
     ["bind mount", deployments ? bindMounts : null], ["reverse proxy", deployments ? behindProxy : null],
     ["Compose", deployments ? compose : null], ["Portainer", deployments ? portainer : null]];
   for (const [title, scenario] of scenarios) {
