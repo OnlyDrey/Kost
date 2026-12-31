@@ -11,7 +11,7 @@ Status of the 29 findings (IPA-01 to IPA-29) of the audit of 28 December 2026, a
 | Implemented, awaiting validation | 2 (IPA-01, IPA-25) |
 | In progress, pending or blocked | 0 |
 
-An independent verification of `57e5290` on 28 December 2026 failed that candidate and reopened IPA-09. Its [five findings](#findings-of-the-independent-verification) are corrected, which puts IPA-09 back to verified. **The corrections have not been independently verified.** They are tracked apart and are not part of the 29. Neither are the eight [backup and privacy decisions](#backup-and-privacy-decisions-b1-to-b8) that followed.
+An independent verification of `57e5290` on 28 December 2026 failed that candidate and reopened IPA-09. Its [five findings](#findings-of-the-independent-verification) are corrected, which puts IPA-09 back to verified. **A second independent review, of `0d7fff2` on 30 December 2026, passed the corrections** ([outcome and limits](../testing/security-review.md#what-has-been-verified-and-what-is-still-to-be-verified)). They are tracked apart and are not part of the 29. Neither are the eight [backup and privacy decisions](#backup-and-privacy-decisions-b1-to-b8) that followed, which passed the same review.
 
 **Verified** means that the regression named here covers the earlier behaviour and passes on synthetic data, and that the neighbouring suites pass. It does not mean that Full validation, the container checks, the independent review or the owner's acceptance have been done. These counts are separate from the [technical readiness plan](TECHNICAL_IMPLEMENTATION_PLAN.md), whose 44 work packages are unchanged.
 
@@ -29,7 +29,7 @@ Tests are in [`app/apps/api/test`](../../app/apps/api/test) unless another place
 | IPA-06 | High, confirmed | A loan change keeps the remaining term unless told otherwise | Verified | `loan-lifecycle`, `recurring-billing` | `eac5615` | A8, against the lender's statement | — | Fixed; V1 and S1 remain |
 | IPA-07 | High, confirmed | A change in a billed month takes effect after it | Verified | `loan-lifecycle` | `eac5615` | — | — | Fixed; V1 and S1 remain |
 | IPA-08 | High, confirmed | Only the latest closed month can be reopened, and its changes reach the open one | Verified | `group-accounting`, `accounting-rules.test.tsx` (web) | `f0b750f`, `ef0694a` | — | — | Fixed; V1 and S1 remain |
-| IPA-09 | High, confirmed | A cover counts once, when it is recorded. One that a third person records counts when both have confirmed it, and taking one back needs both (R3), also through a reopened month (IVR-1) | Verified; reopened and corrected after `57e5290`, independent verification pending | `group-accounting`, `cover-proposals`, `cover-reversals`, `cover-obligations`, `accounting-rules.test.tsx` (web) | `f0b750f`, `4c23635`, `41837a9`, `9219ccf` | A8 | [No way back without both](#what-the-two-last-decisions-mean) | Fixed; V1 and S1 remain |
+| IPA-09 | High, confirmed | A cover counts once, when it is recorded. One that a third person records counts when both have confirmed it, and taking one back needs both (R3), also through a reopened month (IVR-1) | Verified; reopened and corrected after `57e5290`, passed independently on `0d7fff2` | `group-accounting`, `cover-proposals`, `cover-reversals`, `cover-obligations`, `accounting-rules.test.tsx` (web) | `f0b750f`, `4c23635`, `41837a9`, `9219ccf` | A8 | [No way back without both](#what-the-two-last-decisions-mean) | Fixed; V1 and S1 remain |
 | IPA-10 | High, confirmed | A bill with payments cannot be cancelled | Verified | `recurring-billing` | `eac5615` | — | — | Fixed; V1 and S1 remain |
 | IPA-11 | Medium, confirmed | A loan bill is changed by principal, interest and fee together | Verified | `loan-lifecycle`, `accounting-rules.test.tsx` (web) | `eac5615`, `ef0694a` | — | — | No |
 | IPA-12 | Medium, confirmed | A template edit leaves an amount that was set on the bill | Verified | `recurring-billing`, `accounting-rules.test.tsx` (web) | `eac5615`, `ef0694a` | — | — | No |
@@ -57,11 +57,11 @@ IVR-1 to IVR-5, found on `57e5290`. The columns keep apart what is easily mixed 
 
 | ID | Severity | Change | Implementation | Regression | Independently verified | Owner validation | Blocks release | Commits |
 |---|---|---|---|---|---|---|---|---|
-| IVR-1 | High | A cover that would reduce a debt the other way needs both people, whether the debt lies in its month or a later one. Their answers rest on those debts and are asked again if they change | Complete | `cover-obligations` | **No** | Pending | **Yes**, until verified | `9219ccf` |
-| IVR-2 | Medium | Whoever pays never confirms a settlement, or corrects its amount, for the receiver. Somebody else still can, with a reason, when the receiver cannot sign in | Complete | `settlement-self-confirmation`, `accounting-rules.test.tsx` (web) | **No** | Pending | Until verified | `1f9fa46`, `18e5b0d` |
-| IVR-3 | Low | A correction concerns only people the records connect to the corrected record or month. An unclear history refuses it | Complete | `correction-eligibility` | **No** | Pending | Until verified | `971fc7a` |
-| IVR-5 | Low | Only the person themselves opens their private finances to an administrator, for reading and changing. Nobody can when the account is deactivated or its history unknown. For somebody who never had an account, a reason and an end are needed ([rules](../backend/access-rules.md#temporary-access)) | Complete | `temporary-access-policy`, `temporary-access-migration`, `access-self-approval`, `restore-accounts`, `temporary-access.test.tsx` (web) | **No** | [Decided](../requirements/decision-register.md) (`PD-IPA-17` to `PD-IPA-21`); acceptance pending | Until verified | `e20b24a`, `de85903`, `e7beda4` |
-| IVR-4 | Low | The integrity check finds the inconsistencies that were named, and breaches of IVR-1 to IVR-3 that the records can show | Complete | `verify-records` | **No** | Pending | Until verified | `a2964c2` |
+| IVR-1 | High | A cover that would reduce a debt the other way needs both people, whether the debt lies in its month or a later one. Their answers rest on those debts and are asked again if they change | Complete | `cover-obligations` | Passed on `0d7fff2` | Pending | No | `9219ccf` |
+| IVR-2 | Medium | Whoever pays never confirms a settlement, or corrects its amount, for the receiver. Somebody else still can, with a reason, when the receiver cannot sign in | Complete | `settlement-self-confirmation`, `accounting-rules.test.tsx` (web) | Passed on `0d7fff2` | Pending | No | `1f9fa46`, `18e5b0d` |
+| IVR-3 | Low | A correction concerns only people the records connect to the corrected record or month. An unclear history refuses it | Complete | `correction-eligibility` | Passed on `0d7fff2` | Pending | No | `971fc7a` |
+| IVR-5 | Low | Only the person themselves opens their private finances to an administrator, for reading and changing. Nobody can when the account is deactivated or its history unknown. For somebody who never had an account, a reason and an end are needed ([rules](../backend/access-rules.md#temporary-access)) | Complete | `temporary-access-policy`, `temporary-access-migration`, `access-self-approval`, `restore-accounts`, `temporary-access.test.tsx` (web) | Passed on `0d7fff2` | [Decided](../requirements/decision-register.md) (`PD-IPA-17` to `PD-IPA-21`); acceptance pending | No | `e20b24a`, `de85903`, `e7beda4` |
+| IVR-4 | Low | The integrity check finds the inconsistencies that were named, and breaches of IVR-1 to IVR-3 that the records can show | Complete | `verify-records` | Passed on `0d7fff2` | Pending | No | `a2964c2` |
 
 - One migration was added, for IVR-5. It ends all temporary access that is open ([what it does](../deployment/local-upgrade.md#the-new-migrations)). Cover proposals that wait when this version is installed are kept; one that would reduce a debt the other way asks both again.
 - For IVR-1, 2, 3 and 5 the tests of the refused actions failed on the code before each correction. The rest guard what must still work. The former integrity check reported nothing on any of the 18 damaged copies that the new one names.
@@ -72,18 +72,18 @@ IVR-1 to IVR-5, found on `57e5290`. The columns keep apart what is easily mixed 
 
 ## Backup and privacy decisions (B1 to B8)
 
-Eight decisions of the owner on 28 December 2026 (`PD-IPA-22` to `PD-IPA-29` in the [decision register](../requirements/decision-register.md)), on ways around the decision on IVR-5. They are counted apart, neither among the 29 findings nor among the 44 work packages. **None has been verified by anybody but their author.**
+Eight decisions of the owner on 28 December 2026 (`PD-IPA-22` to `PD-IPA-29` in the [decision register](../requirements/decision-register.md)), on ways around the decision on IVR-5. They are counted apart, neither among the 29 findings nor among the 44 work packages. **All passed the second independent review, of `0d7fff2`.**
 
 | ID | Change | Implementation | Regression | Failed before the change | Independently verified | Commits |
 |---|---|---|---|---|---|---|
-| B1 | Only a backup sealed in every part with a key of the server can be downloaded, judged from the files. The app makes no password-protected backups | Complete | `backup-privacy`, `complete-backup`, `backup-import-ops` | 6 of 8 | **No** | `d1847f9` |
-| B2 | The setting stays with administrators and decides only how new files are stored. The app says what turning it off means | Complete | `backup-privacy`, `backup-encryption`, `real-integration.test.tsx` (web) | with B1 | **No** | `d1847f9`, `5366380` |
-| B3 | Unencrypted backups are kept, restored from the server's list, marked in the app and never downloaded | Complete | `backup-privacy` | with B1 | **No** | `d1847f9`, `5366380` |
-| B4 | Export, report file, search and forecast hold each kind of record by the right to read that kind | Complete | `export-privacy` | 4 of 8 | **No** | `6b39dcb` |
-| B5 | A sent file must be proven by a key of the server. Accounts, roles, memberships, grants, shares and their history come from the installed database | Complete | `restore-access-rights`, `restore-accounts`, `restore-untrusted`, `backup-upload` | 6 of 9 | **No** | `074851a` |
-| B6 | Closing an account ends every private share its owner gave, in the same transaction. Reactivation brings none back | Complete | `private-share-lifecycle` | 7 of 7, one partly from a mistake in the test, and 1 added later | **No** | `c010c38`, `2f3ed38` |
-| B7 | The links were sound. Their longest life is now 72 hours instead of 30 days; how to deliver them is documented and shown | Complete | `activation-links`, `user-account-lifecycle.test.tsx` (web) | the time limit only | **No** | `a5bea2c`, `5366380` |
-| B8 | The limit is documented the same way in the app and the [threat model](../backend/security-and-threat-model.md#administrator-and-server-operator) | Complete | Text only | — | **No** | `5366380` |
+| B1 | Only a backup sealed in every part with a key of the server can be downloaded, judged from the files. The app makes no password-protected backups | Complete | `backup-privacy`, `complete-backup`, `backup-import-ops` | 6 of 8 | Passed on `0d7fff2` | `d1847f9` |
+| B2 | The setting stays with administrators and decides only how new files are stored. The app says what turning it off means | Complete | `backup-privacy`, `backup-encryption`, `real-integration.test.tsx` (web) | with B1 | Passed on `0d7fff2` | `d1847f9`, `5366380` |
+| B3 | Unencrypted backups are kept, restored from the server's list, marked in the app and never downloaded | Complete | `backup-privacy` | with B1 | Passed on `0d7fff2` | `d1847f9`, `5366380` |
+| B4 | Export, report file, search and forecast hold each kind of record by the right to read that kind | Complete | `export-privacy` | 4 of 8 | Passed on `0d7fff2` | `6b39dcb` |
+| B5 | A sent file must be proven by a key of the server. Accounts, roles, memberships, grants, shares and their history come from the installed database | Complete | `restore-access-rights`, `restore-accounts`, `restore-untrusted`, `backup-upload` | 6 of 9 | Passed on `0d7fff2` | `074851a` |
+| B6 | Closing an account ends every private share its owner gave, in the same transaction. Reactivation brings none back | Complete | `private-share-lifecycle` | 7 of 7, one partly from a mistake in the test, and 1 added later | Passed on `0d7fff2` | `c010c38`, `2f3ed38` |
+| B7 | The links were sound. Their longest life is now 72 hours instead of 30 days; how to deliver them is documented and shown | Complete | `activation-links`, `user-account-lifecycle.test.tsx` (web) | the time limit only | Passed on `0d7fff2` | `a5bea2c`, `5366380` |
+| B8 | The limit is documented the same way in the app and the [threat model](../backend/security-and-threat-model.md#administrator-and-server-operator) | Complete | Text only | — | Passed on `0d7fff2` | `5366380` |
 
 No migration was added, and no stored backup or setting is changed by the upgrade. What has a price:
 
@@ -154,9 +154,9 @@ On 28 December 2026, on Windows with synthetic data only. The two last decisions
 | Decisions B1 to B8: `backup-privacy` 8, `private-share-lifecycle` 8, `restore-access-rights` 9, `export-privacy` 8, `activation-links` 7, and the neighbouring suites for backups, restores, keys, accounts, access, migrations, covers, corrections and history | All passed (`5366380`) |
 | Web and shared suite, type checks, lint, API description and both builds after them | 327 passed; the rest passed (`5366380`) |
 | Upgrade, failure and rollback rehearsal after them | All 8 scenarios passed (`5366380`) |
-| Browser and accessibility suite, WebKit, and the whole API suite after them | **Not run**; part of Full validation |
-| Whole API suite | Last run on `1893385`, before these two decisions: 427 passed. **Not run again**; Full validation does that |
-| Full validation | **Not run.** The owner runs it on this candidate |
-| Log rotation rehearsal, dependency audits, version rules, two-build comparison | **Not run** on this branch; part of Full validation |
+| Browser and accessibility suite, WebKit, and the whole API suite after them | Passed in Full validation on `0d7fff2` |
+| Whole API suite | Last run on `1893385`, before these two decisions: 427 passed; run again in Full validation on `0d7fff2` |
+| Full validation on Windows | Passed on `0d7fff2` on 30 December 2026, run by the owner: 20 steps passed, none failed, 7 container steps blocked; 331 web and shared tests, 609 API tests, 10 browser tests each in Chromium and WebKit, 8 upgrade scenarios |
+| Log rotation rehearsal, dependency audits, version rules, two-build comparison | Passed in Full validation on `0d7fff2` |
 | Container image, Compose, Portainer, scan | **BLOCKED**: Docker is not installed. The changed templates have never been started |
 | An actual installation, a real proxy, a physical device | **Not checked** |

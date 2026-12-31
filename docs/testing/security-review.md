@@ -1,6 +1,6 @@
 # Independent security review pack (SEC-08-05)
 
-For a reviewer who did not write the code. **The review has not been performed.** Internal tests are evidence to check, not a clearance.
+For a reviewer who did not write the code. **Two independent reviews have covered the application code; the container, the deployment and checks S1 to S10 are still to be verified.** Internal tests are evidence to check, not a clearance.
 
 ## Scope and setup
 
@@ -29,35 +29,62 @@ For a reviewer who did not write the code. **The review has not been performed.*
 | A cover by somebody else, and taking one back, needs both people | [proposed covers](../../app/apps/api/test/cover-proposals.spec.ts), [reversals](../../app/apps/api/test/cover-reversals.spec.ts) |
 | Keys can be replaced without losing access or older backups | [key rotation](../../app/apps/api/test/key-rotation.spec.ts) |
 
+## What has been verified, and what is still to be verified
+
+### Verified independently
+
+Both reviews were made in sessions of their own, by a reviewer who had not written the code, with synthetic data.
+
+| Reviewed | When | Scope | Outcome |
+|---|---|---|---|
+| `57e5290` | 28 December 2026 | F1 to F13 | F1 to F6 and F8 to F13 hold. F7 failed, through IVR-1. Five findings, IVR-1 to IVR-5 |
+| `0d7fff2` | 30 December 2026 | IVR-1 to IVR-5, B1 to B8, the four commits after them, and the owner's upgrade | **Passed, on condition of four checks by the owner during the upgrade.** The central rules were read, all 144 tests in the 15 suites concerned passed, and each of nine rules broken on purpose was caught by its suite. With IVR-1 corrected, F7 holds too |
+
+The owner's four checks were part of the upgrade to `0d7fff2`, whose stages the owner has confirmed as complete. Full validation on Windows had passed on the same commit (20 steps passed, none failed, 7 container steps blocked).
+
+**F1 to F13, IVR-1 to IVR-5 and B1 to B8 are therefore closed for `0d7fff2`.** They need another review only where their code changes. The API, the database schema and the migrations have not changed since, apart from the version number.
+
+### What is still to be verified
+
+Needed before a household runs on Docker and before a stable release (`PD-REL-08`), not for a controlled beta.
+
+| | What | Why it is open |
+|---|---|---|
+| V-1 | The container image, its start script, and the Compose and Portainer files, with file modes and what the image holds | Neither review had Docker, and the hardened image had never been built |
+| V-2 | [S1 to S10](#checks-for-the-reviewer) as written | Never carried out as a list. F2 to F5, F12 and B5 cover parts of S1 and S6 to S9. Nothing has covered S2 and S5; S3 and S4 need the real proxy (D1 to D4), and S10 the built image |
+| V-3 | The [points to judge](#points-to-judge) | No judgement is recorded |
+| V-4 | What changed after `0d7fff2`: the settings page for system and data (web app only), and the building, scanning and publishing of the image | Checked by its author only |
+
+The reviews also named limits. They are not defects, and are where a reviewer's time is best spent: the second made no new attack of its own on IVR-1 to IVR-5 and B1 to B8; and the first checked a change of a group's owner and the invitation route by reading only, did not measure answer times at sign-in, did not interrupt a key change at each step, and calculated one kind of loan.
+
 ## Focus after the audit
 
-The [remediation](../development/REMEDIATION_PROGRESS.md) changed code that the audit of 28 December 2026 had read, so it needs a new review by somebody who did not write it, in a fresh session. **This review has not been done.**
+The [remediation](../development/REMEDIATION_PROGRESS.md) changed code that the audit of 28 December 2026 had read. These areas were reviewed because of that, with the [outcome above](#what-has-been-verified-and-what-is-still-to-be-verified). The descriptions stay for whoever changes that code.
 
-- Review these 13 areas. The rest does not have to be audited again from the start.
-- Do not repeat the listed tests and stop there, and do not take the conclusions of the remediation as given. The tests were written by whoever made the changes. Read the code, form your own attack or calculation, and write your own checks.
+- If one is reviewed again, do not repeat the listed tests and stop there. Read the code, form your own attack or calculation, and write your own checks.
 - Test only a disposable installation with synthetic data. Keep raw findings private.
 - Record commit, pass, fail or accepted risk, and what you did, for each area. Only the owner accepts a risk.
 
 ### The five corrections (IVR-1 to IVR-5)
 
-An independent verification of `57e5290` found these. The corrections are in `57e5290..HEAD`, that of IVR-5 mostly in `ec07029..HEAD`, and **have not been verified by anybody but their author**. Verify them first. Tick a line only as the reviewer, with the commit and what was done.
+The first review found these. The corrections are in `57e5290..0d7fff2`, that of IVR-5 mostly in `ec07029..0d7fff2`. **Passed the second review.**
 
-- [ ] **IVR-1, opposite covers.** Rules: [`debtsReduced`](../../app/apps/api/src/modules/payments/cover-proposals.service.ts#L329). Tests: [cover-obligations](../../app/apps/api/test/cover-obligations.spec.ts). Try to reduce your own debt alone: in a reopened month, in small parts, through a change or move of a proposal, through a repayment that is still waiting, and against a credit instead of a debt.
-- [ ] **IVR-2, confirming one's own repayment.** Rule: [`assertNotPayer`](../../app/apps/api/src/modules/payments/settlement-rules.ts#L9). Tests: [settlement-self-confirmation](../../app/apps/api/test/settlement-self-confirmation.spec.ts). Try every change of the receiver's login, a settlement recorded by somebody else, one from a closed month, and a correction of a confirmed amount.
-- [ ] **IVR-3, whom a correction concerns.** Rule: [`associations`](../../app/apps/api/src/modules/allocation/historical-allocation.service.ts#L83). Tests: [correction-eligibility](../../app/apps/api/test/correction-eligibility.spec.ts). Try people who came or left while the month was open, reopened or closed late, references to records that do not exist, and a history with gaps. Judge whether a balance adjustment is the right way out when the history cannot tell.
-- [ ] **IVR-5, who opens private finances.** Decided by the owner as `PD-IPA-17` to `PD-IPA-21` ([rules](../backend/access-rules.md#temporary-access)). Rules: [`accessPolicy`](../../app/apps/api/src/modules/authorization/temporary-access.ts#L18), [`isInForce`](../../app/apps/api/src/modules/authorization/temporary-access.ts#L31), [`review`](../../app/apps/api/src/modules/authorization/temporary-access.service.ts#L79), [`accountClosed`](../../app/apps/api/src/modules/authorization/temporary-access.service.ts#L140), [`accountCreated`](../../app/apps/api/src/modules/authorization/temporary-access.service.ts#L168); for ordinary requests [`assertReviewedByAnother`](../../app/apps/api/src/modules/household/household.service.ts#L2259). Tests: [temporary-access-policy](../../app/apps/api/test/temporary-access-policy.spec.ts), [temporary-access-migration](../../app/apps/api/test/temporary-access-migration.spec.ts), [access-self-approval](../../app/apps/api/test/access-self-approval.spec.ts). Try to be taken for somebody who never had an account after having had one: by deactivating, archiving, an invitation, a restore in the app or on the server, and an upgrade from a history with gaps. Try every other route to a private group, salary, card, private debt or its history; backups, exports, restores and closed accounts are the subject of [B1 to B8](#the-eight-decisions-b1-to-b8).
-- [ ] **IVR-4, the integrity check.** Checks: [`checkRecords`](../../app/apps/api/src/cli/record-checks.ts#L23). Tests: [verify-records](../../app/apps/api/test/verify-records.spec.ts). Damage a copy in ways the tests do not, and look for false alarms on a sound household with a long history ([what each check proves](../development/financial-verification.md)).
+- **IVR-1, opposite covers.** Rules: [`debtsReduced`](../../app/apps/api/src/modules/payments/cover-proposals.service.ts#L329). Tests: [cover-obligations](../../app/apps/api/test/cover-obligations.spec.ts). Try to reduce your own debt alone: in a reopened month, in small parts, through a change or move of a proposal, through a repayment that is still waiting, and against a credit instead of a debt.
+- **IVR-2, confirming one's own repayment.** Rule: [`assertNotPayer`](../../app/apps/api/src/modules/payments/settlement-rules.ts#L9). Tests: [settlement-self-confirmation](../../app/apps/api/test/settlement-self-confirmation.spec.ts). Try every change of the receiver's login, a settlement recorded by somebody else, one from a closed month, and a correction of a confirmed amount.
+- **IVR-3, whom a correction concerns.** Rule: [`associations`](../../app/apps/api/src/modules/allocation/historical-allocation.service.ts#L83). Tests: [correction-eligibility](../../app/apps/api/test/correction-eligibility.spec.ts). Try people who came or left while the month was open, reopened or closed late, references to records that do not exist, and a history with gaps. Judge whether a balance adjustment is the right way out when the history cannot tell.
+- **IVR-5, who opens private finances.** Decided by the owner as `PD-IPA-17` to `PD-IPA-21` ([rules](../backend/access-rules.md#temporary-access)). Rules: [`accessPolicy`](../../app/apps/api/src/modules/authorization/temporary-access.ts#L18), [`isInForce`](../../app/apps/api/src/modules/authorization/temporary-access.ts#L31), [`review`](../../app/apps/api/src/modules/authorization/temporary-access.service.ts#L79), [`accountClosed`](../../app/apps/api/src/modules/authorization/temporary-access.service.ts#L140), [`accountCreated`](../../app/apps/api/src/modules/authorization/temporary-access.service.ts#L168); for ordinary requests [`assertReviewedByAnother`](../../app/apps/api/src/modules/household/household.service.ts#L2259). Tests: [temporary-access-policy](../../app/apps/api/test/temporary-access-policy.spec.ts), [temporary-access-migration](../../app/apps/api/test/temporary-access-migration.spec.ts), [access-self-approval](../../app/apps/api/test/access-self-approval.spec.ts). Try to be taken for somebody who never had an account after having had one: by deactivating, archiving, an invitation, a restore in the app or on the server, and an upgrade from a history with gaps. Try every other route to a private group, salary, card, private debt or its history; backups, exports, restores and closed accounts are the subject of [B1 to B8](#the-eight-decisions-b1-to-b8).
+- **IVR-4, the integrity check.** Checks: [`checkRecords`](../../app/apps/api/src/cli/record-checks.ts#L23). Tests: [verify-records](../../app/apps/api/test/verify-records.spec.ts). Damage a copy in ways the tests do not, and look for false alarms on a sound household with a long history ([what each check proves](../development/financial-verification.md)).
 
 ### The eight decisions (B1 to B8)
 
-Decided by the owner as `PD-IPA-22` to `PD-IPA-29` ([register](../requirements/decision-register.md)), built in `385da61..HEAD`, and **not verified by anybody but their author**. Verify them together with the five corrections.
+Decided by the owner as `PD-IPA-22` to `PD-IPA-29` ([register](../requirements/decision-register.md)), built in `385da61..e3e2944`. **Passed the second review.**
 
-- [ ] **B1 to B3, backups.** Rule: [`sealedBackup`](../../app/apps/api/src/modules/data/backup-files.ts#L227), [`getBackupFileForDownload`](../../app/apps/api/src/modules/data/data.service.ts#L373). Tests: [backup-privacy](../../app/apps/api/test/backup-privacy.spec.ts). As an administrator without access to the server, try to get one readable byte of somebody's private finances: by the setting, a password, a renamed or mixed set, a change of keys, a file swapped between the check and the download, an error message, or the list. Check that no stored file is changed or removed.
-- [ ] **B4, exports.** Rule: [`getReadableGroupIds`](../../app/apps/api/src/modules/authorization/authorization.service.ts#L464), [`exportOwnFormat`](../../app/apps/api/src/modules/data/data.service.ts#L115), [`exportReportCsv`](../../app/apps/api/src/modules/reports/reports.service.ts#L414), [`globalSearch`](../../app/apps/api/src/modules/reports/reports.service.ts#L677). Tests: [export-privacy](../../app/apps/api/test/export-privacy.spec.ts). Compare each export with the lists of the same reader, with roles, grants, refusals and temporary access of your own. The overview and the report summary follow their own rights (`dashboard`, `reports`); judge whether that is right.
-- [ ] **B5, restores.** Rule: [`keepAccessRights`](../../app/apps/api/src/modules/data/restore-access.ts#L29), [`prepareRestoreCandidate`](../../app/apps/api/src/modules/data/restore-candidate.ts#L52). Tests: [restore-access-rights](../../app/apps/api/test/restore-access-rights.spec.ts), [restore-accounts](../../app/apps/api/test/restore-accounts.spec.ts). Restore an older backup of the installation's own and look for any access that has ended and counts again, also through membership, ownership of a group, a role's contents or a changed person. Try a file from another household with the same key.
-- [ ] **B6, closed accounts.** Rule: [`endPrivateShares`](../../app/apps/api/src/modules/authorization/private-shares.ts#L15), [`accountClosed`](../../app/apps/api/src/modules/authorization/temporary-access.service.ts#L140). Tests: [private-share-lifecycle](../../app/apps/api/test/private-share-lifecycle.spec.ts). Look for a way to close or replace an account that does not pass through it, and for a share that counts afterwards.
-- [ ] **B7, activation links.** Tests: [activation-links](../../app/apps/api/test/activation-links.spec.ts). [What the link is worth](../backend/security-and-threat-model.md#activation-links). Judge whether the app says it clearly enough to whoever makes the link.
-- [ ] **B8, the limit.** [Administrator and server operator](../backend/security-and-threat-model.md#administrator-and-server-operator). Look for a text in the app or the documents that promises more.
+- **B1 to B3, backups.** Rule: [`sealedBackup`](../../app/apps/api/src/modules/data/backup-files.ts#L227), [`getBackupFileForDownload`](../../app/apps/api/src/modules/data/data.service.ts#L373). Tests: [backup-privacy](../../app/apps/api/test/backup-privacy.spec.ts). As an administrator without access to the server, try to get one readable byte of somebody's private finances: by the setting, a password, a renamed or mixed set, a change of keys, a file swapped between the check and the download, an error message, or the list. Check that no stored file is changed or removed.
+- **B4, exports.** Rule: [`getReadableGroupIds`](../../app/apps/api/src/modules/authorization/authorization.service.ts#L464), [`exportOwnFormat`](../../app/apps/api/src/modules/data/data.service.ts#L115), [`exportReportCsv`](../../app/apps/api/src/modules/reports/reports.service.ts#L414), [`globalSearch`](../../app/apps/api/src/modules/reports/reports.service.ts#L677). Tests: [export-privacy](../../app/apps/api/test/export-privacy.spec.ts). Compare each export with the lists of the same reader, with roles, grants, refusals and temporary access of your own. The overview and the report summary follow their own rights (`dashboard`, `reports`); judge whether that is right.
+- **B5, restores.** Rule: [`keepAccessRights`](../../app/apps/api/src/modules/data/restore-access.ts#L29), [`prepareRestoreCandidate`](../../app/apps/api/src/modules/data/restore-candidate.ts#L52). Tests: [restore-access-rights](../../app/apps/api/test/restore-access-rights.spec.ts), [restore-accounts](../../app/apps/api/test/restore-accounts.spec.ts). Restore an older backup of the installation's own and look for any access that has ended and counts again, also through membership, ownership of a group, a role's contents or a changed person. Try a file from another household with the same key.
+- **B6, closed accounts.** Rule: [`endPrivateShares`](../../app/apps/api/src/modules/authorization/private-shares.ts#L15), [`accountClosed`](../../app/apps/api/src/modules/authorization/temporary-access.service.ts#L140). Tests: [private-share-lifecycle](../../app/apps/api/test/private-share-lifecycle.spec.ts). Look for a way to close or replace an account that does not pass through it, and for a share that counts afterwards.
+- **B7, activation links.** Tests: [activation-links](../../app/apps/api/test/activation-links.spec.ts). [What the link is worth](../backend/security-and-threat-model.md#activation-links). Judge whether the app says it clearly enough to whoever makes the link.
+- **B8, the limit.** [Administrator and server operator](../backend/security-and-threat-model.md#administrator-and-server-operator). Look for a text in the app or the documents that promises more.
 
 ### F1 Production files
 
