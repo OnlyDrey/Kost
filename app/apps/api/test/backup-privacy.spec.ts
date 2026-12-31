@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import request from "supertest";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { encryptBufferWithPassword } from "../src/modules/auth/crypto.util";
 import { bundleHeader, filePart, parseManifest, signManifest } from "../src/modules/data/backup-bundle";
 import { configuredBackupKeys, encryptBackup } from "../src/modules/data/backup-crypto";
@@ -212,6 +212,22 @@ describe("backups and private finances", () => {
     await http().post("/api/v1/backups").set(as()).send({}).expect(409);
     expect(readdirSync(backups()).sort()).toEqual(files);
     expect(readdirSync(ctx.tempDir).filter((name) => name.startsWith(".kost-"))).toEqual([]);
+  });
+
+  it("gives backups made in the same millisecond a file each, so none replaces another", async () => {
+    // A fast server makes several within one millisecond; here the clock stands still.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date() });
+    try {
+      await encrypt(true).expect(200);
+      const ids = [await make(), await make(), ...await Promise.all([make(), make(), make()])];
+      const records = await Promise.all(ids.map(record));
+      const answers: number[] = [];
+      for (const id of ids) answers.push((await get(id)).status);
+      expect({ files: new Set(records.map((made) => made.filePath)).size, answers }).toEqual({ files: 5, answers: [200, 200, 200, 200, 200] });
+      for (const made of records) expect(filePart(made.filePath)).toEqual({ size: Number(made.sizeBytes), sha256: made.checksumSha256 });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps readable backups that exist, and their retention", async () => {

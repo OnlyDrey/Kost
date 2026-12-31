@@ -78,6 +78,7 @@ Production implications for single-household Docker/Portainer deployments:
 - **API**: `POST /api/v1/backups` (sealed with the server key when encryption is on), `GET /api/v1/backups/:id/download` (admin + re-auth; [sealed ones only](../deployment/backup-and-restore.md#what-can-be-downloaded-implemented-behaviour)).
 - **CLI**:
   ```sh
+  # A file name given with --out replaces an earlier backup of that name; without --out nothing is replaced.
   pnpm --filter @kost/api cli:backup --out /backups/manual.sqlite --password "<pass>"
   ```
 - Uses SQLite `VACUUM INTO` for transactionally consistent WAL-safe snapshots with SHA-256 verification.

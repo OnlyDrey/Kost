@@ -3,9 +3,9 @@
  * like a finished backup, and never leaves plaintext in the backup directory when
  * the backup is meant to be encrypted.
  */
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
-  copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync,
+  closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync,
   rmSync, statSync, writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
@@ -30,6 +30,11 @@ export interface Seal {
 export function sqliteFilePath(databaseUrl = process.env["DATABASE_URL"] ?? ""): string | null {
   if (!databaseUrl.startsWith("file:")) return null;
   return resolve("prisma", decodeURIComponent(databaseUrl.slice("file:".length).split("?")[0]!));
+}
+
+/** The random part keeps apart backups that are made within the same millisecond. */
+export function newBackupName(kind: string, sealed: boolean, at = new Date()): string {
+  return `${kind}-${at.toISOString().replace(/[:.]/g, "-")}-${randomUUID().slice(0, 8)}.sqlite${sealed ? ".kostenc" : ""}`;
 }
 
 /** The stored setting. A database from before the setting existed has it off. */
@@ -103,22 +108,37 @@ export async function writeSnapshot(
 }
 
 /**
+ * Takes a name for one backup. A rename replaces a file without a word, and with it a backup
+ * that is already recorded, so a name that is written or being written is refused. The partial
+ * file is what holds the name: it is created only if absent, and goes when the backup is in place.
+ */
+function claimName(finalPath: string): void {
+  mkdirSync(dirname(finalPath), { recursive: true, mode: 0o700 });
+  const partial = `${finalPath}.partial`;
+  closeSync(openSync(partial, "wx", 0o600));
+  if (!existsSync(finalPath)) return;
+  rmSync(partial, { force: true });
+  throw new Error("A backup of that name exists already.");
+}
+
+/**
  * An ordinary backup: the database snapshot and, beside it, the uploaded files and
  * their checksums, sealed alike. Manual, scheduled, pre-restore and command-line
  * backups are all written through here, so none of them leaves the images out.
  * A signed manifest beside them names every part. Upgrade recovery copies are
  * database only (`uploadDir: null`) and lay out their own folder.
+ * An existing backup is replaced only with `replace`, for a file name the operator chose.
  */
 export async function writeBackupSet(
   db: Parameters<typeof writeSnapshot>[0],
   finalPath: string,
-  options: Parameters<typeof writeSnapshot>[2] & { uploadDir: string | null; password?: string },
+  options: Parameters<typeof writeSnapshot>[2] & { uploadDir: string | null; password?: string; replace?: boolean },
 ): Promise<{ sha256: string; sizeBytes: number; uploads: number }> {
   const set = uploadsDirFor(finalPath);
   const partial = `${set}.partial`;
   const { uploadDir, seal } = options;
   let written: Awaited<ReturnType<typeof writeSnapshot>> | undefined;
-  let published = false;
+  if (!options.replace) claimName(finalPath);
   try {
     // Before and after the snapshot: an image replaced or added meanwhile is held either way.
     if (uploadDir) addUploads(uploadDir, partial, seal?.seal);
@@ -126,10 +146,7 @@ export async function writeBackupSet(
     if (uploadDir) addUploads(uploadDir, partial, seal?.seal);
     rmSync(set, { recursive: true, force: true });
     rmSync(uploadManifestFor(set), { force: true });
-    if (existsSync(partial)) {
-      renameSync(partial, set);
-      published = true;
-    }
+    if (existsSync(partial)) renameSync(partial, set);
     // A database-only copy stays one file: recovery sets describe it themselves, and
     // retention leaves alone a folder holding anything Kost did not expect.
     if (uploadDir) writeUploadManifest(set, { size: written.sizeBytes, sha256: written.sha256 }, options.password);
@@ -137,8 +154,8 @@ export async function writeBackupSet(
   } catch (error) {
     // Only what this call wrote; an earlier file of the same name stays.
     rmSync(partial, { recursive: true, force: true });
-    if (written) rmSync(finalPath, { force: true });
-    if (published) rmSync(set, { recursive: true, force: true });
+    rmSync(`${finalPath}.partial`, { force: true });
+    if (written) removeBackupSet(finalPath);
     throw error;
   }
 }

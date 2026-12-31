@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "crypto";
+import { createHash } from "crypto";
 import { existsSync, mkdirSync, readFileSync } from "fs";
 import { dirname, join, resolve, sep } from "path";
 import { verifySqliteFile } from "../../cli/verify-db";
@@ -7,7 +7,7 @@ import { addDaysIso, todayInTimeZone } from "../../domain/dates";
 import type { PrismaService } from "../../prisma/prisma.service";
 import { configuredBackupKeys, decryptBackup, encryptBackup, requireActiveKey } from "./backup-crypto";
 import {
-  removeAbandonedBackupWork, removeBackupSet, sqliteFilePath, uploadsDirFor, writeBackupSet,
+  newBackupName, removeAbandonedBackupWork, removeBackupSet, sqliteFilePath, uploadsDirFor, writeBackupSet,
 } from "./backup-files";
 import { BACKUP_SCHEMA_VERSION } from "./backup-format";
 
@@ -52,17 +52,18 @@ export async function writeScheduledBackup(prisma: PrismaService, householdId: s
   const database = sqliteFilePath();
   const stagingParent = database ? dirname(database) : directory;
   removeAbandonedBackupWork(stagingParent, directory);
-  const fileName = `kost-scheduled-${now.toISOString().replace(/[:.]/g, "-")}-${randomUUID().slice(0, 8)}.sqlite${key ? ".kostenc" : ""}`;
+  const fileName = newBackupName("kost-scheduled", Boolean(key), now);
   const path = join(directory, fileName);
+  // A failure in here removes what it wrote itself.
+  const written = await writeBackupSet(prisma, path, {
+    uploadDir: resolve(env.UPLOAD_DIR),
+    stagingParent,
+    seal: key ? { seal: (plain) => encryptBackup(plain, key), open: (sealed) => decryptBackup(sealed, keys.all) } : undefined,
+    verify: async (plain) => {
+      if (!(await verifySqliteFile(plain)).ok) throw new Error("Scheduled backup failed verification.");
+    },
+  });
   try {
-    const written = await writeBackupSet(prisma, path, {
-      uploadDir: resolve(env.UPLOAD_DIR),
-      stagingParent,
-      seal: key ? { seal: (plain) => encryptBackup(plain, key), open: (sealed) => decryptBackup(sealed, keys.all) } : undefined,
-      verify: async (plain) => {
-        if (!(await verifySqliteFile(plain)).ok) throw new Error("Scheduled backup failed verification.");
-      },
-    });
     return await prisma.backupRecord.create({
       data: {
         householdId,

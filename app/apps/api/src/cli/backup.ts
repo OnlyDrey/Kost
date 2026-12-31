@@ -19,7 +19,7 @@ import { PrismaClient } from "@prisma/client";
 import { loadLocalDotenvIfPresent } from "../config/env";
 import { encryptBufferWithPassword, decryptBufferWithPassword } from "../modules/auth/crypto.util";
 import { configuredBackupKeys, decryptBackup, encryptBackup, requireActiveKey } from "../modules/data/backup-crypto";
-import { sqliteFilePath, storedEncryptionEnabled, writeBackupSet, type Seal } from "../modules/data/backup-files";
+import { newBackupName, sqliteFilePath, storedEncryptionEnabled, writeBackupSet, type Seal } from "../modules/data/backup-files";
 import { verifySqliteFile } from "./verify-db";
 
 async function main(): Promise<void> {
@@ -30,8 +30,8 @@ async function main(): Promise<void> {
     return idx >= 0 ? args[idx + 1] : undefined;
   };
 
-  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-  const outArg = getArg("--out") ?? `./data/backups/kost-cli-${stamp}.sqlite`;
+  const chosen = getArg("--out");
+  const outArg = chosen ?? `./data/backups/${newBackupName("kost-cli", false)}`;
   const password = getArg("--password");
   const plaintext = args.includes("--plaintext");
   const shouldVerify = args.includes("--verify");
@@ -67,6 +67,7 @@ async function main(): Promise<void> {
       stagingParent: dirname(database),
       seal,
       password,
+      replace: Boolean(chosen),
       verify: shouldVerify ? async (plain) => {
         const report = await verifySqliteFile(plain);
         if (!report.ok) {

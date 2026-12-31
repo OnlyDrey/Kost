@@ -5,9 +5,9 @@ import { basename, join, resolve } from "path";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { decryptBufferWithPassword, encryptBufferWithPassword } from "../src/modules/auth/crypto.util";
-import { bundleHeader, isBackupBundle, signManifest, unpackBackupBundle } from "../src/modules/data/backup-bundle";
+import { bundleHeader, filePart, isBackupBundle, signManifest, unpackBackupBundle } from "../src/modules/data/backup-bundle";
 import { decryptBackup, configuredBackupKeys } from "../src/modules/data/backup-crypto";
-import { restoreUploadSet, uploadManifestFor, uploadsDirFor, writeBackupSet } from "../src/modules/data/backup-files";
+import { readStoredSet, restoreUploadSet, uploadManifestFor, uploadsDirFor, writeBackupSet } from "../src/modules/data/backup-files";
 import { createTestApp, issueTestSetupHeaders, type TestContext } from "./test-app";
 
 /** A 1x1 PNG. */
@@ -182,6 +182,49 @@ describe("complete backups", () => {
       },
     })).rejects.toThrow("synthetic sealing failure");
     expect(readdirSync(backups()).filter((entry) => entry.startsWith("failing"))).toEqual([]);
+  });
+
+  it("never replaces a backup or mixes two of one name, unless the operator chose the name", async () => {
+    const target = join(backups(), "one-name.sqlite");
+    const write = (over: { replace?: boolean; uploadDir?: null } = {}) =>
+      writeBackupSet(ctx.prisma, target, { uploadDir: join(ctx.tempDir, "uploads"), stagingParent: ctx.tempDir, ...over });
+    const entries = () => readdirSync(backups()).filter((entry) => entry.startsWith("one-name")).sort();
+    const whole = ["one-name.sqlite", "one-name.sqlite.uploads", "one-name.sqlite.uploads.sha256.json"];
+
+    // At the same time: one is written, the others are refused and take nothing of it with them.
+    const results = await Promise.allSettled([write(), write(), write()]);
+    const written = results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
+    expect(written).toHaveLength(1);
+    const intact = () => {
+      expect(entries()).toEqual(whole);
+      expect(filePart(target).sha256).toBe(written[0]!.sha256);
+      expect(readStoredSet(uploadsDirFor(target), { database: filePart(target) }).files).toHaveLength(1);
+    };
+    intact();
+    // Afterwards, also when the later one would hold something else.
+    await ctx.prisma.category.updateMany({ data: { description: "Changed since" } });
+    await expect(write()).rejects.toThrow("exists already");
+    await expect(write({ uploadDir: null })).rejects.toThrow("exists already");
+    intact();
+
+    const again = await write({ replace: true });
+    expect(filePart(target).sha256).toBe(again.sha256);
+    expect(entries()).toEqual(whole);
+  });
+
+  it("leaves nothing behind when the list of what was saved cannot be written", async () => {
+    const target = join(backups(), "unlisted.sqlite");
+    const signingKeys = ["BACKUP_ENCRYPTION_KEY", "APP_ENCRYPTION_KEY"].map((name) => [name, process.env[name]] as const);
+    try {
+      // Signing comes last, after the database and its images are in place.
+      await expect(writeBackupSet(ctx.prisma, target, {
+        uploadDir: join(ctx.tempDir, "uploads"), stagingParent: ctx.tempDir,
+        verify: async () => { process.env["BACKUP_ENCRYPTION_KEY"] = "not-a-key"; },
+      })).rejects.toThrow();
+    } finally {
+      for (const [name, value] of signingKeys) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+    expect(readdirSync(backups()).filter((entry) => entry.startsWith("unlisted"))).toEqual([]);
   });
 
   it("saves and restores images from the command line, and leaves them out only when asked", () => {

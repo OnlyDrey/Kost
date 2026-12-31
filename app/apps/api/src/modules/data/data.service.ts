@@ -35,7 +35,7 @@ import {
 } from "./backup-crypto";
 import { BackupSetError, bundleChunks, bundleHeader, filePart, signManifest, type FilePart } from "./backup-bundle";
 import {
-  backupAvailability, countMissingUploads, removeAbandonedBackupWork, restoreUploadSet,
+  backupAvailability, countMissingUploads, newBackupName, removeAbandonedBackupWork, restoreUploadSet,
   sealedBackup, sqliteFilePath, uploadsDirFor, writeBackupSet, type Seal,
 } from "./backup-files";
 import { openBackupForRestore, removeAbandonedRestoreWork, restoreWorkDirectory } from "./restore-input";
@@ -307,8 +307,7 @@ export class DataManagementService implements OnModuleInit {
       seal = { seal: (plain) => encryptBackup(plain, key), open: (sealed) => decryptBackup(sealed, keys.all) };
     }
 
-    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-    const finalPath = join(backupDir, `kost-backup-${stamp}.sqlite${seal ? ".kostenc" : ""}`);
+    const finalPath = join(backupDir, newBackupName("kost-backup", Boolean(seal)));
     const stagingParent = dirname(resolveSqliteDbFilePath());
     mkdirSync(backupDir, { recursive: true });
     removeAbandonedBackupWork(stagingParent, backupDir);
