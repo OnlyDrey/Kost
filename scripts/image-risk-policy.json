@@ -1,0 +1,50 @@
+{
+  "description": "The high findings without a fix that a beta image may be published with. scripts/scan-gate.mjs enforces it; docs/backend/dependency-advisory-assessment.md has the reasons in full. Only the owner approves it. While approvedOn is null, nothing here is accepted.",
+  "appliesTo": "beta",
+  "approvedOn": null,
+  "reviewBy": "2027-03-31",
+  "accepted": [
+    {
+      "source": "util-linux",
+      "packages": ["bsdutils", "libblkid1", "liblastlog2-2", "libmount1", "libsmartcols1", "libuuid1", "login", "util-linux"],
+      "findings": ["CVE-2026-76642", "CVE-2026-78408", "CVE-2026-78409", "CVE-2026-78410"],
+      "reason": "Needs somebody who already runs programs in the container, and a privileged mount or nsenter. Nothing mounts, and no program can gain rights."
+    },
+    {
+      "source": "sqlite3",
+      "packages": ["libsqlite3-0"],
+      "findings": ["CVE-2026-119373", "CVE-2026-119374", "CVE-2026-119379", "CVE-2026-119586", "CVE-2026-154739", "CVE-2026-154740", "CVE-2026-159452"],
+      "reason": "The system library is not loaded by the server, and the sqlite3 shell is not in the image."
+    },
+    {
+      "source": "gcc",
+      "packages": ["gcc-14-base", "libgcc-s1", "libstdc++6"],
+      "findings": ["CVE-2026-102010", "CVE-2026-95619"],
+      "reason": "Loaded by Node. No request is known to reach the flawed operations; the native code was not audited, so this is unproven."
+    },
+    {
+      "source": "glibc",
+      "packages": ["libc6", "libc-bin"],
+      "findings": ["CVE-2026-146837", "CVE-2026-146838"],
+      "reason": "Needs a controlled LANG or the yi_US locale. No request sets the environment, and that locale is not configured."
+    },
+    {
+      "source": "openssl",
+      "packages": ["libssl3t64", "openssl", "openssl-provider-legacy"],
+      "findings": ["CVE-2026-120664"],
+      "reason": "Needs a program that validates a crafted certificate chain. Kost validates no certificate and connects nowhere."
+    },
+    {
+      "source": "ncurses",
+      "packages": ["libtinfo6", "ncurses-base", "ncurses-bin"],
+      "findings": ["CVE-2025-69720"],
+      "reason": "In the infocmp tool, which nothing runs."
+    },
+    {
+      "source": "acl",
+      "packages": ["libacl1"],
+      "findings": ["CVE-2026-54369", "CVE-2026-54370"],
+      "reason": "Needs a privileged program working on the attacker's paths. The library is not loaded by the server."
+    }
+  ]
+}

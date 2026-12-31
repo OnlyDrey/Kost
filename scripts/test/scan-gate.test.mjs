@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { describe, judge } from "../scan-gate.mjs";
+import { describe, judge, policyProblem, readPolicy } from "../scan-gate.mjs";
 
 const folder = mkdtempSync(join(tmpdir(), "kost-scan-gate-"));
 after(() => rmSync(folder, { recursive: true, force: true }));
@@ -16,12 +16,16 @@ const match = (severity, fix, id = "CVE-2026-0001", name = "libexample", version
   artifact: { name, version },
 });
 
-function run(matches, { packages = [{}], raw } = {}) {
-  const [sbom, report, list] = ["sbom.json", "report.json", "list.json"].map((name) => join(folder, name));
+const entry = { source: "example", packages: ["libexample"], findings: ["CVE-2026-0001", "CVE-2026-0002"], reason: "not loaded" };
+const approved = { appliesTo: "beta", approvedOn: "2026-01-01", reviewBy: "2999-01-01", accepted: [entry] };
+
+function run(matches, { packages = [{}], raw, policy = approved } = {}) {
+  const [sbom, report, list, policyPath] = ["sbom.json", "report.json", "list.json", "policy.json"].map((name) => join(folder, name));
+  writeFileSync(policyPath, JSON.stringify(policy));
   writeFileSync(sbom, JSON.stringify({ packages }));
   writeFileSync(report, raw ?? JSON.stringify({ matches }));
   const { GITHUB_ACTIONS: _a, GITHUB_STEP_SUMMARY: _s, ...env } = process.env;
-  const done = spawnSync(process.execPath, [fileURLToPath(new URL("../scan-gate.mjs", import.meta.url)), sbom, report, list], { encoding: "utf8", env });
+  const done = spawnSync(process.execPath, [fileURLToPath(new URL("../scan-gate.mjs", import.meta.url)), sbom, report, list, policyPath], { encoding: "utf8", env });
   return { status: done.status, output: done.stdout + done.stderr, list: done.status === 2 ? null : JSON.parse(readFileSync(list, "utf8")) };
 }
 
@@ -39,11 +43,51 @@ test("a high finding with a fix fails", () => {
   assert.match(output, /-> 1\.1/);
 });
 
-test("a high finding without a fix passes and is listed for the owner", () => {
+test("a high finding without a fix passes when the approved policy names it, and is still reported", () => {
   const { status, output, list } = run([match("High", null), match("High", null, "CVE-2026-0002")]);
   assert.equal(status, 0);
-  assert.match(output, /needs the owner's acceptance: libexample 1\.0-1: CVE-2026-0001 CVE-2026-0002/);
+  assert.match(output, /accepted by the risk policy: libexample 1\.0-1: CVE-2026-0001 CVE-2026-0002/);
   assert.deepEqual(list.map(({ id, package: name, version }) => [id, name, version]), [["CVE-2026-0001", "libexample", "1.0-1"], ["CVE-2026-0002", "libexample", "1.0-1"]]);
+  assert.ok(list.every((found) => found.covered));
+});
+
+test("a high finding the policy does not name fails, also in another package or beside covered ones", () => {
+  for (const other of [match("High", null, "CVE-2026-0003"), match("High", null, "CVE-2026-0001", "libother")]) {
+    const { status, output, list } = run([match("High", null), other]);
+    assert.equal(status, 1);
+    assert.match(output, /not covered by the risk policy: lib/);
+    assert.equal(list.length, 2);
+  }
+});
+
+test("the policy never covers a critical finding or one with a fix", () => {
+  assert.equal(run([match("Critical", null)]).status, 1);
+  assert.equal(run([match("High", "1.1")]).status, 1);
+});
+
+test("a policy that is not approved, is out of date or is for another channel accepts nothing", () => {
+  for (const change of [{ approvedOn: null }, { reviewBy: "2026-01-02" }, { approvedOn: "2998-01-01" }]) {
+    const { status, output, list } = run([match("High", null)], { policy: { ...approved, ...change } });
+    assert.equal(status, 1);
+    assert.match(output, /accepts nothing/);
+    assert.equal(list[0].covered, false);
+  }
+  for (const version of ["3.0.0", "3.0.0-rc.1", "3.0.0-alpha.1"]) assert.match(policyProblem(approved, version, "2026-06-01"), /for a beta/);
+  assert.equal(policyProblem(approved, "3.0.0-beta.2", "2999-01-01"), null);
+});
+
+test("a policy that is not exact cannot be judged", () => {
+  for (const change of [{ accepted: [{ ...entry, packages: ["*"] }] }, { accepted: [{ ...entry, findings: [] }] }, { accepted: [{ ...entry, reason: "" }] }, { reviewBy: null }, { approvedOn: "yes" }, { approvedOn: undefined }, { appliesTo: "stable" }]) {
+    assert.equal(run([match("High", null)], { policy: { ...approved, ...change } }).status, 2, JSON.stringify(change));
+  }
+});
+
+test("the repository's own policy is valid, and the assessment holds every finding it names", () => {
+  const assessment = readFileSync(new URL("../../docs/backend/dependency-advisory-assessment.md", import.meta.url), "utf8");
+  for (const { packages, findings } of readPolicy().accepted) {
+    for (const name of packages) assert.ok(assessment.includes(`\`${name}\``), name);
+    for (const id of findings) assert.match(assessment, new RegExp(`^\\| ${id.slice(4)} \\|`, "m"), id);
+  }
 });
 
 test("lower severities pass, also with a fix, and are not listed", () => {
@@ -55,7 +99,7 @@ test("lower severities pass, also with a fix, and are not listed", () => {
 test("no findings pass", () => assert.equal(run([]).status, 0));
 
 test("one finding reported twice is listed once", () => {
-  assert.equal(judge({ matches: [match("High", null), match("High", null)] }).toAccept.length, 1);
+  assert.equal(judge({ matches: [match("High", null), match("High", null)] }, approved, "3.0.0-beta.1", "2026-06-01").unfixedHigh.length, 1);
 });
 
 test("what cannot be judged is never a pass", () => {
@@ -68,5 +112,6 @@ test("what cannot be judged is never a pass", () => {
 
 test("the list is the same however the scanner orders it", () => {
   const matches = [match("High", null, "CVE-2026-0002", "b"), match("High", null, "CVE-2026-0001", "a")];
-  assert.deepEqual(describe(judge({ matches })), describe(judge({ matches: matches.toReversed() })));
+  const lines = (found) => describe(judge({ matches: found }, approved, "3.0.0-beta.1", "2026-06-01"));
+  assert.deepEqual(lines(matches), lines(matches.toReversed()));
 });
