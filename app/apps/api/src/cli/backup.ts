@@ -6,6 +6,8 @@
  *   pnpm --filter @kost/api cli:backup [--out <filePath>] [--password <pass>] [--plaintext] [--database-only]
  *                                    [--verify] [--json]
  *
+ * A file named with --out replaces an earlier one of that name, but never a backup that the
+ * application lists.
  * The uploaded images are saved beside the database (`<file>.uploads`), sealed as it is.
  * `--database-only` leaves them out; upgrade recovery sets use it because they keep their own.
  * Follows the household's encryption setting (PD-16). `--password` seals with a
@@ -19,7 +21,7 @@ import { PrismaClient } from "@prisma/client";
 import { loadLocalDotenvIfPresent } from "../config/env";
 import { encryptBufferWithPassword, decryptBufferWithPassword } from "../modules/auth/crypto.util";
 import { configuredBackupKeys, decryptBackup, encryptBackup, requireActiveKey } from "../modules/data/backup-crypto";
-import { newBackupName, sqliteFilePath, storedEncryptionEnabled, writeBackupSet, type Seal } from "../modules/data/backup-files";
+import { newBackupName, refuseRegisteredBackup, sqliteFilePath, storedEncryptionEnabled, writeBackupSet, type Seal } from "../modules/data/backup-files";
 import { verifySqliteFile } from "./verify-db";
 
 async function main(): Promise<void> {
@@ -62,6 +64,7 @@ async function main(): Promise<void> {
   const prisma = new PrismaClient();
   try {
     await prisma.$connect();
+    if (chosen) await refuseRegisteredBackup(prisma, finalPath);
     ({ uploads } = await writeBackupSet(prisma, finalPath, {
       uploadDir,
       stagingParent: dirname(database),

@@ -5,10 +5,10 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import {
-  closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync,
-  rmSync, statSync, writeFileSync,
+  closeSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync,
+  renameSync, rmSync, statSync, writeFileSync,
 } from "node:fs";
-import { dirname, join, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
   BackupSetError, fileMagic, filePart, isSafeBackupPath, signManifest, trustedManifest,
@@ -76,7 +76,7 @@ export function removeAbandonedBackupWork(stagingParent: string, backupDir: stri
 export async function writeSnapshot(
   db: { $executeRawUnsafe: (query: string) => PromiseLike<unknown> },
   finalPath: string,
-  options: { stagingParent: string; seal?: Seal; verify?: (plainFile: string) => Promise<void> },
+  options: { stagingParent: string; seal?: Seal; replace?: boolean; verify?: (plainFile: string) => Promise<void> },
 ): Promise<{ sha256: string; sizeBytes: number }> {
   mkdirSync(dirname(finalPath), { recursive: true, mode: 0o700 });
   const partial = `${finalPath}.partial`;
@@ -97,7 +97,7 @@ export async function writeSnapshot(
         throw new Error("The encrypted backup could not be read back.");
       }
     }
-    renameSync(partial, finalPath);
+    publish(partial, finalPath, options.replace);
     return { sha256: sha256(stored), sizeBytes: stored.length };
   } catch (error) {
     rmSync(partial, { force: true });
@@ -107,18 +107,69 @@ export async function writeSnapshot(
   }
 }
 
+const codeOf = (error: unknown) => (error as NodeJS.ErrnoException).code;
+const nameTaken = () => new Error("A backup of that name exists already.");
+
 /**
- * Takes a name for one backup. A rename replaces a file without a word, and with it a backup
- * that is already recorded, so a name that is written or being written is refused. The partial
- * file is what holds the name: it is created only if absent, and goes when the backup is in place.
+ * Takes a name for one writer. The partial file holds it: the file system creates it for one
+ * writer only, and it goes when the backup is in place.
  */
-function claimName(finalPath: string): void {
+function claimName(finalPath: string, replace?: boolean): void {
   mkdirSync(dirname(finalPath), { recursive: true, mode: 0o700 });
   const partial = `${finalPath}.partial`;
-  closeSync(openSync(partial, "wx", 0o600));
-  if (!existsSync(finalPath)) return;
+  try {
+    closeSync(openSync(partial, "wx", 0o600));
+  } catch (error) {
+    if (codeOf(error) !== "EEXIST") throw error;
+    throw new Error(`A backup of that name is being written, or was interrupted. If nothing is writing it, remove ${basename(partial)}.`);
+  }
+  if (replace || !existsSync(finalPath)) return;
   rmSync(partial, { force: true });
-  throw new Error("A backup of that name exists already.");
+  throw nameTaken();
+}
+
+/**
+ * Gives a finished file its name. A rename replaces a file without a word, and with it a backup
+ * that is already registered; a link is refused by the file system when the name is in use.
+ */
+function publish(partial: string, finalPath: string, replace?: boolean): void {
+  if (!replace) {
+    try {
+      linkSync(partial, finalPath);
+    } catch (error) {
+      if (codeOf(error) === "EEXIST") throw nameTaken();
+      // Some network shares have no links. The claim keeps every other writer of Kost away.
+      if (existsSync(finalPath)) throw nameTaken();
+      renameSync(partial, finalPath);
+      return;
+    }
+    try {
+      rmSync(partial, { force: true });
+    } catch {
+      // The backup is in place; the second name is swept later.
+    }
+    return;
+  }
+  renameSync(partial, finalPath);
+}
+
+/**
+ * For a file name the operator chose: refuses one that is, or lies within, a backup the database
+ * lists, since its record would no longer match. Compares names, because the server may see the
+ * folder under another path. Plain SQL, as an upgrade reads the database of an earlier version.
+ */
+export async function refuseRegisteredBackup(
+  db: { $queryRawUnsafe: <T>(query: string) => PromiseLike<T> }, finalPath: string,
+): Promise<void> {
+  const [table] = await db.$queryRawUnsafe<unknown[]>("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'backup_records'");
+  if (!table) return;
+  const records = await db.$queryRawUnsafe<Array<{ file_name: string }>>("SELECT file_name FROM backup_records");
+  let folder = dirname(finalPath);
+  while (!existsSync(folder) && dirname(folder) !== folder) folder = dirname(folder);
+  const parts = [finalPath, realpathSync(folder)].flatMap((path) => path.toLowerCase().split(/[\\/]/));
+  if (records.some(({ file_name: name }) => parts.some((part) => part === name.toLowerCase() || part.startsWith(`${name.toLowerCase()}.uploads`)))) {
+    throw new Error("That name belongs to a registered backup. Choose another.");
+  }
 }
 
 /**
@@ -132,13 +183,14 @@ function claimName(finalPath: string): void {
 export async function writeBackupSet(
   db: Parameters<typeof writeSnapshot>[0],
   finalPath: string,
-  options: Parameters<typeof writeSnapshot>[2] & { uploadDir: string | null; password?: string; replace?: boolean },
+  options: Parameters<typeof writeSnapshot>[2] & { uploadDir: string | null; password?: string },
 ): Promise<{ sha256: string; sizeBytes: number; uploads: number }> {
   const set = uploadsDirFor(finalPath);
-  const partial = `${set}.partial`;
+  // Its own, so that no other writer can share or remove it.
+  const partial = `${set}.${randomUUID().slice(0, 8)}.partial`;
   const { uploadDir, seal } = options;
   let written: Awaited<ReturnType<typeof writeSnapshot>> | undefined;
-  if (!options.replace) claimName(finalPath);
+  claimName(finalPath, options.replace);
   try {
     // Before and after the snapshot: an image replaced or added meanwhile is held either way.
     if (uploadDir) addUploads(uploadDir, partial, seal?.seal);
@@ -154,8 +206,14 @@ export async function writeBackupSet(
   } catch (error) {
     // Only what this call wrote; an earlier file of the same name stays.
     rmSync(partial, { recursive: true, force: true });
-    rmSync(`${finalPath}.partial`, { force: true });
-    if (written) removeBackupSet(finalPath);
+    if (written) {
+      // The database last: while it is there, nobody else can take the name.
+      rmSync(set, { recursive: true, force: true });
+      rmSync(uploadManifestFor(set), { force: true });
+      rmSync(finalPath, { force: true });
+    } else {
+      rmSync(`${finalPath}.partial`, { force: true });
+    }
     throw error;
   }
 }

@@ -1,13 +1,13 @@
 import { execFileSync } from "child_process";
 import { createHash } from "crypto";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { basename, join, resolve } from "path";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { decryptBufferWithPassword, encryptBufferWithPassword } from "../src/modules/auth/crypto.util";
 import { bundleHeader, filePart, isBackupBundle, signManifest, unpackBackupBundle } from "../src/modules/data/backup-bundle";
 import { decryptBackup, configuredBackupKeys } from "../src/modules/data/backup-crypto";
-import { readStoredSet, restoreUploadSet, uploadManifestFor, uploadsDirFor, writeBackupSet } from "../src/modules/data/backup-files";
+import { restoreUploadSet, uploadManifestFor, uploadsDirFor, writeBackupSet } from "../src/modules/data/backup-files";
 import { createTestApp, issueTestSetupHeaders, type TestContext } from "./test-app";
 
 /** A 1x1 PNG. */
@@ -184,32 +184,38 @@ describe("complete backups", () => {
     expect(readdirSync(backups()).filter((entry) => entry.startsWith("failing"))).toEqual([]);
   });
 
-  it("never replaces a backup or mixes two of one name, unless the operator chose the name", async () => {
-    const target = join(backups(), "one-name.sqlite");
-    const write = (over: { replace?: boolean; uploadDir?: null } = {}) =>
-      writeBackupSet(ctx.prisma, target, { uploadDir: join(ctx.tempDir, "uploads"), stagingParent: ctx.tempDir, ...over });
-    const entries = () => readdirSync(backups()).filter((entry) => entry.startsWith("one-name")).sort();
-    const whole = ["one-name.sqlite", "one-name.sqlite.uploads", "one-name.sqlite.uploads.sha256.json"];
+  it("does not let a chosen file name touch a registered backup or its images", async () => {
+    const record = await create();
+    const plainName = record.filePath.replace(/\.kostenc$/, "");
+    const before = readdirSync(backups(), { recursive: true }).map(String).sort();
+    for (const out of [plainName, join(uploadsDirFor(record.filePath), "avatars", "extra.sqlite")]) {
+      expect(() => tool("backup.ts", ["--out", out])).toThrow(/registered backup/);
+    }
+    expect(readdirSync(backups(), { recursive: true }).map(String).sort()).toEqual(before);
+    expect(filePart(record.filePath).sha256).toBe(record.checksumSha256);
+    await download(record.id);
 
-    // At the same time: one is written, the others are refused and take nothing of it with them.
-    const results = await Promise.allSettled([write(), write(), write()]);
-    const written = results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
-    expect(written).toHaveLength(1);
-    const intact = () => {
-      expect(entries()).toEqual(whole);
-      expect(filePart(target).sha256).toBe(written[0]!.sha256);
-      expect(readStoredSet(uploadsDirFor(target), { database: filePart(target) }).files).toHaveLength(1);
-    };
-    intact();
-    // Afterwards, also when the later one would hold something else.
-    await ctx.prisma.category.updateMany({ data: { description: "Changed since" } });
-    await expect(write()).rejects.toThrow("exists already");
-    await expect(write({ uploadDir: null })).rejects.toThrow("exists already");
-    intact();
+    // A name of the operator's own is still replaced.
+    const own = join(backups(), "nightly.sqlite");
+    tool("backup.ts", ["--out", own]);
+    const first = filePart(`${own}.kostenc`).sha256;
+    tool("backup.ts", ["--out", own]);
+    expect(filePart(`${own}.kostenc`).sha256).not.toBe(first);
+    await download(record.id);
+  }, 120_000);
 
-    const again = await write({ replace: true });
-    expect(filePart(target).sha256).toBe(again.sha256);
-    expect(entries()).toEqual(whole);
+  it("lists, downloads and restores backups that carry the names of earlier versions", async () => {
+    const made = await create();
+    const fileName = "kost-backup-2026-12-20T03-15-00-123Z.sqlite.kostenc";
+    const filePath = join(backups(), fileName);
+    for (const suffix of ["", ".uploads", ".uploads.sha256.json"]) cpSync(made.filePath + suffix, filePath + suffix, { recursive: true });
+    const { id: householdId } = await ctx.prisma.household.findFirstOrThrow();
+    const earlier = await ctx.prisma.backupRecord.create({ data: { ...made, id: undefined, householdId, fileName, filePath } });
+    const listed = (await api().get("/api/v1/backups").set(auth).expect(200)).body.items as Array<{ id: string; availability: string }>;
+    expect(listed.find((item) => item.id === earlier.id)?.availability).toBe("DOWNLOAD");
+    expect((await download(earlier.id)).fileName).toContain(`${fileName}.kostset`);
+    loseImages();
+    expect((await restore({ backupId: earlier.id }).expect(200)).body.uploads).toEqual({ restored: 1, missing: 0 });
   });
 
   it("leaves nothing behind when the list of what was saved cannot be written", async () => {
