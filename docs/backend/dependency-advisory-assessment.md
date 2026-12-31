@@ -60,7 +60,7 @@ CI inventoried the built image (the same scan now runs in [Full validation](../d
 In the [Dockerfile](../../app/apps/api/Dockerfile) ([ADR 0006](../architecture/decisions/0006-runtime-image-hardening.md)):
 
 - No set-user-ID or set-group-ID bit is left. Before, `chage`, `chfn`, `chsh`, `expiry`, `gpasswd`, `mount`, `newgrp`, `passwd`, `su`, `umount` and `unix_chkpwd` had one.
-- `mount`, `passwd`, `apt`, `libapt-pkg7.0`, `sqv` and `debian-archive-keyring` are purged with `dpkg`, without force.
+- `mount`, `adduser`, `passwd`, `apt`, `libapt-pkg7.0`, `sqv` and `debian-archive-keyring` are purged with `dpkg`, without force.
 
 Expected effect, from Debian's package index and **not yet measured**: the four findings of the `mount` package go, leaving **57**. The other removed packages had none. More would need essential or protected packages (`util-linux`, `bsdutils`, `login`, ncurses) to be forced out, which the decision excludes.
 
