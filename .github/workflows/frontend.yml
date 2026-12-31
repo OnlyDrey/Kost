@@ -198,7 +198,9 @@ jobs:
           set -euo pipefail
           for file in deploy/*.yml deploy/*/compose.yml; do docker compose -f "$file" config --quiet; echo "valid: $file"; done
       # Without attestations, so that the digest names this one image and nothing beside it.
+      # A later step that needs the image says so, or it would fail over an image that is not there.
       - name: Build the integrated image
+        id: build
         run: docker build --platform linux/amd64 --provenance=false --sbom=false --build-arg KOST_BUILD_REVISION="${GITHUB_SHA}" -t kost-ci -f app/apps/api/Dockerfile .
       - name: Build the earlier image for the upgrade check
         run: |
@@ -208,10 +210,11 @@ jobs:
       - name: Container acceptance on disposable volumes
         run: node scripts/test-container.mjs kost-ci kost-earlier --deployments "--restore-set=$RUNNER_TEMP/restore-set"
       - name: Inventory and scan the tested image
-        if: success() || failure()
+        if: (success() || failure()) && steps.build.outcome == 'success'
         run: bash scripts/scan-image.sh kost-ci "$RUNNER_TEMP/supply-chain"
       - name: Show that the transfer keeps the digest and refuses what it should
-        if: success() || failure()
+        id: transfer
+        if: (success() || failure()) && steps.build.outcome == 'success'
         run: |
           set -euo pipefail
           bash scripts/promote-image.sh install "$RUNNER_TEMP/tools"
@@ -219,13 +222,13 @@ jobs:
           CRANE="$RUNNER_TEMP/tools/crane" bash scripts/test/promote-image.sh
       - name: Rehearse the release and keep the tested image
         id: rehearsal
-        if: success() || failure()
+        if: (success() || failure()) && steps.transfer.outcome == 'success'
         run: |
           set -euo pipefail
           node scripts/release-rehearsal.mjs image kost-ci "$RUNNER_TEMP/supply-chain/release-record.json" "$RUNNER_TEMP/image"
           echo "digest=$(node -p 'require(process.argv[1]).rehearsalDigest' "$RUNNER_TEMP/supply-chain/release-record.json")" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: success() || failure()
+        if: (success() || failure()) && steps.build.outcome == 'success'
         with:
           name: image-sbom-and-scan
           path: ${{ runner.temp }}/supply-chain

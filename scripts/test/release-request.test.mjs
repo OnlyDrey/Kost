@@ -73,6 +73,21 @@ test("the record says what was published, who started it and which policy allowe
   assert.match(written.riskPolicy.expiresOn, /^\d{4}-/);
 });
 
+// An image that was not built would otherwise fail every later step too, and hide the cause.
+test("no step that needs the image runs when it was not built", () => {
+  const workflow = read("../../.github/workflows/frontend.yml");
+  const container = workflow.slice(workflow.indexOf("\n  container:\n"), workflow.indexOf("\n  publish:\n"));
+  const steps = container.split(/^ {6}- /m).slice(1);
+  const build = steps.findIndex((step) => /docker build .* -t kost-ci /.test(step));
+  assert.match(steps[build], /^ {8}id: build$/m);
+  const later = steps.slice(build + 1).map((step) => ({ step, condition: step.match(/^ {8}if: (.*)$/m)?.[1] ?? "success()" }));
+  assert.ok(later.length >= 6);
+  for (const { step, condition } of later) {
+    assert.doesNotMatch(condition, /always\(\)/, step);
+    if (condition.includes("failure()")) assert.match(condition, /^\(success\(\) \|\| failure\(\)\) && steps\.(build|transfer)\.outcome == 'success'$/, step);
+  }
+});
+
 // With no person in between, the workflow's own order is what keeps an untested image back.
 test("the workflow publishes only after every other job, and checks the owner first", () => {
   const workflow = read("../../.github/workflows/frontend.yml");
