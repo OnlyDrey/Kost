@@ -6,17 +6,18 @@
  *       The version is the same everywhere it is written, and the tag rules hold.
  *   node scripts/release-rehearsal.mjs builds <dist-a> <dist-b>
  *       Two web builds of one commit have their own build IDs and the same asset names.
- *   node scripts/release-rehearsal.mjs image <image> <record.json>
+ *   node scripts/release-rehearsal.mjs image <image> <record.json> [<layout-directory>]
  *       Push the tags the version calls for to a throwaway registry on this machine,
  *       confirm they name one digest that pulls back as the tested image, and write
- *       the release record. Needs Docker.
+ *       the release record. Needs Docker. With a directory, also save the image there as
+ *       an OCI layout, which is what gets published (scripts/promote-image.sh).
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (path) => readFileSync(join(root, path), "utf8");
@@ -78,7 +79,16 @@ function docker(...args) {
   return run.stdout.trim();
 }
 
-async function image(name, record) {
+/** Saves the pushed image and shows that its configuration is that of the tested one. */
+function exportLayout(reference, digest, testedId, layout) {
+  const run = spawnSync("bash", [join(root, "scripts/promote-image.sh"), "export", `${reference}@${digest}`, layout], { encoding: "utf8" });
+  if (run.status !== 0) throw new Error(`the image could not be exported: ${(run.stderr || run.error?.message || "").trim().slice(-600)}`);
+  const manifest = JSON.parse(readFileSync(join(layout, "blobs/sha256", digest.slice(7)), "utf8"));
+  // Docker names an image by its configuration, or by its manifest with the containerd store.
+  assert.ok([manifest.config.digest, digest].includes(testedId), "the exported image is not the tested one");
+}
+
+async function image(name, record, layout) {
   const version = check();
   const inspect = () => JSON.parse(docker("image", "inspect", name))[0];
   const tested = inspect();
@@ -109,6 +119,7 @@ async function image(name, record) {
     for (const tag of tags) docker("rmi", `${repository}:${tag}`);
     docker("pull", `${repository}@${digest}`);
     assert.equal(JSON.parse(docker("image", "inspect", `${repository}@${digest}`))[0].Id, tested.Id, "pulled image is not the tested one");
+    if (layout) exportLayout(repository, digest, tested.Id, layout);
 
     const migrations = readdirSync(join(root, "app/apps/api/prisma/migrations"), { withFileTypes: true })
       .filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
@@ -132,11 +143,14 @@ async function image(name, record) {
   }
 }
 
-const [command, ...args] = process.argv.slice(2);
-if (command === "check") check();
-else if (command === "builds" && args.length === 2) builds(...args);
-else if (command === "image" && args.length === 2) await image(...args);
-else {
-  console.error("Usage: release-rehearsal.mjs check | builds <dist-a> <dist-b> | image <image> <record.json>");
-  process.exit(2);
+async function main([command, ...args]) {
+  if (command === "check") check();
+  else if (command === "builds" && args.length === 2) builds(...args);
+  else if (command === "image" && [2, 3].includes(args.length)) await image(...args);
+  else {
+    console.error("Usage: release-rehearsal.mjs check | builds <dist-a> <dist-b> | image <image> <record.json> [<layout-directory>]");
+    process.exit(2);
+  }
 }
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main(process.argv.slice(2));

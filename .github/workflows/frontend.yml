@@ -1,16 +1,52 @@
-name: Application checks
+name: Application checks and beta image
 # Started by hand only, and only with the owner's approval. Routine validation is local:
 # scripts/validate.ps1 (see docs/development/validation.md).
+#
+# Without a version it checks and publishes nothing. With one, every job must pass, and then
+# the publish job waits for the owner, who accepts the remaining findings for that one image
+# (docs/deployment/release.md). It publishes the tested image itself: nothing is built again.
 on:
   workflow_dispatch:
+    inputs:
+      publish_version:
+        description: "Leave empty to check only. To publish a beta after approval, type its version"
+        type: string
+        default: ""
 permissions:
   contents: read
+concurrency:
+  group: application-checks-${{ github.ref }}
+env:
+  PUBLISH_VERSION: ${{ inputs.publish_version }}
+  PUBLISH_ENVIRONMENT: ghcr-beta
+  PUBLISH_IMAGE: ghcr.io/onlydrey/kost
 defaults:
   run:
     working-directory: app
 # Actions are pinned to a commit; the comment names the release it is.
 jobs:
+  # Stops a request that could not be published before anything is built, above all when the
+  # environment has no required reviewer: GitHub creates a missing one without protection.
+  request:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Check the request to publish
+        working-directory: .
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          if [ -z "$PUBLISH_VERSION" ]; then echo "Checks only: nothing will be published"; exit 0; fi
+          node scripts/release-approval.mjs request "$PUBLISH_VERSION" "$PUBLISH_ENVIRONMENT"
   checks:
+    needs: request
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -27,6 +63,8 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm api:typecheck
       - run: pnpm lint
+      - name: Test the release scripts
+        run: node --test "../scripts/test/*.test.mjs"
       - run: pnpm test
       - run: pnpm api:test
       - run: pnpm build
@@ -42,6 +80,7 @@ jobs:
           DATABASE_URL="file:${RUNNER_TEMP}/openapi.db" pnpm --filter @kost/api openapi:generate
           git diff --exit-code -- ../docs/backend/openapi.json
   browser:
+    needs: request
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -68,6 +107,7 @@ jobs:
           KOST_BROWSER: ${{ matrix.browser }}
         run: pnpm exec vitest run test/browser-
   dependency-audit:
+    needs: request
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -83,6 +123,7 @@ jobs:
       - name: Audit build and test dependencies
         run: pnpm audit --audit-level high
   windows-upgrade-recovery:
+    needs: request
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -106,9 +147,39 @@ jobs:
         shell: powershell
         working-directory: .
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-upgrade-recovery.ps1
-  # Builds the image once, then tests, inventories and scans that same image. Nothing is pushed.
+  # A backup as a Windows installation makes it, of a made-up household with throwaway keys.
+  windows-backup:
+    needs: request
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: "11.25.0"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm api:db:generate
+      - run: pnpm api:build
+      - name: Make a synthetic backup
+        shell: bash
+        run: node ../scripts/synthetic-backup.mjs "$RUNNER_TEMP/restore-set"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: synthetic-windows-backup
+          path: ${{ runner.temp }}/restore-set
+          if-no-files-found: error
+          retention-days: 1
+  # Builds the image once, then tests, inventories and scans that same image, and keeps it as an
+  # OCI layout. Nothing is pushed outside this job.
   container:
+    needs: [request, windows-backup]
     runs-on: ubuntu-latest
+    outputs:
+      digest: ${{ steps.rehearsal.outputs.digest }}
     defaults:
       run:
         working-directory: .
@@ -121,31 +192,132 @@ jobs:
         with:
           node-version: "24"
           package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: synthetic-windows-backup
+          path: ${{ runner.temp }}/restore-set
       - name: Validate the Compose and Portainer files
         env:
           APP_ENCRYPTION_KEY: "0000000000000000000000000000000000000000000000000000000000000001"
+          BACKUP_ENCRYPTION_KEY: "0000000000000000000000000000000000000000000000000000000000000001"
           CORS_ORIGINS: https://kost.example.test
+          KOST_VALIDATION_IMAGE: kost-ci
+          KOST_A4_IMAGE: kost-ci
         run: |
           set -euo pipefail
-          for file in deploy/*.yml; do docker compose -f "$file" config --quiet; echo "valid: $file"; done
+          for file in deploy/*.yml deploy/*/compose.yml; do docker compose -f "$file" config --quiet; echo "valid: $file"; done
+      # Without attestations, so that the digest names this one image and nothing beside it.
       - name: Build the integrated image
-        run: docker build --platform linux/amd64 --build-arg KOST_BUILD_REVISION="${GITHUB_SHA}" -t kost-ci -f app/apps/api/Dockerfile .
+        run: docker build --platform linux/amd64 --provenance=false --sbom=false --build-arg KOST_BUILD_REVISION="${GITHUB_SHA}" -t kost-ci -f app/apps/api/Dockerfile .
       - name: Build the earlier image for the upgrade check
         run: |
           set -euo pipefail
           git worktree add "$RUNNER_TEMP/earlier" 600d23f
           docker build --platform linux/amd64 -t kost-earlier -f "$RUNNER_TEMP/earlier/app/apps/api/Dockerfile" "$RUNNER_TEMP/earlier"
       - name: Container acceptance on disposable volumes
-        run: node scripts/test-container.mjs kost-ci kost-earlier --deployments
+        run: node scripts/test-container.mjs kost-ci kost-earlier --deployments "--restore-set=$RUNNER_TEMP/restore-set"
       - name: Inventory and scan the tested image
         if: success() || failure()
         run: bash scripts/scan-image.sh kost-ci "$RUNNER_TEMP/supply-chain"
-      - name: Rehearse the release without publishing
+      - name: Show that the transfer keeps the digest and refuses what it should
         if: success() || failure()
-        run: node scripts/release-rehearsal.mjs image kost-ci "$RUNNER_TEMP/supply-chain/release-record.json"
+        run: |
+          set -euo pipefail
+          bash scripts/promote-image.sh install "$RUNNER_TEMP/tools"
+          echo "CRANE=$RUNNER_TEMP/tools/crane" >> "$GITHUB_ENV"
+          CRANE="$RUNNER_TEMP/tools/crane" bash scripts/test/promote-image.sh
+      - name: Rehearse the release and keep the tested image
+        id: rehearsal
+        if: success() || failure()
+        run: |
+          set -euo pipefail
+          node scripts/release-rehearsal.mjs image kost-ci "$RUNNER_TEMP/supply-chain/release-record.json" "$RUNNER_TEMP/image"
+          echo "digest=$(node -p 'require(process.argv[1]).rehearsalDigest' "$RUNNER_TEMP/supply-chain/release-record.json")" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: success() || failure()
         with:
           name: image-sbom-and-scan
           path: ${{ runner.temp }}/supply-chain
           retention-days: 90
+      # Only an image that passed every step above gets this far.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: success() && inputs.publish_version != ''
+        with:
+          name: tested-image
+          path: ${{ runner.temp }}/image
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - name: Say what is to be approved
+        if: success() && inputs.publish_version != ''
+        run: node scripts/release-approval.mjs ask "$RUNNER_TEMP/supply-chain/release-record.json" "$RUNNER_TEMP/supply-chain/high-findings.json"
+  # The only job that may write packages. It waits for the owner, then copies the tested image.
+  publish:
+    needs: [request, checks, browser, dependency-audit, windows-upgrade-recovery, windows-backup, container]
+    if: inputs.publish_version != ''
+    runs-on: ubuntu-latest
+    environment: ghcr-beta
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    defaults:
+      run:
+        working-directory: .
+        shell: bash
+    env:
+      DIGEST: ${{ needs.container.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Confirm that this image was approved
+        id: approval
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/release-approval.mjs confirm "$PUBLISH_ENVIRONMENT" "$DIGEST"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tested-image
+          path: ${{ runner.temp }}/image
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image-sbom-and-scan
+          path: ${{ runner.temp }}/supply-chain
+      - name: Publish the tested image under its version only
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bash scripts/promote-image.sh install "$RUNNER_TEMP/tools"
+          export CRANE="$RUNNER_TEMP/tools/crane"
+          echo "CRANE=$CRANE" >> "$GITHUB_ENV"
+          printf '%s' "$GITHUB_TOKEN" | "$CRANE" auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          bash scripts/promote-image.sh publish "$RUNNER_TEMP/image" "$DIGEST" "$PUBLISH_IMAGE:$PUBLISH_VERSION"
+      - name: Pull it back on this clean machine and compare
+        run: |
+          set -euo pipefail
+          docker pull "$PUBLISH_IMAGE@$DIGEST"
+          tested="$(node -p 'require(process.argv[1]).imageId' "$RUNNER_TEMP/supply-chain/release-record.json")"
+          [ "$(docker image inspect -f '{{.Id}}' "$PUBLISH_IMAGE@$DIGEST")" = "$tested" ]
+          tags="$("$CRANE" ls "$PUBLISH_IMAGE")"
+          if grep -xE 'latest|[0-9]+(\.[0-9]+)?' <<< "$tags"; then echo "::error::a tag that only a stable release may have"; exit 1; fi
+      - name: Record the publication
+        env:
+          REVIEWER: ${{ steps.approval.outputs.reviewer }}
+        run: |
+          set -euo pipefail
+          node scripts/release-approval.mjs record "$RUNNER_TEMP/supply-chain/release-record.json" "$RUNNER_TEMP/supply-chain/high-findings.json" \
+            "$PUBLISH_IMAGE:$PUBLISH_VERSION" "$REVIEWER" "$RUNNER_TEMP/supply-chain/publication-record.json"
+          printf '## Published\n\n`%s`\n' "$PUBLISH_IMAGE:$PUBLISH_VERSION@$DIGEST" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: publication-record
+          path: ${{ runner.temp }}/supply-chain
+          if-no-files-found: error
+          retention-days: 90
+      # Last, so that the record exists also when this fails and the package must be closed by hand.
+      - name: Check that nobody can read the package without signing in
+        run: bash scripts/promote-image.sh private "$PUBLISH_IMAGE:$PUBLISH_VERSION"
