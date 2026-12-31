@@ -1,20 +1,21 @@
 # Kost v3.0.0 release readiness
 
-**28 December 2026: NOT READY.** An independent audit found 29 defects, 11 of them blocking release. All 11 are fixed in code. Ten are verified on synthetic data; the last (IPA-01) needs the owner's own installation to be upgraded and checked. The owner's decisions on deferrals and residual risks are built or recorded, including the two last ones: account recovery needs a factor its owner holds, and taking back a cover needs both people. [Status of each finding](REMEDIATION_PROGRESS.md).
+**31 December 2026: a stable release is NOT READY.** Of the audit's 29 findings, 27 are verified; IPA-01 waits for the owner's checks A2, A4 and A5, and IPA-25 for the container checks. [Status of each finding](REMEDIATION_PROGRESS.md).
 
-An independent verification failed the candidate `57e5290` with five findings, one of them blocking. They are corrected and covered by regression tests, the last (IVR-5) as the owner has since [decided](../requirements/decision-register.md); nobody else has verified the corrections. The question that was left, about backups and other ways around IVR-5, is [decided and built](REMEDIATION_PROGRESS.md#backup-and-privacy-decisions-b1-to-b8) (B1 to B8), and awaits the same verification.
+A **controlled beta**, `3.0.0-beta.1`, is prepared and not published. It has requirements of its own, which do not lower those below ([three approvals, kept apart](../deployment/release.md#three-approvals-kept-apart)).
 
-What still blocks release:
+What still blocks a stable release:
 
-| Blocker | Who | Where |
-|---|---|---|
-| Independent verification of the corrections of IVR-1 to IVR-5 and of B1 to B8, in one review | Somebody who did not write them, in a fresh session | [IVR-1 to IVR-5](../testing/security-review.md#the-five-corrections-ivr-1-to-ivr-5), [B1 to B8](../testing/security-review.md#the-eight-decisions-b1-to-b8) |
-| Full validation of the new candidate on Windows, after that verification | Owner | [V1](../testing/manual-acceptance.md#v-full-validation) |
-| Container checks on Linux, also for IPA-25. They have not run since `4eda59d` | Owner | [Procedure](../testing/linux-docker-validation.md) |
-| Recovery of the installation that was reachable (IPA-01). The owner has accepted the upgrade to `0d7fff2`, with its last manual, protection and health checks; what is left is to confirm that each item is covered | Owner | [A1 to A8](../testing/manual-acceptance.md#a-your-own-installation) |
-| New independent review of the changed code | Somebody who did not write it, in a fresh session | [F1 to F13](../testing/security-review.md#focus-after-the-audit) |
-| The remaining image findings and the choices in O7 | Owner | [O1, O7](../testing/manual-acceptance.md#o-decisions) |
-| 11 work packages that need a person, a device, a host or permission | Owner | [List](../testing/manual-acceptance.md#unfinished-work-packages) |
+| Blocker | Who | Where | Blocks the beta |
+|---|---|---|---|
+| Container checks on Linux, also for IPA-25. They have not run since `4eda59d` | The [manual workflow](../deployment/release.md#publishing-a-controlled-beta), started by the owner | [V1](../testing/manual-acceptance.md#v-full-validation) | **Yes** |
+| The high image findings that remain | Owner, after the scan of the actual image | [O1](../testing/manual-acceptance.md#o-decisions) | **Yes** |
+| Independent verification of the container, S1 to S10, the points to judge and what changed after `0d7fff2` | Somebody who did not write it | [V-1 to V-4](../testing/security-review.md#what-is-still-to-be-verified) | No |
+| Recovery of the installation that was reachable (IPA-01). A1, A3, A6 and A7 are covered by the accepted upgrade; A2, A4 and A5 are open | Owner | [A1 to A8](../testing/manual-acceptance.md#a-your-own-installation) | No |
+| The choices in O7 | Owner | [O7](../testing/manual-acceptance.md#o-decisions) | No |
+| 11 work packages that need a person, a device, a host or permission | Owner | [List](../testing/manual-acceptance.md#unfinished-work-packages) | No |
+
+No longer a blocker: the independent verification of IVR-1 to IVR-5 and of B1 to B8, which passed on `0d7fff2` ([outcome](../testing/security-review.md#verified-independently)), and Full validation on Windows, which passed on the same commit. The candidate for release needs its own run.
 
 The assessment below is from before the audit.
 
@@ -33,9 +34,9 @@ Remediation checkpoint: both original P0 regressions passed in an isolated API s
 
 ### Non-publishing release record
 
-Record the source revision and exact manifest/lockfile hash, the frontend build ID from `app/apps/web/dist/build.json`, and the generated OpenAPI hash. On the isolated container host, record the AMD64 image ID and, if a registry artifact already exists under owner authorization, its resolved digest. Attach the SBOM and scan results generated for that artifact plus the compatible previous image and backup manifest ID. Verify the same release candidate through the smoke and restore rehearsal; changing JS, runtime dependencies or the migration set invalidates the record. Keep promotion separate from read-only checks. This assignment does not publish any tag, image, SBOM artifact or release.
+Record the source revision and exact manifest/lockfile hash, the frontend build ID from `app/apps/web/dist/build.json`, and the generated OpenAPI hash. On the isolated container host, record the AMD64 image ID and, if a registry artifact already exists under owner authorization, its resolved digest. Attach the SBOM and scan results generated for that artifact plus the compatible previous image and backup manifest ID. Verify the same release candidate through the smoke and restore rehearsal; changing JS, runtime dependencies or the migration set invalidates the record. Keep promotion separate from read-only checks. That assignment did not publish any tag, image, SBOM artifact or release. How a beta is published is in [releasing Kost](../deployment/release.md).
 
-**Recommendation: NOT READY — 24 December 2026.** Application version is still 3.0.0-alpha.1. Do not publish, merge, tag, migrate the household or treat an alpha test as production acceptance.
+**Recommendation: NOT READY — 24 December 2026.** The version was then 3.0.0-alpha.1. Do not publish, merge, tag, migrate the household or treat an alpha test as production acceptance.
 
 [Evidence register](TECHNICAL_READINESS_AUDIT.md) · [Finding IDs, effort and dependencies](TECHNICAL_BACKLOG.md) · [AC-01–10 and owner gate](../testing/acceptance-criteria.md#L20) · [Docker validation procedure](../backend/docker-validation-procedure.md)
 

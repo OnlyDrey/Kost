@@ -10,7 +10,9 @@
 
 **2026-12-26. The owner decided ([O1](../testing/manual-acceptance.md#o-decisions)): keep the Debian base, remove unnecessary set-user-ID and set-group-ID permissions and unused packages by supported methods, and document what remains. The findings themselves are not accepted and nothing is suppressed.**
 
-The figures below are the scan of the image **before** that change. The hardened image has **not been built or scanned**: this machine has no Docker.
+The figures below are the scan of the image **before** that change. The hardened image has **not been built or scanned**. The first run of the [manual workflow](../deployment/release.md#publishing-a-controlled-beta) does both.
+
+**2026-12-31. The gate is stricter:** any critical finding fails, with or without a fix, and so does a high one that has a fix. The high findings that remain are listed for the image that was scanned, and a beta is published only if the owner accepts them for that digest (`PD-REL`, [decisions](../requirements/decision-register.md#owner-decisions-on-publishing)). The table below is background for that decision, not an acceptance.
 
 CI inventoried the built image (the same scan now runs in [Full validation](../development/validation.md)) and failed on any high or critical finding that has a fix; there was none. It reported 267 packages, no critical finding and **61 High findings without a fix** (one per package and CVE; 19 different CVEs). "High" is the scanner's (Grype) rating; the Debian tracker pages read on this date show no severity, and no fix for Debian 13 (trixie) for any of the 19. Low, Medium and Negligible findings are not assessed here.
 
@@ -83,7 +85,7 @@ Expected effect, from Debian's package index and **not yet measured**: the four 
 - The judgement that no request reaches the loaded code rests on what each flaw needs, not on an audit of Node or the database engine.
 - These statements age. A new exploit, a new feature that runs a program or connects out, or a new scan can change them.
 
-**Acceptance needed from the owner, after the hardened image has passed Full validation and been scanned:** accept the remaining findings, with a date to review them, or choose another option below. Until then this gate is open.
+**Acceptance needed from the owner, after the hardened image has passed the container checks and been scanned:** accept the remaining findings for that image, or choose another option below. For a stable release the acceptance also needs a date to review them. Until then this gate is open.
 
 ### Beyond the 61
 

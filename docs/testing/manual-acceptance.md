@@ -1,6 +1,6 @@
 # Kost v3.0.0 manual acceptance checklist
 
-For the owner or operator who accepts the release. It holds everything that automated validation cannot show. **The release is NOT READY until all of it has been performed.** So far the owner has accepted the upgrade of their own installation to `0d7fff2` ([status](../development/HANDOVER.md)); the items of section A are not ticked one by one, and nothing else is performed.
+For the owner or operator who accepts the release. It holds everything that automated validation cannot show. **The stable release is NOT READY until all of it has been performed.** A [controlled beta](../deployment/release.md#publishing-a-controlled-beta) may be published before that; it needs V1's container part and O1 for its own image. So far the owner has accepted the upgrade of their own installation to `0d7fff2` ([status](../development/HANDOVER.md)); the items of section A are not ticked one by one, and nothing else is performed.
 
 **Rules.** Use synthetic data and a disposable stack, except in section A, which is your own installation. Never attach the household's volumes to a test stack. For each item record date, commit, platform, result and a sanitized note. A box is ticked only for the exact candidate being released; a code change reopens the items it affects.
 
@@ -26,7 +26,7 @@ Validation runs locally ([how](../development/validation.md)); nothing runs on G
 
 **Decided on 2026-12-26** and recorded in the [decision register](../requirements/decision-register.md#owner-approvals-of-2026-12-26-o1-o5-and-o6): O1 (keep Debian, harden the image), O2 to O4 (job warnings, log rotation, images in every backup), O5.1 to O5.8 and O6.1 to O6.2 (approved as built), O5.9 (version check on your own name, built) and O6.3 (streamed, authenticated backup upload, built). Two things are still yours.
 
-- [ ] **O1 Remaining image findings** (CISEC-08-06). After [V1](#v-full-validation) has built and scanned the hardened image, read the [assessment](../backend/dependency-advisory-assessment.md#residual-risk-for-the-owner) and accept the remaining findings with a review date, or ask for something else. Nothing is accepted or suppressed until you do.
+- [ ] **O1 Remaining image findings** (CISEC-08-06). After the hardened image has been built and scanned, read the [assessment](../backend/dependency-advisory-assessment.md#residual-risk-for-the-owner) and accept the remaining findings with a review date, or ask for something else. For a beta, you do this for that one image, in the comment that [approves it](../deployment/release.md#each-beta). Nothing is accepted or suppressed until you do, and a beta's acceptance does not count for the stable release.
 
 - [ ] **O7 Choices made while building O6.3 and restore validation.** Answer each with *accept* or *change*; silence is not acceptance.
 
@@ -46,8 +46,8 @@ If the installation could be reached from outside while it ran an earlier versio
 - [ ] **A1 Recovery set.** Follow [the local upgrade](../deployment/local-upgrade.md) steps 1 to 4. Recovery copies older than 30 days are removed once the new version runs (the newest verified one of each kind stays); set `RECOVERY_RETENTION_DAYS=0` first if you want to keep all. Expected: a verified recovery set, and the dry run lists exactly the pending migrations in that document (eleven from an installation of 23 December 2026).
 - [ ] **A2 Loan check.** Step 5, and before the upgrade the same check on [a fresh copy](../deployment/local-upgrade.md#check-a-fresh-copy-first). Expected: every listed payment matches the lender's statement, or you record what differs.
 - [ ] **A3 After the upgrade.** Steps 6 and 7. Expected: a closed month, the open month, loan balances, debts between people and uploads match what you saw before, apart from [the listed changes](../deployment/local-upgrade.md#after-the-upgrade). Two-factor sign-in works.
-- [ ] **A4 Key and restore.** With encryption on, store the backup key away from the backups. Download a backup (only encrypted ones can be) and restore it on a **separate**, disposable installation that only you can reach, with the same keys ([backup and restore](../deployment/backup-and-restore.md)). Expected: sign-in, records and images are back, old sessions are refused, two-factor sign-in works. Restore it once by [uploading the file](../deployment/backup-and-restore.md#restoring-from-an-uploaded-file-implemented-behaviour) or with `cli:restore`.
-- [ ] **A5 Off-host copy.** A recent backup exists on another device, with its images: a downloaded `.kostset` file, or a backup file with its `.uploads` folder. You can say how old a copy you accept losing.
+- [ ] **A4 Key and restore.** With encryption on, store the backup key away from the backups. Download a backup (only encrypted ones can be) and restore it on a **separate**, disposable installation that only you can reach, with the same keys ([backup and restore](../deployment/backup-and-restore.md)). Expected: sign-in, records and images are back, old sessions are refused, two-factor sign-in works. Restore it once by [uploading the file](../deployment/backup-and-restore.md#restoring-from-an-uploaded-file-implemented-behaviour) or with `cli:restore`. **Decided on 31 December 2026:** with the published beta image on a disposable, encrypted Linux machine, after a rehearsal with synthetic data. [Step by step](restore-acceptance.md), with the cleanup.
+- [ ] **A5 Off-host copy.** A recent backup exists on another device, with its images: a downloaded `.kostset` file, or a backup file with its `.uploads` folder. You can say how old a copy you accept losing. **You accept 24 hours, and that is not shown to be met yet** ([what it takes](../deployment/release.md#before-docker-runs-a-household)). Until backups are copied automatically, copy one every day by hand, to a device that does not share the server's machine or disks.
 
 - [ ] **A6 Keys and accounts.** With Kost stopped, run `rotate-keys` ([how](../deployment/backup-and-restore.md#encryption-and-keys-implemented-behaviour)). Everyone changes password, sets up two-factor sign-in again and saves new recovery codes; those without two-factor sign-in make new recovery codes on the profile page, since earlier ones no longer recover an account. Expected: the [access report](../deployment/windows-production.md#see-who-has-signed-in) shows `newPassword` for every active account, and an older encrypted backup still opens.
 - [ ] **A7 From outside.** [Settings, firewall and the outside check](../deployment/windows-production.md#check-the-result). Expected: 404 for every path listed, nothing on port 3001.
@@ -100,11 +100,11 @@ If the installation could be reached from outside while it ran an earlier versio
 
 ## V. Full validation
 
-- [ ] **V1 The candidate commit.** Every step of Full validation passes on one commit with no uncommitted file. Either run [`validate.ps1 -Mode Full -DisposableDockerHost`](../development/validation.md) in a fresh clone on a machine with Docker and no Kost installation, or combine `validate.ps1 -Mode Full` on Windows with [the container part on Linux](linux-docker-validation.md). Expected: no step is FAIL, and each step BLOCKED in one run is PASS in the other. The Compose and Portainer deployments need a throwaway machine. So far: the Windows run passed on `c6551ca` (2026-12-26, 20 steps PASS, 7 container steps BLOCKED). That was before the audit remediation, so both halves must be run on the new candidate.
+- [ ] **V1 The candidate commit.** Every step of Full validation passes on one commit with no uncommitted file. Either run the [manual workflow](../deployment/release.md#publishing-a-controlled-beta), which holds the same checks, or [`validate.ps1 -Mode Full -DisposableDockerHost`](../development/validation.md) in a fresh clone on a machine with Docker and no Kost installation, or combine `validate.ps1 -Mode Full` on Windows with [the container part on Linux](linux-docker-validation.md). Expected: no step is FAIL, and each step BLOCKED in one run is PASS in the other. The Compose and Portainer deployments need a throwaway machine. So far: the Windows run passed on `c6551ca` (2026-12-26, 20 steps PASS, 7 container steps BLOCKED). It passed again on `0d7fff2` (2026-12-30), after the audit remediation, with the same steps blocked. The container part has not run since `4eda59d`, and the candidate needs both halves.
 
 ## S. Independent security review
 
-- [ ] **S1 Review.** Someone who did not write the code performs [the review pack](security-review.md): first its [focus after the audit](security-review.md#focus-after-the-audit) (F1 to F13), then its checks S1 to S10, and judges its open points. Expected: each check has a recorded pass, fail or accepted risk, and no material finding is open.
+- [ ] **S1 Review.** Someone who did not write the code performs what is [still to be verified](security-review.md#what-is-still-to-be-verified): the container, checks S1 to S10, the open points, and what changed after `0d7fff2`. F1 to F13, IVR-1 to IVR-5 and B1 to B8 are done and need no repeat. Expected: each check has a recorded pass, fail or accepted risk, and no material finding is open.
 
 ## H. Fresh operator
 
@@ -112,8 +112,8 @@ If the installation could be reached from outside while it ran an earlier versio
 
 ## R. Release
 
-- [ ] **R1 Authorize.** Choose the registry and give explicit permission to publish. Nothing is published without it.
-- [ ] **R2 Publish** as in [releasing Kost](../deployment/release.md#publishing-after-authorization). Expected: the pushed digest is that of the tested image, only the tags the version allows exist, and SBOM, scan report and release record are kept with it.
+- [ ] **R1 Authorize.** The registry is chosen (`PD-REL-03`). Give explicit permission to publish the stable version; a beta's permission does not count. Nothing is published without it.
+- [ ] **R2 Publish** as in [releasing Kost](../deployment/release.md#publishing-a-stable-release). Expected: the pushed digest is that of the tested image, only the tags the version allows exist, and SBOM, scan report and release record are kept with it.
 
 ## Optional
 
@@ -133,7 +133,7 @@ Status in the [plan](../development/TECHNICAL_IMPLEMENTATION_PLAN.md). All are p
 | SEC-08-05 | Independent review and the real proxy | The author of the code cannot clear it | S1, D1 to D4 |
 | CISEC-08-06 | Scanning the hardened image and accepting what remains | Docker is needed, and accepting risk is the owner's | V1, O1 |
 | DOC-07-09 | A fresh operator follows the documents | Needs a person who has not seen them work | H1 |
-| CONTAINER-07-07 | Both deployments of one approved image on your host | No access to your host; no image is approved | B1, C1, C2 |
+| CONTAINER-07-07 | Both deployments of one approved image on your host | No access to your host; no image is published | B1, C1, C2 |
 | DEVICE-01-05 | Upgrades and rollback through your proxy on a phone | Needs your proxy and an iPhone | D4, E4 |
 | DEVICE-10-03 | Physical device and screen-reader sign-off | Needs devices and a person | E1 to E5, G1 to G3 |
 | PUBLISH-10-05 | A registry and a real publication | Publication is not authorized | R1, R2 |

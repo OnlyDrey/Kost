@@ -65,7 +65,7 @@ Status legend:
 | NFR-06 | Unlimited financial audit history, configurable security log retention, redacted structured logs, no amounts in notifications | Implemented | Verified in `foundation.spec.ts`, `e2e-workflow.spec.ts`, `security-and-auth-hardening.spec.ts` |
 | NFR-07 | WCAG 2.2 AA frontend accessibility | Out of scope | Frontend scope |
 | NFR-08 | Multi-stage non-root Docker image, graceful shutdown, healthcheck, persistent volumes, internal scheduler | Blocked (runtime check) | Static audit passed (`DEF-013`, `DEF-014` fixed); runtime build/smoke requires Linux AMD64 host with Docker CLI (`docker-validation-procedure.md`) |
-| NFR-09 | GHCR / Docker Hub release tags | Out of scope | Publishing not authorized |
+| NFR-09 | GHCR / Docker Hub release tags | Prepared, not used | [Approved beta from the manual workflow](../deployment/release.md); no publication authorized yet |
 | NFR-10 | English code/docs, nb/en preferences, display currency symbol without conversion | Implemented | Verified |
 | NFR-11 | GPL-3.0, deterministic synthetic dev seed, isolated test DBs, comprehensive automated suites | Implemented | 12 test files / 67 tests passing; 90.70% domain & 92.74% authz branch coverage |
 | NFR-12 | Backend authoritative for permissions, calculations, schedules, transactions, snapshots | Implemented | Verified; frontend cutover deferred |

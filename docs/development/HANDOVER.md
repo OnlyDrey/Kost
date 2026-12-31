@@ -1,14 +1,39 @@
 # Development handover
 
-## Production upgrade accepted, 2026-12-31 (latest)
+## Controlled beta 3.0.0-beta.1 prepared, 2026-12-31 (latest)
+
+The direction is now one Linux container image, published first as a controlled beta. The preparation (WP1 to WP6) is written and checked locally. **No image has been built, scanned or published, and no workflow has run.** Stable release is **NOT READY** ([blockers](RELEASE_READINESS.md)). The Windows installation stays as it is.
+
+| Package | What there is now | Commits |
+|---|---|---|
+| WP1 Policy | [Three approvals kept apart](../deployment/release.md#three-approvals-kept-apart): beta, stable release, Docker for a household. Decisions `PD-REL-01` to `PD-REL-10` | the commit of this section, `777cd78` |
+| WP2 Version | `3.0.0-beta.1` in all places; a check fails when they differ | `348408b` |
+| WP3 Scan gate | Refuses any critical finding, and a high one that has a fix; lists the high ones that remain for the owner ([`scan-gate.mjs`](../../scripts/scan-gate.mjs)) | `3337e25` |
+| WP4 Publishing | The manual workflow can publish the tested image after the owner's approval of its digest, without building again ([ADR 0007](../architecture/decisions/0007-publish-the-tested-image.md)) | `083f986` |
+| WP5 A4 | An isolated stack ([`deploy/acceptance`](../../deploy/acceptance/compose.yml)) and the [restore procedure](../testing/restore-acceptance.md) | `3c36d06`, `eafbf49` |
+| WP6 Windows backup | The container checks can restore a synthetic backup made on Windows; the workflow makes one and passes it on | `3c36d06` |
+
+- **Checked with stand-ins only:** the new container checks ran against a simulated Docker, and the image transfer between two local registries with a made-up image. Neither is evidence about the real container. The first run of the workflow is.
+- **Independent review:** a second review passed IVR-1 to IVR-5 and B1 to B8 on `0d7fff2`. [V-1 to V-4](../testing/security-review.md#what-is-still-to-be-verified) are left: the container, S1 to S10, the points to judge, and what changed after `0d7fff2`.
+- **Owner acceptance:** A2, A4 and A5 are open, so IPA-01 still awaits validation. IPA-25 waits for the container checks.
+- **Backups:** the owner accepts losing at most 24 hours. That is [not met yet](../deployment/release.md#before-docker-runs-a-household); backups that leave the host by themselves must work before Docker runs a household.
+- **The API, the schema and the migrations** are those of `0d7fff2` apart from the version number.
+
+**`main` needs a change of its own, which is prepared and not pushed.** GitHub shows *Run workflow* only for a file that is also on the default branch. The local branch `prepare/main-manual-workflows`, one commit on `origin/main`, adds a starter under the same name that does nothing but refuse, and makes the old `ci.yml` start by hand only. Changing `main` needs the owner's own authorization. When an input of the workflow here is renamed, rename it in the starter too.
+
+**Next, each with the owner's approval:** push `v3.0.0`, push the starter to `main`, make the environment `ghcr-beta`, then run the workflow ([steps](../deployment/release.md#publishing-a-controlled-beta)). Expect the first run to find something, since the container part has not run since `4eda59d`. A fix after publication is `3.0.0-beta.2`; a tag is never moved.
+
+## Production upgrade accepted, 2026-12-31
+
+The section above supersedes this one where they differ.
 
 The owner has upgraded their Windows installation to `0d7fff2` and approved an ordinary push of `v3.0.0`. This supersedes the push rule and the order for the owner in the section below. Release is still **NOT READY** ([blockers](RELEASE_READINESS.md)). Nothing is merged to `main`, tagged, published or deployed from here.
 
 **Reported by the owner, not checked by a developer:** the upgrade of the database, the comparison of the figures, manual acceptance, the source and package checks, new keys, passwords, recovery codes and two-factor setup, the review of the access report, backup encryption with one encrypted backup made and downloaded, and a healthy start.
 
-**Acceptance of the upgrade is complete.** The owner has since confirmed the two last stages of their private notes (9 and 10) and all manual checks that remained, and reports that the final checks of protection and health passed with exit code 0. This accepts the upgrade of that installation to `0d7fff2`, not a release. No finding has changed status: IPA-01 waits for the owner to confirm that [A1 to A7](../testing/manual-acceptance.md#a-your-own-installation) are covered, and IPA-25 for the container checks ([the record](REMEDIATION_PROGRESS.md)).
+**Acceptance of the upgrade is complete.** The owner has since confirmed the two last stages of their private notes (9 and 10) and all manual checks that remained, and reports that the final checks of protection and health passed with exit code 0. This accepts the upgrade of that installation to `0d7fff2`, not a release. No finding has changed status: IPA-01 waits for A2, A4 and A5 of [the checklist](../testing/manual-acceptance.md#a-your-own-installation), and IPA-25 for the container checks ([the record](REMEDIATION_PROGRESS.md)).
 
-**Update to `3e3e4ce`, prepared and not run in production.** It changes the web app's settings page and documents only. The API, the migrations, the scripts, the package manifests and the lockfile are identical to `0d7fff2`, so it needs no migration and no install. The owner has the commands. They were rehearsed on 31 December 2026 on Windows with a synthetic installation: verified backup, update, health checks, return to `0d7fff2` without touching the database, and restore of the backup. A checkout whose files were rewritten with other line endings refuses the fast-forward although nothing differs; refreshing the Git index first solves it without writing a file.
+**Update to `3e3e4ce`, prepared, and deferred by the owner.** It changes the web app's settings page and documents only. The API, the migrations, the scripts, the package manifests and the lockfile are identical to `0d7fff2`, so it needs no migration and no install. The owner has the commands. They were rehearsed on 31 December 2026 on Windows with a synthetic installation: verified backup, update, health checks, return to `0d7fff2` without touching the database, and restore of the backup. A checkout whose files were rewritten with other line endings refuses the fast-forward although nothing differs; refreshing the Git index first solves it without writing a file.
 
 **New since `0d7fff2`, not in production**
 
@@ -18,16 +43,14 @@ The owner has upgraded their Windows installation to `0d7fff2` and approved an o
 
 **Where to work:** on `v3.0.0`, which tracks `origin/v3.0.0`, in a separate clone with its own Git folder and package store, never in the folder an installation runs from. pnpm ties installed packages to their store and, outside CI, offers to delete and reinstall them when the store setting has changed. So give the clone its store through `pnpm_config_store_dir` in its own window, and do not change the store setting of a machine that runs Kost from its packages.
 
-**Next:** Full validation with the container part on Linux, on one commit.
-
 ## Audit remediation and owner decisions, 2026-12-28
 
 Branch `remediation/ipa`, local only, on top of `v3.0.0` at `23fea3c`. Its tip is the new candidate for independent verification. Nothing is pushed, merged, tagged, published or deployed. Release is **NOT READY** ([blockers](RELEASE_READINESS.md)).
 
 - **Audit:** of 29 findings, 25 are verified, 2 are verified with the rest left for a later version by approval, and 2 await validation. [Each finding](REMEDIATION_PROGRESS.md), with evidence, commits and what is left.
-- **Independent verification:** it failed `57e5290` with five findings (IVR-1 to IVR-5). They are corrected in `57e5290..HEAD` and covered by regression tests, but **not yet verified by anybody else** ([status](REMEDIATION_PROGRESS.md#findings-of-the-independent-verification)). They are not counted among the 29.
+- **Independent verification:** it failed `57e5290` with five findings (IVR-1 to IVR-5). They are corrected in `57e5290..HEAD` and covered by regression tests, and passed a second independent review on 30 December 2026 ([status](REMEDIATION_PROGRESS.md#findings-of-the-independent-verification)). They are not counted among the 29.
 - **IVR-5 is decided and built:** only the affected person opens their private finances to an administrator (`PD-IPA-17` to `PD-IPA-21`, [rules](../backend/access-rules.md#temporary-access)). The upgrade ends all temporary access that is open.
-- **The ways around IVR-5 are decided and closed (B1 to B8, `PD-IPA-22` to `PD-IPA-29`):** only backups sealed with a server key can be downloaded, exports follow ordinary access, a restore brings no access back, and private shares end with the account ([status](REMEDIATION_PROGRESS.md#backup-and-privacy-decisions-b1-to-b8)). Also **not yet verified by anybody else**. No migration, no change to stored backups. No question to the owner is open.
+- **The ways around IVR-5 are decided and closed (B1 to B8, `PD-IPA-22` to `PD-IPA-29`):** only backups sealed with a server key can be downloaded, exports follow ordinary access, a restore brings no access back, and private shares end with the account ([status](REMEDIATION_PROGRESS.md#backup-and-privacy-decisions-b1-to-b8)). They passed the same review. No migration, no change to stored backups. No question to the owner is open.
 - **Owner decisions:** D1 and D2 are recorded as [left for a later version](future-versions.md). R1 to R6 are built. The two last questions are answered and built: recovery of an account needs a factor its owner holds (`PD-IPA-15`), and taking back a cover needs both people (`PD-IPA-16`). [What that means](REMEDIATION_PROGRESS.md#what-the-two-last-decisions-mean). No earlier question from the audit is open.
 - **Found in the owner's manual acceptance of `e3e2944`, and corrected after it:** with several shared groups in view, the overview, the settlement page and the monthly report showed the balance of the first group only (UAT-001); the settlement page held an English sentence in Norwegian (UAT-002). A rehearsal of the installation's own upgrade showed that a rollback restored the database but did not start the older version; that is corrected too, and the rehearsal script now covers it. These commits came **after** the Full validation of `e3e2944`, so it must be run again on the tip.
 - **Left for later:** a smaller JavaScript bundle. The build warns about its size; nothing fails.

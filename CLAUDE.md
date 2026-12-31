@@ -24,16 +24,18 @@
 - No GitHub Actions workflow may start automatically. `workflow_dispatch` is the only trigger. Never start a workflow without the owner's explicit approval.
 - Run targeted tests (`-Mode Quick`) during development and before each commit, and `-Mode Standard` at meaningful milestones. Keep `-Mode Full` for release candidates and major architectural changes.
 - Give the owner the commands for long-running tests instead of starting them.
-- Docker validation runs on the separate Linux Docker host, never on the Windows development machine.
+- Docker validation runs on Linux: in the manual GitHub workflow, or on a disposable Linux Docker host. Never on the Windows development machine.
 - A missing prerequisite is BLOCKED, never PASS. Report blocked checks as blocked.
 
 ## Current state, 31 December 2026
 
 Update this section when it changes; the details are in [the handover](docs/development/HANDOVER.md).
 
-- Remote `v3.0.0`: `3e3e4ce`. Production: `0d7fff2`; an update to `3e3e4ce` is prepared for the owner to run.
+- Remote `v3.0.0`: `3e3e4ce`. Production: `0d7fff2`, on Windows; it stays there, and the prepared update to `3e3e4ce` is deferred.
+- The controlled beta `3.0.0-beta.1` is prepared in local commits. Not pushed, built, scanned or published. The local branch `prepare/main-manual-workflows` holds the change that `main` needs first.
+- A beta, a stable release and Docker for a household are [three approvals](docs/deployment/release.md#three-approvals-kept-apart). None implies another.
 - Acceptance of the production upgrade to `0d7fff2` is complete: the owner has confirmed Stages 9 and 10.
-- Public release is NOT READY. Docker validation is outstanding.
+- Public release is NOT READY. Docker validation, parts V-1 to V-4 of [the independent verification](docs/testing/security-review.md#what-is-still-to-be-verified), and A2, A4 and A5 are outstanding. The 24-hour limit on lost data is not met yet.
 - Finding and decision status is in [the remediation record](docs/development/REMEDIATION_PROGRESS.md). Report it as X of 29, apart from the 44 work packages.
 - Work on [the later-version list](docs/development/future-versions.md) is deferred by the owner. Do not start it.
 

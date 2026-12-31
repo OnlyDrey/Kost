@@ -14,13 +14,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\validate.ps1 -Mode
 
 | Level | Runs | When |
 |---|---|---|
-| Quick | Workflow trigger check, database client, both typechecks, lint, and the tests related to changed files | Before each commit |
+| Quick | Workflow trigger check, database client, both typechecks, lint, the tests of the release scripts, and the tests related to changed files | Before each commit |
 | Standard | Quick's checks with **all** web, shared and API tests, lockfile consistency, both builds, version and tag rules, two-build comparison, committed API description, both dependency audits | At a meaningful milestone, and before pushing a series of commits |
-| Full | Standard, then browser and accessibility tests in Chromium and WebKit, log rotation with a locked file, upgrade and rollback rehearsal, Compose and Portainer files, image build, container acceptance with the upgrade from an earlier build, SBOM and vulnerability scan, release rehearsal against a throwaway registry | Before release acceptance, and after a change to the image or deployment files |
+| Full | Standard, then browser and accessibility tests in Chromium and WebKit, log rotation with a locked file, upgrade and rollback rehearsal, Compose and Portainer files, image build, container acceptance with the upgrade from an earlier build and the restore of a backup made on Windows, SBOM and vulnerability scan, release rehearsal against a throwaway registry | Before release acceptance, and after a change to the image or deployment files |
 
 Do not run the whole test suite for every commit.
 
-Quick takes `-Tests restore,backup` to run named tests instead, and `-Base <revision>` to treat everything changed since a revision as changed. A change to a PowerShell script has no related test: run its rehearsal.
+Quick takes `-Tests restore,backup` to run named tests instead, and `-Base <revision>` to treat everything changed since a revision as changed. A change to a PowerShell script has no related test: run its rehearsal. The transfer of an image between registries has a test that needs the program `crane`, but no Docker: [`scripts/test/promote-image.sh`](../../scripts/test/promote-image.sh).
 
 ## Results
 
@@ -47,7 +47,9 @@ A local run uses the existing working copy and installed packages. It does not p
 
 ## GitHub Actions
 
-[`frontend.yml`](../../.github/workflows/frontend.yml) holds the same checks and keeps `workflow_dispatch` as its only trigger. Two limits apply today:
+[`frontend.yml`](../../.github/workflows/frontend.yml) holds the same checks and keeps `workflow_dispatch` as its only trigger. It is the main place for building, checking and scanning the container image, since the development machine has no Docker. Started with a version, it can also publish a beta after the owner's approval ([how](../deployment/release.md#publishing-a-controlled-beta)); without one it checks only. Two limits apply today:
 
-- GitHub offers a manual run only for a workflow file that exists on the default branch. It exists on `v3.0.0` only, so it cannot be started until a copy is on `main`.
-- `main` carries an older workflow, `ci.yml`, that still runs on pushes and pull requests to `main`, `develop` and `claude/**`. It does not run for `v3.0.0` pushes. Changing or disabling it needs the owner.
+- GitHub starts a workflow by hand only if a file with that name is on the default branch. It exists on `v3.0.0` only, so it cannot be started until `main` has a copy.
+- `main` carries an older workflow, `ci.yml`, that still runs on pushes and pull requests to `main`, `develop` and `claude/**`. It does not run for `v3.0.0` pushes.
+
+A change to `main` for both is prepared and waits for the owner's authorization (`PD-REL-06`).
