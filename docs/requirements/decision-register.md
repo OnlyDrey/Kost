@@ -165,7 +165,9 @@ Given on 31 December 2026. How they are carried out is in [releasing Kost](../de
 | **PD-REL-09** | At most 24 hours of data may be lost. Copying backups off the host by hand is temporary, and the objective is not claimed as met until frequency and copying are verified. Automatic copying off the host must work before a household runs on Docker. |
 | **PD-REL-10** | The present Windows installation stays as it is, and its prepared update is deferred. A2 and A5 are carried out by the owner. |
 | **PD-REL-11** | The repository owner's own start of the manual workflow authorizes building and publishing that beta. There is no separate reviewer, environment or approval of the digest. The workflow checks that the owner started the run and each repeated attempt, and publishes when every check has passed. |
-| **PD-REL-12** | An image with a critical finding, or a high one that has a fix, is never published. High findings without a fix are always reported, and allowed only under a documented [risk policy](../deployment/release.md#the-risk-policy) that the owner has approved. **The first policy is written and awaits that approval.** |
+| **PD-REL-12** | An image with a critical finding, or a high one that has a fix, is never published. High findings without a fix are always reported, and allowed only under a documented [risk policy](../deployment/release.md#the-risk-policy) that the owner has approved. |
+| **PD-REL-13** | The first risk policy is approved, for distributing betas and for isolated testing only, and expires on 31 March 2027. Critical findings, high ones with a fix and high ones it does not name still stop publication, and so does an expired policy. Every accepted finding is reported in the build summary. The findings in the C++ runtime are assessed again before a household uses the image. Publishing a beta authorizes neither production use nor a stable release. |
+| **PD-REL-14** | Automatic version numbers for the channels alpha, beta and stable are [a later task](../development/future-versions.md#automatic-version-numbers-and-build-channels), not started. |
 
 ## Remaining open validation gates
 

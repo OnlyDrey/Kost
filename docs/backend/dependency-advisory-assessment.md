@@ -12,7 +12,7 @@
 
 The figures below are the scan of the image **before** that change. The hardened image has **not been built or scanned**. The first run of the [manual workflow](../deployment/release.md#publishing-a-controlled-beta) does both.
 
-**2026-12-31. The gate is stricter:** any critical finding fails, with or without a fix, and so does a high one that has a fix. A high finding without a fix fails too, unless the [risk policy](../deployment/release.md#the-risk-policy) names it (`PD-REL-12`). The first policy names the findings below, except those of the `mount` package, which is no longer in the image. It ends on 31 March 2027. **It awaits the owner's approval, and until then nothing is accepted.** The tables below are its reasons.
+**2026-12-31. The gate is stricter:** any critical finding fails, with or without a fix, and so does a high one that has a fix. A high finding without a fix fails too, unless the [risk policy](../deployment/release.md#the-risk-policy) names it (`PD-REL-12`). The first policy names the findings below, except those of the `mount` package, which is no longer in the image. **The owner approved it on 31 December 2026, for betas and isolated testing only; it expires on 31 March 2027** (`PD-REL-13`). Nothing is accepted for a household or a stable release. The tables below are its reasons.
 
 CI inventoried the built image (the same scan now runs in [Full validation](../development/validation.md)) and failed on any high or critical finding that has a fix; there was none. It reported 267 packages, no critical finding and **61 High findings without a fix** (one per package and CVE; 19 different CVEs). "High" is the scanner's (Grype) rating; the Debian tracker pages read on this date show no severity, and no fix for Debian 13 (trixie) for any of the 19. Low, Medium and Negligible findings are not assessed here.
 
@@ -85,7 +85,9 @@ Expected effect, from Debian's package index and **not yet measured**: the four 
 - The judgement that no request reaches the loaded code rests on what each flaw needs, not on an audit of Node or the database engine.
 - These statements age. A new exploit, a new feature that runs a program or connects out, or a new scan can change them.
 
-**Acceptance needed from the owner, after the hardened image has passed the container checks and been scanned:** for a beta, approve the [risk policy](../../scripts/image-risk-policy.json), which can be done before the scan since it names each finding; for a stable release, accept the remaining findings of that image with a date to review them. Or choose another option below. Until then this gate is open.
+**Before a household uses the image, the gcc findings must be assessed again** (condition of `PD-REL-13`): whether a fix exists, and whether anything Kost runs can reach the flawed operations in `libstdc++`. "No path known" was enough for a beta, not for that.
+
+**Acceptance:** for betas, given with the [risk policy](../../scripts/image-risk-policy.json). For a stable release it is still needed from the owner, after the image has passed the container checks and been scanned: accept what remains with a date to review it, or choose another option below. Until then that gate is open.
 
 ### Beyond the 61
 

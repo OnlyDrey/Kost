@@ -271,6 +271,9 @@ jobs:
         with:
           name: image-sbom-and-scan
           path: ${{ runner.temp }}/supply-chain
+      # The risk policy may have expired since the scan, when only this job is started again.
+      - name: Judge the scan once more
+        run: GITHUB_STEP_SUMMARY='' node scripts/scan-gate.mjs "$RUNNER_TEMP/supply-chain/sbom.spdx.json" "$RUNNER_TEMP/supply-chain/vulnerabilities.json"
       - name: Publish the tested image under its version only
         env:
           GITHUB_TOKEN: ${{ github.token }}

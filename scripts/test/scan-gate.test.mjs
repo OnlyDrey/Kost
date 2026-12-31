@@ -17,15 +17,15 @@ const match = (severity, fix, id = "CVE-2026-0001", name = "libexample", version
 });
 
 const entry = { source: "example", packages: ["libexample"], findings: ["CVE-2026-0001", "CVE-2026-0002"], reason: "not loaded" };
-const approved = { appliesTo: "beta", approvedOn: "2026-01-01", reviewBy: "2999-01-01", accepted: [entry] };
+const approved = { appliesTo: "beta", approvedOn: "2026-01-01", expiresOn: "2999-01-01", accepted: [entry] };
 
-function run(matches, { packages = [{}], raw, policy = approved } = {}) {
+function run(matches, { packages = [{}], raw, policy = approved, github = {} } = {}) {
   const [sbom, report, list, policyPath] = ["sbom.json", "report.json", "list.json", "policy.json"].map((name) => join(folder, name));
   writeFileSync(policyPath, JSON.stringify(policy));
   writeFileSync(sbom, JSON.stringify({ packages }));
   writeFileSync(report, raw ?? JSON.stringify({ matches }));
   const { GITHUB_ACTIONS: _a, GITHUB_STEP_SUMMARY: _s, ...env } = process.env;
-  const done = spawnSync(process.execPath, [fileURLToPath(new URL("../scan-gate.mjs", import.meta.url)), sbom, report, list, policyPath], { encoding: "utf8", env });
+  const done = spawnSync(process.execPath, [fileURLToPath(new URL("../scan-gate.mjs", import.meta.url)), sbom, report, list, policyPath], { encoding: "utf8", env: { ...env, ...github } });
   return { status: done.status, output: done.stdout + done.stderr, list: done.status === 2 ? null : JSON.parse(readFileSync(list, "utf8")) };
 }
 
@@ -66,7 +66,7 @@ test("the policy never covers a critical finding or one with a fix", () => {
 });
 
 test("a policy that is not approved, is out of date or is for another channel accepts nothing", () => {
-  for (const change of [{ approvedOn: null }, { reviewBy: "2026-01-02" }, { approvedOn: "2998-01-01" }]) {
+  for (const change of [{ approvedOn: null }, { expiresOn: "2026-01-02" }, { approvedOn: "2998-01-01" }]) {
     const { status, output, list } = run([match("High", null)], { policy: { ...approved, ...change } });
     assert.equal(status, 1);
     assert.match(output, /accepts nothing/);
@@ -77,9 +77,28 @@ test("a policy that is not approved, is out of date or is for another channel ac
 });
 
 test("a policy that is not exact cannot be judged", () => {
-  for (const change of [{ accepted: [{ ...entry, packages: ["*"] }] }, { accepted: [{ ...entry, findings: [] }] }, { accepted: [{ ...entry, reason: "" }] }, { reviewBy: null }, { approvedOn: "yes" }, { approvedOn: undefined }, { appliesTo: "stable" }]) {
+  for (const change of [{ accepted: [{ ...entry, packages: ["*"] }] }, { accepted: [{ ...entry, findings: [] }] }, { accepted: [{ ...entry, reason: "" }] }, { expiresOn: null }, { approvedOn: "yes" }, { approvedOn: undefined }, { appliesTo: "stable" }]) {
     assert.equal(run([match("High", null)], { policy: { ...approved, ...change } }).status, 2, JSON.stringify(change));
   }
+});
+
+test("the build summary names every accepted finding and the policy that accepts it", () => {
+  const summary = join(folder, "summary.md");
+  writeFileSync(summary, "");
+  const { status } = run([match("High", null), match("High", null, "CVE-2026-0002", "libexample", "2.0")], { github: { GITHUB_ACTIONS: "true", GITHUB_STEP_SUMMARY: summary } });
+  const text = readFileSync(summary, "utf8");
+  assert.equal(status, 0);
+  assert.match(text, /^- High, no fix, accepted by the risk policy: libexample 1\.0-1: CVE-2026-0001$/m);
+  assert.match(text, /^- High, no fix, accepted by the risk policy: libexample 2\.0: CVE-2026-0002$/m);
+  assert.match(text, /^- 2 high finding\(s\) accepted by the risk policy, approved 2026-01-01, expires 2999-01-01, for a beta and isolated testing only$/m);
+});
+
+test("the owner's approval counts for a beta, to the end of 31 March 2027", () => {
+  const policy = readPolicy();
+  assert.equal(policyProblem(policy, "3.0.0-beta.1", "2026-12-31"), null);
+  assert.equal(policyProblem(policy, "3.0.0-beta.1", "2027-03-31"), null);
+  assert.match(policyProblem(policy, "3.0.0-beta.1", "2027-04-01"), /expired on 2027-03-31/);
+  assert.match(policyProblem(policy, "3.0.0", "2026-12-31"), /for a beta/);
 });
 
 test("the repository's own policy is valid, and the assessment holds every finding it names", () => {

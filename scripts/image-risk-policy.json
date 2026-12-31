@@ -1,8 +1,8 @@
 {
-  "description": "The high findings without a fix that a beta image may be published with. scripts/scan-gate.mjs enforces it; docs/backend/dependency-advisory-assessment.md has the reasons in full. Only the owner approves it. While approvedOn is null, nothing here is accepted.",
+  "description": "The high findings without a fix that a beta image may be published with. scripts/scan-gate.mjs enforces it; docs/backend/dependency-advisory-assessment.md has the reasons in full. Approved by the owner for beta distribution and isolated testing only, not for a household or a stable release. After expiresOn nothing here is accepted. Any change needs the owner's approval.",
   "appliesTo": "beta",
-  "approvedOn": null,
-  "reviewBy": "2027-03-31",
+  "approvedOn": "2026-12-31",
+  "expiresOn": "2027-03-31",
   "accepted": [
     {
       "source": "util-linux",
@@ -20,7 +20,7 @@
       "source": "gcc",
       "packages": ["gcc-14-base", "libgcc-s1", "libstdc++6"],
       "findings": ["CVE-2026-102010", "CVE-2026-95619"],
-      "reason": "Loaded by Node. No request is known to reach the flawed operations; the native code was not audited, so this is unproven."
+      "reason": "Loaded by Node. No request is known to reach the flawed operations; the native code was not audited, so this is unproven. To be assessed again before a household uses the image."
     },
     {
       "source": "glibc",

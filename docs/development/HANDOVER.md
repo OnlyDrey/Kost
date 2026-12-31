@@ -2,11 +2,11 @@
 
 ## Controlled beta 3.0.0-beta.1 prepared, 2026-12-31 (latest)
 
-The direction is now one Linux container image, published first as a controlled beta. The preparation (WP1 to WP6) is written, and pushed up to `9f67c2d`. **No image has been built, scanned or published.** The first run stopped in its first job, before building. Stable release is **NOT READY** ([blockers](RELEASE_READINESS.md)). The Windows installation stays as it is.
+The direction is now one Linux container image, published first as a controlled beta. The preparation (WP1 to WP6) is written and pushed. **No image has been built, scanned or published.** The first run stopped in its first job, before building. Stable release is **NOT READY** ([blockers](RELEASE_READINESS.md)). The Windows installation stays as it is.
 
 | Package | What there is now | Commits |
 |---|---|---|
-| WP1 Policy | [Three approvals kept apart](../deployment/release.md#three-approvals-kept-apart): beta, stable release, Docker for a household. Decisions `PD-REL-01` to `PD-REL-10` | the commit of this section, `777cd78` |
+| WP1 Policy | [Three approvals kept apart](../deployment/release.md#three-approvals-kept-apart): beta, stable release, Docker for a household. Decisions `PD-REL-01` to `PD-REL-14` | the commit of this section, `777cd78` |
 | WP2 Version | `3.0.0-beta.1` in all places; a check fails when they differ | `348408b` |
 | WP3 Scan gate | Refuses any critical finding, any high one that has a fix, and any other high one that the [risk policy](../deployment/release.md#the-risk-policy) does not name ([`scan-gate.mjs`](../../scripts/scan-gate.mjs)) | `3337e25`, extended after the first run |
 | WP4 Publishing | The manual workflow publishes the tested image when the owner started it and every check passed, without building again ([ADR 0007](../architecture/decisions/0007-publish-the-tested-image.md)) | `083f986`, simplified after the first run |
@@ -23,7 +23,9 @@ The direction is now one Linux container image, published first as a controlled 
 
 **`main`** holds the starter that makes *Run workflow* appear, and an older `ci.yml` that starts by hand only (`e68e6e6`). When an input of the workflow here is renamed, rename it in the starter too.
 
-**Next:** the owner approves the [risk policy](../deployment/release.md#the-risk-policy) and the push, and then starts the workflow with `3.0.0-beta.1` ([steps](../deployment/release.md#each-beta)). **That start publishes, if every check passes.** Expect the first complete run to find something, since the container part has not run since `4eda59d` and the findings of the hardened image are not measured. A fix after publication is `3.0.0-beta.2`; a tag is never moved. Automatic version numbers are asked for by the owner, and come after beta.1.
+**The risk policy is approved** for betas and isolated testing, until 31 March 2027 (`PD-REL-13`). The findings in the C++ runtime must be [assessed again](../backend/dependency-advisory-assessment.md#residual-risk-for-the-owner) before a household uses the image.
+
+**Next:** the owner starts a new run of the workflow with `3.0.0-beta.1` ([steps](../deployment/release.md#each-beta)). **That start publishes, if every check passes.** Expect the first complete run to find something, since the container part has not run since `4eda59d` and the findings of the hardened image are not measured. A fix after publication is `3.0.0-beta.2`; a tag is never moved. [Automatic version numbers](future-versions.md#automatic-version-numbers-and-build-channels) are a later task, not to be started before beta.1 is complete.
 
 ## Production upgrade accepted, 2026-12-31
 

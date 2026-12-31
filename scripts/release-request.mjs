@@ -57,10 +57,10 @@ function main([command, ...args]) {
     const [record, findings] = args.slice(0, 2).map(read);
     const [reference, out] = args.slice(2);
     const { rehearsalDigest, ...rest } = record;
-    const { approvedOn, reviewBy } = readPolicy();
+    const { approvedOn, expiresOn } = readPolicy();
     writeFileSync(out, `${JSON.stringify({
       ...rest, published: true, reference, digest: rehearsalDigest, publishedAt: new Date().toISOString(),
-      startedBy: env.GITHUB_TRIGGERING_ACTOR ?? null, riskPolicy: { approvedOn, reviewBy }, highFindings: findings,
+      startedBy: env.GITHUB_TRIGGERING_ACTOR ?? null, riskPolicy: { approvedOn, expiresOn }, highFindings: findings,
     }, null, 2)}\n`);
     console.log(`${reference}@${rehearsalDigest} recorded`);
   } else {

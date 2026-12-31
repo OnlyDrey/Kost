@@ -70,7 +70,7 @@ test("the record says what was published, who started it and which policy allowe
   assert.equal(spawnSync(process.execPath, [script, "record", record, findings, "registry/kost:3.0.0-beta.1", out], { env: { ...process.env, GITHUB_TRIGGERING_ACTOR: "Owner" } }).status, 0);
   const written = JSON.parse(readFileSync(out, "utf8"));
   assert.deepEqual([written.published, written.digest, written.revision, written.startedBy, written.highFindings.length], [true, digest, "abc", "Owner", 1]);
-  assert.match(written.riskPolicy.reviewBy, /^\d{4}-/);
+  assert.match(written.riskPolicy.expiresOn, /^\d{4}-/);
 });
 
 // With no person in between, the workflow's own order is what keeps an untested image back.
@@ -86,7 +86,7 @@ test("the workflow publishes only after every other job, and checks the owner fi
     assert.equal(/packages: write/.test(body), name === "publish", `${name} may write packages`);
   }
   const position = (text) => { const at = publish.body.indexOf(text); assert.ok(at >= 0, text); return at; };
-  const order = ["release-request.mjs request", "promote-image.sh private", "auth login", "promote-image.sh publish", "docker pull"].map(position);
+  const order = ["release-request.mjs request", "scan-gate.mjs", "promote-image.sh private", "auth login", "promote-image.sh publish", "docker pull"].map(position);
   assert.deepEqual(order, order.toSorted((a, b) => a - b));
   assert.doesNotMatch(publish.body, /docker build/);
 });

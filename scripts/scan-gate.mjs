@@ -7,7 +7,7 @@
  * Fails on any critical finding, with or without a fix, and on a high finding that has a fix.
  * A high finding without one is always reported, and fails too unless the risk policy
  * (image-risk-policy.json) names that finding in that package. The policy counts only when the
- * owner has approved it, until its review date, and for a beta (docs/deployment/release.md).
+ * owner has approved it, until the day it expires, and for a beta (docs/deployment/release.md).
  * Exit code 0: nothing forbids publishing. 1: something does. 2: the report cannot be judged.
  */
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
@@ -19,7 +19,7 @@ const isDate = (text) => /^\d{4}-\d{2}-\d{2}$/.test(text ?? "") && !Number.isNaN
 
 export function readPolicy(path = new URL("./image-risk-policy.json", import.meta.url)) {
   const policy = JSON.parse(readFileSync(path, "utf8"));
-  if (policy.appliesTo !== "beta" || !isDate(policy.reviewBy) || !(policy.approvedOn === null || isDate(policy.approvedOn)) || !Array.isArray(policy.accepted)) {
+  if (policy.appliesTo !== "beta" || !isDate(policy.expiresOn) || !(policy.approvedOn === null || isDate(policy.approvedOn)) || !Array.isArray(policy.accepted)) {
     throw new Error("the risk policy is not valid");
   }
   for (const { source, packages, findings, reason } of policy.accepted) {
@@ -34,7 +34,7 @@ export function readPolicy(path = new URL("./image-risk-policy.json", import.met
 export function policyProblem(policy, version, today) {
   if (!policy.approvedOn) return "the owner has not approved the risk policy";
   if (policy.approvedOn > today) return `the risk policy is approved from ${policy.approvedOn}`;
-  if (policy.reviewBy < today) return `the risk policy was to be reviewed by ${policy.reviewBy}`;
+  if (policy.expiresOn < today) return `the risk policy expired on ${policy.expiresOn}`;
   if (!/-beta\.[1-9]\d*$/.test(version)) return `the risk policy is for a beta, not for ${version}`;
   return null;
 }
@@ -93,24 +93,31 @@ function main([sbomPath, reportPath, listPath, policyPath]) {
   }
   let result;
   let packages;
+  let policy;
   try {
     packages = JSON.parse(readFileSync(sbomPath, "utf8")).packages?.length ?? 0;
     // An empty inventory gives an empty report, which must not look like a clean image.
     if (!packages) throw new Error("the SBOM lists no packages");
     const { version } = JSON.parse(readFileSync(new URL("../app/package.json", import.meta.url), "utf8"));
-    result = judge(JSON.parse(readFileSync(reportPath, "utf8")), readPolicy(policyPath), version, new Date().toISOString().slice(0, 10));
+    policy = readPolicy(policyPath);
+    result = judge(JSON.parse(readFileSync(reportPath, "utf8")), policy, version, new Date().toISOString().slice(0, 10));
   } catch (error) {
     console.error(`Image scan: ${error.message}`);
     return 2;
   }
   if (listPath) writeFileSync(listPath, `${JSON.stringify(result.unfixedHigh, null, 2)}\n`);
-  const lines = [`${packages} packages in the SBOM`, ...describe(result)];
+  const accepted = result.unfixedHigh.filter((found) => found.covered).length;
+  const lines = [
+    `${packages} packages in the SBOM`,
+    ...describe(result),
+    ...(accepted ? [`${accepted} high finding(s) accepted by the risk policy, approved ${policy.approvedOn}, expires ${policy.expiresOn}, for a beta and isolated testing only`] : []),
+  ];
   console.log(lines.join("\n"));
   if (process.env.GITHUB_ACTIONS) {
     console.log(`::notice title=Image scan::${lines.join("%0A")}`);
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## Image scan\n\n- ${lines.join("\n- ")}\n`);
   }
-  const uncovered = result.unfixedHigh.filter((found) => !found.covered).length;
+  const uncovered = result.unfixedHigh.length - accepted;
   if (!result.blocking.length && !uncovered) return 0;
   console.log(`${process.env.GITHUB_ACTIONS ? "::error title=Image scan::" : ""}${result.blocking.length + uncovered} finding(s) forbid publishing: ${result.blocking.length} critical, or high with a fix; ${uncovered} high without a fix that the risk policy does not cover`);
   return 1;

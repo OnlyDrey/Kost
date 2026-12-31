@@ -49,9 +49,10 @@ GitHub shows *Run workflow* only for a file that is also on the default branch, 
 
 [`image-risk-policy.json`](../../scripts/image-risk-policy.json) names the high findings without a fix that a beta may be published with: each vulnerability, in each package, with the reason. The [gate](../../scripts/scan-gate.mjs) refuses the image when a high finding is not named there. All of them are reported, covered or not.
 
-- Only the owner approves it, by a commit that sets `approvedOn`. Until then it covers nothing.
-- It ends at `reviewBy`. After that it covers nothing until the owner has approved it again.
-- It never covers a critical finding or one that has a fix, and it is for betas only.
+- **Approved by the owner on 31 December 2026, for distributing betas and for isolated testing only** (`PD-REL-13`). It does not allow a household to use the image, or a stable release.
+- 31 March 2027 is the last day it counts (`expiresOn`, in UTC). After that it covers nothing until the owner has approved it again. The publishing job judges the scan once more, so an earlier run cannot be continued after that day.
+- It never covers a critical finding, one that has a fix, or one it does not name.
+- The run's summary and the publication record list every finding it accepted.
 - **When a run fails on a new finding:** assess it in the [assessment](../backend/dependency-advisory-assessment.md#container-image-findings), add it to the policy, and have the owner approve that change. Then start a new run. Never add a finding just to make a run pass.
 
 ### Each beta
@@ -93,6 +94,7 @@ The authorization of a beta, and the risk policy for betas, do not carry over.
 
 - A4 has passed with the exact digest ([procedure](../testing/restore-acceptance.md)), and A2 and A5 are done.
 - The independent security verification is complete.
+- The two findings in the C++ runtime (`gcc`: CVE-2026-102010 and CVE-2026-95619) are [assessed again](../backend/dependency-advisory-assessment.md#residual-risk-for-the-owner). The risk policy for betas does not cover this use.
 - **Backups leave the host by themselves**, at least once a day, to storage that does not share the machine, its hypervisor or its disks. A failed or late copy is noticed.
 - Restoring one of those copies has been tried.
 
