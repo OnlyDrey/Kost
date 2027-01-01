@@ -2,7 +2,7 @@
 
 ## Controlled beta 3.0.0-beta.1 prepared, 2026-12-31 (latest)
 
-The direction is now one Linux container image, published first as a controlled beta. The preparation (WP1 to WP6) is written and pushed. **No image has been built, scanned or published.** The first run stopped in its first job, before building. Stable release is **NOT READY** ([blockers](RELEASE_READINESS.md)). The Windows installation stays as it is.
+The direction is now one Linux container image, published first as a controlled beta. The preparation (WP1 to WP6) is written and pushed. **No image has been published.** The workflow has built, tested and scanned one (fourth run below). Stable release is **NOT READY** ([blockers](RELEASE_READINESS.md)). The Windows installation stays as it is.
 
 | Package | What there is now | Commits |
 |---|---|---|
@@ -28,8 +28,13 @@ The direction is now one Linux container image, published first as a controlled 
 
 **The third run** ([53049631276](https://github.com/OnlyDrey/Kost/actions/runs/53049631276), on `97b10e3`) built the image for the first time since the hardening, and published nothing. All other jobs passed, the API tests on Linux included. Of the container checks, 162 passed and one failed.
 
-- **The failed check was out of date.** It hid the web files and expected a server that is alive but not ready. Since `e3c4374` the server refuses to start then, as intended, so the request to it broke off the check and skipped the two database cases after it. The check now requires that refusal: exit code 1, the reason in the log, and nothing listening. Each refusal runs by itself ([`container-refusals.mjs`](../../scripts/container-refusals.mjs)), so one that breaks off fails without hiding the others. Not yet run against a real container.
+- **The failed check was out of date.** It hid the web files and expected a server that is alive but not ready. Since `e3c4374` the server refuses to start then, as intended, so the request to it broke off the check and skipped the two database cases after it. The check now requires that refusal: exit code 1, the reason in the log, and nothing listening. Each refusal runs by itself ([`container-refusals.mjs`](../../scripts/container-refusals.mjs)), so one that breaks off fails without hiding the others. The fourth run passed them against the real container.
 - **CVE-2026-72896 stopped publication,** in `libssl3t64`, `openssl` and `openssl-provider-legacy` 3.5.10. It is high to the scanner, low to OpenSSL, and not in the risk policy. On 1 January 2027 Debian had no fixed version in any release ([tracker](https://security-tracker.debian.org/tracker/CVE-2026-72896)), and OpenSSL plans the releases with the fix for 26 January 2027 ([advisory](https://openssl-library.org/news/secadv/20261229.txt)). The library cannot be removed: `coreutils`, which is essential, and the database engine use it. The flaw is in AES, ARIA and SM4 in CCM mode; Kost encrypts with AES-GCM. The owner has since accepted it for betas and isolated testing only, until 31 March 2027 (`PD-REL-15`, [assessment](../backend/dependency-advisory-assessment.md#cve-2026-72896-added-1-january-2027)).
+
+**The fourth run** ([53101738458](https://github.com/OnlyDrey/Kost/actions/runs/53101738458), on `b2921b3`, without a version) passed every job, the container checks and the scan of the finished image included. **The fifth** ([53106951362](https://github.com/OnlyDrey/Kost/actions/runs/53106951362), same commit) published nothing, because one WebKit test failed: the accent colours never appeared after the change to the profile page.
+
+- **A fault in the app, not in the test.** The app reads the address when it draws the first screen, and began to listen for changes a moment later. A change in between was lost: the address said profile and the overview stayed. On the development machine that moment was about 5 ms in Chromium, and 50 to 150 ms in WebKit without other load. A change forced into it was lost 10 times of 10 in both. The app now reads the address again when it starts to listen. The run kept no picture or address, so that this is what happened there is concluded from the match, not seen.
+- **Failures explain themselves.** A failed accessibility test now reports the address, the heading shown, failed requests and browser errors, and the workflow keeps a screenshot for seven days ([browser tests](../testing/test-strategy.md#browser-tests)).
 
 **`main`** holds the starter that makes *Run workflow* appear, and an older `ci.yml` that starts by hand only (`e68e6e6`). When an input of the workflow here is renamed, rename it in the starter too.
 
