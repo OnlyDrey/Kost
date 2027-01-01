@@ -38,6 +38,7 @@ function versions() {
   }
   const written = [
     ["app/apps/api/src/common/version.ts", /APP_VERSION = "([^"]+)"/],
+    ["app/apps/web/src/api/compatibility.ts", /WEB_VERSION = "([^"]+)"/],
     ["app/apps/api/Dockerfile", /ARG KOST_RELEASE_VERSION=(\S+)/],
     ["deploy/portainer-stack.yml", /image: kost:(\S+)/],
     ["deploy/portainer-stack.backend.yml", /image: kost-api:(\S+)/],
@@ -154,3 +155,4 @@ async function main([command, ...args]) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main(process.argv.slice(2));
+

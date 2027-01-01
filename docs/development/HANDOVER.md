@@ -1,3 +1,15 @@
+# Current release workflow update, 2027-01-02
+
+This section supersedes older workflow instructions below. Owner decisions PD-REL-16/17 allow public image download and automatic alpha/beta numbering. Enter only `x.x.x`, choose the channel, or leave version empty to validate without publishing. Stable remains blocked; the beta-only vulnerability exceptions are unchanged.
+
+Run [53210829402](https://github.com/OnlyDrey/Kost/actions/runs/53210829402) passed all prerequisite jobs on `8deee4b` and pushed `ghcr.io/onlydrey/kost:3.0.0-beta.1`. Pull-back and digest comparison passed. The last check failed because it required a private package. The image already exists; do not overwrite beta.1. The new workflow verifies anonymous access to the exact tested digest instead.
+
+The request job lists GHCR tags and freezes one next version, shared by every job. Version preparation updates disposable checkouts only, before building or scanning. All runs share one non-cancelling concurrency group, and published tags remain immutable. The `main` starter needs the same inputs; only that starter is updated there.
+
+Validation of this change: `node --test "scripts/test/*.test.mjs"` passed 42/42 tests; release metadata consistency check and Bash syntax passed. Workflow YAML parsed without duplicate keys. Public-access and registry-error tests use a synthetic crane command. No Docker, PowerShell or installed application dependencies are available in this workspace: Full/Standard/Quick validation, a real registry transfer, actual browser/application builds and the resulting image scan remain unverified here. The owner must start the manual workflow; no workflow, image publication or deployment is started by this change.
+
+Next: start a new validation run on `v3.0.0` with the version empty. When ready to publish, enter `3.0.0` and choose beta; the existing beta.1 means the next number is at least beta.2. Alpha numbering is available, but the current beta risk policy accepts no findings for alpha. Stable remains NOT READY.
+
 # Development handover
 
 ## Controlled beta 3.0.0-beta.1 prepared, 2026-12-31 (latest)
@@ -492,3 +504,4 @@ A complete, independently verified and hardened production backend (`apps/api`, 
 - **Status distinction**: **Backend implementation complete, QA-hardened, rebased onto `8508cec`, and backend integration ready.** Frontend integration/cutover has NOT been performed (mock transport remains the active default), live Docker container build/runtime smoke awaits a Linux AMD64 host with Docker CLI installed (`docker-validation-procedure.md`), and real browser/iOS mobile acceptance (`BR-OPEN-08`) remains open.
 
 Do not import the source Excel or previous codebases. Track remaining frontend acceptance gaps and obtain product-owner approval before switching the frontend from the mock transport to the real API.
+

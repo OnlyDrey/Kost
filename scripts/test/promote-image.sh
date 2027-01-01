@@ -62,8 +62,10 @@ passes "publishing the same image again changes nothing" bash "$promote" publish
 refuses "a published tag is never moved to another image" "never moved" bash "$promote" publish "$work/other" "$other" "$second/kost:3.0.0-beta.1"
 passes "the published tag still names the tested image" test "$("$CRANE" digest "$second/kost:3.0.0-beta.1")" = "$digest"
 refuses "a layout that holds another image is refused" "another image" bash "$promote" check "$work/other" "$digest"
-refuses "an image anybody can read is reported" "read by anybody" bash "$promote" private "$second/kost:3.0.0-beta.1"
-refuses "a public package is reported before a new tag is pushed" "read by anybody" bash "$promote" private "$second/kost:not-pushed-yet"
+passes "the tested image can be read anonymously" bash "$promote" public "$second/kost:3.0.0-beta.1" "$digest"
+refuses "anonymous access to another digest fails" "not the tested" bash "$promote" public "$second/kost:3.0.0-beta.1" "$other"
+refuses "a missing public tag does not pass" "cannot be fetched anonymously" bash "$promote" public "$second/kost:not-pushed-yet" "$digest"
+passes "published tags are listed for automatic numbering" bash "$promote" tags "$second/kost"
 
 layer="$("$CRANE" manifest "$second/kost@$digest" | sed -E 's/.*"layers":\[\{[^}]*"digest":"sha256:([0-9a-f]{64})".*/\1/')"
 printf 'x' >>"$work/image/blobs/sha256/$layer"
@@ -71,3 +73,4 @@ refuses "a changed part is refused" "damaged part" bash "$promote" publish "$wor
 rm "$work/image/blobs/sha256/$layer"
 refuses "a missing part is refused" "missing part" bash "$promote" publish "$work/image" "$digest" "$second/kost:changed"
 exit $failed
+

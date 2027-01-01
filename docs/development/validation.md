@@ -47,6 +47,7 @@ A local run uses the existing working copy and installed packages. It does not p
 
 ## GitHub Actions
 
-[`frontend.yml`](../../.github/workflows/frontend.yml) holds the same checks and keeps `workflow_dispatch` as its only trigger. It is the main place for building, checking and scanning the container image, since the development machine has no Docker. **Started with a version, it publishes that beta when every check passes** ([how](../deployment/release.md#publishing-a-controlled-beta)); without one it checks only. It runs for the repository's owner alone.
+[`frontend.yml`](../../.github/workflows/frontend.yml) holds the same checks and keeps `workflow_dispatch` as its only trigger. It is the main place for building, checking and scanning the container image, since the development machine has no Docker. **Started with a base version and beta channel, it selects the next number and publishes that beta when every check passes** ([how](../deployment/release.md#publishing-a-controlled-beta)); without one it checks only. It runs for the repository's owner alone.
 
 `main` holds a starter with the same name, which GitHub needs to show *Run workflow*, and the older `ci.yml`, which starts by hand only as well (`PD-REL-06`, done on 31 December 2026).
+

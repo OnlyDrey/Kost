@@ -7,8 +7,8 @@
 #   promote-image.sh check <directory> <digest>                       the layout holds exactly that image
 #   promote-image.sh publish <directory> <digest> <registry>/<name>:<tag>
 #                                      push it; refuses a tag that already names another image
-#   promote-image.sh private <registry>/<name>:<tag>                  nobody can read it without signing in;
-#                                      also before the first push, or for a tag that does not exist yet
+#   promote-image.sh tags <registry>/<name>                        list published tags as JSON
+#   promote-image.sh public <registry>/<name>:<tag> <digest>          anonymous access to the tested image
 #   promote-image.sh install <directory>                              the pinned crane, for Linux AMD64
 #
 # Needs crane. Without CRANE=<path> it downloads the pinned release each time.
@@ -72,7 +72,7 @@ case "${1:-}:$#" in
     if found="$("$CRANE" digest "$target" 2>"$work/answer")"; then
       [ "$found" = "$digest" ] || fail "$target already names $found; a published tag is never moved"
       echo "$target already names this image"
-    elif grep -qE 'MANIFEST_UNKNOWN|NAME_UNKNOWN|DENIED|404 Not Found|403 Forbidden' "$work/answer"; then
+    elif grep -qE 'MANIFEST_UNKNOWN|NAME_UNKNOWN|404 Not Found' "$work/answer"; then
       # Whoever may push may also read, so an unreadable tag cannot be overwritten either.
       "$CRANE" push "$dir" "$target"
     else
@@ -84,15 +84,26 @@ case "${1:-}:$#" in
     "$CRANE" validate --remote "${target%:*}@$digest"
     echo "$target names the tested image $digest"
     ;;
-  private:2)
-    mkdir "$work/nobody"
-    # Only a package that anybody can read tells a stranger that one of its tags does not exist.
-    if DOCKER_CONFIG="$work/nobody" "$CRANE" digest "$2" >"$work/answer" 2>&1 || grep -q MANIFEST_UNKNOWN "$work/answer"; then
-      fail "$2 can be read by anybody. Delete the package and check its settings; a public one cannot be made private"
+  tags:2)
+    # crane follows registry pagination. Do not turn denied access or network errors into an empty list.
+    if "$CRANE" ls "$2" >"$work/tags" 2>"$work/answer"; then
+      node -e 'const fs=require("node:fs");console.log(JSON.stringify(fs.readFileSync(process.argv[1],"utf8").split(/\r?\n/).filter(Boolean)))' "$work/tags"
+    elif grep -qE 'NAME_UNKNOWN|404 Not Found' "$work/answer"; then
+      echo '[]'
+    else
+      cat "$work/answer" >&2
+      fail "could not list published versions; no version was selected"
     fi
-    grep -qE 'UNAUTHORIZED|DENIED|401 Unauthorized|403 Forbidden' "$work/answer" \
-      || { cat "$work/answer" >&2; fail "could not tell whether $2 is private"; }
-    echo "$2 cannot be read without signing in"
+    ;;
+  public:3)
+    mkdir "$work/nobody"
+    # No credential helpers or saved login from the earlier authenticated push.
+    found="$(DOCKER_CONFIG="$work/nobody" "$CRANE" digest "$2")" \
+      || fail "$2 cannot be fetched anonymously"
+    [ "$found" = "$3" ] || fail "anonymous pull returned $found, not the tested $3"
+    DOCKER_CONFIG="$work/nobody" "$CRANE" validate --remote "${2%:*}@$3"
+    echo "$2 is publicly readable and names the tested image $3"
     ;;
   *) sed -n '2,13p' "$0" >&2; exit 2 ;;
 esac
+

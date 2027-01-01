@@ -6,11 +6,13 @@ The only workflow that can push an image is started by hand, by the repository's
 
 | | Controlled beta | Stable public release | Running a household on Docker |
 |---|---|---|---|
-| What it allows | An image under its exact beta version, in a private package, for isolated testing | `3.0.0` with the moving tags, for everybody | Replacing the installation a household uses |
+| What it allows | A publicly downloadable image under its exact prerelease version, for isolated testing | `3.0.0` with the moving tags, for everybody | Replacing the installation a household uses |
 | Decided on | The beta of one commit, by the owner's start of the workflow | One candidate commit and its image | One published digest, for one installation |
 | [Manual acceptance](../testing/manual-acceptance.md) | May be open | All of it passed | A4 with that digest, and the rest of section A |
 | Independent security verification | [What is open](../testing/security-review.md#what-is-still-to-be-verified) may stay open | Complete | Complete |
-| Status | Not published | **NOT READY** | Not approved |
+| Status | `3.0.0-beta.1` published; its final visibility check failed under the former private-package rule | **NOT READY** | Not approved |
+
+Public image access does not grant access to any running installation, its database, uploads, environment variables or encryption keys. Those stay in each operator's own runtime storage.
 
 One never implies another. A beta is not a release candidate that has passed, and must not hold a household's only copy of anything. Decided by the owner on 31 December 2026 ([PD-REL](../requirements/decision-register.md#owner-decisions-on-publishing)).
 
@@ -23,7 +25,15 @@ The version is written in the package manifests, the API, the image label and th
 | `3.0.0-alpha.N`, `-beta.N`, `-rc.N` | the exact version only |
 | `3.0.0` (stable) | `3.0.0`, `3.0`, `3`, `latest` |
 
-A published tag is never moved. A change, however small, is a new beta number.
+A published tag is never moved. A change, however small, gets a new prerelease number.
+
+The manual workflow takes a base version (`x.x.x`) and a channel (`alpha`, `beta`, `stable`). Leave the version empty for validation only. For a publication it lists the existing GHCR tags, selects one above the highest published number for that exact base/channel, or starts at 1. For example, `3.0.0` with beta selects `3.0.0-beta.2` if beta.1 exists; alpha starts at 1 if no alpha exists. Failed runs that published nothing do not consume numbers. A tag already pushed counts even if a later verification failed.
+
+The number is selected once in the request job and passed to every job, including a repeated publish attempt. Each disposable checkout receives that version in all package manifests, API and web constants, image metadata and deployment templates before building. The repository's committed development version is not bumped. OpenAPI comparison permits only this version metadata change; the rest of the contract must still match.
+
+Publication workflows share one concurrency group and do not cancel the active run. A changed tag from an external writer causes publication to fail rather than overwrite it. Repeating the publishing job uses the original version and digest; start a new workflow to select the next number.
+
+**Stable is explicitly blocked**, even when selected. The beta risk policy remains beta-only; alpha numbering works, but alpha cannot use the beta exceptions and will be blocked by any uncovered High findings. Selecting a channel grants no extra risk acceptance.
 
 ## Publishing a controlled beta
 
@@ -35,15 +45,15 @@ All of this must hold for the image that is published:
 4. No known security defect that makes testing the beta unsafe.
 5. The application, browser, upgrade and dependency checks passed on the same commit.
 
-It goes to `ghcr.io/onlydrey/kost`, for `linux/amd64`, as a private package. There is no `latest`, no Git tag and no GitHub Release.
+It goes to `ghcr.io/onlydrey/kost`, for `linux/amd64`, as a public package for other operators to deploy themselves. There is no `latest`, no Git tag and no GitHub Release.
 
 ### Who can start it
 
-The first job, and the publishing job again, refuse a run unless the repository's owner started it by hand and also started the present attempt ([check](../../scripts/release-request.mjs)). The second look is needed because GitHub leaves out the jobs that passed when somebody starts only the failed ones again, and gives a repeated run the rights of whoever started it at first. A version is published only from the branch `v3.0.0`, and only when it is the version of that commit.
+The first job, and the publishing job again, refuse a run unless the repository's owner started it by hand and also started the present attempt ([check](../../scripts/release-request.mjs)). The second look is needed because GitHub leaves out the jobs that passed when somebody starts only the failed ones again, and gives a repeated run the rights of whoever started it at first. A version is published only from the branch `v3.0.0`, and only with a valid base version and an alpha or beta channel. The resolved version is verified again before publication.
 
 This stops mistakes and other people's runs of this workflow. It does not protect against somebody with write access to the repository, who could change the workflow itself. **Give write access to nobody you would not let publish.**
 
-GitHub shows *Run workflow* only for a file that is also on the default branch, so `main` holds a starter with the same name and the same input. No environment is needed; `ghcr-beta` from the first attempt is not used and can be deleted.
+GitHub shows *Run workflow* only for a file that is also on the default branch, so `main` holds a starter with the same name and the same inputs. No environment is needed; `ghcr-beta` from the first attempt is not used and can be deleted.
 
 ### The risk policy
 
@@ -57,10 +67,10 @@ GitHub shows *Run workflow* only for a file that is also on the default branch, 
 
 ### Each beta
 
-1. Under Actions, choose **Application checks and beta image**, *Run workflow*, the branch **`v3.0.0`**, and type the version. With the version left empty the same checks run and nothing is published.
-2. Wait. If any job fails, nothing is published. To stop a run, cancel it before the `publish` job starts.
+1. Under Actions, choose **Application checks and beta image**, *Run workflow*, the branch **`v3.0.0`**, type only the base version (for example `3.0.0`), and choose the channel (normally beta). Do not type `-beta.N` or `-alpha.N`. With the version left empty the same checks run and nothing is published.
+2. Wait. If any prerequisite job fails, nothing is published. A failure after the push may leave an image published; inspect the publication record and logs before retrying. To stop a run, cancel it before the `publish` job starts.
 3. Read the image scan in the run's summary, and keep the `publication-record` artifact: digest, commit, who started the run, findings, policy, SBOM and scan report. GitHub removes it after 90 days.
-4. Check under Packages that `kost` is private, and in its settings who has access: a package linked to a repository takes over that repository's access rights. The workflow checks, before and after it pushes, that nobody can read the package without signing in. GitHub does not let a public package become private again.
+4. The package is public by owner decision. The last workflow step uses an empty credential store to confirm anonymous access, the exact tested digest and remote image integrity. If a newly created package is private, the operator must make it public in GitHub package settings; the workflow does not change package settings. Never include production settings, databases, uploaded files, backups or keys in the image. Public download does not authorize production use under the beta risk policy.
 
 A new run builds again, so its digest is another one. The repository is public, so the logs, the summary and the artifacts of a run can be read by others. They hold no secret and synthetic data only.
 
@@ -85,7 +95,7 @@ Only the `publish` job may write packages. [`promote-image.sh`](../../scripts/pr
 2. Full validation of that commit, run with `-DisposableDockerHost` in a fresh clone, ended with PASS and nothing blocked. A run of the workflow on that commit in which every job passed counts as its container part. Keep the report and the supply-chain files with the release.
 3. The independent security verification is complete, with no material finding open.
 4. Update [CHANGELOG.md](../../CHANGELOG.md) with the date, and confirm the known limitations.
-5. The image you push must be the one you tested, moved as above and never built again. The workflow refuses everything but a beta, so a stable version needs a change to it and an authorization of its own.
+5. The image you push must be the one you tested, moved as above and never built again. The workflow blocks stable publication, so a stable version needs a change to it and an authorization of its own.
 6. Tag the commit with the version only after the push succeeds. Do not move an existing version tag.
 
 The authorization of a beta, and the risk policy for betas, do not carry over.
@@ -109,3 +119,4 @@ The run writes `sbom.spdx.json`, `vulnerabilities.json`, `high-findings.json` an
 ## Going back
 
 Migrations only go forward. Keep the previous image digest; to return to it, restore the pre-migration set as in [rolling back a container upgrade](docker.md#rolling-back-a-container-upgrade). Anything recorded after the upgrade is lost.
+

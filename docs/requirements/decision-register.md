@@ -158,7 +158,7 @@ Given on 31 December 2026. How they are carried out is in [releasing Kost](../de
 | **PD-REL-02** | A beta may be published for isolated testing while manual acceptance is open. It requires passed container validation on Linux and passed image security checks: no critical finding, no high finding that has a fix, and no known security defect that makes testing unsafe. For a beta this replaces the rule in `NFR-09` that any high finding blocks. |
 | **PD-REL-03** | It is built, validated and published by a manually started workflow to `ghcr.io/onlydrey/kost`, for `linux/amd64`. What is published has the digest of what was validated. No `latest`, no GitHub Release, no workflow that starts by itself. |
 | **PD-REL-04** | High findings that remain are accepted by the owner, explicitly, after the scan of the actual image. **For a beta, replaced by `PD-REL-11` and `PD-REL-12`.** |
-| **PD-REL-05** | The package is private to begin with. |
+| **PD-REL-05** | Originally private; superseded by PD-REL-16. |
 | **PD-REL-06** | `main` stays the default branch. It gets a minimal file that makes the workflow startable, and its automatic triggers become manual, once the owner has authorized that change. |
 | **PD-REL-07** | A4 is done with the published beta on a disposable, isolated Docker machine, after a rehearsal with synthetic data ([procedure](../testing/restore-acceptance.md)). |
 | **PD-REL-08** | Independent security verification stays mandatory before a household runs on Docker and before a stable release ([what is open](../testing/security-review.md#what-is-still-to-be-verified)). |
@@ -167,7 +167,7 @@ Given on 31 December 2026. How they are carried out is in [releasing Kost](../de
 | **PD-REL-11** | The repository owner's own start of the manual workflow authorizes building and publishing that beta. There is no separate reviewer, environment or approval of the digest. The workflow checks that the owner started the run and each repeated attempt, and publishes when every check has passed. |
 | **PD-REL-12** | An image with a critical finding, or a high one that has a fix, is never published. High findings without a fix are always reported, and allowed only under a documented [risk policy](../deployment/release.md#the-risk-policy) that the owner has approved. |
 | **PD-REL-13** | The first risk policy is approved, for distributing betas and for isolated testing only, and expires on 31 March 2027. Critical findings, high ones with a fix and high ones it does not name still stop publication, and so does an expired policy. Every accepted finding is reported in the build summary. The findings in the C++ runtime are assessed again before a household uses the image. Publishing a beta authorizes neither production use nor a stable release. |
-| **PD-REL-14** | Automatic version numbers for the channels alpha, beta and stable are [a later task](../development/future-versions.md#automatic-version-numbers-and-build-channels), not started. |
+| **PD-REL-14** | Originally deferred; implemented under PD-REL-17. |
 | **PD-REL-15** | On 1 January 2027 the owner added one exception to the risk policy: CVE-2026-72896 in `libssl3t64`, `openssl` and `openssl-provider-legacy` ([assessment](../backend/dependency-advisory-assessment.md#cve-2026-72896-added-1-january-2027)). The limits of `PD-REL-13` apply: betas and isolated testing only, until 31 March 2027, and no production use. The complete container checks and the scan of the finished image must pass before a beta is published. |
 
 ## Remaining open validation gates
@@ -177,3 +177,11 @@ Given on 31 December 2026. How they are carried out is in [releasing Kost](../de
 ## Process
 
 Review WP-00 before frontend implementation. Missing reversible technical choices can be decided and documented as ADRs; product-owner review required for new scope, business rules, security model changes or changed branding. After UI review, record feedback without reopening unrelated consolidated requirements.
+
+
+### Owner changes, 2 January 2027
+
+| Decision | Approved behavior |
+|---|---|
+| **PD-REL-16** | The distributable image may be public so others can deploy independent installations. This grants no access to the owner's production installation or data. Replace the private-package workflow requirement with anonymous access verification against the tested digest. |
+| **PD-REL-17** | Enter only the base `x.x.x` and select a channel. Alpha/beta use the highest published number for that base/channel plus one, starting at 1. Existing tags remain immutable. Stable acceptance and the scope of the beta risk policy are unchanged. See ADR 0008 for concurrency, retries and metadata propagation. |

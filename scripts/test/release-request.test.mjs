@@ -14,7 +14,7 @@ const script = fileURLToPath(new URL("../release-request.mjs", import.meta.url))
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 
 const good = {
-  version: "3.0.0-beta.1", repositoryVersion: "3.0.0-beta.1", event: "workflow_dispatch", ref: "refs/heads/v3.0.0",
+  version: "3.0.0", channel: "beta", repositoryVersion: "3.0.0-beta.1", event: "workflow_dispatch", ref: "refs/heads/v3.0.0",
   owner: "Owner", actor: "Owner", triggeringActor: "Owner",
 };
 const refused = (change, message) => assert.match(requestProblems({ ...good, ...change }).join("; "), message);
@@ -43,10 +43,12 @@ test("checks alone need the owner too, but no version and no branch", () => {
   refused({ version: "", triggeringActor: "guest" }, /guest/);
 });
 test("another version, branch or channel is refused", () => {
-  refused({ version: "3.0.0-beta.2" }, /this commit is 3\.0\.0-beta\.1/);
+  refused({ version: "3.0.0-beta.2" }, /base version x.x.x/);
+  assert.deepEqual(requestProblems({ ...good, version: "3.0.1" }), []);
   refused({ ref: "refs/heads/main" }, /not on v3\.0\.0/);
   refused({ ref: "refs/tags/v3.0.0" }, /not on v3\.0\.0/);
-  for (const version of ["3.0.0", "3.0.0-rc.1", "3.0.0-alpha.1"]) refused({ version, repositoryVersion: version }, /not a beta/);
+  for (const channel of ["stable", "rc", "", "other"]) refused({ channel }, /not approved/);
+  assert.deepEqual(requestProblems({ ...good, channel: "alpha" }), []);
 });
 
 test("the command reads GitHub's variables and stops the job", () => {
@@ -55,9 +57,9 @@ test("the command reads GitHub's variables and stops the job", () => {
     env: { ...process.env, GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_REF: "refs/heads/v3.0.0", GITHUB_REPOSITORY_OWNER: "Owner", GITHUB_ACTOR: "Owner", GITHUB_TRIGGERING_ACTOR: "Owner", ...change },
   });
   const { version } = JSON.parse(read("../../app/package.json"));
-  assert.equal(run(version).status, 0);
+  assert.equal(run(version.replace(/-.*/, "")).status, 0);
   assert.equal(run("").status, 0);
-  const other = run(version, { GITHUB_TRIGGERING_ACTOR: "guest" });
+  const other = run(version.replace(/-.*/, ""), { GITHUB_TRIGGERING_ACTOR: "guest" });
   assert.equal(other.status, 1);
   assert.match(other.stdout, /^::error title=Request::refused: this attempt was started by guest/m);
 });
@@ -101,7 +103,8 @@ test("the workflow publishes only after every other job, and checks the owner fi
     assert.equal(/packages: write/.test(body), name === "publish", `${name} may write packages`);
   }
   const position = (text) => { const at = publish.body.indexOf(text); assert.ok(at >= 0, text); return at; };
-  const order = ["release-request.mjs request", "scan-gate.mjs", "promote-image.sh private", "auth login", "promote-image.sh publish", "docker pull"].map(position);
+  const order = ["release-request.mjs request", "scan-gate.mjs", "auth login", "promote-image.sh publish", "docker pull", "promote-image.sh public"].map(position);
   assert.deepEqual(order, order.toSorted((a, b) => a - b));
   assert.doesNotMatch(publish.body, /docker build/);
 });
+
