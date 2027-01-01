@@ -1,3 +1,11 @@
+# Follow-up to workflow run 53215908662, 2027-01-02
+
+The owner started a publication run with base `3.0.0` and beta. The new allocator correctly selected `3.0.0-beta.2`. Chromium, WebKit, Windows backup, dependency audit and the container job passed. Publication was skipped: one UI test still expected the literal beta.1, and the Windows log-rotation check read a file between renaming and recreation.
+
+The UI assertion now obtains its exact expected release version from the web package manifest, independently of the displayed constant. Log-rotation checks use one Get-Item snapshot, retry only missing files, and require an existing file to confirm resumed rotation. Other filesystem failures still stop the test. Missing/present snapshot regression checks are included in the PowerShell test. Log locking also retries the brief missing-file interval. No runtime application code or release gates changed.
+
+The 42 release-script tests still pass. The affected UI test and the Windows integration test could not run in this workspace: application dependencies and PowerShell are unavailable. They are NOT verified locally. Start a new manual workflow on this commit; do not rerun ad0ed13. No workflow, publication or deployment was started by these changes. Since beta.2 was not published, the next publication still selects beta.2 unless another writer has published it meanwhile.
+
 # Current release workflow update, 2027-01-02
 
 This section supersedes older workflow instructions below. Owner decisions PD-REL-16/17 allow public image download and automatic alpha/beta numbering. Enter only `x.x.x`, choose the channel, or leave version empty to validate without publishing. Stable remains blocked; the beta-only vulnerability exceptions are unchanged.

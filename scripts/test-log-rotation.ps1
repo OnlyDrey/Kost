@@ -22,8 +22,26 @@ function Wait-Until([scriptblock]$Condition, [int]$Seconds = 20) {
   }
   return $false
 }
-function Get-Size([string]$Path) { if (Test-Path -LiteralPath $Path) { (Get-Item -LiteralPath $Path).Length } else { 0 } }
-function Get-Stamp([string]$Path) { if (Test-Path -LiteralPath $Path) { (Get-Item -LiteralPath $Path).LastWriteTimeUtc.Ticks } else { 0 } }
+# Rotation may rename a file between Test-Path and Get-Item. Read one snapshot and
+# retry missing files through Wait-Until; access and other filesystem errors still fail.
+function Get-LogItem([string]$Path) {
+  try { Get-Item -LiteralPath $Path -ErrorAction Stop }
+  catch [System.Management.Automation.ItemNotFoundException] { return $null }
+}
+function Get-Size([string]$Path) {
+  $item = Get-LogItem $Path
+  if ($null -ne $item) { return $item.Length }
+  return 0
+}
+function Test-WithinLimit([string]$Path, [long]$Maximum) {
+  $item = Get-LogItem $Path
+  return $null -ne $item -and $item.Length -le $Maximum
+}
+function Get-Stamp([string]$Path) {
+  $item = Get-LogItem $Path
+  if ($null -ne $item) { return $item.LastWriteTimeUtc.Ticks }
+  return $null
+}
 
 $service = $null
 $child = $null
@@ -31,6 +49,13 @@ $lock = $null
 $follower = $null
 try {
   New-Item -ItemType Directory -Path $root -Force | Out-Null
+  # Regression: a missing file during a rename is not evidence of successful rotation.
+  $probe = Join-Path $root "snapshot-probe.log"
+  Assert-True ($null -eq (Get-LogItem $probe)) "A missing snapshot can be retried"
+  Assert-True (-not (Test-WithinLimit $probe $limit)) "A missing log does not count as resumed rotation"
+  Set-Content -LiteralPath $probe -Value "synthetic"
+  Assert-True (Test-WithinLimit $probe $limit) "An existing small log can confirm resumed rotation"
+  Remove-Item -LiteralPath $probe
   $program = Join-Path $root "program.mjs"
   Set-Content -LiteralPath $program -Encoding Ascii -Value @'
 let n = 0;
@@ -52,27 +77,34 @@ setInterval(() => {
   Assert-True (Wait-Until { Test-Path -LiteralPath $newest }) "Output rotates while the program runs"
   # The console host is a child of the runner too; the program is the node process.
   $child = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($service.Id) AND Name='node.exe'")[0].ProcessId
-  Assert-True (-not (Test-Path -LiteralPath $expired) -or (Get-Item -LiteralPath $expired).LastWriteTime -gt (Get-Date).AddDays(-1)) "A file older than the retention period is removed"
+  $expiredSnapshot = Get-LogItem $expired
+  Assert-True ($null -eq $expiredSnapshot -or $expiredSnapshot.LastWriteTime -gt (Get-Date).AddDays(-1)) "A file older than the retention period is removed"
 
   # Another program reading the file without allowing it to be renamed, as some viewers do.
-  $lock = [System.IO.File]::Open($out, "Open", "Read", "ReadWrite")
+  Assert-True (Wait-Until {
+    try {
+      $script:lock = [System.IO.File]::Open($out, "Open", "Read", "ReadWrite")
+      return $true
+    } catch [System.IO.FileNotFoundException] { return $false }
+  }) "The current log can be locked between rotations"
   Assert-True (Wait-Until { (Get-Size $out) -gt 2 * $limit }) "A file that cannot be rotated keeps receiving output"
   Assert-True ((Get-Content -LiteralPath $err -Raw) -match "could not rotate service\.stdout\.log") "The failed rotation is reported by file name"
   Assert-True (-not $service.HasExited) "The service keeps running while rotation fails"
   $lock.Close(); $lock = $null
-  Assert-True (Wait-Until { (Get-Size $out) -le $limit }) "Rotation resumes when the file is released"
+  Assert-True (Wait-Until { Test-WithinLimit $out $limit }) "Rotation resumes when the file is released"
 
   # What 'kost-local.ps1 logs -Follow' does. It may delay rotation, but must not stop the service.
   $follower = Start-Job -ScriptBlock { param($p) Get-Content -LiteralPath $p -Tail 1 -Wait | Out-Null } -ArgumentList $out
   Start-Sleep -Seconds 3
-  $before = Get-Stamp $newest
+  Assert-True (Wait-Until { $script:before = Get-Stamp $newest; $null -ne $script:before }) "A rotated log snapshot is available"
   Start-Sleep -Seconds 2
-  $rotatesWhileFollowed = (Get-Stamp $newest) -ne $before
+  $after = Get-Stamp $newest
+  $rotatesWhileFollowed = $null -ne $after -and $after -gt $before
   Write-Host "INFO: rotation while a follower reads the file: $(if ($rotatesWhileFollowed) { 'continues' } else { 'waits' })"
   Assert-True (-not $service.HasExited) "The service keeps running while its log is followed"
   Stop-Job $follower; Remove-Job $follower -Force; $follower = $null
-  $before = Get-Stamp $newest
-  Assert-True (Wait-Until { (Get-Stamp $newest) -ne $before }) "Rotation continues after following ends"
+  Assert-True (Wait-Until { $script:before = Get-Stamp $newest; $null -ne $script:before }) "A rotated log snapshot is available"
+  Assert-True (Wait-Until { $stamp = Get-Stamp $newest; $null -ne $stamp -and $stamp -gt $before }) "Rotation continues after following ends"
 
   # The stop order of kost-local.ps1: the program first, then the runner ends by itself.
   Stop-Process -Id $child
@@ -99,3 +131,4 @@ setInterval(() => {
   if ($service -and -not $service.HasExited) { Stop-Process -Id $service.Id -ErrorAction SilentlyContinue }
   if (Test-Path -LiteralPath $root) { Start-Sleep -Milliseconds 500; Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
 }
+
