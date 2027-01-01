@@ -1275,6 +1275,12 @@ function AppWorkspace({
       setExpenseColumn("");
     };
     window.addEventListener("hashchange", listener);
+    // The first screen is drawn before this runs. An address that changed in between was announced
+    // to no one, and would stay in the address bar while another page is shown.
+    setRoute((shown) => {
+      const asked = getRoute();
+      return asked.page === shown.page && asked.tab === shown.tab && asked.category === shown.category ? shown : asked;
+    });
     return () => window.removeEventListener("hashchange", listener);
   }, []);
   useEffect(() => {

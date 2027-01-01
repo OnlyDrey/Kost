@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import request from "supertest";
 import { createTestApp, issueTestSetupHeaders } from "./test-app";
-import { browserType, playwrightPath, PORT, startServedApp, webDist } from "./browser-harness";
+import { browserType, playwrightPath, PORT, signIn, startServedApp, webDist } from "./browser-harness";
 
 it.skipIf(!playwrightPath)("opens the built real-backend dashboard at all requested viewport widths", async () => {
   process.env.STATIC_WEB_DIR = webDist();
@@ -250,6 +250,31 @@ it.skipIf(!playwrightPath)("says so and offers a reload when the entry script of
     gone = false;
     await page.getByRole("button", { name: /^(Last inn på nytt|Reload)$/ }).click();
     await page.getByRole("button", { name: /^(Logg inn|Sign in)$/ }).waitFor();
+  } finally {
+    await browser.close();
+    await app.stop();
+  }
+}, 90_000);
+
+it.skipIf(!playwrightPath)("shows the page asked for while the first screen is being drawn", async () => {
+  const app = await startServedApp();
+  const browser = await browserType().launch();
+  try {
+    const page = await (await browser.newContext()).newPage();
+    await signIn(page, app.url);
+    // The address changes the moment the overview is in the document, which is before the app
+    // listens for addresses. A person or a fast test can do the same, but not every time.
+    await page.addInitScript(() => {
+      const drawn = new MutationObserver(() => {
+        if (!document.querySelector(".page-content")) return;
+        drawn.disconnect();
+        location.hash = "#/profile";
+      });
+      drawn.observe(document, { childList: true, subtree: true });
+    });
+    await page.reload();
+    await page.locator(".profile-accent-swatches button").first().waitFor({ timeout: 10_000 });
+    expect(new URL(page.url()).hash).toBe("#/profile");
   } finally {
     await browser.close();
     await app.stop();

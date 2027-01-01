@@ -7,6 +7,7 @@ import {
   within,
   waitFor,
 } from "@testing-library/react";
+import { useLayoutEffect } from "react";
 import { beforeEach, afterEach, describe, it, expect, vi } from "vitest";
 import {
   App,
@@ -39,6 +40,19 @@ describe("frontend shell", () => {
       screen.getByRole("heading", { name: "Oversikt, Emma" }),
     ).toBeTruthy();
     expect(screen.getByText("Jon → Emma")).toBeTruthy();
+  });
+  it("shows the page asked for between the first drawing and the start of the router", () => {
+    // Layout effects run when the page is in the document but before the app listens for addresses.
+    const AddressChange = () => {
+      useLayoutEffect(() => {
+        history.replaceState(null, "", "#/profile");
+        window.dispatchEvent(new HashChangeEvent("hashchange"));
+      }, []);
+      return null;
+    };
+    render(<><App api={createMockApi()} /><AddressChange /></>);
+    expect(screen.getByRole("group", { name: "Aksentfarge" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Oversikt, Emma" })).toBeNull();
   });
   it("drills into the exact category and clears the filter in the month register", () => {
     render(<App api={createMockApi()} />);
