@@ -26,4 +26,4 @@ $env:KOST_PLAYWRIGHT_PATH='playwright'; $env:KOST_BROWSER='chromium'  # then 'we
 cd apps/api; pnpm.cmd exec vitest run test/browser-
 ```
 
-Set `KOST_WEB_DIST` to test a build written somewhere else. A desktop WebKit engine is not evidence for Safari on a physical iPhone.
+Set `KOST_WEB_DIST` to test a build written somewhere else, and `KOST_BROWSER_PORT` to run two browsers side by side. A failed accessibility test adds the address, the heading shown, failed requests and browser errors to its message, without query strings, tokens or request contents. Its screenshot goes to the folder in `KOST_BROWSER_FAILURES`, or `kost-browser-failures` in the temporary folder; the workflow keeps it as an artifact for seven days. A desktop WebKit engine is not evidence for Safari on a physical iPhone.

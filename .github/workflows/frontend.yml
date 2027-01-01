@@ -96,7 +96,16 @@ jobs:
         env:
           KOST_PLAYWRIGHT_PATH: playwright
           KOST_BROWSER: ${{ matrix.browser }}
+          KOST_BROWSER_FAILURES: ${{ runner.temp }}/browser-failures
         run: pnpm exec vitest run test/browser-
+      # Pictures of the synthetic household only. The job has failed already; this changes no result.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: browser-failures-${{ matrix.browser }}
+          path: ${{ runner.temp }}/browser-failures
+          if-no-files-found: ignore
+          retention-days: 7
   dependency-audit:
     needs: request
     runs-on: ubuntu-latest

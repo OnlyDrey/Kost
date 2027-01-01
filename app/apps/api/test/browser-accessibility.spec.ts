@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { browserType, PASSWORD, playwrightPath, signIn, startServedApp, type Browsing } from "./browser-harness";
+import { browserType, explainFailure, PASSWORD, playwrightPath, signIn, startServedApp, type Browsing } from "./browser-harness";
 import { activateAccount } from "./test-app";
 
 /** Every screen, as routed by the app. */
@@ -91,6 +91,7 @@ describe.skipIf(!playwrightPath)("automated accessibility checks in a real brows
   it.each(["light", "dark"] as const)("finds no WCAG A or AA violation on any screen, %s theme", async (theme) => {
     const context = await browser.newContext({ viewport: { width: WIDTHS.desktop, height: 900 }, colorScheme: theme, reducedMotion: "reduce" });
     const page = await context.newPage();
+    explainFailure(page, `screens-${theme}`);
     const failures: string[] = [];
     const overflow: string[] = [];
     page.on("pageerror", (error: Error) => failures.push(`page error ${error.name}`));
@@ -129,6 +130,7 @@ describe.skipIf(!playwrightPath)("automated accessibility checks in a real brows
   it.each(["light", "dark"] as const)("keeps every offered accent colour readable, %s theme", async (theme) => {
     const context = await browser.newContext({ viewport: { width: WIDTHS.desktop, height: 900 }, colorScheme: theme, reducedMotion: "reduce" });
     const page = await context.newPage();
+    explainFailure(page, `accents-${theme}`);
     const failures: string[] = [];
     await signIn(page, app.url);
     for (const accent of ACCENTS) {
@@ -161,6 +163,7 @@ describe.skipIf(!playwrightPath)("automated accessibility checks in a real brows
   it("lets a sign-in and a new expense be done with the keyboard alone, with focus visible and returned", async () => {
     const context = await browser.newContext({ viewport: { width: WIDTHS.desktop, height: 900 }, reducedMotion: "reduce" });
     const page = await context.newPage();
+    explainFailure(page, "keyboard");
     /** Tabs forward until the element has focus; fails if it cannot be reached. */
     const tabTo = async (target: Browsing) => {
       for (let step = 0; step < 80; step++) {

@@ -2,9 +2,12 @@
  * Shared setup for the browser tests. They run only when KOST_PLAYWRIGHT_PATH names
  * a Playwright installation, against the built web app and a disposable database.
  */
+import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
-import { resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import request from "supertest";
+import { onTestFailed } from "vitest";
 import { createTestApp, issueTestSetupHeaders, type TestContext } from "./test-app";
 
 export const playwrightPath = process.env.KOST_PLAYWRIGHT_PATH;
@@ -51,4 +54,40 @@ export async function signIn(page: Browsing, url: string) {
   await page.getByLabel(/^(Passord|Password)$/).fill(PASSWORD);
   await page.getByRole("button", { name: /^(Logg inn|Sign in)$/ }).click();
   await page.getByRole("heading", { name: /^(Oversikt|Overview), Synthetic/ }).waitFor();
+}
+
+/** Query strings can carry one-time links, so they and bearer tokens never reach a report. */
+export const withoutSecrets = (text: string) =>
+  text.replace(/\?[^\s"')]*/g, "?…").replace(/Bearer\s+\S+/gi, "Bearer …").slice(0, 300);
+
+/**
+ * When the running test fails, its error also says where the page was, what it showed and what
+ * went wrong in it, and names a screenshot. Request and response bodies, headers and typed values
+ * are never included. Call it inside the test, once per page, and leave the page open on failure.
+ */
+export function explainFailure(page: Browsing, name: string) {
+  const events: string[] = [];
+  const note = (line: string) => { events.push(withoutSecrets(line)); if (events.length > 15) events.shift(); };
+  const path = (url: string) => { try { return new URL(url).pathname; } catch { return "unknown address"; } };
+  page.on("response", (res: Browsing) => { if (res.status() >= 400) note(`${res.status()} ${res.request().method()} ${path(res.url())}`); });
+  page.on("requestfailed", (req: Browsing) => note(`no answer: ${req.method()} ${path(req.url())} (${req.failure()?.errorText ?? "unknown"})`));
+  page.on("pageerror", (error: Error) => note(`page error: ${error.name}: ${error.message}`));
+  page.on("console", (message: Browsing) => { if (message.type() === "error") note(`console: ${message.text()}`); });
+  onTestFailed(async ({ task }) => {
+    const folder = process.env.KOST_BROWSER_FAILURES ?? join(tmpdir(), "kost-browser-failures");
+    const file = join(folder, `${browserName}-${name}.png`);
+    const shown = await page.locator("h1").allTextContents().catch(() => []) as string[];
+    const picture = await Promise.resolve().then(() => mkdirSync(folder, { recursive: true }))
+      .then(() => page.screenshot({ path: file, timeout: 10_000 })).then(() => file, () => "could not be taken");
+    const report = [
+      `address: ${withoutSecrets(page.url())}`,
+      `heading shown: ${shown.join(" | ") || "none"}`,
+      `screenshot: ${picture}`,
+      "failed requests and browser errors, oldest first:",
+      ...(events.length ? events : ["none"]).map((line) => `  ${line}`),
+    ].join("\n");
+    const error = task.result?.errors?.[0];
+    if (!error) return;
+    error.message += `\n\n${report}`;
+  });
 }
