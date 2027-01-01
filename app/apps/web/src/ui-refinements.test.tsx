@@ -3,6 +3,7 @@ import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createMockApi } from "@kost/mock-api";
 import { App } from "./App";
+import { version as expectedVersion } from "../package.json";
 import {
   RecoveryCodesModal,
   buildRecoveryCodesFileContent,
@@ -184,7 +185,7 @@ describe("UI-001 through UI-008 Refinements", () => {
     expect(document.querySelectorAll(".system-layout > .system-card")).toHaveLength(3);
     expect(screen.getByRole("button", { name: "System og data" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Sikkerhetskopier" })).toBeNull();
-    expect(screen.getByText("3.0.0-beta.1")).toBeTruthy();
+    expect(screen.getByText(expectedVersion)).toBeTruthy();
   });
 
   it("UI-005 & UI-003: Sidebar submenu toggle is independent of parent navigation and tabs keep aria-current", () => {
@@ -436,3 +437,4 @@ describe("UI-001 through UI-008 Refinements", () => {
     expect(new ImageProcessingError("CORRUPTED_IMAGE", "bad").code).toBe("CORRUPTED_IMAGE");
   });
 });
+
