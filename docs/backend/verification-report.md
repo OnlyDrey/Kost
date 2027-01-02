@@ -16,7 +16,7 @@
 | **Backend QA & hardening complete** | **Yes** | All 15 discovered defects fixed; 67/67 backend tests passing; `src/domain` 90.70% & `src/modules/authorization` 92.74% branch coverage |
 | **Backend integration ready** | **Yes** | OpenAPI 3.0 spec (`docs/backend/openapi.json`, 129 paths) and integration checklist documented in [integration-readiness.md](integration-readiness.md) |
 | **Frontend integration complete** | **No (deferred by policy)** | Zero files modified in `apps/web/**` or `packages/**`; mock backend remains active by default |
-| **Docker live container runtime check** | **Deferred (no Docker CLI on host)** | Static Dockerfile/Compose/Portainer verification complete (`DEF-013`, `DEF-014` fixed); runnable smoke script in [docker-validation-procedure.md](docker-validation-procedure.md) |
+| **Docker live container runtime check** | **Deferred (no Docker CLI on host)** | Static Dockerfile/Compose verification complete (`DEF-013`, `DEF-014` fixed); runnable smoke script in [docker-validation-procedure.md](docker-validation-procedure.md) |
 | **Production release ready** | **No (pending cutover & live container check)** | Awaits explicit owner authorization for remote sync, frontend cutover, Linux AMD64 container smoke test, and real mobile acceptance (`BR-OPEN-08`) |
 
 ---
@@ -127,3 +127,4 @@ Measured directly via `apps/api/test/performance.spec.ts` on Windows host (Node 
 - [Docker Runtime Validation Procedure](docker-validation-procedure.md)
 - [Frontend Integration Readiness & Cutover Plan](integration-readiness.md)
 - [Generated OpenAPI 3.0 Spec](openapi.json)
+

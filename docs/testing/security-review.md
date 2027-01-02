@@ -5,7 +5,7 @@ For a reviewer who did not write the code. **Two independent reviews have covere
 ## Scope and setup
 
 - One Node process (NestJS) serving the web app and `/api/v1`, SQLite on a local volume, behind one HTTPS reverse proxy. Single household per installation. Roles: administrator, group manager, member, viewer.
-- Review a disposable installation with synthetic data only ([quick start](../deployment/docker.md#quick-start--docker-compose-interactive-activation-default)). Never attach household volumes. Keep raw findings private.
+- Review a disposable installation with synthetic data only ([quick start](../deployment/docker.md#minimal-setup)). Never attach household volumes. Keep raw findings private.
 - Record the commit, image ID and the Full validation report. `.validation/supply-chain/` holds the SBOM, the vulnerability report and the release record.
 - Background: [security architecture and threat model](../backend/security-and-threat-model.md), [API description](../backend/openapi.json), [decisions](../requirements/decision-register.md).
 
@@ -50,7 +50,7 @@ Needed before a household runs on Docker and before a stable release (`PD-REL-08
 
 | | What | Why it is open |
 |---|---|---|
-| V-1 | The container image, its start script, and the Compose and Portainer files, with file modes and what the image holds | Neither review had Docker, and the hardened image had never been built |
+| V-1 | The container image, its start script, and the Compose files, with file modes and what the image holds | Neither review had Docker, and the hardened image had never been built |
 | V-2 | [S1 to S10](#checks-for-the-reviewer) as written | Never carried out as a list. F2 to F5, F12 and B5 cover parts of S1 and S6 to S9. Nothing has covered S2 and S5; S3 and S4 need the real proxy (D1 to D4), and S10 the built image |
 | V-3 | The [points to judge](#points-to-judge) | No judgement is recorded |
 | V-4 | What changed after `0d7fff2`: the settings page for system and data (web app only), and the building, scanning and publishing of the image | Checked by its author only |
@@ -259,3 +259,4 @@ Known design choices that a reviewer may want changed. None is hidden behind a p
 - One process per database; a second writer is not prevented by the application.
 - An administrator can restore an uploaded file that a key of the server has sealed or signed. It is opened by the SQLite built into Node and Prisma, which the image scan does not inventory. Making such a file up takes the key. A restore refuses any database whose schema is not exactly what Kost's own migrations produce, so it cannot bring triggers, views or virtual tables ([what a restore accepts](../deployment/backup-and-restore.md#what-a-restore-accepts-implemented-behaviour)). Its rows are still data the administrator chose, and SQLite reads them.
 - A backup set carries a manifest signed with the password, the backup key or the application key; a part missing, replaced, moved or added is refused, as are unsafe file names and plain files inside a sealed backup. An unencrypted database file on its own cannot be proven unchanged and is not accepted as an upload, and `cli:restore --accept-unauthenticated` lets an operator restore a set signed by another key. See [what proves a backup unchanged](../deployment/backup-and-restore.md#what-proves-a-backup-unchanged-implemented-behaviour).
+

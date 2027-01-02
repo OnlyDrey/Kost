@@ -80,11 +80,10 @@ SQLite database (WAL mode, foreign_keys=ON)
 - All `/api/*` responses include `Cache-Control: no-store, private, max-age=0` and `Pragma: no-cache` so financial responses are never cached by browsers, service workers, or intermediate proxies.
 - `GET /api/v1/health` (liveness) and `GET /api/v1/ready` (readiness + DB ping + `initialized` flag) expose operational health without leaking secrets or financial records.
 
-### Production deployment (Docker / Portainer)
+### Production deployment (Docker)
 
 In production, Vite's dev server is **not** used. The multi-stage [`app/apps/api/Dockerfile`](../../app/apps/api/Dockerfile) builds both `@kost/web` (with `VITE_KOST_API_MODE=real`) and `@kost/api`, and serves the static SPA via `STATIC_WEB_DIR=/app/public` on port `3001` behind your reverse proxy (TLS termination). Ready-to-use templates live at:
 - [`deploy/docker-compose.yml`](../../deploy/docker-compose.yml)
-- The same Compose file is used for Portainer.
 
 ---
 
@@ -162,10 +161,9 @@ A container logs to its runtime, which rotates there; these settings do not appl
 
 
 ### First-Run Activation & Setup Procedure (Interactive mode — default)
-1. Start Kost (`docker compose -f deploy/docker-compose.yml up -d`, Portainer stack, or `.\scripts\kost-local.ps1 start`).
+1. Start Kost (`docker compose -f deploy/docker-compose.yml up -d`, or `.\scripts\kost-local.ps1 start`).
 2. Generate a temporary, single-use 6-digit activation code using the shared CLI (never generated automatically at startup, never persisted in plaintext):
    - **Docker Compose**: `docker compose exec kost kost setup-code`
-   - **Portainer console**: `kost setup-code`
    - **Windows PowerShell**: `.\scripts\kost-local.ps1 setup-code`
 3. Open `http://localhost:5173/` (or `https://kost.example.com/`). Enter the 6-digit activation code (valid 15 minutes; global 5-attempt lockout; leading zeros preserved).
 4. After activation succeeds, Kost issues a restricted 30-minute HttpOnly `kost_setup_session` cookie (scoped strictly to `/api/v1/setup` with CSRF protection) and opens the three-step onboarding wizard (**Step 1: Household**, **Step 2: Administrator account**, **Step 3: Preferences**).
@@ -199,7 +197,7 @@ To automate setup without interactive CLI access, set `KOST_SETUP_MODE=bootstrap
 | **Gate B — Auth & Isolation** | Unified interactive 6-digit activation (`kost setup-code`), keyed HMAC, 15m TTL, global 5-attempt lockout, restricted 30m setup session + CSRF, explicit bootstrap opt-in, login, 2FA TOTP & recovery codes, active sessions, logout, RBAC, private isolation | **PASS** | `setup-activation.spec.ts` (4/4), `bootstrap-runtime.spec.ts` (2/2), `auth.spec.ts`, `household-authz.spec.ts`, `security-and-auth-hardening.spec.ts`, `three-month-acceptance.spec.ts`, live browser interactive activation + 3-step wizard + replay refusal |
 | **Gate C — Financial & Persistence** | 3-month multi-user synthetic household scenario, `PD-01`..`PD-14` invariants, exact minor-unit reconciliation, real OS-process restart persistence, SQLite backup/restore setup-artifact invalidation | **PASS** | `three-month-acceptance.spec.ts` + live Windows `start` → `restart` → post-restart login → `stop` + `pd-financial-regression.spec.ts` |
 | **Gate D — Quality & Compatibility** | Lint, strict TypeScript (`web` + `api`), production builds, mock-mode regression preservation, explicit no-mock-fallback when backend is down, full process-tree shutdown & Prisma DLL release | **PASS** | `pnpm lint`, `pnpm typecheck`, `pnpm api:typecheck`, `pnpm build`, `pnpm api:build`, **91/91** web/package tests, **74/74** backend tests, OpenAPI (130 paths), live PS 5.1 lifecycle + `stop` → immediate `prisma generate` verified |
-| **Gate E — Docker Runtime** | Multi-stage integrated Dockerfile (`@kost/web` + `@kost/api` + `/usr/local/bin/kost`), `deploy/docker-compose.yml` (also imported by Portainer) | **BLOCKED (Host CLI)** | Static Docker/Compose/Portainer configs upgraded and audited; **Docker CLI is not installed on this Windows host**, so live container build/runtime smoke remains deferred to a Linux AMD64 Docker host (see [`docker-validation-procedure.md`](./docker-validation-procedure.md)). |
+| **Gate E — Docker Runtime** | Multi-stage integrated Dockerfile (`@kost/web` + `@kost/api` + `/usr/local/bin/kost`), `deploy/docker-compose.yml` | **BLOCKED (Host CLI)** | Static Docker/Compose configs upgraded and audited; **Docker CLI is not installed on this Windows host**, so live container build/runtime smoke remains deferred to a Linux AMD64 Docker host (see [`docker-validation-procedure.md`](./docker-validation-procedure.md)). |
 
 ---
 

@@ -10,14 +10,13 @@ Audited files:
 - `.dockerignore`
 - `.gitattributes`
 - `deploy/docker-compose.yml` (integrated service `kost`)
-- The same file imported by Portainer (service `kost`)
 
 | Check | Result | Verification Evidence |
 |---|---|---|
 | Multi-stage integrated build (`builder` → `runner`) | **Pass** | `node:24-bookworm-slim` for both stages; builds `@kost/api` (`tsc -p tsconfig.build.json`) and `@kost/web` (`VITE_KOST_API_MODE=real`, `VITE_KOST_API_BASE_URL=/api/v1`) and serves `/app/public` directly from NestJS (`STATIC_WEB_DIR=/app/public`, no Vite dev server). |
 | Reproducible workspace install | **Pass** | Copies `app/package.json`, `app/pnpm-lock.yaml`, `app/pnpm-workspace.yaml`, `app/tsconfig.json`, and all `app/` workspace `package.json` manifests; runs `pnpm install --frozen-lockfile`. Root `.dockerignore` excludes `.git`, `node_modules`, `app/node_modules`, legacy `apps/`, `.kost-runtime`, `.env*`, and `*.db*`. |
 | Prisma Client & SQLite OpenSSL runtime compatibility | **Pass** | Installs `openssl` and `ca-certificates` in both `builder` and `runner`; runs `pnpm --filter @kost/api db:generate` before `build` and copies `apps/api/prisma` (schema + all 3 additive migrations: `20261221120000_init`, `20261221150000_pd_owner_decisions`, `20261221223000_setup_activation`). |
-| Shared `/usr/local/bin/kost` CLI executable | **Pass** | Installed in `runner` with `chmod 0755` (`cd /app/apps/api && exec node /app/apps/api/dist/cli/kost.js "$@"`), executable by non-root `kost` user for `docker compose exec kost kost setup-code` and Portainer console `kost setup-code`. |
+| Shared `/usr/local/bin/kost` CLI executable | **Pass** | Installed in `runner` with `chmod 0755` (`cd /app/apps/api && exec node /app/apps/api/dist/cli/kost.js "$@"`), executable by non-root `kost` user for `docker compose exec kost kost setup-code`. |
 | Interactive setup mode default | **Pass** | `ENV KOST_SETUP_MODE="interactive"` in `Dockerfile`, `KOST_SETUP_MODE: "${KOST_SETUP_MODE:-interactive}"` in `deploy/docker-compose.yml`, with defaults inherited from the image; never auto-generates activation codes at startup. |
 | Linux AMD64 platform target | **Pass** | `platform: linux/amd64` declared in `deploy/docker-compose.yml`. |
 | Non-root runtime execution | **Pass** | Creates system group/user `kost` (`uid=1001`, `gid=1001`), owns `/app`, `/data`, `/backups`, drops all Linux capabilities (`cap_drop: [ALL]`), enables `no-new-privileges:true`, switches to `USER kost`. |

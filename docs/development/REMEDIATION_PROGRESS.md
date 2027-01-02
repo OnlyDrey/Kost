@@ -158,5 +158,6 @@ On 28 December 2026, on Windows with synthetic data only. The two last decisions
 | Whole API suite | Last run on `1893385`, before these two decisions: 427 passed; run again in Full validation on `0d7fff2` |
 | Full validation on Windows | Passed on `0d7fff2` on 30 December 2026, run by the owner: 20 steps passed, none failed, 7 container steps blocked; 331 web and shared tests, 609 API tests, 10 browser tests each in Chromium and WebKit, 8 upgrade scenarios |
 | Log rotation rehearsal, dependency audits, version rules, two-build comparison | Passed in Full validation on `0d7fff2` |
-| Container image, Compose, Portainer, scan | **BLOCKED**: Docker is not installed. The changed templates have never been started |
+| Container image, Compose, scan | **BLOCKED**: Docker is not installed. The changed templates have never been started |
 | An actual installation, a real proxy, a physical device | **Not checked** |
+

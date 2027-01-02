@@ -12,7 +12,7 @@ The strongest evidence is for domain arithmetic, authentication, isolated API sc
 
 **Block release first on 05-06 and 05-07.** Existing-loan/card saves select creation contracts. A controlled interleaving of two private repayments demonstrated an inconsistent ledger. These are confirmed defects in the tested paths, not reports of corruption of a real household. Preserve all existing history; any assessment or repair of real records requires a separate authorized, backed-up reconciliation. Do not infer duplicates from similar amounts alone.
 
-Next close response mapping, posting, date, close-period and recovery gaps. In parallel prove artifact consistency and build an executable release gate. Do not treat successful local upgrade exercises as evidence that a Portainer redeploy performs a backup. No cluster, external telemetry or offline transaction queue is needed.
+Next close response mapping, posting, date, close-period and recovery gaps. In parallel prove artifact consistency and build an executable release gate. Do not treat successful local upgrade exercises as evidence that a container redeploy performs a backup. No cluster, external telemetry or offline transaction queue is needed.
 
 ## Scope, method and evidence limits
 
@@ -27,7 +27,7 @@ Next close response mapping, posting, date, close-period and recovery gaps. In p
 
 ## Architecture and evidence from this audit
 
-React/TypeScript with Vite, shared UI/domain/contracts and an explicit mock/real split ([mode selection](../../app/apps/web/src/api/config.ts#L4)). The real adapter hydrates a workspace and translates generic save commands to REST. NestJS modules, Prisma and a file-backed single-instance SQLite database own persisted state. The Windows manager starts Vite with a same-origin API proxy. The integrated production image instead serves the built web directory from Nest/Express, with migrations at startup and persistent data/backup mounts. Portainer consumes a prebuilt image. The two delivery paths are not interchangeable.
+React/TypeScript with Vite, shared UI/domain/contracts and an explicit mock/real split ([mode selection](../../app/apps/web/src/api/config.ts#L4)). The real adapter hydrates a workspace and translates generic save commands to REST. NestJS modules, Prisma and a file-backed single-instance SQLite database own persisted state. The Windows manager starts Vite with a same-origin API proxy. The integrated production image instead serves the built web directory from Nest/Express, with migrations at startup and persistent data/backup mounts. The container deployment consumes a prebuilt image. The two delivery paths are not interchangeable.
 
 ### Targeted probes
 
@@ -496,7 +496,7 @@ A bill still unpaid when its month closed could only be adjusted by a manual cor
 
 **IMPLEMENTED** · Static code inspection
 
-[`Docker:4,19,28,33,37,50,66,70`](../../app/apps/api/Dockerfile#L4); [`Compose:5,9,34,37`](../../deploy/docker-compose.yml#L5); [`deploy/portainer-stack.yml:7`](https://github.com/OnlyDrey/Kost/blob/5d187d1bcef429cd43964451175e2ff9c2e24a38/deploy/portainer-stack.yml#L7). Frozen multi-stage Node build, real frontend, UID 1001, named data/backup volumes, restart policy, capability drops and probe. No proof of running artifact.
+[`Docker:4,19,28,33,37,50,66,70`](../../app/apps/api/Dockerfile#L4); [`Compose:5,9,34,37`](../../deploy/docker-compose.yml#L5). Frozen multi-stage Node build, real frontend, UID 1001, named data/backup volumes, restart policy, capability drops and probe. No proof of running artifact.
 
 ### 07-02 Managed Windows lifecycle
 
@@ -540,10 +540,10 @@ A bill still unpaid when its month closed could only be adjusted by a manual cor
 
 **UNVERIFIED** · Not verified · Verification gap · **P1** · M · CONTAINER
 
-[`Docker:50,59,66`](../../app/apps/api/Dockerfile#L50); [`Compose:7,9,41`](../../deploy/docker-compose.yml#L7); [`deploy/portainer-stack.yml:7`](https://github.com/OnlyDrey/Kost/blob/5d187d1bcef429cd43964451175e2ff9c2e24a38/deploy/portainer-stack.yml#L7); [`docs/backend/docker-validation-procedure.md:3`](../../docs/backend/docker-validation-procedure.md#L3); [`HO:26`](../../docs/development/HANDOVER.md#L26). No Docker CLI here. Compose builds AMD64; Portainer references an image tag.
+[`Docker:50,59,66`](../../app/apps/api/Dockerfile#L50); [`Compose:7,9,41`](../../deploy/docker-compose.yml#L7); [`docs/backend/docker-validation-procedure.md:3`](../../docs/backend/docker-validation-procedure.md#L3); [`HO:26`](../../docs/development/HANDOVER.md#L26). No Docker CLI here. The Dockerfile builds AMD64; Compose references an image tag.
 
 - **Impact:** Cannot certify build, CLI, mounted permissions, browser delivery, upgrades or recovery in target runtime.
-- **Action:** Run both deployments on AMD64 using the same approved digest; verify real ARM64 before advertising it or obtain scope approval. Preserve single instance. Verify Portainer variable and volume retention on redeploy.
+- **Action:** Run the Compose deployment on AMD64 using the same approved digest; verify real ARM64 before advertising it or obtain scope approval. Preserve single instance. Verify Compose variable and volume retention on redeploy.
 - **Verify:** Exercise the release checklist on clean and prior installations, including SIGTERM while writing, restart, schema checks, rollback, static HTML and a signed-in mutation.
 
 ### 07-08 Runtime containment and capacity
@@ -694,14 +694,14 @@ A bill still unpaid when its month closed could only be adjusted by a manual cor
 [`CI:20,33`](../../.github/workflows/frontend.yml#L20); [`scripts/test-upgrade-recovery.ps1:103,222,249`](../../scripts/test-upgrade-recovery.ps1#L103); [`T/migration-acceptance.spec.ts:35`](../../app/apps/api/test/migration-acceptance.spec.ts#L35); [`T/backup-import-ops.spec.ts:81`](../../app/apps/api/test/backup-import-ops.spec.ts#L81). Database tests run, but workflow lacks Windows recovery, image and Compose lifecycle jobs.
 
 - **Impact:** Local safeguards and runtime packaging may regress unnoticed.
-- **Action:** Add path-scoped Windows verification and Linux build-once smoke with disposable volumes; promote only the tested image. Keep Portainer and physical devices as recorded acceptance.
+- **Action:** Add path-scoped Windows verification and Linux build-once smoke with disposable volumes; promote only the tested image. Keep deployment and physical devices as recorded acceptance.
 - **Verify:** Fail broken entrypoint, missing volume, migration error and rollback; test shutdown and cleanup plus clean exit of verification shell.
 
 ### 10-05 Release provenance and publication controls
 
 **MISSING** · Static code inspection · Risk · **P1** · M · PUBLISH
 
-[`CI:1,15,41`](../../.github/workflows/frontend.yml#L1); [`deploy/portainer-stack.yml:7`](https://github.com/OnlyDrey/Kost/blob/5d187d1bcef429cd43964451175e2ff9c2e24a38/deploy/portainer-stack.yml#L7); [`docs/requirements/non-functional-requirements.md:13`](../../docs/requirements/non-functional-requirements.md#L13). No repository release pipeline, image labels, SBOM attachment, approved notes or immutable publication proof found.
+[`CI:1,15,41`](../../.github/workflows/frontend.yml#L1); [`docs/requirements/non-functional-requirements.md:13`](../../docs/requirements/non-functional-requirements.md#L13). No repository release pipeline, image labels, SBOM attachment, approved notes or immutable publication proof found.
 
 - **Impact:** Operator cannot reproduce which artifact was checked or roll back confidently.
 - **Action:** Prepare a protected manual release process with digest, provenance, SBOM, changelog, rollback compatibility and explicit owner authorization. Keep checks read-only and publication rights separate.

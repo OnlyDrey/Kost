@@ -101,7 +101,7 @@ describe("WP-01 Backend foundation", () => {
   });
 
   it("publishes no deployment template's port beyond the machine unless asked to", () => {
-    for (const file of ["docker-compose.yml", "docker-compose.backend.yml", "portainer-stack.yml", "portainer-stack.backend.yml"]) {
+    for (const file of ["docker-compose.yml"]) {
       const text = readFileSync(join(__dirname, "../../../../deploy", file), "utf8");
       const ports = /\n {4}ports:\n([\s\S]*?)\n {4}\w/.exec(text.replace(/\r/g, ""))![1]!.match(/- ".*"/g);
       expect(ports, file).toHaveLength(1);
@@ -139,3 +139,4 @@ describe("WP-01 Backend foundation", () => {
     expect(parseMinorUnits("-100", "delta", { allowNegative: true })).toBe(-100n);
   });
 });
+

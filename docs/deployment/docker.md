@@ -1,12 +1,12 @@
 # Docker Compose deployment
 
-Use [`deploy/docker-compose.yml`](../../deploy/docker-compose.yml) with Docker Compose or paste the same file into a Portainer Stack. It downloads the integrated web/API image; no source checkout, build or separate database is needed.
+Use [`deploy/docker-compose.yml`](../../deploy/docker-compose.yml) with Docker Compose. It downloads the integrated web/API image; no source checkout, build or separate database is needed.
 
 The default image is `ghcr.io/onlydrey/kost:beta`, the latest successfully published beta. A beta is for isolated testing under the existing risk policy. Exact versions and digests remain available for reproducible installs. The moving alias is created by the first publication using the updated workflow. Until then, set `KOST_IMAGE=ghcr.io/onlydrey/kost:3.0.0-beta.2` to use the already published image.
 
 ## Minimal setup
 
-Save the Compose file as `docker-compose.yml` in its own directory. Create a private `.env` next to it, or supply these three values through Portainer's Stack environment fields:
+Save the Compose file as `docker-compose.yml` in its own directory. Create a private `.env` next to it with these three values:
 
 ```dotenv
 APP_ENCRYPTION_KEY=<64 hexadecimal characters>
@@ -26,7 +26,7 @@ docker compose up -d
 docker compose exec kost kost setup-code
 ```
 
-Open your configured HTTPS address and complete activation using the temporary code. In Portainer, run `kost setup-code` in the container console. No separate Portainer YAML is needed.
+Open your configured HTTPS address and complete activation using the temporary code.
 
 The default host binding is `127.0.0.1:3001`, for an HTTPS reverse proxy on the same host. `TRUST_PROXY=true` is safe here only when that proxy controls access to the published port. For a remote proxy, use the advanced settings below and restrict access to the proxy. For a proxy on a Docker network, connect both services to the same network and remove the host port mapping.
 
@@ -55,7 +55,7 @@ Keep the previous digest and a verified backup before an update. Never run `dock
 
 When moving from an older template, retain any custom environment entries you use, especially previous encryption keys. The simplified file no longer forwards optional values merely because they exist in your `.env`.
 
-The following options remain supported. Add only the values you actually need under `services.kost.environment` in your own Compose file. Setting a name in `.env` alone does not pass it into the container unless the Compose file references it. Portainer follows the same rule. Avoid empty values unless explicitly supported.
+The following options remain supported. Add only the values you actually need under `services.kost.environment` in your own Compose file. Setting a name in `.env` alone does not pass it into the container unless the Compose file references it. Avoid empty values unless explicitly supported.
 
 | Setting | Default in the image/application | Purpose |
 |---|---|---|
@@ -127,19 +127,19 @@ Use this when the new image does not start after an upgrade, or must be abandone
 
 The container checks rehearse this with disposable volumes: an upgrade from an earlier release, the rollback, and a migration that fails part-way ([script](../../scripts/test-container.mjs)). It does not replace a rehearsal on your own host.
 
-### Isolated Compose and Portainer acceptance
+### Isolated Compose acceptance
 
-For restoring a real backup to test it, use the [stack and procedure for that](../testing/restore-acceptance.md). Otherwise use a disposable host or separate isolated stack with no access to household volumes. Do not run the integrated Compose smoke with the production project name or container name. [Full validation](../development/validation.md) builds from the repository root with `docker build --platform linux/amd64 -f app/apps/api/Dockerfile .`, runs the [container checks](../../scripts/test-container.mjs) on disposable volumes (with `-DisposableDockerHost` also Compose, the same Compose file through Portainer and a reference HTTPS proxy) and publishes nothing. The server started and wrote a backup within 256 MB of memory there. The table below is what remains for your own host.
+For restoring a real backup to test it, use the [stack and procedure for that](../testing/restore-acceptance.md). Otherwise use a disposable host or separate isolated stack with no access to household volumes. Do not run the integrated Compose smoke with the production project name or container name. [Full validation](../development/validation.md) builds from the repository root with `docker build --platform linux/amd64 -f app/apps/api/Dockerfile .`, runs the [container checks](../../scripts/test-container.mjs) on disposable volumes (with `-DisposableDockerHost` also Compose and a reference HTTPS proxy) and publishes nothing. The server started and wrote a backup within 256 MB of memory there. The table below is what remains for your own host.
 
 | Preconditions | Action | Expected result | If it fails |
 |---|---|---|---|
-| Candidate image digest, synthetic volumes and a separate test origin | Validate the Compose environment locally, then use the same digest in the same Compose file imported by Portainer. Set a fresh secret through the environment store, not the stack document. | Container starts non-root and can write only required mounted paths; `/api/v1/ready` reports 200. | Retain the disposable logs and inspect ownership, schema and mounts. Do not reuse actual volumes. |
+| Candidate image digest, synthetic volumes and a separate test origin | Validate the Compose environment locally, then use the same digest in the same Compose file. Set a fresh secret through the environment store, not the stack document. | Container starts non-root and can write only required mounted paths; `/api/v1/ready` reports 200. | Retain the disposable logs and inspect ownership, schema and mounts. Do not reuse actual volumes. |
 | A private HTTPS test ingress forwarding only the required origin | Complete setup with a synthetic admin, sign in and create a test expense. Use the intended CORS origin and secure cookie settings. | Financial requests work same-origin and the built shell and hashed assets load without CSP errors. | Check ingress trust and cookie attributes before changing app settings; never disable them to make production pass. |
 | Verified synthetic pre-upgrade bundle plus previous image digest and uploads | Recreate the container with the same named test volumes. Rehearse interrupted migration and then restore into a stopped compatible stack. | Original receipt, user ID, period and uploads survive; restore invalidates old sessions. During maintenance readiness returns 503. | Keep the failed volume and restore into a new test volume with the previous compatible digest. Treat missing data or an unusable verification result as a release blocker. |
 
 ## Health and readiness
 
-`/api/v1/health` answers while the process runs. `/api/v1/ready` answers 503 when the database cannot be reached, a migration started and never finished, the web app files are missing or maintenance is on. Before first setup it answers 200 with `initialized: false`. The Compose and Portainer health checks use readiness. A failed scheduled backup raises a notification for administrators.
+`/api/v1/health` answers while the process runs. `/api/v1/ready` answers 503 when the database cannot be reached, a migration started and never finished, the web app files are missing or maintenance is on. Before first setup it answers 200 with `initialized: false`. The Compose health checks use readiness. A failed scheduled backup raises a notification for administrators.
 
 ### Background jobs
 

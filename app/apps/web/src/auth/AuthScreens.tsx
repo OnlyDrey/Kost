@@ -556,7 +556,7 @@ function SixDigitCodeInput({
   );
 }
 
-type ActivationMethod = "docker" | "portainer" | "windows";
+type ActivationMethod = "docker" | "windows";
 
 type ActivationErrorState =
   | { kind: "none" }
@@ -584,12 +584,6 @@ const DEPLOYMENT_COMMANDS: Record<
     command: "docker compose exec kost kost setup-code",
     instructionNb: "Kjør fra mappen som inneholder Compose-filen:",
     instructionEn: "Run from the directory containing the Compose file:",
-  },
-  portainer: {
-    label: "Portainer",
-    command: "kost setup-code",
-    instructionNb: "Åpne konsollen til Kost-containeren og kjør:",
-    instructionEn: "Open the console of the Kost container and run:",
   },
   windows: {
     label: "Windows",
@@ -847,7 +841,7 @@ export function ActivationScreen({
               role="tablist"
               aria-label={t("Installasjonsmetode", "Installation method")}
             >
-              {(["docker", "portainer", "windows"] as const).map((key) => (
+              {(["docker", "windows"] as const).map((key) => (
                 <button
                   key={key}
                   type="button"
@@ -2252,3 +2246,4 @@ export function ResetPasswordScreen({
     </AuthShell>
   );
 }
+

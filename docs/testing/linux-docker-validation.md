@@ -41,9 +41,9 @@ For a later candidate, copy a new bundle over the old one, then `git -C ~/kost-v
 | Step | What it shows |
 |---|---|
 | image build, earlier image | The candidate builds, and an earlier build to upgrade from |
-| Compose and Portainer files parse | The shipped deployment files are valid |
+| Compose files parse | The shipped deployment files are valid |
 | container acceptance and isolated stack | Setup, persistence, restart, SIGTERM and kill during writes, encrypted backup, restore, interrupted restore, restore of an uploaded file, wrong and missing keys, full disk, upgrade, failed migration and rollback, read-only root filesystem, 256 MB of memory, and that nothing in the image can gain rights |
-| Compose and Portainer deployments | **BLOCKED on a shared server**, see below |
+| Compose deployment | **BLOCKED on a shared server**, see below |
 | SBOM and vulnerability scan | Fails on any critical finding and on a high one that has a fix; lists the other high ones |
 | release rehearsal | The version's tags name one digest that pulls back as the tested image; nothing is published |
 
@@ -80,12 +80,13 @@ bash scripts/validate-container.sh cleanup
 
 It leaves the base images, the build cache and the results. When you no longer need them: `rm -rf ~/kost-validation ~/kost-v3.bundle`. Do not use `docker system prune` for this; it removes other projects' resources too.
 
-## Compose and Portainer deployments
+## Compose deployment
 
-This step runs the shipped files as written: container `kost-app`, port 3001, and Portainer with the Docker socket. Run it **only on a throwaway machine**, such as a new virtual machine that you delete afterwards:
+This step runs the shipped files as written: container `kost-app`, port 3001, and no other deployment manager. Run it **only on a throwaway machine**, such as a new virtual machine that you delete afterwards:
 
 ```bash
 KOST_DISPOSABLE_HOST=yes bash scripts/validate-container.sh
 ```
 
 It refuses to run where a `kost-app` container or a `kost_` volume exists, or where one of its ports is busy. Release acceptance needs this step to pass.
+

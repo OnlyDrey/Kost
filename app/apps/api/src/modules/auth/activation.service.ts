@@ -103,7 +103,7 @@ export async function invalidateAllSetupArtifacts(
 }
 
 /**
- * Shared activation-code generator used by the `kost setup-code` CLI (Docker, Portainer, Windows).
+ * Shared activation-code generator used by the `kost setup-code` CLI (Docker, Windows).
  * Never stores or logs the plaintext code. Invalidates prior active codes and setup sessions atomically.
  */
 export async function generateActivationCode(
@@ -487,3 +487,4 @@ export class ActivationService {
     return assertValidSetupSession(this.prisma, opts, now);
   }
 }
+

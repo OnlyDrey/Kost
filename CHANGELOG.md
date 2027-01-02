@@ -51,15 +51,16 @@ First version of the independent v3 rewrite: household expenses and income, allo
 
 - The upgrade takes the right to change shared allocation rules away from the built-in Member role. Give it to those who need it under Settings, Household and access.
 - Port 3001 is no longer used on Windows. A reverse proxy on another machine needs `KOST_WEB_HOST` and `TRUST_PROXY`; see [running Kost safely on Windows](docs/deployment/windows-production.md).
-- The Compose and Portainer templates publish the port on the host itself. Set `KOST_BIND_ADDRESS` if the proxy is elsewhere.
+- The Compose file publish the port on the host itself. Set `KOST_BIND_ADDRESS` if the proxy is elsewhere.
 - Database migrations run at container start, after a pre-migration recovery set is written to the backup volume. New installations encrypt backups and need `BACKUP_ENCRYPTION_KEY`.
 - Returning to an earlier image needs that recovery set; see [rolling back](docs/deployment/docker.md#rolling-back-a-container-upgrade).
 
 ### Known limitations
 
-- Not yet accepted on a physical iPhone, behind the real reverse proxy, with a screen reader or on a Portainer host.
+- Not yet accepted on a physical iPhone, behind the real reverse proxy, with a screen reader or on a Docker host.
 - Independent security review is outstanding.
 - A member who has lost the password, the authenticator app and every recovery code cannot get back into the account.
 - A long history opens slowly, and reminders are shown only inside Kost ([later version](docs/development/future-versions.md)).
 - ARM64 is not built or verified.
 - One server process per database; no offline financial writes.
+

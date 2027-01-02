@@ -17,9 +17,8 @@
  * deploy/acceptance/compose.yml, under a project name and port of its own (kost-a4-check,
  * 33211) so that it cannot touch a real run of A4.
  *
- * --deployments also runs the Compose file and the Portainer stack template as
- * written. They use the real container name and port 3001 and give Portainer the
- * Docker socket, so it is only for a disposable host such as a CI runner.
+ * --deployments also runs the Compose file as written, with the real container
+ * name and port 3001. Use only a disposable host such as a CI runner.
  */
 import { spawnSync } from "node:child_process";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -686,6 +685,18 @@ async function compose() {
     if (!check("Compose: healthy again after down and up", await healthy("kost-app"))) return;
     check("Compose: data survives down and up", (await expenseNames(await signIn())).includes("Through Compose"));
     logs.push(output("kost-app"));
+    const mountsBefore = JSON.parse(docker(["inspect", "-f", "{{json .Mounts}}", "kost-app"]).stdout)
+      .map((mount) => `${mount.Name}:${mount.Destination}`).sort().join();
+    const idBefore = docker(["inspect", "-f", "{{.Id}}", "kost-app"]).stdout;
+    writeFileSync(override, `services:\n  kost:\n    image: ${image}\n    environment:\n      RECOVERY_RETENTION_DAYS: "45"\n`);
+    run("up", "-d", "--no-build", "--force-recreate");
+    if (!check("Compose: a redeploy replaces the container and becomes healthy", await healthy("kost-app", { replaces: idBefore }))) return;
+    check("Compose: a changed variable reaches the server", docker(["exec", "kost-app", "printenv", "RECOVERY_RETENTION_DAYS"]).stdout === "45");
+    const mountsAfter = JSON.parse(docker(["inspect", "-f", "{{json .Mounts}}", "kost-app"]).stdout)
+      .map((mount) => `${mount.Name}:${mount.Destination}`).sort().join();
+    check("Compose: the same volumes are mounted after a redeploy", mountsAfter === mountsBefore, mountsAfter);
+    check("Compose: data survives a redeploy", (await expenseNames(await signIn())).includes("Through Compose"));
+    logs.push(output("kost-app"));
     // Write more than the files may hold: three of 10 MB, the oldest dropped.
     docker(["exec", "kost-app", "sh", "-c", "yes synthetic-log-line | head -c 45000000 > /proc/1/fd/1"]);
     await sleep(3000);
@@ -813,82 +824,6 @@ async function restoreElsewhere() {
   }
 }
 
-/** The stack template deployed and redeployed through Portainer's API. */
-async function portainer() {
-  const PORTAINER = "portainer/portainer-ce:2.45.6@sha256:5f54937b7cd8db38d917f529153ad77bdd79752fc6beef9b34b45c6ef305ab9f";
-  const folder = mkdtempSync(join(tmpdir(), "kost-portainer-"));
-  const password = `Synthetic-${randomBytes(12).toString("hex")}`;
-  secrets.push(password);
-  writeFileSync(join(folder, "password"), password);
-  const name = `${PREFIX}-portainer`;
-  const manager = volume("portainer");
-  const admin = "http://127.0.0.1:39000/api";
-  BASE = "http://127.0.0.1:3001/api/v1";
-  let token;
-  let stack;
-  let endpoint;
-  const call = async (method, path, body, form) => {
-    const response = await fetch(`${admin}/${path}`, {
-      method,
-      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body ? { "Content-Type": "application/json" } : {}) },
-      body: form ?? (body ? JSON.stringify(body) : undefined),
-    });
-    const text = await response.text();
-    if (!response.ok) throw new Error(`Portainer ${method} ${path} answered ${response.status}: ${text.slice(0, 300)}`);
-    return text ? JSON.parse(text) : null;
-  };
-  try {
-    const stackFileContent = readFileSync("deploy/docker-compose.yml", "utf8");
-    // Use the same consumer Compose file with the local tested image supplied by environment.
-    docker(["run", "-d", "--name", name, "-p", "127.0.0.1:39000:9000",
-      "-v", "/var/run/docker.sock:/var/run/docker.sock", "-v", `${manager}:/data`, "-v", `${join(folder, "password")}:/password:ro`,
-      PORTAINER, "--http-enabled", "--admin-password-file", "/password"]);
-    containers.add(name);
-    for (let waited = 0; waited < 60 && !token; waited++) {
-      token = await call("POST", "auth", { Username: "admin", Password: password }).then((result) => result.jwt, () => undefined);
-      if (!token) await sleep(1000);
-    }
-    if (!token) throw new Error("Portainer did not accept the administrator password.");
-    secrets.push(token);
-    endpoint = (await call("GET", "endpoints"))[0]?.Id;
-    if (!endpoint) {
-      const form = new FormData();
-      form.set("Name", "local");
-      form.set("EndpointCreationType", "1");
-      endpoint = (await call("POST", "endpoints", undefined, form)).Id;
-    }
-    const environment = (extra = {}) => Object.entries({ ...deploymentEnvironment(), KOST_IMAGE: image, ...extra }).map(([key, value]) => ({ name: key, value }));
-    stack = (await call("POST", `stacks/create/standalone/string?endpointId=${endpoint}`, { name: "kost", stackFileContent, env: environment() })).Id;
-    containers.add("kost-app");
-    const why = async () => JSON.stringify(await call("GET", `stacks/${stack}`).then((found) => [found.Status, found.DeploymentStatus?.at(-1)], () => null));
-    if (!await healthy("kost-app")) return void check("Portainer: the stack template deploys and becomes healthy", false, await why());
-    check("Portainer: the stack template deploys and becomes healthy", true);
-    checkHardening("Portainer", "kost-app");
-    const initialized = await setUp("kost-app", "Portainer fixture");
-    check("Portainer: a signed-in change is stored", (await addExpense(initialized.accessToken, initialized.sharedGroupId, "Through Portainer")).status === 201);
-    const mounts = () => JSON.parse(docker(["inspect", "-f", "{{json .Mounts}}", "kost-app"]).stdout).map((mount) => `${mount.Name}:${mount.Destination}`).sort().join();
-    const before = { mounts: mounts(), id: docker(["inspect", "-f", "{{.Id}}", "kost-app"]).stdout };
-    logs.push(output("kost-app"));
-
-    await call("PUT", `stacks/${stack}?endpointId=${endpoint}`, { stackFileContent, env: environment({ RECOVERY_RETENTION_DAYS: "45" }), prune: false, pullImage: false });
-    if (!await healthy("kost-app", { replaces: before.id })) return void check("Portainer: a redeploy replaces the container and becomes healthy", false, await why());
-    check("Portainer: a redeploy replaces the container and becomes healthy", true);
-    check("Portainer: a changed variable reaches the server", docker(["exec", "kost-app", "printenv", "RECOVERY_RETENTION_DAYS"]).stdout === "45");
-    check("Portainer: the same volumes are mounted after the redeploy", mounts() === before.mounts, mounts());
-    check("Portainer: data survives the redeploy", (await expenseNames(await signIn())).includes("Through Portainer"));
-    logs.push(output("kost-app"));
-  } finally {
-    if (stack) await call("DELETE", `stacks/${stack}?endpointId=${endpoint}`).catch(() => undefined);
-    docker(["rm", "-f", "kost-app"], { allowFailure: true });
-    containers.delete("kost-app");
-    for (const leftover of docker(["volume", "ls", "-q", "--filter", "name=kost_kost_"]).stdout.split("\n").filter(Boolean)) volumes.add(leftover);
-    docker(["rm", "-f", name], { allowFailure: true });
-    containers.delete(name);
-    BASE = `${ORIGIN}/api/v1`;
-    rmSync(folder, { recursive: true, force: true });
-  }
-}
-
 function report() {
   const written = logs.join("\n");
   check("no key, password, code or token appears in any container log", secrets.every((secret) => !written.includes(secret)));
@@ -914,7 +849,7 @@ try {
   const scenarios = [["lifecycle", lifecycle], ["refusals", () => refusals(tools)], ["upgrade", earlierImage ? upgrade : null],
     ["isolated stack", isolatedStack ? isolatedCompose : null], ["restore elsewhere", restoreSet ? restoreElsewhere : null],
     ["bind mount", deployments ? bindMounts : null], ["reverse proxy", deployments ? behindProxy : null],
-    ["Compose", deployments ? compose : null], ["Portainer", deployments ? portainer : null]];
+    ["Compose", deployments ? compose : null]];
   for (const [title, scenario] of scenarios) {
     if (!scenario) continue;
     await runPart(title, scenario);

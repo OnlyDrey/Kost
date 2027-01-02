@@ -23,8 +23,8 @@
   Quick only: compare with this Git revision to find changed files. Default HEAD.
 
 .PARAMETER DisposableDockerHost
-  Full only: also run the Compose file and the Portainer stack as written. They use the
-  container name and port 3001 of a real installation and hand Portainer the Docker socket.
+  Full only: also run the Compose file as written. It uses the container name
+  and port 3001 of a real installation; use a disposable Docker host.
 
 .EXAMPLE
   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\validate.ps1 -Mode Quick
@@ -285,8 +285,8 @@ function Invoke-WindowsRehearsals {
 }
 
 function Invoke-ContainerChecks {
-  $steps = @("Compose and Portainer files parse", "image build", "earlier image for the upgrade check",
-    "container acceptance", "Compose and Portainer deployments", "SBOM and vulnerability scan", "release rehearsal with a throwaway registry",
+  $steps = @("Compose files parse", "image build", "earlier image for the upgrade check",
+    "container acceptance", "Compose deployment", "SBOM and vulnerability scan", "release rehearsal with a throwaway registry",
     "restore of a backup made on Windows")
   $docker = Find-Command "docker"
   $reason = $null
@@ -403,3 +403,4 @@ Write-Host "Commit $commit, $changes uncommitted file(s). Report: $report"
 if ($failed) { exit 1 }
 if ($blocked) { exit 2 }
 exit 0
+

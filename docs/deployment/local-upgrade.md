@@ -278,6 +278,7 @@ Existing copies are covered too: 30 days after they were made, older ones are re
 
 ## Containers
 
-Docker and Portainer installations migrate at startup after writing a verified recovery set; see [Docker](docker.md). `CORS_ORIGINS` must name the address you open, and new installations need `BACKUP_ENCRYPTION_KEY`. No container upgrade has been run yet.
+Docker installations migrate at startup after writing a verified recovery set; see [Docker](docker.md). `CORS_ORIGINS` must name the address you open, and new installations need `BACKUP_ENCRYPTION_KEY`. No container upgrade has been run yet.
 
 Container `pre-migration-*` sets are directories only the container user can open. They are encrypted when backup encryption is on, and they [expire](#automatic-cleanup) in the same way.
+

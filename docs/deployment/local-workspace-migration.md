@@ -1,7 +1,7 @@
 # Local Workspace Migration Guide (`REPO-001`)
 
 > **Who needs this guide?** Local Windows installations created before the `REPO-001` relocation, where ignored local files live under legacy paths (`apps/api/.env`, `apps/web/.env.local`, `apps/api/data/kost-integration.db`).  
-> **Docker Compose / Portainer users:** **No database migration is required.** Container volume mounts (`/data/kost.db`, `/backups`) and internal container paths are unchanged.
+> **Docker Compose users:** **No database migration is required.** Container volume mounts (`/data/kost.db`, `/backups`) and internal container paths are unchanged.
 
 ---
 
@@ -63,3 +63,4 @@ Because `migrate-local` copies files and preserves your original `apps/` local f
 1. Stop Kost: `.\scripts\kost-local.ps1 stop`
 2. If you want to revert to the pre-`REPO-001` commit, check out the previous commit (`git checkout <pre-repo-001-sha>`). Your original `apps/api/.env`, `apps/web/.env.local`, and `apps/api/data/kost-integration.db` remain intact at their legacy paths.
 3. Once you have verified your migrated installation under `app/` works as expected (login, household data, history, avatar, backups), you may optionally archive or delete the leftover untracked legacy `apps/` directory and old root `node_modules/` folder.
+

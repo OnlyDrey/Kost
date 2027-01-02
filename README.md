@@ -11,7 +11,7 @@
   ·
   <a href="#quick-start">Quick Start</a>
   ·
-  <a href="docs/deployment/docker.md">Docker &amp; Portainer</a>
+  <a href="docs/deployment/docker.md">Docker Compose</a>
   ·
   <a href="docs/requirements/functional-requirements.md">Features</a>
   ·
@@ -34,9 +34,9 @@ Kost is a self-hosted household finance planning and administration application.
 
 Kost uses a deployment-independent **interactive activation** flow (`KOST_SETUP_MODE=interactive` by default). You do not need to manually edit `.env` files to retrieve a bootstrap token.
 
-### Docker Compose or Portainer
+### Docker Compose
 
-Use [`deploy/docker-compose.yml`](deploy/docker-compose.yml) for either tool. It pulls the published image and contains only the standard deployment settings. Supply three values: `APP_ENCRYPTION_KEY`, a different `BACKUP_ENCRYPTION_KEY`, and the exact HTTPS address in `CORS_ORIGINS`.
+Use [`deploy/docker-compose.yml`](deploy/docker-compose.yml) with Docker Compose. It pulls the published image and contains only the standard deployment settings. Supply three values: `APP_ENCRYPTION_KEY`, a different `BACKUP_ENCRYPTION_KEY`, and the exact HTTPS address in `CORS_ORIGINS`.
 
 ```bash
 docker compose -f deploy/docker-compose.yml pull
@@ -44,7 +44,7 @@ docker compose -f deploy/docker-compose.yml up -d
 docker compose -f deploy/docker-compose.yml exec kost kost setup-code
 ```
 
-For Portainer, paste that same Compose file into a Stack and run `kost setup-code` in the container console. See [setup, updates and advanced options](docs/deployment/docker.md). The beta channel alias is created at the first publication with the updated workflow; until then set `KOST_IMAGE=ghcr.io/onlydrey/kost:3.0.0-beta.2`.
+See [setup, updates and advanced options](docs/deployment/docker.md). The beta channel alias is created at the first publication with the updated workflow; until then set `KOST_IMAGE=ghcr.io/onlydrey/kost:3.0.0-beta.2`.
 
 ### Windows PowerShell 5.1 (local development & testing)
 
@@ -87,7 +87,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\validate.ps1 -Mode
 Kost/
 ├── .github/workflows/  # Manual-only workflows (routine validation is local)
 ├── app/                # pnpm workspace (apps/api, apps/web, packages/*)
-├── deploy/             # Docker Compose & Portainer stack manifests
+├── deploy/             # Docker Compose deployment
 ├── docs/               # Specifications, architecture, backend QA, guides & branding
 ├── scripts/            # Windows PowerShell 5.1 lifecycle & migration helpers
 ├── .env.example        # Safe environment variable template
@@ -100,7 +100,7 @@ Kost/
 Browse the full [Documentation Index](docs/README.md) or jump directly to:
 
 - [Development handover & current status](docs/development/HANDOVER.md)
-- [Docker & Portainer deployment](docs/deployment/docker.md) and [local workspace migration](docs/deployment/local-workspace-migration.md), [upgrading a local installation](docs/deployment/local-upgrade.md), [running Kost safely on Windows](docs/deployment/windows-production.md)
+- [Docker Compose deployment](docs/deployment/docker.md) and [local workspace migration](docs/deployment/local-workspace-migration.md), [upgrading a local installation](docs/deployment/local-upgrade.md), [running Kost safely on Windows](docs/deployment/windows-production.md)
 - [Backend integration, runtime & operations guide](docs/backend/integration-and-runtime-guide.md)
 - [Product specification](docs/product/product-specification.md), [functional requirements](docs/requirements/functional-requirements.md), and [business rules](docs/requirements/business-rules.md)
 - [Architecture overview](docs/architecture/overview.md) and [design system](docs/design/design-system.md)

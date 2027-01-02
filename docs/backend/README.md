@@ -13,7 +13,7 @@
 
 ## Strict isolation boundary
 
-- All production backend code resides under `apps/api` (`@kost/api`), with isolated Docker/Portainer configs under `deploy/`.
+- All production backend code resides under `apps/api` (`@kost/api`), with isolated Docker configs under `deploy/`.
 - Protected frontend & mock directories are **100% unmodified** since `372f994`:
   - `apps/web/**` (0 changes)
   - `packages/ui/**` (0 changes)
@@ -38,7 +38,7 @@
 
 | Phase | Scope | Status | Notes |
 | --- | --- | --- | --- |
-| **WP-00 – WP-14** | Full NestJS modular monolith, Prisma SQLite schema, auth/RBAC, financial domain engines, REST API, OpenAPI, CLI, Docker/Portainer configs | Completed | Committed through `da1d5ad` |
+| **WP-00 – WP-14** | Full NestJS modular monolith, Prisma SQLite schema, auth/RBAC, financial domain engines, REST API, OpenAPI, CLI, Docker configs | Completed | Committed through `da1d5ad` |
 | **QA-01** | Independent requirements & code review; identified `DEF-001`..`DEF-015` | Completed | All 15 defects resolved & regression-tested (`defect-register.md`) |
 | **PD-01 – PD-14** | Owner-approved product decisions (`BR-OPEN-01`..`07`, `INFERRED-01`..`07`), additive migration `20261221150000_pd_owner_decisions` (53 models), 129 OpenAPI paths | Completed | Committed in `868cea1`, `c5b3f5a`, plus full regression suites |
 | **QA-02** | V8 coverage instrumentation & gap analysis | Completed | **85.26% overall Stmts**, **90.70% `src/domain` Branch**, **92.74% `src/modules/authorization` Branch** |
@@ -48,7 +48,7 @@
 | **QA-06** | Authorization, privacy, audit & auth security hardening | Completed | `security-and-auth-hardening.spec.ts` + `authorization.service.spec.ts` |
 | **QA-07** | Dependency vulnerability assessment (`effect`, `deepmerge-ts`) | Completed | `dependency-advisory-assessment.md` (all 3 build-time only, unreachable in runtime) |
 | **QA-08** | 36-month multi-year performance, concurrency & stability benchmarks | Completed | `performance.spec.ts` (0 errors on 30 mixed concurrent WAL requests, p50 26.7ms) |
-| **QA-09** | Docker & Portainer static readiness + runtime smoke procedure | Completed (Runtime deferred) | `docker-validation-procedure.md` (`DEF-013`, `DEF-014` fixed; no Docker CLI on host) |
+| **QA-09** | Docker Compose static readiness + runtime smoke procedure | Completed (Runtime deferred) | `docker-validation-procedure.md` (`DEF-013`, `DEF-014` fixed; no Docker CLI on host) |
 | **QA-10** | Open business rule owner decision record & formal requirement amendments | Completed | All 14 approved & closed in `decision-register.md` and `owner-decisions-br-open.md` |
 | **QA-11** | Full regression, frontend isolation check & integration readiness report | Completed | `verification-report.md` & `integration-readiness.md` |
 
@@ -68,3 +68,4 @@
 - [Operations, Deployment, Backup & Restore](operations-and-deployment.md)
 - [Frontend Integration Readiness & Cutover Plan](integration-readiness.md)
 - [ADR 0002 — Backend Isolation, Persistence & Security](../architecture/decisions/0002-backend-isolation-and-persistence.md)
+

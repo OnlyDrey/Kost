@@ -45,7 +45,7 @@ async function bootstrap(): Promise<void> {
     const initialized = await activation.isInitialized();
     if (!initialized && env.KOST_SETUP_MODE === "interactive") {
       logger.info(
-        "Kost is awaiting first-time activation. Generate a one-time code using 'kost setup-code' (Docker/Portainer) or '.\\scripts\\kost-local.ps1 setup-code' (Windows).",
+        "Kost is awaiting first-time activation. Generate a one-time code using 'kost setup-code' (Docker) or '.\\scripts\\kost-local.ps1 setup-code' (Windows).",
       );
     }
   } catch {
@@ -63,3 +63,4 @@ bootstrap().catch((err: unknown) => {
   });
   process.exit(1);
 });
+

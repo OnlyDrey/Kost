@@ -8,7 +8,7 @@ For the owner or operator who accepts the release. It holds everything that auto
 
 ## Checked by automation
 
-Validation runs locally ([how](../development/validation.md)); nothing runs on GitHub by itself. No need to repeat these by hand unless something behaves differently. The [container checks](../../scripts/test-container.mjs) last passed on `4eda59d` (119 of 119, run by GitHub Actions on a Linux AMD64 runner, with synthetic data). Changes since then to the image, the restore and the backup format are **not** covered until [V1](#v-full-validation), which can use [a Linux Docker server](linux-docker-validation.md). The checks cover setup, persistent volumes and bind mounts, restart, SIGTERM and kill during writes, encrypted backup, restore, interrupted restore, restore of a downloaded backup with its images, wrong and missing keys, a full backup volume, upgrade from an earlier build, failed migration and rollback, Compose, Portainer, log rotation, a read-only root filesystem, 256 MB of memory, and HTTPS through a reference proxy. Browser tests run in Chromium and WebKit, including automated accessibility checks. Full validation on Windows rehearses the local upgrade and rollback, the log rotation with a locked file and who can read the logs.
+Validation runs locally ([how](../development/validation.md)); nothing runs on GitHub by itself. No need to repeat these by hand unless something behaves differently. The [container checks](../../scripts/test-container.mjs) last passed on `4eda59d` (119 of 119, run by GitHub Actions on a Linux AMD64 runner, with synthetic data). Changes since then to the image, the restore and the backup format are **not** covered until [V1](#v-full-validation), which can use [a Linux Docker server](linux-docker-validation.md). The checks cover setup, persistent volumes and bind mounts, restart, SIGTERM and kill during writes, encrypted backup, restore, interrupted restore, restore of a downloaded backup with its images, wrong and missing keys, a full backup volume, upgrade from an earlier build, failed migration and rollback, Compose, log rotation, a read-only root filesystem, 256 MB of memory, and HTTPS through a reference proxy. Browser tests run in Chromium and WebKit, including automated accessibility checks. Full validation on Windows rehearses the local upgrade and rollback, the log rotation with a locked file and who can read the logs.
 
 ## Order
 
@@ -16,8 +16,8 @@ Validation runs locally ([how](../development/validation.md)); nothing runs on G
 |---|---|---|
 | 1 | [O. Decisions](#o-decisions) | Nothing for O7; a "change" answer creates work before the rest is worth doing. O1 follows V. |
 | 2 | [A. Your own installation](#a-your-own-installation) | Only before you upgrade it |
-| 3 | [B. Docker](#b-docker-host) and [C. Portainer](#c-portainer) | Your AMD64 host |
-| 4 | [D. Reverse proxy and TLS](#d-reverse-proxy-and-tls) | B or C |
+| 3 | [B. Docker](#b-docker-host) | Your AMD64 host |
+| 4 | [D. Reverse proxy and TLS](#d-reverse-proxy-and-tls) | B |
 | 5 | [E. iPhone](#e-iphone-and-installed-app), [F. Forms](#f-forms), [G. Accessibility](#g-accessibility) | D |
 | 6 | [V. Full validation](#v-full-validation), [S. Security review](#s-independent-security-review), [H. Fresh operator](#h-fresh-operator) | A frozen candidate; run V early to find failures |
 | 7 | [R. Release](#r-release) | Everything above |
@@ -55,12 +55,9 @@ If the installation could be reached from outside while it ran an earlier versio
 
 ## B. Docker host
 
-- [ ] **B1 Approved image.** On your AMD64 host, build the candidate commit with `--build-arg KOST_BUILD_REVISION=<commit>` and record the image ID. Deploy [Compose](../deployment/docker.md#quick-start--docker-compose-interactive-activation-default) as a separate project with its own secrets and empty volumes. Set up, sign in, add an expense, restart. Expected: healthy, `/api/v1/ready` answers 200, data survives the restart.
+- [ ] **B1 Approved image.** On your AMD64 host, build the candidate commit with `--build-arg KOST_BUILD_REVISION=<commit>` and record the image ID. Deploy [Compose](../deployment/docker.md#minimal-setup) as a separate project with its own secrets and empty volumes. Set up, sign in, add an expense, restart. Expected: healthy, `/api/v1/ready` answers 200, data survives the restart.
 
-## C. Portainer
-
-- [ ] **C1 Stack.** Deploy the B1 image with [the stack](../deployment/docker.md#quick-start--portainer), secrets in stack variables. Expected: healthy, and `kost setup-code` works in the console.
-- [ ] **C2 Redeploy.** Change a variable and update the stack. Expected: the same volumes and data, no new empty volume, variables kept.
+- [ ] **B2 Redeploy.** Change an environment value and recreate the Compose service. Expected: the new value reaches the server, the same volumes and data remain, and no new empty volume appears.
 
 ## D. Reverse proxy and TLS
 
@@ -100,7 +97,7 @@ If the installation could be reached from outside while it ran an earlier versio
 
 ## V. Full validation
 
-- [ ] **V1 The candidate commit.** Every step of Full validation passes on one commit with no uncommitted file. Either run the [manual workflow](../deployment/release.md#publishing-a-controlled-beta), which holds the same checks, or [`validate.ps1 -Mode Full -DisposableDockerHost`](../development/validation.md) in a fresh clone on a machine with Docker and no Kost installation, or combine `validate.ps1 -Mode Full` on Windows with [the container part on Linux](linux-docker-validation.md). Expected: no step is FAIL, and each step BLOCKED in one run is PASS in the other. The Compose and Portainer deployments need a throwaway machine. So far: the Windows run passed on `c6551ca` (2026-12-26, 20 steps PASS, 7 container steps BLOCKED). It passed again on `0d7fff2` (2026-12-30), after the audit remediation, with the same steps blocked. The container part has not run since `4eda59d`, and the candidate needs both halves.
+- [ ] **V1 The candidate commit.** Every step of Full validation passes on one commit with no uncommitted file. Either run the [manual workflow](../deployment/release.md#publishing-a-controlled-beta), which holds the same checks, or [`validate.ps1 -Mode Full -DisposableDockerHost`](../development/validation.md) in a fresh clone on a machine with Docker and no Kost installation, or combine `validate.ps1 -Mode Full` on Windows with [the container part on Linux](linux-docker-validation.md). Expected: no step is FAIL, and each step BLOCKED in one run is PASS in the other. The Compose deployment need a throwaway machine. So far: the Windows run passed on `c6551ca` (2026-12-26, 20 steps PASS, 7 container steps BLOCKED). It passed again on `0d7fff2` (2026-12-30), after the audit remediation, with the same steps blocked. The container part has not run since `4eda59d`, and the candidate needs both halves.
 
 ## S. Independent security review
 
@@ -133,7 +130,8 @@ Status in the [plan](../development/TECHNICAL_IMPLEMENTATION_PLAN.md). All are p
 | SEC-08-05 | Independent review and the real proxy | The author of the code cannot clear it | S1, D1 to D4 |
 | CISEC-08-06 | Scanning the hardened image and accepting what remains | Docker is needed, and accepting risk is the owner's | V1, O1 |
 | DOC-07-09 | A fresh operator follows the documents | Needs a person who has not seen them work | H1 |
-| CONTAINER-07-07 | Both deployments of one approved image on your host | No access to your host; no image is published | B1, C1, C2 |
+| CONTAINER-07-07 | Compose deployment and redeployment of one approved image on your host | No access to your host; no image is published | B1, B2 |
 | DEVICE-01-05 | Upgrades and rollback through your proxy on a phone | Needs your proxy and an iPhone | D4, E4 |
 | DEVICE-10-03 | Physical device and screen-reader sign-off | Needs devices and a person | E1 to E5, G1 to G3 |
 | PUBLISH-10-05 | A registry and a real publication | Publication is not authorized | R1, R2 |
+

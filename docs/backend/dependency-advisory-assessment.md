@@ -82,7 +82,7 @@ Expected effect, from Debian's package index and **not yet measured**: the four 
 
 - **Way in.** One HTTP port behind your reverse proxy. The server starts no other program and makes no outbound connection; only the container's start script runs other programs, before the port opens and without request input.
 - **Loaded code.** The container checks read the running server's memory map and the link lists of Node, OpenSSL and the database engines: glibc, `libstdc++`, `libgcc_s`, OpenSSL, zlib and zstd, and nothing from util-linux, ACL, ncurses or the system SQLite ([check](../../scripts/test-container.mjs)).
-- **Privilege.** The server runs as user 1001. The shipped Compose and Portainer files drop all capabilities and set `no-new-privileges`, and the image itself holds no program that could raise privilege.
+- **Privilege.** The server runs as user 1001. The shipped Compose files drop all capabilities and set `no-new-privileges`, and the image itself holds no program that could raise privilege.
 
 ### Residual risk, for the owner
 
@@ -163,7 +163,7 @@ Because the local integration server is externally accessible behind `https://ko
 **Security controls preserved on `vite@7.3.8`**:
 - `server.allowedHosts` remains strictly enforced (verified live: `Host: kost.example.com` → `HTTP 200`; `Host: evil.example.com` → `HTTP 403`).
 - Same-origin `/api` proxy (`xfwd: true`, `changeOrigin: false`) and default Vite filesystem restrictions remain intact.
-- Production Docker Compose and Portainer deployments serve static built files from NestJS (`STATIC_WEB_DIR=/app/public`) and **do not run Vite at runtime**.
+- Production Docker Compose deployment serve static built files from NestJS (`STATIC_WEB_DIR=/app/public`) and **do not run Vite at runtime**.
 
 ---
 
@@ -201,3 +201,4 @@ Public npm manifests confirmed that the newest stable 6.x config available in th
 For completeness, running full `pnpm audit` (including test/dev tooling not shipped in production containers) reports 9 additional dev-only advisories alongside the 2 Prisma CLI advisories (11 total, down from 23 before the Vite & Prisma upgrades):
 - `vitest@3.2.4` / `@vitest/mocker@3.2.4` / `tinypool` (test runner devDependency only; patched in Vitest 3.2.6 / 4.1.x major — not included in production builds or container runtime).
 - `minimatch` / `glob` (ESLint / TypeScript dev tooling only).
+

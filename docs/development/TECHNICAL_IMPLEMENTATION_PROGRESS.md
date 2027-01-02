@@ -96,7 +96,7 @@ The owner decides any correction:
 - Fixed: unreadable request bodies were quoted back to the client; oversized bodies and foreign origins returned 500; the API description was public in production; the code default trusted one external origin.
 - Now: `INVALID_REQUEST_BODY`, 413, 403 `ORIGIN_NOT_ALLOWED`, no API description in production, localhost-only default origin.
 - Checks: full API suite 150 passed, 1 opt-in skip.
-- Owner decisions, unchanged: `deploy/docker-compose.yml` and `portainer-stack.yml` default `CORS_ORIGINS` to the owner's domain, so another operator must override it. `TRUST_PROXY=true` is safe only behind a proxy; a directly exposed API would let clients forge the address used for rate limiting.
+- Owner decisions, unchanged: `deploy/docker-compose.yml` default `CORS_ORIGINS` to the owner's domain, so another operator must override it. `TRUST_PROXY=true` is safe only behind a proxy; a directly exposed API would let clients forge the address used for rate limiting.
 - Open: real ingress and TLS check, independent security acceptance.
 
 ### Real-backend parity (PARITY-05-10, partial)
@@ -125,7 +125,7 @@ Limits: the check runs when the app loads. An already open tab relies on the new
 
 - **Escalated, each on its own:** RESTORE-07-06 / BACKUP-07-05 cross-process fencing, uploads in backups and retention; SEC-08-05 ingress and independent acceptance.
 - **Still locally eligible, broader than a targeted test:** PARITY-05-10, UX-04-05, BACKUP-07-05. CONTRACT-10-02 needs the CI run.
-- **Blocked or owner-only:** Docker/Portainer, real proxy and iPhone, WebKit, publication.
+- **Blocked or owner-only:** Docker, real proxy and iPhone, WebKit, publication.
 
 ## Reauthentication over open forms (UX-04-05)
 
@@ -209,7 +209,7 @@ Resume by fixing the inline field layout and running only the affected workflow 
 | 13 | Checked generated metadata references and static asset behavior. Added update deferral and in-app check/refresh. Real TLS proxy, multi-client/physical-iPhone upgrade acceptance remains blocked locally. |
 | 14 | Verified synthetic backup checks, isolated offline/API restore, maintenance admission and carry-forward safeguards. Scheduled recovery-set retention, cross-process fencing and interruption rehearsal are not complete. |
 | 15 | Browser policy and actor/resource replay controls tightened. Registry audit finds two unresolved high Prisma tooling advisories; the current lockfile and checked latest Prisma manifests do not provide a verified drop-in fix for both. Container SBOM, image, ingress and secret scanning remain release gates. |
-| 16 | Integrated readiness/rotation and a private acceptance procedure are in place. Docker and Portainer runtime unavailable locally. No deploy proficiency is inferred from configuration alone. |
+| 16 | Integrated readiness/rotation and a private acceptance procedure are in place. Docker runtime unavailable locally. No deploy proficiency is inferred from configuration alone. |
 | 17 | Representative 36-month report and mixed-request metrics collected. Remaining optimization proposals reassessed below; retain justification rather than turning them into speculative refactors. |
 | 18 | CI has deployment triggers, integrated disposable smoke and dependency-audit definitions. No remote CI run, release publication or registry mutation. |
 | 19 | Current web/shared **141/141 exit 0**, typechecks, lint, both production builds and OpenAPI 140 paths. The initial API candidate run was 106 pass, 1 fail, 1 browser-skip (exit 1). The benchmark fixture incorrectly used bare CLOSED flags; it now seeds revisions through actual API closure. Corrected benchmark + browser **3/3 exit 0**; clean API rerun below. |
@@ -238,7 +238,7 @@ Resume by fixing the inline field layout and running only the affected workflow 
 - API: first 102/104 exit 1 because two authorization unit stubs did not expose the transaction-aware client. Corrected the stubs without changing the assertions. Second run was **102/104 exit 1**, with one migration timeout under parallel load and one static test whose revised CSP assertion was loaded after the old app factory had already been cached by the running suite. Verify both on a fresh, isolated run. Do not claim the full API gate passed.
 - Backup/import and financial-wire focused run **13/13 exit 0** after adding staged restore validation. Real refinancing uses server preview, explicit confirmation and an unchanged retry key. Opt-in old-loan closure independently rechecks principal. Other financial parity and recovery coordination remain in progress.
 - Built the remediation frontend (606.08 kB JS before compression; Vite large-chunk warning), both typechecks, scoped ESLint and API build/OpenAPI generation passed. Backend benchmark in the API phase run: simulated 36-month report ~58 ms, dashboard p95 ~47 ms, 30 mixed requests with zero errors. These measurements do not justify immediate database redesign or speculative tuning.
-- Browser acceptance is restricted to synthetic fixtures. Local Chromium is available, WebKit and Docker are not. Deployment/Portainer procedure is described in the [Docker guide](../deployment/docker.md). Scan and actual device/ingress validation remain separate mandatory gates.
+- Browser acceptance is restricted to synthetic fixtures. Local Chromium is available, WebKit and Docker are not. Deployment procedure is described in the [Docker guide](../deployment/docker.md). Scan and actual device/ingress validation remain separate mandatory gates.
 
 **2026-12-25 continuation:** Fresh static/migration/PD regression passed 8 tests; the browser in that combined batch first failed because the random fixture origin was not in the allow-list. Retested Chromium at the checked-free isolated port 3009 with an explicit fixture origin: **1/1 exit 0**, real login, seven dashboard widths without horizontal overflow, and household account-status legend. This is not the whole cross-language/theme or financial workflow matrix. Kept a documented opt-in test; it skips when `KOST_PLAYWRIGHT_PATH` is absent. Fixed its CommonJS typecheck issue before the integrated gate. Guarded real registration drafts on dismissal/unload and cancelled superseded workspace reads.
 
@@ -294,9 +294,9 @@ Changed loans service/controller/DTO, Prisma service, audit/security/authorizati
 | 03 | Shared transaction for key financial writes, recalculation, period changes and mandatory audit. Scoped payload receipts for core posting; existing write authorization still applies. Checklist fingerprint guards stale confirmation; failure to load blocks close. Scheduled automatic payment read/write now shares a transaction. | Complete command coverage, lifecycle of ambiguous writes across sessions, legacy checklist API compatibility, targeted races/rollback for all paths, carry-forward validation and auto-pay loan principal behavior. |
 | 04 | Root render recovery, request and response-body deadlines, malformed success handling, stale workspace response guard and duplicate-submit guard in ordinary saving. Distinguish saved-but-reload-failed. | Localized persistent form errors, route-specific recovery, broader draft/abort handling and browser coverage. |
 | 05 | Asset 404/MIME/cache policy and HTTP test; distinct build IDs with unchanged hashed assets stable; build notice, manual reload/deferral, entry-load fallback and sanitized About diagnostics. No service worker. | Frontend/backend compatibility contract, mixed-generation rollout, tab coordination, actual reverse proxy and installed iPhone. |
-| 06 | Container pre-migration verification and recovery staging, bounded logs, offline CLI stages and validates copies before swapping files, independent verification of original on rejected input. | Live API restore coordination, scheduled backups, remote recovery/durability, private security and supply-chain assurance, Docker/Portainer runtime tests. |
+| 06 | Container pre-migration verification and recovery staging, bounded logs, offline CLI stages and validates copies before swapping files, independent verification of original on rejected input. | Live API restore coordination, scheduled backups, remote recovery/durability, private security and supply-chain assurance, Docker runtime tests. |
 | 07 | Less silent truncation, no speculative optimizations. | Deferred tuning until representative measurements; record baseline on final data shape. |
-| 08 | CI path filters cover deployment/scripts; disposable integrated-image smoke job added. Local OpenAPI regenerated (140 paths). | CI execution, container and full backend/web release suites on the exact candidate, browser matrix, physical iPhone, Portainer and owner acceptance. |
+| 08 | CI path filters cover deployment/scripts; disposable integrated-image smoke job added. Local OpenAPI regenerated (140 paths). | CI execution, container and full backend/web release suites on the exact candidate, browser matrix, physical iPhone and owner acceptance. |
 
 ### Evidence and continuation
 
@@ -399,4 +399,5 @@ Plan status after this pass: 30 of 44 verified (DEL-03-01, UPDATE-02-04, CIOPS-1
 - CI: [run 51948548064](https://github.com/OnlyDrey/Kost/actions/runs/51948548064) on `11d632b` passed all six jobs. [Run 51950151992](https://github.com/OnlyDrey/Kost/actions/runs/51950151992) on `92855e8` passed 119 container checks but its temporary measurement step failed to build the trial image. [Run 51952936492](https://github.com/OnlyDrey/Kost/actions/runs/51952936492) on `2fd8cd9` passed all six jobs.
 - Image trial (not the candidate): removing the unused packages left 19 of 61 High findings; the server became ready and the `kost` command worked. Base images alone: distroless Node 24 had 11, Alpine Node 24 had 1 without a fix and 31 with one.
 - Plan status: 33 of 44 verified (RESTORE-07-06, OPS-09-04 and OPS-09-05 added), 10 implemented, 1 blocked, 5 deferred, 1 not applicable. Release remains **NOT READY**.
+
 

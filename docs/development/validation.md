@@ -16,7 +16,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\validate.ps1 -Mode
 |---|---|---|
 | Quick | Workflow trigger check, database client, both typechecks, lint, the tests of the release scripts, and the tests related to changed files | Before each commit |
 | Standard | Quick's checks with **all** web, shared and API tests, lockfile consistency, both builds, version and tag rules, two-build comparison, committed API description, both dependency audits | At a meaningful milestone, and before pushing a series of commits |
-| Full | Standard, then browser and accessibility tests in Chromium and WebKit, log rotation with a locked file, upgrade and rollback rehearsal, Compose and Portainer files, image build, container acceptance with the upgrade from an earlier build and the restore of a backup made on Windows, SBOM and vulnerability scan, release rehearsal against a throwaway registry | Before release acceptance, and after a change to the image or deployment files |
+| Full | Standard, then browser and accessibility tests in Chromium and WebKit, log rotation with a locked file, upgrade and rollback rehearsal, Compose files, image build, container acceptance with the upgrade from an earlier build and the restore of a backup made on Windows, SBOM and vulnerability scan, release rehearsal against a throwaway registry | Before release acceptance, and after a change to the image or deployment files |
 
 Do not run the whole test suite for every commit.
 
@@ -35,7 +35,7 @@ Each step ends as **PASS**, **FAIL**, **BLOCKED** (something needed is missing, 
 | Browser tests | `pnpm exec playwright install chromium webkit` in `app/`; port 3009 free |
 | Upgrade rehearsal | Ports 3191 and 5191 free |
 | Container checks | Docker with Linux containers. Without it they are all BLOCKED |
-| Compose and Portainer deployments | `-DisposableDockerHost`, on a machine with no Kost installation: they use its container name and port 3001 and give Portainer the Docker socket |
+| Compose deployment | `-DisposableDockerHost`, on a machine with no Kost installation: it uses the container name and port 3001 |
 
 The container checks were developed on Linux. Running them through Docker Desktop on Windows is untested.
 
@@ -50,4 +50,5 @@ A local run uses the existing working copy and installed packages. It does not p
 [`frontend.yml`](../../.github/workflows/frontend.yml) holds the same checks and keeps `workflow_dispatch` as its only trigger. It is the main place for building, checking and scanning the container image, since the development machine has no Docker. **Started with a base version and beta channel, it selects the next number and publishes that beta when every check passes** ([how](../deployment/release.md#publishing-a-controlled-beta)); without one it checks only. It runs for the repository's owner alone.
 
 `main` holds a starter with the same name, which GitHub needs to show *Run workflow*, and the older `ci.yml`, which starts by hand only as well (`PD-REL-06`, done on 31 December 2026).
+
 

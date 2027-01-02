@@ -554,7 +554,7 @@ describe("dual-mode real backend & redesigned auth/onboarding experience", () =>
     expect(screen.queryByText(/\.env/)).toBeNull();
     expect(screen.queryByText(/SETUP_BOOTSTRAP_TOKEN/)).toBeNull();
 
-    // Open deployment-specific help and verify Docker Compose (default), Portainer, Windows + Copy
+    // Open deployment-specific help and verify Docker Compose (default), Windows + Copy
     fireEvent.click(
       screen.getByRole("button", { name: /Hvordan får jeg en aktiveringskode/i }),
     );
@@ -566,9 +566,7 @@ describe("dual-mode real backend & redesigned auth/onboarding experience", () =>
       "docker compose exec kost kost setup-code",
     );
 
-    fireEvent.click(screen.getByRole("tab", { name: "Portainer" }));
-    expect(screen.getByText("kost setup-code")).toBeTruthy();
-
+    expect(screen.getAllByRole("tab")).toHaveLength(2);
     fireEvent.click(screen.getByRole("tab", { name: "Windows" }));
     expect(screen.getByText(".\\scripts\\kost-local.ps1 setup-code")).toBeTruthy();
 
@@ -2295,3 +2293,4 @@ it("warns administrators about a failed background job and shows when each last 
   expect(screen.getByText("Ingen vellykket kjøring ennå")).toBeTruthy();
   expect(document.body.textContent).toContain("Sist vellykket 08.12.2026");
 });
+

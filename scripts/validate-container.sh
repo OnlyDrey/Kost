@@ -14,8 +14,8 @@
 # KOST_RESTORE_SET=<absolute directory> names a synthetic backup made on Windows with
 # scripts/synthetic-backup.mjs. Without it, restoring one is reported as blocked.
 #
-# The one exception is the deployments step, which runs the shipped Compose and Portainer files
-# as written: container kost-app, port 3001, the Docker socket for Portainer. It runs only on a
+# The one exception is the deployments step, which runs the shipped Compose files
+# as written: container kost-app, port 3001. It runs only on a
 # throwaway machine, when KOST_DISPOSABLE_HOST=yes is set.
 #
 # Exit code 0: every step passed. 1: a step failed. 2: a step was blocked, never a pass.
@@ -119,15 +119,15 @@ in_runner() {
 }
 
 parse() {
-  docker image inspect "$RUNNER" >/dev/null 2>&1 || { result BLOCKED "Compose and Portainer files parse" "run the runner step first"; return 1; }
-  logged "Compose and Portainer files parse" parse in_runner sh -c \
+  docker image inspect "$RUNNER" >/dev/null 2>&1 || { result BLOCKED "Compose files parse" "run the runner step first"; return 1; }
+  logged "Compose files parse" parse in_runner sh -c \
     'export APP_ENCRYPTION_KEY=0000000000000000000000000000000000000000000000000000000000000001 CORS_ORIGINS=https://kost.example.test
      export KOST_VALIDATION_IMAGE=kost KOST_A4_IMAGE=kost BACKUP_ENCRYPTION_KEY="$APP_ENCRYPTION_KEY"
      for file in deploy/*.yml deploy/*/compose.yml; do docker compose -f "$file" config --quiet || exit 1; done'
 }
 
 deployments() {
-  local step="Compose and Portainer deployments" port
+  local step="Compose deployment" port
   if [ "${KOST_DISPOSABLE_HOST:-}" != yes ]; then
     result BLOCKED "$step" "set KOST_DISPOSABLE_HOST=yes, on a throwaway machine only"; return 1
   fi
@@ -203,7 +203,7 @@ if preflight; then
       scan
       rehearsal
     else
-      for blocked in "container acceptance" "Compose and Portainer deployments" "SBOM and vulnerability scan" "release rehearsal"; do
+      for blocked in "container acceptance" "Compose deployment" "SBOM and vulnerability scan" "release rehearsal"; do
         result BLOCKED "$blocked" "the image did not build"
       done
     fi
@@ -220,3 +220,4 @@ fi
 [ "$FAILED" = 1 ] && exit 1
 [ "$BLOCKED" = 1 ] && exit 2
 exit 0
+

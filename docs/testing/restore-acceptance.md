@@ -21,7 +21,7 @@ A new virtual machine that is used for this only. Debian 13, 2 virtual CPUs, 4 G
 - **Encrypted disk.** Choose "Guided - use entire disk and set up encrypted LVM" in the installer. Swap is then encrypted too.
 - **No copies of it.** No snapshots, no backup job, no replication, and memory ballooning off. In Proxmox, clear "Backup" on the disk and leave the machine out of every backup job.
 - **A network of its own.** In the hypervisor's firewall, allow SSH in from your own computer only, and block everything towards the network where the installation in use runs. Leave the way out to the internet open until step 2 is done.
-- **Docker Engine and the Compose plugin** from [Docker's own repository](https://docs.docker.com/engine/install/debian/). No Portainer, no other container.
+- **Docker Engine and the Compose plugin** from [Docker's own repository](https://docs.docker.com/engine/install/debian/). No other containers.
 
 Do not use a machine that runs, or will run, a household's Kost.
 
@@ -137,3 +137,4 @@ Then delete the machine **with its disk** in the hypervisor, and confirm that no
 ## 6. Record
 
 Write down the date, the image digest, the age of the backup, how long steps 2 to 5 took, and pass or fail for each line, without names or figures. A4 is passed when every line passed with the real backup. That says a backup can be restored. It does not show that backups are made and copied off the host often enough ([recovery point](../deployment/release.md#before-docker-runs-a-household)).
+

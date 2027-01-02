@@ -3,7 +3,6 @@
  * Deployment-independent Kost v3.0.0 Administration CLI.
  * Invoked identically across:
  *   - Docker Compose : docker compose exec kost kost setup-code
- *   - Portainer      : kost setup-code
  *   - Windows        : .\scripts\kost-local.ps1 setup-code
  *
  * Uses the exact same database configuration, environment loader, and ActivationService
@@ -138,3 +137,4 @@ main().catch((err: unknown) => {
   process.stderr.write(`Error: ${msg}\n`);
   process.exit(1);
 });
+

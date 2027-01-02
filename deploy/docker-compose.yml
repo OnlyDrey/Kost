@@ -1,4 +1,4 @@
-# One file for Docker Compose and Portainer. See docs/deployment/docker.md for advanced options.
+# Docker Compose deployment. See docs/deployment/docker.md for advanced options.
 services:
   kost:
     image: ${KOST_IMAGE:-ghcr.io/onlydrey/kost:beta}

@@ -191,5 +191,11 @@ Review WP-00 before frontend implementation. Missing reversible technical choice
 
 | Decision | Approved behavior |
 |---|---|
-| **PD-REL-18** | One minimal `deploy/docker-compose.yml` serves Docker Compose and Portainer and pulls the published image. Three operator-supplied values are required; optional settings are documented separately. Remove duplicated Portainer and backend-only deployment files. |
+| **PD-REL-18** | One minimal `deploy/docker-compose.yml` serves Docker Compose and pulls the published image. Three operator-supplied values are required; optional settings are documented separately. Remove duplicate deployment files. |
 | **PD-REL-19** | Alpha/beta get a moving channel tag for the newest validated release, in addition to immutable exact version tags. No rebuild is required; channel and exact version identify the same tested digest. Stable publication, `latest` and risk-policy scope stay unchanged. |
+
+### Deployment scope cleanup, 2 January 2027
+
+| Decision | Approved behavior |
+|---|---|
+| **PD-REL-20** | Docker Compose is the only documented container deployment path. Remove the retired management-interface help, dedicated acceptance scenario and associated documentation. Preserve environment propagation, volume retention and data-survival verification in Compose deployment/redeployment checks. Windows local setup remains available. |

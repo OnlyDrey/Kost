@@ -39,7 +39,7 @@ Publication workflows share one concurrency group and do not cancel the active r
 
 All of this must hold for the image that is published:
 
-1. The container checks passed on Linux: acceptance, upgrade and rollback, the Compose and Portainer files, and the restore of a backup made on Windows.
+1. The container checks passed on Linux: acceptance, upgrade and rollback, the Compose files, and the restore of a backup made on Windows.
 2. No critical finding, with or without a fix, and no high finding that has one ([gate](../../scripts/scan-gate.mjs)).
 3. Every high finding that remains is covered by the [risk policy](#the-risk-policy).
 4. No known security defect that makes testing the beta unsafe.
