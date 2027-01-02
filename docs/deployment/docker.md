@@ -1,72 +1,102 @@
-# Docker Compose & Portainer Deployment Guide
+# Docker Compose deployment
 
-> **Platform status:** Multi-stage `linux/amd64` Dockerfile, Docker Compose, and Portainer stack manifests are implemented and statically verified. The container checks of [validation](../development/validation.md) build the AMD64 image and check it on disposable volumes; their last complete run is recorded in the [handover](../development/HANDOVER.md). Setup, persistent volumes, Compose, Portainer and the full smoke procedure remain **pending on a host with Docker** (see [Docker validation procedure](../backend/docker-validation-procedure.md)). Do not claim ARM64 or iOS PWA installation validated before real testing.
+Use [`deploy/docker-compose.yml`](../../deploy/docker-compose.yml) with Docker Compose or paste the same file into a Portainer Stack. It downloads the integrated web/API image; no source checkout, build or separate database is needed.
 
-## Architecture
+The default image is `ghcr.io/onlydrey/kost:beta`, the latest successfully published beta. A beta is for isolated testing under the existing risk policy. Exact versions and digests remain available for reproducible installs. The moving alias is created by the first publication using the updated workflow. Until then, set `KOST_IMAGE=ghcr.io/onlydrey/kost:3.0.0-beta.2` to use the already published image.
 
-[`app/apps/api/Dockerfile`](../../app/apps/api/Dockerfile) builds a single non-root (`uid=1001`, `gid=1001`, `cap_drop: [ALL]`, `no-new-privileges:true`) production image containing:
+## Minimal setup
 
-- Static production `@kost/web` PWA built with `VITE_KOST_API_MODE=real` and `VITE_KOST_API_BASE_URL=/api/v1` (served by NestJS via `STATIC_WEB_DIR=/app/public` — no Vite dev server in production).
-- Compiled NestJS `@kost/api` backend (`tsc -p tsconfig.build.json`) and Prisma SQLite runtime with automatic `prisma migrate deploy` on startup.
-- Shared `/usr/local/bin/kost` administration CLI executable available directly inside the container for both Docker Compose and Portainer consoles.
-- Persistent named volumes for SQLite (`/data`) and encrypted backups (`/backups`).
+Save the Compose file as `docker-compose.yml` in its own directory. Create a private `.env` next to it, or supply these three values through Portainer's Stack environment fields:
 
-External HTTPS/TLS termination should be handled by your reverse proxy (setting `X-Forwarded-Proto: https`, with `COOKIE_SECURE=true`).
-
-The templates publish the port on `127.0.0.1`, for a proxy on the same machine. If the proxy is on another machine, set `KOST_BIND_ADDRESS` to this machine's LAN address and `TRUST_PROXY` to the proxy's address, and let only the proxy through the firewall. If the proxy runs in Docker, put it on the same network and remove `ports`. `TRUST_PROXY=true`, the default here, believes whoever can reach the port.
-
----
-
-## Quick start — Docker Compose (Interactive activation, default)
-
-1. Generate a 64-character hex encryption key (`APP_ENCRYPTION_KEY`) and configure your domain in your local Compose `.env` (never commit secrets). Also set `BACKUP_ENCRYPTION_KEY`, a different 64-hex key: new installations encrypt backups and write none without it ([keys and recovery](backup-and-restore.md#encryption-and-keys-implemented-behaviour)):
-
-   ```bash
-   openssl rand -hex 32
-   ```
-
-2. Start Kost from the repository's `deploy/` directory (or using `-f deploy/docker-compose.yml`):
-
-   ```bash
-   docker compose -f deploy/docker-compose.yml up -d
-   ```
-
-3. Wait for the container healthcheck (`GET /api/v1/health`) to report `healthy`, then generate a temporary single-use 6-digit activation code:
-
-   ```bash
-   docker compose -f deploy/docker-compose.yml exec kost kost setup-code
-   ```
-
-4. Open Kost in your browser, enter the 6-digit code (valid 15 minutes, max 5 failed attempts globally), and complete the three-step onboarding wizard.
-
----
-
-## Quick start — Portainer
-
-1. Create a new Stack using [`deploy/portainer-stack.yml`](../../deploy/portainer-stack.yml) and set `APP_ENCRYPTION_KEY` (64 hex chars) and `CORS_ORIGINS` (the exact origin the app is opened from, e.g. `https://kost.example.com`) in Portainer's stack environment variables. Both are required: the templates have no default and the server refuses to start in production without them. An installation that relied on an earlier template default must set `CORS_ORIGINS` before upgrading. Also set `BACKUP_ENCRYPTION_KEY` (a different 64-hex key): new installations encrypt backups and write none without it. See [keys and recovery](backup-and-restore.md#encryption-and-keys-implemented-behaviour).
-2. Deploy the stack and wait until container `kost-app` (service `kost`) is `healthy`.
-3. Open the **Console** of the `kost` container in Portainer and run:
-
-   ```bash
-   kost setup-code
-   ```
-
-4. Enter the displayed 6-digit code in the browser activation screen and complete onboarding.
-
----
-
-## Advanced: Unattended Bootstrap Mode
-
-For automated or scripted provisioning where interactive CLI access is not used, explicitly enable bootstrap mode:
-
-```env
-KOST_SETUP_MODE=bootstrap
-SETUP_BOOTSTRAP_TOKEN=<32-to-64-random-chars>
+```dotenv
+APP_ENCRYPTION_KEY=<64 hexadecimal characters>
+BACKUP_ENCRYPTION_KEY=<a different 64-character hexadecimal key>
+CORS_ORIGINS=https://kost.example.com
 ```
 
-- Setting `SETUP_BOOTSTRAP_TOKEN` alone does **not** activate bootstrap mode; `KOST_SETUP_MODE=bootstrap` must be explicitly configured.
-- Setting `KOST_SETUP_MODE=bootstrap` without a valid `SETUP_BOOTSTRAP_TOKEN` (minimum 16 characters) fails safely at startup.
-- Existing initialized installations are unaffected by setup mode changes and reject all further setup or activation attempts (`409 ALREADY_INITIALIZED`).
+Generate each key separately with `openssl rand -hex 32`. Keep the keys unchanged across container updates, store recovery copies separately, and never commit them. New installations require the backup key to make their encrypted backups.
+
+The image already supplies the database, data/upload/backup paths, production mode, scheduler, port and interactive setup defaults. The Compose file adds secure cookies, proxy trust, persistent storage, readiness, rotated logs and the existing container hardening. These settings do not need to be copied into the environment form.
+
+Run:
+
+```bash
+docker compose pull
+docker compose up -d
+docker compose exec kost kost setup-code
+```
+
+Open your configured HTTPS address and complete activation using the temporary code. In Portainer, run `kost setup-code` in the container console. No separate Portainer YAML is needed.
+
+The default host binding is `127.0.0.1:3001`, for an HTTPS reverse proxy on the same host. `TRUST_PROXY=true` is safe here only when that proxy controls access to the published port. For a remote proxy, use the advanced settings below and restrict access to the proxy. For a proxy on a Docker network, connect both services to the same network and remove the host port mapping.
+
+## Updates and version selection
+
+`beta` is a moving image tag, not an instruction to update a running container automatically. Update explicitly:
+
+```bash
+docker compose pull
+docker compose up -d
+```
+
+The image is not rebuilt. Publication assigns the channel tag to the same tested digest as the exact version. An older repeated publication cannot downgrade the channel. Stable `latest` remains separate and is not enabled by these changes.
+
+The Compose file accepts three optional host-side values without editing YAML:
+
+| Value | Default | Use |
+|---|---|---|
+| `KOST_IMAGE` | `ghcr.io/onlydrey/kost:beta` | Pin `ghcr.io/onlydrey/kost:3.0.0-beta.2` or `ghcr.io/onlydrey/kost@sha256:...`; choose alpha only if that channel is published and approved for your testing |
+| `KOST_PORT` | `3001` | Change the host port; the container remains on 3001 |
+| `KOST_BIND_ADDRESS` | `127.0.0.1` | Address reachable by the reverse proxy; protect a non-loopback binding with firewall rules |
+
+Keep the previous digest and a verified backup before an update. Never run `docker compose down -v` on an installation whose data you want to keep. Named volumes persist through ordinary recreation. Existing volume names and container name remain unchanged by this simplification.
+
+## Advanced application settings
+
+When moving from an older template, retain any custom environment entries you use, especially previous encryption keys. The simplified file no longer forwards optional values merely because they exist in your `.env`.
+
+The following options remain supported. Add only the values you actually need under `services.kost.environment` in your own Compose file. Setting a name in `.env` alone does not pass it into the container unless the Compose file references it. Portainer follows the same rule. Avoid empty values unless explicitly supported.
+
+| Setting | Default in the image/application | Purpose |
+|---|---|---|
+| `APP_ENCRYPTION_PREVIOUS_KEYS` | Empty | Comma-separated old app keys during planned key rotation |
+| `BACKUP_ENCRYPTION_PREVIOUS_KEYS` | Empty | Old backup keys needed to open existing backups |
+| `KOST_SETUP_MODE` | `interactive` | Use `bootstrap` only for unattended provisioning |
+| `SETUP_BOOTSTRAP_TOKEN` | Empty | Required in bootstrap mode, at least 16 characters; interactive setup needs none |
+| `COOKIE_SECURE` | `true` in Compose | Keep true for HTTPS. Plain loopback HTTP testing needs an explicit false override |
+| `COOKIE_SAME_SITE` | `lax` | Cookie policy: strict, lax or none; none requires secure cookies |
+| `TRUST_PROXY` | `true` in Compose | Restrict to known proxy IPs/CIDRs when the port is reachable by other machines, or false for direct access |
+| `LOG_LEVEL` | `info` | debug, info, warn or error |
+| `SCHEDULER_ENABLED` | `true` | Background jobs; disable only deliberately |
+| `RECOVERY_RETENTION_DAYS` | `30` | Cleanup of old upgrade/restore copies; 0 keeps them all |
+| `BACKUP_UPLOAD_LIMIT` | `250mb` | Maximum uploaded restore file size |
+| `JSON_BODY_LIMIT` | `2mb` | JSON request size limit |
+| `RATE_LIMIT_TTL_MS` / `RATE_LIMIT_MAX` | `60000` / `120` | Request limiting window and maximum |
+| `DATA_DIR` / `DATABASE_URL` | `/data` / `file:/data/kost.db` | Keep consistent with persistent mounts when customizing storage |
+| `UPLOAD_DIR` / `BACKUP_DIR` | `/data/uploads` / `/backups` | Persistent uploaded files and backups |
+| `STATIC_WEB_DIR` | `/app/public` | Built frontend location; changing it can prevent startup |
+| `NODE_ENV` / `HOST` / `PORT` | `production` / `0.0.0.0` / `3001` | Internal runtime settings; changing PORT also requires updating health checks and port mapping |
+
+For example, add these directly to your copied Compose file only when needed:
+
+```yaml
+environment:
+  # Keep the three required entries and the existing cookie setting.
+  TRUST_PROXY: "192.0.2.10/32"
+  RECOVERY_RETENTION_DAYS: "60"
+  BACKUP_UPLOAD_LIMIT: "500mb"
+```
+
+Custom bind mounts must be writable by UID/GID 1001 and preserve both data and backups. Resource limits, networks, custom logging and reverse-proxy labels are ordinary Compose options; the default file deliberately omits optional integration examples.
+
+## Building from source
+
+Advanced developers can build locally without another deployment file:
+
+```bash
+docker build --platform linux/amd64 -t kost-local -f app/apps/api/Dockerfile .
+KOST_IMAGE=kost-local docker compose -f deploy/docker-compose.yml up -d --pull never
+```
 
 ## Candidate upgrade safeguards
 
@@ -99,11 +129,11 @@ The container checks rehearse this with disposable volumes: an upgrade from an e
 
 ### Isolated Compose and Portainer acceptance
 
-For restoring a real backup to test it, use the [stack and procedure for that](../testing/restore-acceptance.md). Otherwise use a disposable host or separate isolated stack with no access to household volumes. Do not run the integrated Compose smoke with the production project name or container name. [Full validation](../development/validation.md) builds from the repository root with `docker build --platform linux/amd64 -f app/apps/api/Dockerfile .`, runs the [container checks](../../scripts/test-container.mjs) on disposable volumes (with `-DisposableDockerHost` also Compose, a Portainer stack and a reference HTTPS proxy) and publishes nothing. The server started and wrote a backup within 256 MB of memory there. The table below is what remains for your own host.
+For restoring a real backup to test it, use the [stack and procedure for that](../testing/restore-acceptance.md). Otherwise use a disposable host or separate isolated stack with no access to household volumes. Do not run the integrated Compose smoke with the production project name or container name. [Full validation](../development/validation.md) builds from the repository root with `docker build --platform linux/amd64 -f app/apps/api/Dockerfile .`, runs the [container checks](../../scripts/test-container.mjs) on disposable volumes (with `-DisposableDockerHost` also Compose, the same Compose file through Portainer and a reference HTTPS proxy) and publishes nothing. The server started and wrote a backup within 256 MB of memory there. The table below is what remains for your own host.
 
 | Preconditions | Action | Expected result | If it fails |
 |---|---|---|---|
-| Candidate image digest, synthetic volumes and a separate test origin | Validate the Compose environment locally, then use the same digest in the Portainer stack template. Set a fresh secret through the environment store, not the stack document. | Container starts non-root and can write only required mounted paths; `/api/v1/ready` reports 200. | Retain the disposable logs and inspect ownership, schema and mounts. Do not reuse actual volumes. |
+| Candidate image digest, synthetic volumes and a separate test origin | Validate the Compose environment locally, then use the same digest in the same Compose file imported by Portainer. Set a fresh secret through the environment store, not the stack document. | Container starts non-root and can write only required mounted paths; `/api/v1/ready` reports 200. | Retain the disposable logs and inspect ownership, schema and mounts. Do not reuse actual volumes. |
 | A private HTTPS test ingress forwarding only the required origin | Complete setup with a synthetic admin, sign in and create a test expense. Use the intended CORS origin and secure cookie settings. | Financial requests work same-origin and the built shell and hashed assets load without CSP errors. | Check ingress trust and cookie attributes before changing app settings; never disable them to make production pass. |
 | Verified synthetic pre-upgrade bundle plus previous image digest and uploads | Recreate the container with the same named test volumes. Rehearse interrupted migration and then restore into a stopped compatible stack. | Original receipt, user ID, period and uploads survive; restore invalidates old sessions. During maintenance readiness returns 503. | Keep the failed volume and restore into a new test volume with the previous compatible digest. Treat missing data or an unusable verification result as a release blocker. |
 
@@ -120,3 +150,4 @@ A background job that fails never changes readiness. Alerts, automatic payments,
 - Generate first-run activation code: `kost setup-code`
 - Inspect setup status: `kost setup-status`
 - Run backup/restore: see [Backup and restore](backup-and-restore.md) and [Backend integration & runtime guide](../backend/integration-and-runtime-guide.md).
+

@@ -42,7 +42,7 @@ pnpm --filter @kost/api openapi:generate
 
 ## 3. Isolated Docker & Portainer Deployment (Linux AMD64)
 
-Docker configurations are isolated in `apps/api/Dockerfile`, `deploy/docker-compose.backend.yml`, and `deploy/portainer-stack.backend.yml` without altering frontend defaults.
+Docker configurations are isolated in `app/apps/api/Dockerfile` and the shared `deploy/docker-compose.yml` without altering frontend defaults.
 
 > Note: Docker CLI was not installed on the development host during implementation, so `docker build` / container startup smoke testing could not be executed locally and must be verified on a Linux AMD64 Docker host prior to release.
 
@@ -50,8 +50,9 @@ Docker configurations are isolated in `apps/api/Dockerfile`, `deploy/docker-comp
 # Generate a 32-byte (64-hex-char) encryption key
 export APP_ENCRYPTION_KEY="$(openssl rand -hex 32)"
 
-# Build and start isolated backend container
-docker compose -f deploy/docker-compose.backend.yml up -d --build
+# Pull and start the integrated web/API container; also set BACKUP_ENCRYPTION_KEY and CORS_ORIGINS
+docker compose -f deploy/docker-compose.yml pull
+docker compose -f deploy/docker-compose.yml up -d
 
 # Verify liveness & readiness
 curl -fsS http://127.0.0.1:3001/api/v1/health
@@ -107,3 +108,4 @@ The Prisma schema (`apps/api/prisma/schema.prisma`) uses portable relational pri
 ## Version compatibility
 
 `/api/v1/health`, `/api/v1/ready` and `/api/v1/setup/status` report the release version, `apiContract` and `minimumWebContract`. Raise `API_CONTRACT` (`apps/api/src/common/version.ts`) when a change needs a newer web build, and `MIN_WEB_CONTRACT` when older builds must stop writing; the web counterparts are in `apps/web/src/api/compatibility.ts`. A release changes the version in both files and in the three package manifests.
+

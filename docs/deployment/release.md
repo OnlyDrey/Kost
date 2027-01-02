@@ -18,14 +18,14 @@ One never implies another. A beta is not a release candidate that has passed, an
 
 ## Version and tags
 
-The version is written in the package manifests, the API, the image label and the Portainer templates; `node scripts/release-rehearsal.mjs check` fails when they differ.
+The version is written in the package manifests, the API/web constants and the image label; `node scripts/release-rehearsal.mjs check` fails when they differ.
 
 | Version | Tags |
 |---|---|
-| `3.0.0-alpha.N`, `-beta.N`, `-rc.N` | the exact version only |
+| `3.0.0-alpha.N`, `-beta.N`, `-rc.N` | the exact version; alpha/beta also move their own channel alias |
 | `3.0.0` (stable) | `3.0.0`, `3.0`, `3`, `latest` |
 
-A published tag is never moved. A change, however small, gets a new prerelease number.
+An exact published version tag is never moved. The `alpha` and `beta` aliases may advance to a newer fully tested version of the same channel, without rebuilding. A change, however small, gets a new prerelease number.
 
 The manual workflow takes a base version (`x.x.x`) and a channel (`alpha`, `beta`, `stable`). Leave the version empty for validation only. For a publication it lists the existing GHCR tags, selects one above the highest published number for that exact base/channel, or starts at 1. For example, `3.0.0` with beta selects `3.0.0-beta.2` if beta.1 exists; alpha starts at 1 if no alpha exists. Failed runs that published nothing do not consume numbers. A tag already pushed counts even if a later verification failed.
 
@@ -45,7 +45,7 @@ All of this must hold for the image that is published:
 4. No known security defect that makes testing the beta unsafe.
 5. The application, browser, upgrade and dependency checks passed on the same commit.
 
-It goes to `ghcr.io/onlydrey/kost`, for `linux/amd64`, as a public package for other operators to deploy themselves. There is no `latest`, no Git tag and no GitHub Release.
+It goes to `ghcr.io/onlydrey/kost`, for `linux/amd64`, as a public package for other operators to deploy themselves. There is no stable `latest`, no Git tag and no GitHub Release.
 
 ### Who can start it
 
@@ -120,3 +120,10 @@ The run writes `sbom.spdx.json`, `vulnerabilities.json`, `high-findings.json` an
 
 Migrations only go forward. Keep the previous image digest; to return to it, restore the pre-migration set as in [rolling back a container upgrade](docker.md#rolling-back-a-container-upgrade). Anything recorded after the upgrade is lost.
 
+
+
+## Moving alpha and beta aliases
+
+After all prerequisites and the exact-version publication have passed, the workflow verifies anonymous access and advances `alpha` or `beta` to the identical tested digest. It never rebuilds for the alias and never moves an exact version tag. Numeric comparison of the current alias image label prevents an older repeated run from downgrading the channel. Corrupt metadata, a digest conflict for the same version or an unreadable registry stops the alias update. Stable and `latest` are unchanged.
+
+The publication record lists the immutable version; the final alias result and digest appear in the job log and run summary. An alias failure can leave the exact version published. The next owner-approved publication establishes the alias; this source change does not itself publish a tag. The consumer Compose file uses `beta` by default and lets an operator pin a version/digest through `KOST_IMAGE`.

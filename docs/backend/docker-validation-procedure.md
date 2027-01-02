@@ -10,7 +10,7 @@ Audited files:
 - `.dockerignore`
 - `.gitattributes`
 - `deploy/docker-compose.yml` (integrated service `kost`)
-- `deploy/portainer-stack.yml` (integrated service `kost`)
+- The same file imported by Portainer (service `kost`)
 
 | Check | Result | Verification Evidence |
 |---|---|---|
@@ -18,11 +18,11 @@ Audited files:
 | Reproducible workspace install | **Pass** | Copies `app/package.json`, `app/pnpm-lock.yaml`, `app/pnpm-workspace.yaml`, `app/tsconfig.json`, and all `app/` workspace `package.json` manifests; runs `pnpm install --frozen-lockfile`. Root `.dockerignore` excludes `.git`, `node_modules`, `app/node_modules`, legacy `apps/`, `.kost-runtime`, `.env*`, and `*.db*`. |
 | Prisma Client & SQLite OpenSSL runtime compatibility | **Pass** | Installs `openssl` and `ca-certificates` in both `builder` and `runner`; runs `pnpm --filter @kost/api db:generate` before `build` and copies `apps/api/prisma` (schema + all 3 additive migrations: `20261221120000_init`, `20261221150000_pd_owner_decisions`, `20261221223000_setup_activation`). |
 | Shared `/usr/local/bin/kost` CLI executable | **Pass** | Installed in `runner` with `chmod 0755` (`cd /app/apps/api && exec node /app/apps/api/dist/cli/kost.js "$@"`), executable by non-root `kost` user for `docker compose exec kost kost setup-code` and Portainer console `kost setup-code`. |
-| Interactive setup mode default | **Pass** | `ENV KOST_SETUP_MODE="interactive"` in `Dockerfile`, `KOST_SETUP_MODE: "${KOST_SETUP_MODE:-interactive}"` in both `deploy/docker-compose.yml` and `deploy/portainer-stack.yml`; never auto-generates activation codes at startup. |
+| Interactive setup mode default | **Pass** | `ENV KOST_SETUP_MODE="interactive"` in `Dockerfile`, `KOST_SETUP_MODE: "${KOST_SETUP_MODE:-interactive}"` in `deploy/docker-compose.yml`, with defaults inherited from the image; never auto-generates activation codes at startup. |
 | Linux AMD64 platform target | **Pass** | `platform: linux/amd64` declared in `deploy/docker-compose.yml`. |
 | Non-root runtime execution | **Pass** | Creates system group/user `kost` (`uid=1001`, `gid=1001`), owns `/app`, `/data`, `/backups`, drops all Linux capabilities (`cap_drop: [ALL]`), enables `no-new-privileges:true`, switches to `USER kost`. |
 | Entrypoint LF endings & PID 1 signal handling | **Pass** | `.gitattributes` enforces `*.sh text eol=lf`, `Dockerfile` strips any `\r` via `sed -i 's/\r$//' /app/docker-entrypoint.sh`, runs `prisma migrate deploy`, and `exec node dist/main.js` ensures `SIGTERM`/`SIGINT` reach NestJS `enableShutdownHooks()`. |
-| Healthcheck configuration | **Pass** | `Dockerfile`, `docker-compose.yml`, and `portainer-stack.yml` probe `http://127.0.0.1:${PORT:-3001}/api/v1/health` via Node 24 `fetch` (no `curl` needed). |
+| Healthcheck configuration | **Pass** | `Dockerfile` and `docker-compose.yml` probe `http://127.0.0.1:${PORT:-3001}/api/v1/health` via Node 24 `fetch` (no `curl` needed). |
 | Persistent database & backup storage | **Pass** | Named volumes `kost_data:/data` and `kost_backups:/backups`; `DATABASE_URL="file:/data/kost.db"`, `UPLOAD_DIR="/data/uploads"`. |
 
 ## 2. Reproducible Linux AMD64 Runtime Smoke-Test Procedure
@@ -47,7 +47,8 @@ export COOKIE_SECURE=false
 export CORS_ORIGINS="http://127.0.0.1:3001"
 
 # 2. Build the integrated Linux AMD64 image (do NOT push)
-docker compose -f deploy/docker-compose.yml build
+docker build --platform linux/amd64 -t kost-local -f app/apps/api/Dockerfile .
+export KOST_IMAGE=kost-local
 
 # 3. Start container and wait for HEALTHCHECK to report healthy
 docker compose -f deploy/docker-compose.yml up -d
@@ -130,3 +131,4 @@ rm -f "$COOKIE_JAR"
 docker compose -f deploy/docker-compose.yml down -v
 echo "Docker Linux AMD64 runtime smoke test PASSED."
 ```
+

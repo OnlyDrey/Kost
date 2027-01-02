@@ -45,7 +45,7 @@ test("resolution is passed to job output once and corrupt JSON fails without out
 });
 
 test("the selected version reaches manifests, API, web, image and deployment metadata", () => {
-  const paths = [...manifestPaths, "app/apps/api/src/common/version.ts", "app/apps/web/src/api/compatibility.ts", "app/apps/api/Dockerfile", "deploy/portainer-stack.yml", "deploy/portainer-stack.backend.yml"];
+  const paths = [...manifestPaths, "app/apps/api/src/common/version.ts", "app/apps/web/src/api/compatibility.ts", "app/apps/api/Dockerfile"];
   const fixture = join(folder, "checkout");
   for (const path of paths) { mkdirSync(dirname(join(fixture, path)), { recursive: true }); cpSync(join(root, path), join(fixture, path)); }
   const original = new Map(paths.map((path) => [path, readFileSync(join(fixture, path), "utf8")]));
@@ -80,3 +80,4 @@ test("workflow serializes publication and prepares one frozen version in every j
   assert.match(workflow, /release-version\.mjs verify/);
   assert.doesNotMatch(workflow, /promote-image.sh private|continue-on-error/);
 });
+

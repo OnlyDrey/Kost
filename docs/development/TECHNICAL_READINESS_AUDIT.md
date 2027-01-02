@@ -496,7 +496,7 @@ A bill still unpaid when its month closed could only be adjusted by a manual cor
 
 **IMPLEMENTED** · Static code inspection
 
-[`Docker:4,19,28,33,37,50,66,70`](../../app/apps/api/Dockerfile#L4); [`Compose:5,9,34,37`](../../deploy/docker-compose.yml#L5); [`deploy/portainer-stack.yml:7`](../../deploy/portainer-stack.yml#L7). Frozen multi-stage Node build, real frontend, UID 1001, named data/backup volumes, restart policy, capability drops and probe. No proof of running artifact.
+[`Docker:4,19,28,33,37,50,66,70`](../../app/apps/api/Dockerfile#L4); [`Compose:5,9,34,37`](../../deploy/docker-compose.yml#L5); [`deploy/portainer-stack.yml:7`](https://github.com/OnlyDrey/Kost/blob/5d187d1bcef429cd43964451175e2ff9c2e24a38/deploy/portainer-stack.yml#L7). Frozen multi-stage Node build, real frontend, UID 1001, named data/backup volumes, restart policy, capability drops and probe. No proof of running artifact.
 
 ### 07-02 Managed Windows lifecycle
 
@@ -540,7 +540,7 @@ A bill still unpaid when its month closed could only be adjusted by a manual cor
 
 **UNVERIFIED** · Not verified · Verification gap · **P1** · M · CONTAINER
 
-[`Docker:50,59,66`](../../app/apps/api/Dockerfile#L50); [`Compose:7,9,41`](../../deploy/docker-compose.yml#L7); [`deploy/portainer-stack.yml:7`](../../deploy/portainer-stack.yml#L7); [`docs/backend/docker-validation-procedure.md:3`](../../docs/backend/docker-validation-procedure.md#L3); [`HO:26`](../../docs/development/HANDOVER.md#L26). No Docker CLI here. Compose builds AMD64; Portainer references an image tag.
+[`Docker:50,59,66`](../../app/apps/api/Dockerfile#L50); [`Compose:7,9,41`](../../deploy/docker-compose.yml#L7); [`deploy/portainer-stack.yml:7`](https://github.com/OnlyDrey/Kost/blob/5d187d1bcef429cd43964451175e2ff9c2e24a38/deploy/portainer-stack.yml#L7); [`docs/backend/docker-validation-procedure.md:3`](../../docs/backend/docker-validation-procedure.md#L3); [`HO:26`](../../docs/development/HANDOVER.md#L26). No Docker CLI here. Compose builds AMD64; Portainer references an image tag.
 
 - **Impact:** Cannot certify build, CLI, mounted permissions, browser delivery, upgrades or recovery in target runtime.
 - **Action:** Run both deployments on AMD64 using the same approved digest; verify real ARM64 before advertising it or obtain scope approval. Preserve single instance. Verify Portainer variable and volume retention on redeploy.
@@ -701,7 +701,7 @@ A bill still unpaid when its month closed could only be adjusted by a manual cor
 
 **MISSING** · Static code inspection · Risk · **P1** · M · PUBLISH
 
-[`CI:1,15,41`](../../.github/workflows/frontend.yml#L1); [`deploy/portainer-stack.yml:7`](../../deploy/portainer-stack.yml#L7); [`docs/requirements/non-functional-requirements.md:13`](../../docs/requirements/non-functional-requirements.md#L13). No repository release pipeline, image labels, SBOM attachment, approved notes or immutable publication proof found.
+[`CI:1,15,41`](../../.github/workflows/frontend.yml#L1); [`deploy/portainer-stack.yml:7`](https://github.com/OnlyDrey/Kost/blob/5d187d1bcef429cd43964451175e2ff9c2e24a38/deploy/portainer-stack.yml#L7); [`docs/requirements/non-functional-requirements.md:13`](../../docs/requirements/non-functional-requirements.md#L13). No repository release pipeline, image labels, SBOM attachment, approved notes or immutable publication proof found.
 
 - **Impact:** Operator cannot reproduce which artifact was checked or roll back confidently.
 - **Action:** Prepare a protected manual release process with digest, provenance, SBOM, changelog, rollback compatibility and explicit owner authorization. Keep checks read-only and publication rights separate.
@@ -736,3 +736,4 @@ A bill still unpaid when its month closed could only be adjusted by a manual cor
 - **Scope and evidence:** the mock adapter and synthetic demos are valuable for UI work but are not production acceptance. Link UI action → serialized body → DTO → service transaction → read-back → rendered totals. Keep mock-only examples out of real calculations. Preserve backend authorization even if controls disappear from the screen.
 - **Deployment and documentation:** [historical integration notes](../backend/integration-readiness.md#L30) still describe some implemented wiring as future work. Use the current source, AC matrix and a fresh provenance record. Distinguish installed volumes, application backup, registry-only import and external copies. Operators need an executable rollback procedure for the digest they actually installed.
 - **Residual uncertainty:** private control assurance, dependency and image state, hosted branch protections, TLS/proxy behavior, device acceptance, shutdown under load and container disaster recovery remain unproved. Tests of success paths cannot substitute for these gates. See [release decision and checklist](RELEASE_READINESS.md).
+

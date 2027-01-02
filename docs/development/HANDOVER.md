@@ -1,3 +1,13 @@
+# Shared minimal Compose and moving channel aliases, 2027-01-02
+
+This section supersedes earlier deployment instructions. Under PD-REL-18/19 there is one consumer file: `deploy/docker-compose.yml`, used by both Docker Compose and Portainer. The duplicated Portainer and backend-only manifests are removed. Isolated validation and acceptance stacks remain internal test fixtures. The consumer pulls `ghcr.io/onlydrey/kost:beta` rather than building. Only APP_ENCRYPTION_KEY, a different BACKUP_ENCRYPTION_KEY and CORS_ORIGINS need operator values. Runtime defaults come from the image; secure cookies, local proxy trust, readiness, storage, logging and hardening remain explicit. Advanced variables are documented in `docs/deployment/docker.md`, not duplicated into the default file.
+
+Run 53258334590 on `5d187d1` passed all jobs and published beta.2, including anonymous digest verification. The next owner-started publication on this change creates/advances the alpha or beta alias only after the exact version has passed all verification, without rebuilding the image. Numeric version comparison prevents an older rerun from downgrading it. Stable and latest remain blocked, and the beta risk policy is unchanged. This change does not itself create a live registry alias. Until the first such publication, set KOST_IMAGE=ghcr.io/onlydrey/kost:3.0.0-beta.2.
+
+Validation: 46/46 Node release-script tests passed, including execution of the alias shell path with a synthetic registry client, downgrade/idempotency/collision and failed-registry cases. Metadata consistency, Bash syntax, test-container JavaScript syntax and static YAML checks passed. The YAML check confirms one consumer file, exactly three required operator values, preserved mounts and hardening, and channel promotion last in the workflow. Docker/Compose and live registry credentials are unavailable here, so the revised real Docker/Portainer deployment, transfer and image scan remain unverified. No workflow, registry tag mutation or deployment was started.
+
+The Portainer acceptance test now imports the same Compose file and supplies KOST_IMAGE with the image under test. Exact-version metadata preparation no longer depends on deleted templates. Run a new manual validation before publication. For installations with custom optional environment values, retain those entries explicitly when replacing an old template; unchanged keys and volumes must be preserved.
+
 # Follow-up to workflow run 53215908662, 2027-01-02
 
 The owner started a publication run with base `3.0.0` and beta. The new allocator correctly selected `3.0.0-beta.2`. Chromium, WebKit, Windows backup, dependency audit and the container job passed. Publication was skipped: one UI test still expected the literal beta.1, and the Windows log-rotation check read a file between renaming and recreation.
@@ -512,4 +522,5 @@ A complete, independently verified and hardened production backend (`apps/api`, 
 - **Status distinction**: **Backend implementation complete, QA-hardened, rebased onto `8508cec`, and backend integration ready.** Frontend integration/cutover has NOT been performed (mock transport remains the active default), live Docker container build/runtime smoke awaits a Linux AMD64 host with Docker CLI installed (`docker-validation-procedure.md`), and real browser/iOS mobile acceptance (`BR-OPEN-08`) remains open.
 
 Do not import the source Excel or previous codebases. Track remaining frontend acceptance gaps and obtain product-owner approval before switching the frontend from the mock transport to the real API.
+
 

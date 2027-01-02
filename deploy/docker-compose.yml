@@ -1,48 +1,19 @@
-# Integrated Production Docker Compose for Kost v3.0.0 (Static Web PWA + NestJS API + SQLite)
-# Serves both built frontend assets and /api/v1 same-origin without Vite dev server.
-
+# One file for Docker Compose and Portainer. See docs/deployment/docker.md for advanced options.
 services:
   kost:
-    build:
-      context: ..
-      dockerfile: app/apps/api/Dockerfile
+    image: ${KOST_IMAGE:-ghcr.io/onlydrey/kost:beta}
     platform: linux/amd64
     container_name: kost-app
     restart: unless-stopped
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
     ports:
-      # Reachable from this machine only, where the reverse proxy runs. If the proxy is elsewhere,
-      # set KOST_BIND_ADDRESS and let only the proxy through the firewall: see TRUST_PROXY.
       - "${KOST_BIND_ADDRESS:-127.0.0.1}:${KOST_PORT:-3001}:3001"
     environment:
-      NODE_ENV: production
-      HOST: 0.0.0.0
-      PORT: 3001
-      DATABASE_URL: "file:/data/kost.db"
-      DATA_DIR: "/data"
-      BACKUP_DIR: "/backups"
-      UPLOAD_DIR: "/data/uploads"
-      STATIC_WEB_DIR: "/app/public"
-      APP_ENCRYPTION_KEY: "${APP_ENCRYPTION_KEY:?Set 64-hex-char APP_ENCRYPTION_KEY before starting}"
-      APP_ENCRYPTION_PREVIOUS_KEYS: "${APP_ENCRYPTION_PREVIOUS_KEYS:-}"
-      BACKUP_ENCRYPTION_KEY: "${BACKUP_ENCRYPTION_KEY:-}"
-      BACKUP_ENCRYPTION_PREVIOUS_KEYS: "${BACKUP_ENCRYPTION_PREVIOUS_KEYS:-}"
-      # Setup mode: "interactive" (default: run `docker compose exec kost kost setup-code`)
-      # or "bootstrap" (advanced unattended automation; requires SETUP_BOOTSTRAP_TOKEN).
-      KOST_SETUP_MODE: "${KOST_SETUP_MODE:-interactive}"
-      SETUP_BOOTSTRAP_TOKEN: "${SETUP_BOOTSTRAP_TOKEN:-}"
-      CORS_ORIGINS: "${CORS_ORIGINS:?Set CORS_ORIGINS to the exact HTTPS origin the app is opened from}"
-      COOKIE_SECURE: "${COOKIE_SECURE:-true}"
-      COOKIE_SAME_SITE: "${COOKIE_SAME_SITE:-lax}"
-      TRUST_PROXY: "${TRUST_PROXY:-true}"
-      LOG_LEVEL: "${LOG_LEVEL:-info}"
-      SCHEDULER_ENABLED: "true"
-      RECOVERY_RETENTION_DAYS: "${RECOVERY_RETENTION_DAYS:-30}"
-      BACKUP_UPLOAD_LIMIT: "${BACKUP_UPLOAD_LIMIT:-250mb}"
+      APP_ENCRYPTION_KEY: "${APP_ENCRYPTION_KEY:?Set a persistent 64-hex-character key}"
+      BACKUP_ENCRYPTION_KEY: "${BACKUP_ENCRYPTION_KEY:?Set a different persistent 64-hex-character key}"
+      CORS_ORIGINS: "${CORS_ORIGINS:?Set the exact HTTPS origin used to open Kost}"
+      COOKIE_SECURE: "true"
+      # Only the local reverse proxy may reach the published port.
+      TRUST_PROXY: "true"
     volumes:
       - kost_data:/data
       - kost_backups:/backups
@@ -50,8 +21,13 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:' + (process.env.PORT || 3001) + '/api/v1/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/api/v1/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 30s
       timeout: 5s
       retries: 3

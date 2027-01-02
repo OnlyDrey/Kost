@@ -185,3 +185,11 @@ Review WP-00 before frontend implementation. Missing reversible technical choice
 |---|---|
 | **PD-REL-16** | The distributable image may be public so others can deploy independent installations. This grants no access to the owner's production installation or data. Replace the private-package workflow requirement with anonymous access verification against the tested digest. |
 | **PD-REL-17** | Enter only the base `x.x.x` and select a channel. Alpha/beta use the highest published number for that base/channel plus one, starting at 1. Existing tags remain immutable. Stable acceptance and the scope of the beta risk policy are unchanged. See ADR 0008 for concurrency, retries and metadata propagation. |
+
+
+### Deployment simplification, 2 January 2027
+
+| Decision | Approved behavior |
+|---|---|
+| **PD-REL-18** | One minimal `deploy/docker-compose.yml` serves Docker Compose and Portainer and pulls the published image. Three operator-supplied values are required; optional settings are documented separately. Remove duplicated Portainer and backend-only deployment files. |
+| **PD-REL-19** | Alpha/beta get a moving channel tag for the newest validated release, in addition to immutable exact version tags. No rebuild is required; channel and exact version identify the same tested digest. Stable publication, `latest` and risk-policy scope stay unchanged. |

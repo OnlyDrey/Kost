@@ -28,29 +28,23 @@ Kost is a self-hosted household finance planning and administration application.
 
 **Development branch:** `v3.0.0` (version `3.0.0-beta.1`). The application workspace (React + Vite PWA, NestJS + Prisma + SQLite API, shared packages and pnpm lockfile) lives under [`app/`](app/).
 
-> **Deployment status:** Interactive activation, backend/frontend integration, and Windows local lifecycle validation are implemented and tested on `v3.0.0`. Live Docker Compose / Portainer container runtime validation and physical iOS PWA validation remain pending before production release. See [HANDOVER.md](docs/development/HANDOVER.md) for current verification status.
+> **Deployment status:** Interactive activation, backend/frontend integration, and Windows local lifecycle validation are implemented and tested on `v3.0.0`. The previous beta passed CI container acceptance and was published. The simplified shared Compose file and channel alias changes still need their own runtime validation; production acceptance and physical iOS PWA checks remain separate. See [HANDOVER.md](docs/development/HANDOVER.md) for current verification status.
 
 ## Quick start
 
 Kost uses a deployment-independent **interactive activation** flow (`KOST_SETUP_MODE=interactive` by default). You do not need to manually edit `.env` files to retrieve a bootstrap token.
 
-### Docker Compose (primary production target)
+### Docker Compose or Portainer
+
+Use [`deploy/docker-compose.yml`](deploy/docker-compose.yml) for either tool. It pulls the published image and contains only the standard deployment settings. Supply three values: `APP_ENCRYPTION_KEY`, a different `BACKUP_ENCRYPTION_KEY`, and the exact HTTPS address in `CORS_ORIGINS`.
 
 ```bash
-# Set a 64-hex-char APP_ENCRYPTION_KEY in your local environment, then start Kost:
+docker compose -f deploy/docker-compose.yml pull
 docker compose -f deploy/docker-compose.yml up -d
-
-# Generate a temporary, single-use 6-digit activation code (valid 15 minutes):
 docker compose -f deploy/docker-compose.yml exec kost kost setup-code
 ```
 
-### Portainer
-
-Deploy [`deploy/portainer-stack.yml`](deploy/portainer-stack.yml), open the **`kost`** container console in Portainer, and run:
-
-```bash
-kost setup-code
-```
+For Portainer, paste that same Compose file into a Stack and run `kost setup-code` in the container console. See [setup, updates and advanced options](docs/deployment/docker.md). The beta channel alias is created at the first publication with the updated workflow; until then set `KOST_IMAGE=ghcr.io/onlydrey/kost:3.0.0-beta.2`.
 
 ### Windows PowerShell 5.1 (local development & testing)
 
@@ -113,3 +107,4 @@ Browse the full [Documentation Index](docs/README.md) or jump directly to:
 - [Repository agent instructions](AGENTS.md)
 
 All implementation and technical documentation are in English; the UI supports Norwegian Bokmål and English. Code is licensed under GPL-3.0 (see [LICENSE](LICENSE)); third-party assets retain their respective licenses and notices.
+

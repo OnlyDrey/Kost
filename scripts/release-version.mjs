@@ -52,8 +52,6 @@ export function prepareVersion(version, directory = root) {
     ["app/apps/api/src/common/version.ts", /(APP_VERSION = ")[^"]+(";)/],
     ["app/apps/web/src/api/compatibility.ts", /(WEB_VERSION = ")[^"]+(";)/],
     ["app/apps/api/Dockerfile", /(ARG KOST_RELEASE_VERSION=)\S+/],
-    ["deploy/portainer-stack.yml", /(image: kost:)\S+/],
-    ["deploy/portainer-stack.backend.yml", /(image: kost-api:)\S+/],
   ]) {
     const file = join(directory, path);
     const text = readFileSync(file, "utf8");
@@ -86,3 +84,4 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try { main(process.argv.slice(2)); }
   catch (error) { console.error(`release-version: ${error.message}`); process.exitCode = 1; }
 }
+
