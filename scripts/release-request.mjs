@@ -59,7 +59,7 @@ function main([command, ...args]) {
     const { rehearsalDigest, ...rest } = record;
     const { approvedOn, expiresOn } = readPolicy();
     writeFileSync(out, `${JSON.stringify({
-      ...rest, published: true, reference, digest: rehearsalDigest, publishedAt: new Date().toISOString(),
+      ...rest, tags: [record.version], published: true, reference, digest: rehearsalDigest, publishedAt: new Date().toISOString(),
       startedBy: env.GITHUB_TRIGGERING_ACTOR ?? null, riskPolicy: { approvedOn, expiresOn }, highFindings: findings,
     }, null, 2)}\n`);
     console.log(`${reference}@${rehearsalDigest} recorded`);
@@ -78,4 +78,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     process.exitCode = 1;
   }
 }
+
 

@@ -7,6 +7,7 @@
 #   promote-image.sh check <directory> <digest>                       the layout holds exactly that image
 #   promote-image.sh publish <directory> <digest> <registry>/<name>:<tag>
 #                                      push it; refuses a tag that already names another image
+#   promote-image.sh channel <image> <version> <digest> <alpha|beta>  advance a channel after validation
 #   promote-image.sh tags <registry>/<name>                        list published tags as JSON
 #   promote-image.sh public <registry>/<name>:<tag> <digest>          anonymous access to the tested image
 #   promote-image.sh install <directory>                              the pinned crane, for Linux AMD64
@@ -84,6 +85,38 @@ case "${1:-}:$#" in
     "$CRANE" validate --remote "${target%:*}@$digest"
     echo "$target names the tested image $digest"
     ;;
+  channel:5)
+    image="$2" version="$3" digest="$4" channel="$5"
+    [[ "$channel" = alpha || "$channel" = beta ]] || fail "only alpha and beta may move"
+    [[ "$version" = *-"$channel".* ]] || fail "version does not belong to $channel"
+    decision="$(node "$(dirname "$0")/channel-alias.mjs" "$version" "")"
+    [ "$("$CRANE" digest "$image:$version")" = "$digest" ] || fail "the immutable version does not name the tested image"
+    previous=""
+    if previous="$("$CRANE" digest "$image:$channel" 2>"$work/answer")"; then
+      "$CRANE" config "$image@$previous" > "$work/config.json"
+      current="$(json "$work/config.json" '.config.Labels["org.opencontainers.image.version"]')"
+      [ -n "$current" ] || fail "the existing alias has no release version label"
+      decision="$(node "$(dirname "$0")/channel-alias.mjs" "$version" "$current")"
+    elif ! grep -qE 'MANIFEST_UNKNOWN|NAME_UNKNOWN|404 Not Found' "$work/answer"; then
+      cat "$work/answer" >&2
+      fail "could not inspect the channel; nothing was retagged"
+    fi
+    if [ "$decision" = keep ]; then
+      echo "$image:$channel stays at newer release $current; $version does not downgrade it"
+      exit 0
+    fi
+    if [ "$decision" = same ]; then
+      [ "$previous" = "$digest" ] || fail "the same release version has another digest"
+    else
+      "$CRANE" tag "$image@$digest" "$channel"
+    fi
+    [ "$("$CRANE" digest "$image:$channel")" = "$digest" ] || fail "the channel does not name the tested image"
+    CRANE="$CRANE" bash "$0" public "$image:$channel" "$digest"
+    echo "$image:$channel points to $version ($digest), without rebuilding"
+    if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+      printf '\nChannel alias: `%s:%s` -> `%s` (`%s`)\n' "$image" "$channel" "$version" "$digest" >> "$GITHUB_STEP_SUMMARY"
+    fi
+    ;;
   tags:2)
     # crane follows registry pagination. Do not turn denied access or network errors into an empty list.
     if "$CRANE" ls "$2" >"$work/tags" 2>"$work/answer"; then
@@ -106,4 +139,5 @@ case "${1:-}:$#" in
     ;;
   *) sed -n '2,13p' "$0" >&2; exit 2 ;;
 esac
+
 

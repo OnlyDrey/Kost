@@ -103,8 +103,9 @@ test("the workflow publishes only after every other job, and checks the owner fi
     assert.equal(/packages: write/.test(body), name === "publish", `${name} may write packages`);
   }
   const position = (text) => { const at = publish.body.indexOf(text); assert.ok(at >= 0, text); return at; };
-  const order = ["release-request.mjs request", "scan-gate.mjs", "auth login", "promote-image.sh publish", "docker pull", "promote-image.sh public"].map(position);
+  const order = ["release-request.mjs request", "scan-gate.mjs", "auth login", "promote-image.sh publish", "docker pull", "promote-image.sh public", "promote-image.sh channel"].map(position);
   assert.deepEqual(order, order.toSorted((a, b) => a - b));
   assert.doesNotMatch(publish.body, /docker build/);
 });
+
 

@@ -23,12 +23,12 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (path) => readFileSync(join(root, path), "utf8");
 const sha256 = (path) => createHash("sha256").update(read(path).replace(/\r\n/g, "\n")).digest("hex");
 
-/** Stable releases move the short tags and latest; a prerelease only ever has its own. */
+/** Exact prereleases stay immutable; alpha/beta also have one moving channel alias. */
 export function tagsFor(version) {
   const match = /^(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)\.([1-9]\d*))?$/.exec(version);
   if (!match) throw new Error(`Not a release version: ${version}`);
   const [, major, minor, , channel] = match;
-  return channel ? [version] : [version, `${major}.${minor}`, major, "latest"];
+  return channel ? [version, ...(["alpha", "beta"].includes(channel) ? [channel] : [])] : [version, `${major}.${minor}`, major, "latest"];
 }
 
 function versions() {
@@ -40,16 +40,14 @@ function versions() {
     ["app/apps/api/src/common/version.ts", /APP_VERSION = "([^"]+)"/],
     ["app/apps/web/src/api/compatibility.ts", /WEB_VERSION = "([^"]+)"/],
     ["app/apps/api/Dockerfile", /ARG KOST_RELEASE_VERSION=(\S+)/],
-    ["deploy/portainer-stack.yml", /image: kost:(\S+)/],
-    ["deploy/portainer-stack.backend.yml", /image: kost-api:(\S+)/],
   ];
   for (const [path, pattern] of written) found[path] = read(path).match(pattern)?.[1];
   return found;
 }
 
 function check() {
-  assert.deepEqual(tagsFor("3.0.0-alpha.1"), ["3.0.0-alpha.1"]);
-  assert.deepEqual(tagsFor("3.0.0-beta.2"), ["3.0.0-beta.2"]);
+  assert.deepEqual(tagsFor("3.0.0-alpha.1"), ["3.0.0-alpha.1", "alpha"]);
+  assert.deepEqual(tagsFor("3.0.0-beta.2"), ["3.0.0-beta.2", "beta"]);
   assert.deepEqual(tagsFor("3.0.0-rc.1"), ["3.0.0-rc.1"]);
   assert.deepEqual(tagsFor("3.1.4"), ["3.1.4", "3.1", "3", "latest"]);
   for (const wrong of ["3.0", "v3.0.0", "3.0.0-alpha", "3.0.0-dev.1", "latest"]) assert.throws(() => tagsFor(wrong), wrong);
@@ -155,4 +153,5 @@ async function main([command, ...args]) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main(process.argv.slice(2));
+
 

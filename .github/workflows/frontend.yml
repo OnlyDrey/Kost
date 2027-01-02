@@ -382,4 +382,5 @@ jobs:
           retention-days: 90
       - name: Verify anonymous access to the tested image
         run: bash scripts/promote-image.sh public "$PUBLISH_IMAGE:$PUBLISH_VERSION" "$DIGEST"
-
+      - name: Advance the public release channel to this tested digest
+        run: bash scripts/promote-image.sh channel "$PUBLISH_IMAGE" "$PUBLISH_VERSION" "$DIGEST" "$PUBLISH_CHANNEL"
